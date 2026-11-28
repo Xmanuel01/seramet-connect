@@ -110,7 +110,10 @@ export async function buildMarketplaceMenu(
           : {}),
       categoryIds: [categoryId(product.category)],
       modifierGroupIds: [],
-      ...(product.imageUrl ? { imageUrl: product.imageUrl } : {}),
+      // Sourcing approval is not permission to publish photographs to marketplaces.
+      ...(product.imageUrl && !product.imageCredit?.representative
+        ? { imageUrl: product.imageUrl }
+        : {}),
       metadata: {
         productionStation: product.productionStation ?? "NONE",
         prepMinutes: product.prep,

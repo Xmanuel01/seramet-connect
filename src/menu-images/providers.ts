@@ -1,0 +1,216 @@
+import type { PhotoCandidate, PhotoProvider } from "./types";
+import { assertPhotoUrl, boundedResponse } from "./provider-safety";
+
+type ObjectValue = Record<string, unknown>;
+const record = (value: unknown): ObjectValue =>
+  value && typeof value === "object" ? (value as ObjectValue) : {};
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const number = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
+function plain(value: unknown) {
+  return text(value)
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(?:quot|#34);/g, '"')
+    .replace(/&(?:amp|#38);/g, "&")
+    .replace(/&[^;]+;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 800);
+}
+function sourceLink(value: unknown, host: string) {
+  try {
+    const url = new URL(text(value));
+    return url.protocol === "https:" &&
+      url.hostname === host &&
+      !url.username &&
+      !url.password &&
+      !url.port
+      ? url.href
+      : "";
+  } catch {
+    return "";
+  }
+}
+export function pexelsPhotos(body: unknown): PhotoCandidate[] {
+  const photos = record(body)["photos"];
+  if (!Array.isArray(photos)) return [];
+  return photos.flatMap((entry) => {
+    const photo = record(entry),
+      src = record(photo["src"]);
+    try {
+      const image = assertPhotoUrl(text(src["original"]), "pexels");
+      const originalImageUrl = image.href;
+      const thumb = new URL(image);
+      image.search = "auto=compress&cs=tinysrgb&w=800&h=800&fit=clip&fm=webp";
+      thumb.search = "auto=compress&cs=tinysrgb&w=300&h=300&fit=clip&fm=webp";
+      const photographer = plain(photo["photographer"]),
+        sourceUrl = sourceLink(photo["url"], "www.pexels.com");
+      if (!sourceUrl || !photographer || !number(photo["id"])) return [];
+      return [
+        {
+          id: `pexels:${photo["id"]}`,
+          provider: "pexels" as const,
+          providerId: String(photo["id"]),
+          title: plain(photo["alt"]),
+          imageUrl: image.href,
+          originalImageUrl,
+          thumbnailUrl: thumb.href,
+          sourceUrl,
+          photographer,
+          photographerUrl: sourceLink(photo["photographer_url"], "www.pexels.com"),
+          license: "Pexels License",
+          licenseUrl: "https://www.pexels.com/license/",
+          attribution: `Photo by ${photographer} on Pexels. Representative photograph.`,
+          width: number(photo["width"]),
+          height: number(photo["height"]),
+          score: 0,
+        },
+      ];
+    } catch {
+      return [];
+    }
+  });
+}
+export function commonsPhotos(body: unknown): PhotoCandidate[] {
+  const pages = record(record(body)["query"])["pages"];
+  return Object.values(record(pages)).flatMap((entry) => {
+    const page = record(entry),
+      infos = page["imageinfo"];
+    const info = record(Array.isArray(infos) ? infos[0] : undefined),
+      metadata = record(info["extmetadata"]);
+    const meta = (key: string) => record(metadata[key])["value"];
+    const licenseUrl = text(meta("LicenseUrl")).replace(/^\/\//, "https://");
+    const license = plain(meta("LicenseShortName"));
+    // Narrow allowlist: no NC, ND, unclear multi-licences or ShareAlike obligations.
+    const ccBy =
+      /^https:\/\/creativecommons\.org\/licenses\/by\/(?:1\.0|2\.0|2\.5|3\.0|4\.0)\/?$/.test(
+        licenseUrl,
+      ) && /^CC BY [1-4]\.\d$/i.test(license);
+    const cc0 =
+      /^https:\/\/creativecommons\.org\/publicdomain\/zero\/1\.0\/?$/.test(licenseUrl) &&
+      /^(?:CC0|CC0 1\.0)$/i.test(license);
+    const pd =
+      /^https:\/\/creativecommons\.org\/publicdomain\/mark\/1\.0\/?$/.test(licenseUrl) &&
+      /public domain/i.test(license);
+    if (
+      !(ccBy || cc0 || pd) ||
+      text(meta("Restrictions")) ||
+      !["image/jpeg", "image/png", "image/webp"].includes(text(info["mime"]))
+    )
+      return [];
+    const title = plain(
+      text(page["title"]).replace(/^File:/, "") + " " + text(meta("ImageDescription")),
+    );
+    if (/\b(?:logo|diagram|illustration|drawing|painting|AI.generated)\b/i.test(title)) return [];
+    try {
+      const imageUrl = assertPhotoUrl(text(info["thumburl"] || info["url"]), "commons").href;
+      const sourceUrl = sourceLink(info["descriptionurl"], "commons.wikimedia.org");
+      const photographer = plain(meta("Artist"));
+      if (
+        !sourceUrl ||
+        !photographer ||
+        number(info["width"]) < 300 ||
+        number(info["height"]) < 300
+      )
+        return [];
+      // MediaWiki-provided thumbnail only; never derive arbitrary remote URLs.
+      return [
+        {
+          id: `commons:${page["pageid"]}`,
+          provider: "commons" as const,
+          providerId: String(page["pageid"]),
+          title,
+          imageUrl,
+          originalImageUrl: assertPhotoUrl(text(info["url"]), "commons").href,
+          thumbnailUrl: imageUrl,
+          sourceUrl,
+          photographer,
+          license,
+          licenseUrl,
+          attribution: `${photographer} / Wikimedia Commons / ${license}. Representative photograph; resized for display.`,
+          width: number(info["width"]),
+          height: number(info["height"]),
+          score: 0,
+        },
+      ];
+    } catch {
+      return [];
+    }
+  });
+}
+export class PhotoProviderError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly retryAfterSeconds = 60,
+  ) {
+    super(message);
+  }
+}
+export async function searchPhotoProvider(
+  provider: PhotoProvider,
+  query: string,
+  options: {
+    apiKey?: string;
+    fetcher?: typeof fetch;
+    contact?: string;
+    commonsPageId?: string;
+    thumbnailSize?: number;
+  } = {},
+) {
+  const fetcher = options.fetcher ?? fetch;
+  let url: URL;
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (provider === "pexels") {
+    if (!options.apiKey) throw new PhotoProviderError("Pexels is not configured", 503);
+    url = new URL("https://api.pexels.com/v1/search");
+    url.search = new URLSearchParams({ query, per_page: "15", size: "medium" }).toString();
+    headers["Authorization"] = options.apiKey;
+  } else {
+    url = new URL("https://commons.wikimedia.org/w/api.php");
+    url.search = new URLSearchParams({
+      action: "query",
+      format: "json",
+      generator: "search",
+      gsrsearch: query + " filetype:bitmap",
+      gsrnamespace: "6",
+      gsrlimit: "20",
+      prop: "imageinfo",
+      iiprop: "url|size|mime|extmetadata",
+      iiurlwidth: "800",
+      iiurlheight: "800",
+      maxlag: "5",
+    }).toString();
+    if (options.commonsPageId) {
+      if (!/^\d+$/.test(options.commonsPageId)) throw new Error("Invalid Commons image identifier");
+      for (const parameter of ["generator", "gsrsearch", "gsrnamespace", "gsrlimit"])
+        url.searchParams.delete(parameter);
+      url.searchParams.set("pageids", options.commonsPageId);
+      const size = options.thumbnailSize === 300 ? "300" : "800";
+      url.searchParams.set("iiurlwidth", size);
+      url.searchParams.set("iiurlheight", size);
+    }
+    headers["User-Agent"] =
+      `SerametMenuImages/1.0 (${options.contact ?? "https://pos.seramet.co.ke"})`;
+  }
+  const response = await fetcher(url, {
+    headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok)
+    throw new PhotoProviderError(
+      `Photo provider unavailable (${response.status})`,
+      response.status,
+      Math.min(3600, Math.max(60, Number(response.headers.get("retry-after")) || 60)),
+    );
+  const body: unknown = JSON.parse(
+    new TextDecoder().decode(await boundedResponse(response, 2 * 1024 * 1024)),
+  );
+  if (record(body)["error"]) throw new PhotoProviderError("Photo provider is busy", 503);
+  return {
+    photos: provider === "pexels" ? pexelsPhotos(body) : commonsPhotos(body),
+    remaining: response.headers.get("x-ratelimit-remaining"),
+    reset: response.headers.get("x-ratelimit-reset"),
+  };
+}

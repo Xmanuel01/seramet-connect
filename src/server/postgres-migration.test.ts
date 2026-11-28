@@ -30,6 +30,37 @@ describe("PostgreSQL migration compatibility", () => {
         migrationFiles.map((file) => Number(file.slice(0, 4))),
       );
       expect(tables.rows.length).toBeGreaterThan(140);
+      const photoTables = [
+        "menu_image_searches",
+        "menu_image_history",
+        "menu_image_cache",
+        "menu_image_provider_usage",
+      ];
+      const photoRls = await database.query<{ relname: string; relrowsecurity: boolean }>(
+        "SELECT relname,relrowsecurity FROM pg_class WHERE relname=ANY($1::text[])",
+        [photoTables],
+      );
+      expect(photoRls.rows).toHaveLength(4);
+      expect(photoRls.rows.every((row) => row.relrowsecurity)).toBe(true);
+      await database.exec(`
+        INSERT INTO menu_image_cache VALUES ('business-a','probe','[]','2099-01-01'),('business-b','probe','[]','2099-01-01');
+        CREATE ROLE photo_data_api_probe NOSUPERUSER NOBYPASSRLS;
+        GRANT SELECT,INSERT ON menu_image_searches,menu_image_history,menu_image_cache,menu_image_provider_usage TO photo_data_api_probe;
+        SET ROLE photo_data_api_probe;
+      `);
+      try {
+        for (const table of photoTables) {
+          const result = await database.query(`SELECT * FROM ${table}`);
+          expect(result.rows).toHaveLength(0);
+        }
+        await expect(
+          database.exec(
+            "INSERT INTO menu_image_cache VALUES ('business-a','forged','[]','2099-01-01')",
+          ),
+        ).rejects.toThrow(/row-level security/i);
+      } finally {
+        await database.exec("RESET ROLE");
+      }
       expect(triggerCount).toBeGreaterThan(120);
       const triggers = await database.query<{ count: number }>(
         "SELECT COUNT(*)::int AS count FROM information_schema.triggers WHERE trigger_schema='public'",

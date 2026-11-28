@@ -121,6 +121,7 @@ export type SetupMenuCatalogItem = {
   service_charge_applicable: number;
   online_price_minor: number | null;
   image_url: string | null;
+  image_credit?: import("@/menu-images/types").ImageCredit;
   unit_of_measure: string | null;
 };
 

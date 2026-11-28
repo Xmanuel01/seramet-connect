@@ -57,6 +57,8 @@ type CatalogRow = {
   station_code: string | null;
   available: number;
   image_url?: string | null;
+  image_credit?: import("@/menu-images/types").ImageCredit;
+  thumbnail_url?: string;
 };
 
 export type OperationalPricingRule = {
@@ -175,7 +177,9 @@ export function useOperationalMenu(input: {
             prep: 0,
             out: !row.available,
             productionStation: row.station_code ?? "NONE",
-            ...(row.image_url ? { imageUrl: row.image_url } : {}),
+            ...(row.image_url
+              ? { imageUrl: row.thumbnail_url || row.image_url, imageCredit: row.image_credit }
+              : {}),
             importSource: "menu-import",
           }));
           const value = { items, pricingRules: body.pricingRules ?? [] };

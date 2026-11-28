@@ -1,0 +1,139 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { expect, test } from "@playwright/test";
+import { createLocalDevelopmentDatabase } from "../../src/server/database/local-development-database";
+
+const fixture = JSON.parse(readFileSync(resolve(".seramet/e2e-fixture.json"), "utf8")) as {
+  tenantId: string;
+  userId: string;
+  firstBranchId: string;
+  managerAccessToken: string;
+  phoneAccessToken: string;
+  menuItemId: string;
+};
+if (process.env.SERAMET_TEST_BROWSER)
+  test.use({ launchOptions: { executablePath: process.env.SERAMET_TEST_BROWSER } });
+test("manager retrieves a real Commons photograph, approves it and sees it on the POS", async ({
+  page,
+  context,
+}) => {
+  test.skip(
+    process.env.SERAMET_LIVE_PHOTO_CHECK !== "true",
+    "Opt-in free provider integration check",
+  );
+  test.setTimeout(180_000);
+  if (process.env.SERAMET_E2E_BASE_URL || !fixture.tenantId.startsWith("e2e-"))
+    throw new Error("Disposable loopback fixture required");
+  const db = createLocalDevelopmentDatabase();
+  try {
+    await db
+      .prepare(
+        "UPDATE menu_catalog_items SET name='Ugali',payload_json='{}' WHERE tenant_id=? AND id=?",
+      )
+      .bind(fixture.tenantId, fixture.menuItemId)
+      .run();
+    // Two catalog records exercise independent approvals and same-source storage reuse.
+    await db
+      .prepare(
+        "INSERT INTO menu_catalog_items(tenant_id,id,code,name,category_code,selling_price_minor,currency,payload_json,created_at,updated_at) SELECT tenant_id,?,'PHOTO-SIDE',name,'SIDES',selling_price_minor,currency,'{}',created_at,updated_at FROM menu_catalog_items WHERE tenant_id=? AND id=?",
+      )
+      .bind(`${fixture.menuItemId}-photo-side`, fixture.tenantId, fixture.menuItemId)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO menu_item_branch_settings(tenant_id,branch_id,menu_item_id,available,channel_availability_json,updated_at) VALUES(?,?,?,1,'{}',?)",
+      )
+      .bind(
+        fixture.tenantId,
+        fixture.firstBranchId,
+        `${fixture.menuItemId}-photo-side`,
+        new Date().toISOString(),
+      )
+      .run();
+  } finally {
+    db.close();
+  }
+  let accessToken = fixture.phoneAccessToken;
+  await context.route("**/api/seramet/**", (route) =>
+    route.continue({
+      headers: {
+        ...route.request().headers(),
+        authorization: `Bearer ${accessToken}`,
+        "x-seramet-tenant-id": fixture.tenantId,
+        "x-seramet-branch-id": fixture.firstBranchId,
+      },
+    }),
+  );
+  await page.goto("/login");
+  await page.evaluate((f) => {
+    sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+    localStorage.setItem("seramet.session.tenant-id", f.tenantId);
+    localStorage.setItem("seramet.session.user-id", f.userId);
+    localStorage.setItem(
+      "seramet.session.branch-scope.v2",
+      JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
+    );
+  }, fixture);
+  await page.goto("/menu-images");
+  await expect(page.getByRole("heading", { name: "Image Manager", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Generate Images/ })).toBeEnabled();
+  await page.getByRole("button", { name: /Generate Images/ }).click();
+  await expect(page.getByText("REVIEW", { exact: true })).toHaveCount(2, { timeout: 90_000 });
+  await page.getByRole("button", { name: "Search photo for Ugali", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  const candidate = dialog.getByRole("button", { name: /^Choose / }).first();
+  await expect(candidate).toBeVisible();
+  await candidate.click();
+  const approval = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/seramet/menu-images") && response.request().method() === "POST",
+  );
+  await dialog.getByRole("button", { name: "Approve and apply" }).click();
+  const approved = await approval;
+  expect(approved.ok(), await approved.text()).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("article").getByText("APPROVED", { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  const remaining = page
+    .locator("article")
+    .filter({ has: page.getByText("REVIEW", { exact: true }) });
+  await remaining.getByRole("checkbox").check();
+  const bulkResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/seramet/menu-images") && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Approve selected photos" }).click();
+  const bulkApproved = await bulkResponse;
+  expect(bulkApproved.ok(), await bulkApproved.text()).toBe(true);
+  await expect(page.locator("article").getByText("APPROVED", { exact: true })).toHaveCount(2);
+  const photo = page.locator('article img[alt="Ugali"]').first();
+  await expect(photo).toBeVisible();
+  await expect
+    .poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  for (const viewport of [
+    { width: 1440, height: 1000 },
+    { width: 768, height: 1024 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+      .toBe(true);
+    await page.screenshot({ path: `.seramet/menu-images-${viewport.width}.png`, fullPage: true });
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  accessToken = fixture.managerAccessToken;
+  await page.goto("/pos");
+  const products = page.getByRole("button", { name: "Add Ugali to order", exact: true });
+  await expect(products).toHaveCount(2);
+  const product = products.first();
+  await expect(product).toBeVisible();
+  await expect(product.getByText("Representative photo.")).toBeVisible();
+  await expect
+    .poll(() => product.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await page.screenshot({ path: ".seramet/menu-images-pos.png", fullPage: true });
+});

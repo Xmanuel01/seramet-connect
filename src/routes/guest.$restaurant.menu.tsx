@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { PhotoCredit } from "@/components/app/PhotoCredit";
 import { Check, ChevronRight, Clock3, Plus, ShoppingBag, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -507,12 +508,18 @@ function GuestMenu() {
                         )}
                       </div>
                     </div>
-                    <img
-                      src={item.imageUrl ?? profile.coverUrl ?? "/guest-cover.png"}
-                      alt=""
-                      loading="lazy"
-                      className="h-full w-full object-cover"
-                    />
+                    <div>
+                      <img
+                        src={item.imageUrl ?? profile.coverUrl ?? "/guest-cover.png"}
+                        alt={item.name}
+                        loading="lazy"
+                        className="w-full aspect-square object-contain"
+                        onError={(event) => {
+                          event.currentTarget.style.visibility = "hidden";
+                        }}
+                      />
+                      <PhotoCredit credit={item.imageCredit} />
+                    </div>
                   </article>
                 );
               })}

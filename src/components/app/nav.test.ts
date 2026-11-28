@@ -17,6 +17,7 @@ it("lists restaurant administration in System, most used first, without the UI k
     ["Settings", "/settings"],
     ["Setup Centre", "/seramet-setup"],
     ["Imports", "/menu-import"],
+    ["Image Manager", "/menu-images"],
     ["Printers & Devices", "/seramet-printers"],
     ["Integrations", "/integrations"],
     ["System Health", "/system-health"],

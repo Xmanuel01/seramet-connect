@@ -1,4 +1,5 @@
 import { LoyaltyValueService } from "@/crm/loyalty-value-service";
+import { effectiveMenuImage } from "@/menu-images/image-state";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { loadStateRecords, type TransactionRepository } from "@/lib/seramet-repository";
 import type { OrderDraft, TransactionState } from "@/lib/transaction-engine";
@@ -178,10 +179,12 @@ export class GuestExperienceService {
       )
       .bind(profile.branchId, profile.tenantId)
       .all<Row>();
-    const items = (rows.results ?? []).map((row) => menuItemFromRow(row, serviceMode));
+    const items = (rows.results ?? []).map((row) =>
+      menuItemFromRow(row, serviceMode, profile.branchId),
+    );
     const categories = Array.from(new Set(items.map((item) => item.categoryCode)));
     const menuWatermark = await hashGuestPayload(
-      items.map((item) => [item.id, item.priceMinor, item.available]),
+      items.map((item) => [item.id, item.priceMinor, item.available, item.imageUrl]),
     );
     const deliveryZones =
       serviceMode === "DIRECT_DELIVERY" ? await this.publicDeliveryZones(profile) : [];
@@ -3707,7 +3710,11 @@ function guestOrderAcceptancePolicy(profile: ProfileScope) {
 // Orders placed online. Table QR and kiosk orders are in the restaurant and keep the normal price.
 const onlineServiceModes = new Set<GuestServiceMode>(["PICKUP", "DIRECT_DELIVERY", "WEB_ORDER"]);
 
-function menuItemFromRow(row: Row, serviceMode?: GuestServiceMode): PublicMenuItem {
+function menuItemFromRow(
+  row: Row,
+  serviceMode?: GuestServiceMode,
+  branchId?: string,
+): PublicMenuItem {
   const payload = safeJson<Record<string, unknown>>(String(row["payload_json"] ?? "{}"), {});
   const onlinePriceMinor = payload["onlinePriceMinor"];
   const priceMinor =
@@ -3759,7 +3766,7 @@ function menuItemFromRow(row: Row, serviceMode?: GuestServiceMode): PublicMenuIt
     name: String(row["name"]),
     categoryCode: String(row["category_code"]),
     ...(row["description"] ? { description: String(row["description"]) } : {}),
-    ...(typeof payload["imageUrl"] === "string" ? { imageUrl: payload["imageUrl"] } : {}),
+    ...effectiveMenuImage(payload, branchId),
     priceMinor,
     currency: String(row["currency"]),
     available: configuredAvailable && channelAvailable,

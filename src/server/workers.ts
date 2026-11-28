@@ -742,6 +742,11 @@ async function claimWorkerJob(
 async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
   const runtime = createIntegrationRuntime(env);
   switch (job.job_type) {
+    case "MENU_IMAGE_SEARCH": {
+      const { runMenuImageSearch } = await import("@/menu-images/service");
+      await runMenuImageSearch(env, job.tenant_id, job.id);
+      return;
+    }
     case "CUSTOMER_DOCUMENT_EMAIL": {
       const { deliverCustomerDocumentEmail } = await import("@/server/document-email-api");
       await deliverCustomerDocumentEmail(env, job.tenant_id, job.id);

@@ -21,6 +21,7 @@ import {
   Globe2,
   HandCoins,
   IdCard,
+  Image,
   Landmark,
   Layers,
   LayoutDashboard,
@@ -360,6 +361,12 @@ export const navGroups: NavGroup[] = [
         to: "/menu-import",
         icon: FileSpreadsheet,
         permission: permissions.settingsOrganisationManage,
+      },
+      {
+        label: "Image Manager",
+        to: "/menu-images",
+        icon: Image,
+        permission: permissions.menuImagesView,
       },
       {
         label: "Printers & Devices",

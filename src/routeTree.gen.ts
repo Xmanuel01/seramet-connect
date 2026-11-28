@@ -59,6 +59,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as LoyaltyRouteImport } from './routes/loyalty'
 import { Route as MarketingRouteImport } from './routes/marketing'
 import { Route as MarketplaceRouteImport } from './routes/marketplace'
+import { Route as MenuImagesRouteImport } from './routes/menu-images'
 import { Route as MenuImportRouteImport } from './routes/menu-import'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as OnlineOrdersRouteImport } from './routes/online-orders'
@@ -375,6 +376,11 @@ const MarketingRoute = MarketingRouteImport.update({
 const MarketplaceRoute = MarketplaceRouteImport.update({
   id: '/marketplace',
   path: '/marketplace',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MenuImagesRoute = MenuImagesRouteImport.update({
+  id: '/menu-images',
+  path: '/menu-images',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MenuImportRoute = MenuImportRouteImport.update({
@@ -766,6 +772,7 @@ export interface FileRoutesByFullPath {
   '/loyalty': typeof LoyaltyRoute
   '/marketing': typeof MarketingRoute
   '/marketplace': typeof MarketplaceRoute
+  '/menu-images': typeof MenuImagesRoute
   '/menu-import': typeof MenuImportRoute
   '/notifications': typeof NotificationsRoute
   '/online-orders': typeof OnlineOrdersRoute
@@ -885,6 +892,7 @@ export interface FileRoutesByTo {
   '/loyalty': typeof LoyaltyRoute
   '/marketing': typeof MarketingRoute
   '/marketplace': typeof MarketplaceRoute
+  '/menu-images': typeof MenuImagesRoute
   '/menu-import': typeof MenuImportRoute
   '/notifications': typeof NotificationsRoute
   '/online-orders': typeof OnlineOrdersRoute
@@ -1004,6 +1012,7 @@ export interface FileRoutesById {
   '/loyalty': typeof LoyaltyRoute
   '/marketing': typeof MarketingRoute
   '/marketplace': typeof MarketplaceRoute
+  '/menu-images': typeof MenuImagesRoute
   '/menu-import': typeof MenuImportRoute
   '/notifications': typeof NotificationsRoute
   '/online-orders': typeof OnlineOrdersRoute
@@ -1125,6 +1134,7 @@ export interface FileRouteTypes {
     | '/loyalty'
     | '/marketing'
     | '/marketplace'
+    | '/menu-images'
     | '/menu-import'
     | '/notifications'
     | '/online-orders'
@@ -1244,6 +1254,7 @@ export interface FileRouteTypes {
     | '/loyalty'
     | '/marketing'
     | '/marketplace'
+    | '/menu-images'
     | '/menu-import'
     | '/notifications'
     | '/online-orders'
@@ -1362,6 +1373,7 @@ export interface FileRouteTypes {
     | '/loyalty'
     | '/marketing'
     | '/marketplace'
+    | '/menu-images'
     | '/menu-import'
     | '/notifications'
     | '/online-orders'
@@ -1482,6 +1494,7 @@ export interface RootRouteChildren {
   LoyaltyRoute: typeof LoyaltyRoute
   MarketingRoute: typeof MarketingRoute
   MarketplaceRoute: typeof MarketplaceRoute
+  MenuImagesRoute: typeof MenuImagesRoute
   MenuImportRoute: typeof MenuImportRoute
   NotificationsRoute: typeof NotificationsRoute
   OnlineOrdersRoute: typeof OnlineOrdersRoute
@@ -1895,6 +1908,13 @@ declare module '@tanstack/react-router' {
       path: '/marketplace'
       fullPath: '/marketplace'
       preLoaderRoute: typeof MarketplaceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/menu-images': {
+      id: '/menu-images'
+      path: '/menu-images'
+      fullPath: '/menu-images'
+      preLoaderRoute: typeof MenuImagesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/menu-import': {
@@ -2442,6 +2462,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoyaltyRoute: LoyaltyRoute,
   MarketingRoute: MarketingRoute,
   MarketplaceRoute: MarketplaceRoute,
+  MenuImagesRoute: MenuImagesRoute,
   MenuImportRoute: MenuImportRoute,
   NotificationsRoute: NotificationsRoute,
   OnlineOrdersRoute: OnlineOrdersRoute,
