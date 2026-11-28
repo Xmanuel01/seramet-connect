@@ -1559,12 +1559,14 @@ export class OnboardingService {
     else delete payload["unitOfMeasure"];
     payload["recipePending"] = Boolean(recipeReference && !recipe);
     if (input.imageObjectId === null) {
+      delete payload["libraryId"];
       delete payload["imageUrl"];
       delete payload["imageObjectId"];
       delete payload["imageCredit"];
       delete payload["thumbnailUrl"];
       delete payload["thumbnailObjectId"];
     } else if (input.imageObjectId) {
+      delete payload["libraryId"];
       // Only an image this restaurant uploaded as a public asset can be shown on its menu.
       const image = await this.db
         .prepare(

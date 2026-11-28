@@ -5,14 +5,27 @@ import { MenuImageService } from "@/menu-images/service";
 import { ServerOperationError } from "@/server/errors";
 import { DatabaseRateLimiter } from "@/server/rate-limit";
 import { PhotoProviderError } from "@/menu-images/providers";
+import { serveSharedPhoto } from "@/menu-images/library";
 const id = z.string().trim().min(1).max(160);
 const command = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("providers"),
+    settings: z
+      .array(
+        z.object({
+          provider: z.enum(["openverse", "commons", "pexels", "unsplash", "ai"]),
+          enabled: z.boolean(),
+          priority: z.number().int().min(1).max(5),
+        }),
+      )
+      .length(5),
+  }),
   z.object({ action: z.literal("cancelPending"), branchId: z.string().max(160) }),
   z.object({
     action: z.literal("search"),
     ids: z.array(id).min(1).max(500),
     branchId: z.string().max(160),
-    provider: z.enum(["auto", "pexels", "commons"]),
+    provider: z.enum(["auto", "openverse", "pexels", "commons"]),
     query: z.string().trim().min(2).max(200).optional(),
   }),
   z.object({
@@ -53,6 +66,8 @@ export async function handleMenuImagesApi(request: Request, env: SerametEnv) {
 }
 async function menuImagesApi(request: Request, env: SerametEnv) {
   const url = new URL(request.url);
+  const shared = await serveSharedPhoto(request, env);
+  if (shared) return shared;
   if (url.pathname !== "/api/seramet/menu-images") return null;
   const actor = await authenticateSerametRequest(request, env);
   const service = new MenuImageService(env, actor);
@@ -127,6 +142,8 @@ async function menuImagesApi(request: Request, env: SerametEnv) {
     throw new ServerOperationError("VALIDATION_FAILED", 400, "Invalid image action or fields");
   const input = parsed.data;
   switch (input.action) {
+    case "providers":
+      return Response.json(await service.configureProviders(input.settings));
     case "cancelPending":
       return Response.json(await service.cancelPending(input.branchId));
     case "search":

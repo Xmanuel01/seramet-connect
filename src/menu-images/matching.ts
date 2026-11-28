@@ -96,13 +96,20 @@ export function rankPhotos(item: CulinaryItem, query: string, candidates: PhotoC
         ? (exact ? 40 : 0) +
           relevant * 12 +
           synonyms * 4 +
+          (/^(CC0|Public domain)/i.test(photo.license)
+            ? 2
+            : /^CC BY /i.test(photo.license)
+              ? 1
+              : 0) +
           (Math.min(photo.width, photo.height) >= 800 ? 5 : 0) +
           (photo.width / photo.height > 0.7 && photo.width / photo.height < 1.5 ? 3 : 0)
         : 0;
       return { ...photo, score };
     })
     .filter((photo) => {
-      const key = `${photo.provider}:${photo.providerId}`;
+      const key = photo.commonsPageId
+        ? `commons:${photo.commonsPageId}`
+        : `${photo.provider}:${photo.providerId}`;
       if (!photo.score || seen.has(key)) return false;
       seen.add(key);
       return true;

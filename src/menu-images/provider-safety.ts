@@ -1,4 +1,4 @@
-export function assertPhotoUrl(value: string, provider: "pexels" | "commons") {
+export function assertPhotoUrl(value: string, provider: "pexels" | "commons" | "openverse") {
   const url = new URL(value);
   const hosts =
     provider === "pexels" ? ["images.pexels.com"] : ["upload.wikimedia.org", "thumb.wikimedia.org"];
@@ -12,7 +12,7 @@ export function assertPhotoUrl(value: string, provider: "pexels" | "commons") {
     throw new Error("Unapproved photo host");
   if (provider === "pexels" && !url.pathname.startsWith("/photos/"))
     throw new Error("Invalid Pexels photo path");
-  if (provider === "commons" && !url.pathname.startsWith("/wikipedia/commons/"))
+  if (provider !== "pexels" && !url.pathname.startsWith("/wikipedia/commons/"))
     throw new Error("Invalid Commons photo path");
   if (
     url.hostname === "thumb.wikimedia.org" &&
@@ -50,9 +50,25 @@ export async function boundedResponse(response: Response, maxBytes: number) {
   }
   return bytes;
 }
+export function sameCommonsOriginal(left: string | undefined, right: string | undefined) {
+  if (!left || !right) return false;
+  const identity = (value: string) => {
+    const url = assertPhotoUrl(value, "commons");
+    // MediaWiki adds analytics parameters absent from Openverse's indexed URL.
+    // Ignore only those known parameters, not arbitrary resource selectors.
+    for (const key of ["utm_source", "utm_campaign", "utm_content"]) url.searchParams.delete(key);
+    url.hash = "";
+    return url.href;
+  };
+  try {
+    return identity(left) === identity(right);
+  } catch {
+    return false;
+  }
+}
 export async function downloadPhoto(
   url: string,
-  provider: "pexels" | "commons",
+  provider: "pexels" | "commons" | "openverse",
   fetcher: typeof fetch = fetch,
 ) {
   // Redirects are rejected, never followed to a user-controlled or private destination.

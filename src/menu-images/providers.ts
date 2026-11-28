@@ -119,12 +119,19 @@ export function commonsPhotos(body: unknown): PhotoCandidate[] {
           id: `commons:${page["pageid"]}`,
           provider: "commons" as const,
           providerId: String(page["pageid"]),
+          commonsPageId: String(page["pageid"]),
           title,
           imageUrl,
           originalImageUrl: assertPhotoUrl(text(info["url"]), "commons").href,
           thumbnailUrl: imageUrl,
           sourceUrl,
           photographer,
+          photographerUrl:
+            sourceLink(
+              text(meta("Artist")).match(/href=["']([^"']+)/i)?.[1],
+              "commons.wikimedia.org",
+            ) ||
+            sourceLink(text(meta("Artist")).match(/href=["']([^"']+)/i)?.[1], "www.flickr.com"),
           license,
           licenseUrl,
           attribution: `${photographer} / Wikimedia Commons / ${license}. Representative photograph; resized for display.`,
@@ -147,11 +154,85 @@ export class PhotoProviderError extends Error {
     super(message);
   }
 }
+// Only sources with an implemented original-source verifier may become candidates.
+// Openverse is a discovery index, never the authority for reuse rights.
+export function openversePhotos(body: unknown): PhotoCandidate[] {
+  const results = record(body)["results"];
+  if (!Array.isArray(results)) return [];
+  return results.flatMap((value) => {
+    const photo = record(value);
+    const license = text(photo["license"]);
+    const version = text(photo["license_version"]);
+    const expectedLicense =
+      license === "by"
+        ? `https://creativecommons.org/licenses/by/${version}/`
+        : license === "cc0"
+          ? "https://creativecommons.org/publicdomain/zero/1.0/"
+          : license === "pdm"
+            ? "https://creativecommons.org/publicdomain/mark/1.0/"
+            : "";
+    if (
+      !expectedLicense ||
+      text(photo["license_url"]).replace(/\/$/, "") !== expectedLicense.replace(/\/$/, "") ||
+      (license === "by" && !/^(1\.0|2\.0|2\.5|3\.0|4\.0)$/.test(version)) ||
+      photo["mature"] !== false ||
+      photo["source"] !== "wikimedia"
+    )
+      return [];
+    try {
+      const sourceUrl = sourceLink(photo["foreign_landing_url"], "commons.wikimedia.org");
+      if (!sourceUrl) return [];
+      const source = new URL(sourceUrl);
+      const pageId = source.searchParams.get("curid");
+      if (source.pathname !== "/w/index.php" || !pageId || !/^\d+$/.test(pageId)) return [];
+      const original = assertPhotoUrl(text(photo["url"]), "commons").href;
+      const creator = plain(photo["creator"]),
+        title = plain(photo["title"]);
+      if (
+        !creator ||
+        /\b(logo|diagram|illustration|drawing|painting|AI.generated)\b/i.test(title) ||
+        number(photo["width"]) < 300 ||
+        number(photo["height"]) < 300
+      )
+        return [];
+      const id = text(photo["id"]);
+      if (!/^[\da-f-]{36}$/.test(id)) return [];
+      return [
+        {
+          id: `openverse:${id}`,
+          provider: "openverse" as const,
+          providerId: id,
+          commonsPageId: pageId,
+          title,
+          imageUrl: original,
+          originalImageUrl: original,
+          thumbnailUrl: `https://api.openverse.org/v1/images/${id}/thumb/`,
+          sourceUrl,
+          photographer: creator,
+          photographerUrl:
+            sourceLink(photo["creator_url"], "commons.wikimedia.org") ||
+            sourceLink(photo["creator_url"], "www.flickr.com"),
+          license:
+            license === "by" ? `CC BY ${version}` : license === "cc0" ? "CC0" : "Public domain",
+          licenseUrl: expectedLicense,
+          attribution: `${title} by ${creator}, ${expectedLicense}. Discovered through Openverse. Representative photograph.`,
+          discoveredVia: `https://openverse.org/image/${id}`,
+          width: number(photo["width"]),
+          height: number(photo["height"]),
+          score: 0,
+        },
+      ];
+    } catch {
+      return [];
+    }
+  });
+}
 export async function searchPhotoProvider(
   provider: PhotoProvider,
   query: string,
   options: {
     apiKey?: string;
+    accessToken?: string;
     fetcher?: typeof fetch;
     contact?: string;
     commonsPageId?: string;
@@ -161,7 +242,18 @@ export async function searchPhotoProvider(
   const fetcher = options.fetcher ?? fetch;
   let url: URL;
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (provider === "pexels") {
+  if (provider === "openverse") {
+    url = new URL("https://api.openverse.org/v1/images/");
+    url.search = new URLSearchParams({
+      q: query,
+      license_type: "commercial,modification",
+      license: "cc0,pdm,by",
+      source: "wikimedia",
+      page_size: "20",
+      mature: "false",
+    }).toString();
+    if (options.accessToken) headers["Authorization"] = `Bearer ${options.accessToken}`;
+  } else if (provider === "pexels") {
     if (!options.apiKey) throw new PhotoProviderError("Pexels is not configured", 503);
     url = new URL("https://api.pexels.com/v1/search");
     url.search = new URLSearchParams({ query, per_page: "15", size: "medium" }).toString();
@@ -209,8 +301,15 @@ export async function searchPhotoProvider(
   );
   if (record(body)["error"]) throw new PhotoProviderError("Photo provider is busy", 503);
   return {
-    photos: provider === "pexels" ? pexelsPhotos(body) : commonsPhotos(body),
-    remaining: response.headers.get("x-ratelimit-remaining"),
+    photos:
+      provider === "openverse"
+        ? openversePhotos(body)
+        : provider === "pexels"
+          ? pexelsPhotos(body)
+          : commonsPhotos(body),
+    remaining:
+      response.headers.get("x-ratelimit-available-anon_sustained") ??
+      response.headers.get("x-ratelimit-remaining"),
     reset: response.headers.get("x-ratelimit-reset"),
   };
 }

@@ -32,6 +32,7 @@ import type {
   ImageSearch,
   PhotoCandidate,
   ProviderFilter,
+  ProviderSetting,
 } from "@/menu-images/types";
 import { permissions } from "@/platform/permissions";
 
@@ -57,11 +58,96 @@ type Snapshot = {
   items: ImageMenuItem[];
   searches: ImageSearch[];
   storageBytes: number;
-  providers: { pexels: boolean; commons: boolean };
+  providers: { openverse: boolean; pexels: boolean; commons: boolean };
+  providerSettings?: ProviderSetting[];
+  sharedStorageBytes?: number;
   enabled: boolean;
   bulkLimit: number;
 };
 const field = "rounded-md border border-border bg-card px-3 py-2 text-sm min-w-0";
+function ProviderControls({
+  settings,
+  onSave,
+}: {
+  settings: ProviderSetting[];
+  onSave: (settings: ProviderSetting[]) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(settings);
+  const [saving, setSaving] = useState(false);
+  const signature = JSON.stringify(settings);
+  useEffect(() => setDraft(JSON.parse(signature) as ProviderSetting[]), [signature]);
+  const labels = {
+    openverse: "Openverse",
+    commons: "Wikimedia Commons",
+    pexels: "Pexels",
+    unsplash: "Unsplash",
+    ai: "AI generation",
+  };
+  return (
+    <form
+      className="my-4 space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setSaving(true);
+        void onSave(draft).finally(() => setSaving(false));
+      }}
+    >
+      {draft.map((setting) => (
+        <div key={setting.provider} className="flex flex-wrap gap-3 items-center">
+          <label className="flex items-center gap-2 text-sm min-w-48">
+            <input
+              type="checkbox"
+              checked={setting.enabled}
+              disabled={saving || ["ai", "unsplash"].includes(setting.provider)}
+              onChange={(event) =>
+                setDraft(
+                  draft.map((s) =>
+                    s.provider === setting.provider ? { ...s, enabled: event.target.checked } : s,
+                  ),
+                )
+              }
+            />
+            {labels[setting.provider]}
+          </label>
+          <label className="text-sm flex items-center gap-2">
+            Priority
+            <select
+              className={field}
+              aria-label={`${labels[setting.provider]} priority`}
+              value={setting.priority}
+              disabled={saving}
+              onChange={(event) => {
+                const priority = Number(event.target.value);
+                setDraft(
+                  draft.map((s) =>
+                    s.provider === setting.provider
+                      ? { ...s, priority }
+                      : s.priority === priority
+                        ? { ...s, priority: setting.priority }
+                        : s,
+                  ),
+                );
+              }}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ))}
+      <button
+        type="submit"
+        disabled={saving}
+        className="rounded-md bg-primary text-primary-foreground px-3 py-2 text-sm"
+      >
+        Save provider settings
+      </button>
+    </form>
+  );
+}
 function Photo({ url, name }: { url?: string | null; name: string }) {
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [url]);
@@ -591,12 +677,12 @@ function MenuImages() {
             </div>
             <footer className="border-t pt-3 text-xs text-muted-foreground flex flex-wrap gap-3">
               <a
-                href="https://www.pexels.com"
+                href="https://openverse.org"
                 target="_blank"
                 rel="noreferrer"
                 className="underline"
               >
-                Photos provided by Pexels
+                Discover photos with Openverse
               </a>
               <a
                 href="https://commons.wikimedia.org"
@@ -627,13 +713,25 @@ function MenuImages() {
                 <summary className="cursor-pointer text-sm font-medium">
                   Platform photo-provider usage
                 </summary>
+                <p className="my-2 text-xs">
+                  Shared library storage:{" "}
+                  {((data.sharedStorageBytes ?? 0) / 1024 / 1024).toFixed(1)} MB
+                </p>
+                {data.providerSettings && (
+                  <ProviderControls
+                    settings={data.providerSettings}
+                    onSave={async (settings) => {
+                      await work(() => request({ action: "providers", settings }));
+                    }}
+                  />
+                )}
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
                       <tr>
                         <th className="text-left">Provider</th>
                         <th className="text-left">Period</th>
-                        <th>Attempts</th>
+                        <th>Requests / bytes</th>
                         <th>Provider remaining</th>
                         <th>Suspended until</th>
                       </tr>
@@ -730,10 +828,15 @@ function MenuImages() {
                       onChange={(event) => setProvider(event.target.value as ProviderFilter)}
                     >
                       <option value="auto">Automatic fallback</option>
+                      <option value="openverse" disabled={!data?.providers.openverse}>
+                        Openverse
+                      </option>
                       <option value="pexels" disabled={!data?.providers.pexels}>
                         Pexels{!data?.providers.pexels ? " (not configured)" : ""}
                       </option>
-                      <option value="commons">Wikimedia Commons</option>
+                      <option value="commons" disabled={!data?.providers.commons}>
+                        Wikimedia Commons
+                      </option>
                     </select>
                     <Btn
                       disabled={

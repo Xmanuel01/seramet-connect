@@ -5,8 +5,15 @@ import type { SerametEnv, ServerActor } from "@/lib/seramet-auth";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { MenuImageService, runMenuImageSearch } from "./service";
 import { buildPhotoQuery, rankPhotos } from "./matching";
-import { pexelsPhotos, commonsPhotos } from "./providers";
-import { assertPhotoUrl, boundedResponse, downloadPhoto, validatePhoto } from "./provider-safety";
+import { pexelsPhotos, commonsPhotos, openversePhotos, searchPhotoProvider } from "./providers";
+import { providerSettings, searchLibrary, serveSharedPhoto } from "./library";
+import {
+  assertPhotoUrl,
+  boundedResponse,
+  downloadPhoto,
+  validatePhoto,
+  sameCommonsOriginal,
+} from "./provider-safety";
 import { effectiveMenuImage } from "./image-state";
 import type { PhotoCandidate } from "./types";
 
@@ -27,6 +34,20 @@ const providerPhoto = {
   photographer_url: "https://www.pexels.com/@test",
   url: "https://www.pexels.com/photo/test-123/",
   src: { original: "https://images.pexels.com/photos/123/photo.jpeg" },
+};
+const openversePhoto = {
+  id: "ffd7973b-c0d7-4d09-ab47-480f7113bd40",
+  title: "Chicken biryani rice",
+  url: "https://upload.wikimedia.org/wikipedia/commons/a/a1/Chicken_biryani.jpg",
+  foreign_landing_url: "https://commons.wikimedia.org/w/index.php?curid=1",
+  creator: "Photographer",
+  license: "by",
+  license_version: "4.0",
+  license_url: "https://creativecommons.org/licenses/by/4.0/",
+  source: "wikimedia",
+  mature: false,
+  width: 1200,
+  height: 900,
 };
 function commons(
   license = "CC BY 4.0",
@@ -61,6 +82,48 @@ function commons(
   };
 }
 describe("photo provider parsing and deterministic matching", () => {
+  it("compares original source identity without mistaking Wikimedia analytics for a different file", () => {
+    const original = openversePhoto.url;
+    expect(
+      sameCommonsOriginal(
+        original,
+        original + "?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      ),
+    ).toBe(true);
+    expect(sameCommonsOriginal(original, original + "?other=resource")).toBe(false);
+    expect(
+      sameCommonsOriginal(original, original.replace("Chicken_biryani", "Different_file")),
+    ).toBe(false);
+    expect(sameCommonsOriginal(original, "https://evil.test/file.jpg")).toBe(false);
+  });
+  it("calls Openverse anonymously with commercial/modification filters and optional authentication", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ results: [openversePhoto] }));
+    const result = await searchPhotoProvider("openverse", "Chicken biryani", { fetcher });
+    expect(result.photos).toHaveLength(1);
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(new URL(String(url)).searchParams.get("license_type")).toBe("commercial,modification");
+    expect(init?.headers).not.toHaveProperty("Authorization");
+    expect(init?.redirect).toBe("error");
+    expect(result.photos[0]?.attribution).toContain("Openverse");
+    await searchPhotoProvider("openverse", "coffee", { fetcher, accessToken: "test-only-token" });
+    expect(fetcher.mock.calls[1]![1]?.headers).toHaveProperty(
+      "Authorization",
+      "Bearer test-only-token",
+    );
+  });
+  it.each([
+    { license: "by-nc" },
+    { license: "by-nd" },
+    { license: "unknown" },
+    { license_url: "https://evil.test/by/4.0/" },
+    { source: "unverified" },
+    { url: "https://127.0.0.1/private.png" },
+    { mature: true },
+    { foreign_landing_url: "https://commons.wikimedia.org.evil.test/w/index.php?curid=1" },
+    { title: "AI generated illustration" },
+  ])("excludes unverifiable Openverse metadata %j", (change) => {
+    expect(openversePhotos({ results: [{ ...openversePhoto, ...change }] })).toHaveLength(0);
+  });
   it.each([
     ["Beef Pilau", "Kenyan Swahili beef pilau rice"],
     ["Samaki wa Kupaka", "Swahili coconut grilled fish"],
@@ -154,6 +217,10 @@ describe("menu photo lifecycle in the existing database and object store", () =>
   const objects = new Map<string, { bytes: ArrayBuffer; options: unknown }>();
   beforeEach(() => {
     db = createDemoFixtureDatabase();
+    // Legacy Pexels coverage remains explicit opt-in; production defaults are keyless.
+    db.sqlite.exec(
+      "UPDATE menu_image_provider_settings SET enabled=0 WHERE provider='openverse'; UPDATE menu_image_provider_settings SET enabled=1,priority=1 WHERE provider='pexels'",
+    );
     objects.clear();
     const row = db.sqlite
       .prepare("SELECT id FROM menu_catalog_items WHERE tenant_id=? LIMIT 1")
@@ -197,7 +264,15 @@ describe("menu photo lifecycle in the existing database and object store", () =>
       SERAMET_WORK_QUEUE: { send: vi.fn(async () => undefined) },
       SERAMET_OBJECTS: {
         head: async () => null,
-        get: async () => null,
+        get: async (key) => {
+          const stored = objects.get(key);
+          if (!stored) return null;
+          const options = stored.options as {
+            httpMetadata: { contentType: string };
+            customMetadata: Record<string, string>;
+          };
+          return { arrayBuffer: async () => stored.bytes, ...options };
+        },
         put: async (key, bytes, options) => {
           objects.set(key, { bytes: bytes as ArrayBuffer, options });
           return {};
@@ -208,7 +283,201 @@ describe("menu photo lifecycle in the existing database and object store", () =>
     service = new MenuImageService(env, actor, fetcher);
   });
   afterEach(() => db.close());
-  async function search(scope = "", provider: "auto" | "pexels" | "commons" = "auto") {
+  function keylessDefaults() {
+    delete env.PEXELS_API_KEY;
+    db.sqlite.exec(
+      "UPDATE menu_image_provider_settings SET enabled=CASE WHEN provider IN ('openverse','commons') THEN 1 ELSE 0 END,priority=CASE provider WHEN 'openverse' THEN 1 WHEN 'commons' THEN 2 WHEN 'pexels' THEN 3 WHEN 'unsplash' THEN 4 ELSE 5 END",
+    );
+    fetcher.mockImplementation(async (url) =>
+      String(url).includes("api.openverse.org")
+        ? Response.json({ results: [openversePhoto] })
+        : String(url).includes("w/api.php")
+          ? Response.json(commons())
+          : new Response(png, { headers: { "content-type": "image/png" } }),
+    );
+  }
+  it("defaults to keyless providers and permits only allowlisted platform administrators to configure them", async () => {
+    keylessDefaults();
+    const settings = await providerSettings(db);
+    expect(settings.filter((s) => s.enabled).map((s) => s.provider)).toEqual([
+      "openverse",
+      "commons",
+    ]);
+    await expect(service.configureProviders(settings)).rejects.toThrow(/administrator/);
+    env.SERAMET_PLATFORM_ADMINS = `${tenant}:${actor.id}`;
+    await expect(
+      new MenuImageService(env, { ...actor, permissions: [] }).configureProviders(settings),
+    ).rejects.toThrow(/administrator/);
+    await expect(
+      service.configureProviders(settings.map((s) => ({ ...s, enabled: s.provider === "ai" }))),
+    ).rejects.toThrow(/cannot be enabled/);
+    await expect(
+      service.configureProviders(settings.map((s) => ({ ...s, enabled: s.provider === "pexels" }))),
+    ).rejects.toThrow(/no server credential/);
+    await service.configureProviders(settings.map((s) => ({ ...s, enabled: false })));
+    await search();
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(service.queue([itemId], "", "openverse")).rejects.toThrow(/disabled/);
+  });
+  it("verifies Openverse against its original source before downloading and never calls paid or AI providers", async () => {
+    keylessDefaults();
+    const { id, result } = await search();
+    expect((result.candidates as PhotoCandidate[])[0]?.provider).toBe("openverse");
+    await service.approve(id, `openverse:${openversePhoto.id}`, "", null, false);
+    const calls = fetcher.mock.calls.map(([url]) => new URL(String(url)));
+    expect(
+      calls.every((url) =>
+        ["api.openverse.org", "commons.wikimedia.org", "upload.wikimedia.org"].includes(
+          url.hostname,
+        ),
+      ),
+    ).toBe(true);
+    expect(calls.findIndex((url) => url.searchParams.has("pageids"))).toBeLessThan(
+      calls.findIndex((url) => url.hostname === "upload.wikimedia.org"),
+    );
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM menu_image_library").get()!["n"]).toBe(1);
+    const library = await searchLibrary(db, { name: "Chicken Biryani" }, "chicken biryani");
+    expect(library).toHaveLength(1);
+    expect(library[0]?.attribution).toContain("Openverse");
+  });
+  it("rejects changed source licences before storage", async () => {
+    keylessDefaults();
+    const { id } = await search("", "openverse");
+    fetcher.mockImplementation(async () =>
+      Response.json(commons("CC BY-NC 4.0", "https://creativecommons.org/licenses/by-nc/4.0/")),
+    );
+    await expect(
+      service.approve(id, `openverse:${openversePhoto.id}`, "", null, false),
+    ).rejects.toThrow(/licence/);
+    expect(objects.size).toBe(0);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM menu_image_library").get()!["n"]).toBe(0);
+  });
+  it.each([429, 503])(
+    "falls back from Openverse HTTP %s with no keys and monitors cooldown",
+    async (status) => {
+      keylessDefaults();
+      fetcher.mockImplementation(async (url) =>
+        String(url).includes("api.openverse.org")
+          ? new Response(null, { status, headers: { "retry-after": "120" } })
+          : Response.json(commons()),
+      );
+      expect((await search()).result.candidates[0]?.provider).toBe("commons");
+      await search();
+      expect(
+        fetcher.mock.calls.filter(([url]) => String(url).includes("api.openverse.org")),
+      ).toHaveLength(1);
+    },
+  );
+  it("suspends external Openverse searches at the configured shared quota", async () => {
+    keylessDefaults();
+    env.SERAMET_OPENVERSE_DAILY_LIMIT = "1";
+    await search("", "openverse");
+    const job = await service.queue([itemId], "", "openverse", "Biryani rice different query");
+    await runMenuImageSearch(env, tenant, job.ids[0]!, fetcher);
+    expect(
+      fetcher.mock.calls.filter(([url]) => String(url).includes("api.openverse.org")),
+    ).toHaveLength(1);
+    expect((await service.list("")).searches.find((s) => s.id === job.ids[0])?.status).toBe(
+      "FAILED",
+    );
+  });
+  it("retries a failed fallback rather than claiming no matches after an empty primary response", async () => {
+    keylessDefaults();
+    fetcher.mockImplementation(async (url) =>
+      String(url).includes("api.openverse.org")
+        ? Response.json({ results: [] })
+        : new Response(null, { status: 503 }),
+    );
+    const job = await service.queue([itemId], "", "auto");
+    await expect(runMenuImageSearch(env, tenant, job.ids[0]!, fetcher)).rejects.toThrow(
+      /queued retry/,
+    );
+    expect((await service.list("")).searches.find((s) => s.id === job.ids[0])?.status).toBe(
+      "FAILED",
+    );
+    db.sqlite.exec(
+      "UPDATE menu_image_provider_usage SET blocked_until='2000-01-01' WHERE provider_key='commons'",
+    );
+    fetcher.mockImplementation(async () => Response.json(commons()));
+    await runMenuImageSearch(env, tenant, job.ids[0]!, fetcher);
+    expect((await service.list("")).searches.find((s) => s.id === job.ids[0])?.status).toBe(
+      "REVIEW",
+    );
+  });
+  it("does not add private uploads to the shared catalogue or serve arbitrary object IDs", async () => {
+    keylessDefaults();
+    await service.upload(itemId, "", png, "image/png", png, "image/png", null, false);
+    expect(await searchLibrary(db, { name: "Chicken Biryani" }, "chicken biryani")).toHaveLength(0);
+    const object = db.sqlite
+      .prepare("SELECT id FROM stored_objects WHERE tenant_id=?")
+      .get(tenant)!;
+    expect(
+      (
+        await serveSharedPhoto(
+          new Request(`https://local/api/seramet/menu-images/shared/${object["id"]}`),
+          env,
+        )
+      )?.status,
+    ).toBe(404);
+  });
+  it("reuses only the public catalogue across tenants without external calls or additional stored files, and restores shared history", async () => {
+    keylessDefaults();
+    const first = await search("", "commons");
+    await service.approve(first.id, "commons:1", "", null, false);
+    const other = "image-test-other";
+    db.sqlite
+      .prepare(
+        `INSERT INTO tenants(id,slug,legal_name,trading_name,default_currency,timezone,locale,active,payload_json,created_at,updated_at)
+      SELECT ?,?,'Other','Other',default_currency,timezone,locale,1,'{}',created_at,updated_at FROM tenants WHERE id=?`,
+      )
+      .run(other, other, tenant);
+    db.sqlite
+      .prepare(
+        `INSERT INTO menu_catalog_items(tenant_id,id,code,name,category_code,selling_price_minor,currency,payload_json,created_at,updated_at)
+      SELECT ?,id,code,name,category_code,selling_price_minor,currency,'{}',created_at,updated_at FROM menu_catalog_items WHERE tenant_id=? AND id=?`,
+      )
+      .run(other, tenant, itemId);
+    const second = new MenuImageService(env, { ...actor, tenantId: other }, fetcher);
+    fetcher.mockClear();
+    const job = await second.queue([itemId], "", "auto");
+    await runMenuImageSearch(env, other, job.ids[0]!, fetcher);
+    const candidate = (await second.list("")).searches[0]!.candidates[0]!;
+    expect(candidate.libraryId).toBeTruthy();
+    const saved = await second.approve(job.ids[0]!, candidate.id, "", null, false);
+    expect(saved.imageUrl).toContain("/menu-images/shared/");
+    const asset = await serveSharedPhoto(new Request(`https://local${saved.imageUrl}`), env);
+    expect(asset?.status).toBe(200);
+    expect(new Uint8Array(await asset!.arrayBuffer())).toEqual(png);
+    const cached = await serveSharedPhoto(
+      new Request(`https://local${saved.imageUrl}`, {
+        headers: { "if-none-match": asset!.headers.get("etag")! },
+      }),
+      env,
+    );
+    expect(cached?.status).toBe(304);
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT request_count FROM menu_image_provider_usage WHERE provider_key='shared-bandwidth-bytes'",
+        )
+        .get()!["request_count"],
+    ).toBe(png.length);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(objects.size).toBe(1);
+    expect(
+      db.sqlite.prepare("SELECT COUNT(*) AS n FROM stored_objects WHERE tenant_id=?").get(other)![
+        "n"
+      ],
+    ).toBe(0);
+    await second.remove(itemId, "", saved.imageUrl);
+    await second.restore(itemId, "", saved.historyId, null);
+    expect((await second.list("")).items[0]?.imageUrl).toBe(saved.imageUrl);
+    await expect(second.history("unowned-item", "")).rejects.toThrow(/unavailable/);
+  });
+  async function search(
+    scope = "",
+    provider: "auto" | "openverse" | "pexels" | "commons" = "auto",
+  ) {
     const { ids } = await service.queue([itemId], scope, provider);
     await runMenuImageSearch(env, tenant, ids[0]!, fetcher);
     return {

@@ -2,14 +2,11 @@ import { searchPhotoProvider } from "../src/menu-images/providers";
 import { rankPhotos } from "../src/menu-images/matching";
 
 // Read-only public metadata probe. Never downloads or assigns a photograph.
-for (const provider of ["pexels", "commons"] as const) {
-  if (provider === "pexels" && !process.env.PEXELS_API_KEY) {
-    console.log("Pexels: not verified live (PEXELS_API_KEY absent)");
-    continue;
-  }
+for (const provider of ["openverse", "commons"] as const) {
   try {
     const result = await searchPhotoProvider(provider, "ugali", {
-      apiKey: process.env.PEXELS_API_KEY,
+      accessToken: process.env.OPENVERSE_ACCESS_TOKEN,
+      contact: process.env.SERAMET_WIKIMEDIA_CONTACT,
     });
     const matched = rankPhotos({ name: "Ugali" }, "Kenyan ugali maize meal", result.photos);
     console.log(

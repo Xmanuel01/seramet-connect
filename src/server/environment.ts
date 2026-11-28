@@ -69,6 +69,9 @@ export type ProductionRuntimeEnv = {
   SERAMET_SCAN_QUEUE?: DurableQueue<FileScanQueueMessage>;
   SERAMET_OBJECTS?: ObjectStoreBinding;
   PEXELS_API_KEY?: string;
+  OPENVERSE_ACCESS_TOKEN?: string;
+  SERAMET_OPENVERSE_MINUTE_LIMIT?: string;
+  SERAMET_OPENVERSE_DAILY_LIMIT?: string;
   SERAMET_MENU_IMAGES_ENABLED?: string;
   SERAMET_PEXELS_HOURLY_LIMIT?: string;
   SERAMET_PEXELS_MONTHLY_LIMIT?: string;

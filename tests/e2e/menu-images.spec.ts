@@ -13,7 +13,7 @@ const fixture = JSON.parse(readFileSync(resolve(".seramet/e2e-fixture.json"), "u
 };
 if (process.env.SERAMET_TEST_BROWSER)
   test.use({ launchOptions: { executablePath: process.env.SERAMET_TEST_BROWSER } });
-test("manager retrieves a real Commons photograph, approves it and sees it on the POS", async ({
+test("manager retrieves real keyless photographs, approves them and sees them on the POS", async ({
   page,
   context,
 }) => {
@@ -26,6 +26,9 @@ test("manager retrieves a real Commons photograph, approves it and sees it on th
     throw new Error("Disposable loopback fixture required");
   const db = createLocalDevelopmentDatabase();
   try {
+    // Local E2E object binding is in-memory, so previous runs' catalogue objects
+    // are not present in this server. Only discard disposable fixture catalogue rows.
+    await db.prepare("DELETE FROM menu_image_library WHERE owner_tenant_id LIKE 'e2e-%'").run();
     await db
       .prepare(
         "UPDATE menu_catalog_items SET name='Ugali',payload_json='{}' WHERE tenant_id=? AND id=?",
@@ -76,11 +79,55 @@ test("manager retrieves a real Commons photograph, approves it and sees it on th
   }, fixture);
   await page.goto("/menu-images");
   await expect(page.getByRole("heading", { name: "Image Manager", exact: true })).toBeVisible();
+  if (process.env.SERAMET_PLATFORM_ADMINS) {
+    await page.getByText("Platform photo-provider usage", { exact: true }).click();
+    await expect(page.getByLabel("AI generation", { exact: true })).toBeDisabled();
+    await expect(page.getByLabel("Unsplash", { exact: true })).toBeDisabled();
+    for (const priority of ["2", "1"]) {
+      await page.getByLabel("Openverse priority", { exact: true }).selectOption(priority);
+      const saved = page.waitForResponse(
+        (response) =>
+          response.url().includes("/api/seramet/menu-images") &&
+          response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Save provider settings", exact: true }).click();
+      const result = await saved;
+      expect(result.ok(), await result.text()).toBe(true);
+      await expect(page.getByLabel("Openverse priority", { exact: true })).toHaveValue(priority);
+    }
+    await page.getByText("Platform photo-provider usage", { exact: true }).click();
+  }
   await expect(page.getByRole("button", { name: /Generate Images/ })).toBeEnabled();
   await page.getByRole("button", { name: /Generate Images/ }).click();
   await expect(page.getByText("REVIEW", { exact: true })).toHaveCount(2, { timeout: 90_000 });
+  const providerCheck = await page.evaluate(async () => {
+    const response = await fetch("/api/seramet/menu-images");
+    return response.json();
+  });
+  expect(providerCheck.providers.openverse).toBe(true);
+  expect(providerCheck.providers.commons).toBe(true);
+  expect(providerCheck.providers.pexels).toBe(false);
   await page.getByRole("button", { name: "Search photo for Ugali", exact: true }).first().click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Photo search query").fill("Ugali");
+  await dialog.getByLabel("Photo provider").selectOption("openverse");
+  await dialog.getByRole("button", { name: "Search again", exact: true }).click();
+  await expect
+    .poll(
+      async () => {
+        const result = await page.evaluate(async () =>
+          (await fetch("/api/seramet/menu-images")).json(),
+        );
+        return result.searches.some(
+          (s: { query: string; status: string; candidates: { provider: string }[] }) =>
+            s.query === "Ugali" &&
+            s.status === "REVIEW" &&
+            s.candidates.some((c) => c.provider === "openverse"),
+        );
+      },
+      { timeout: 90_000 },
+    )
+    .toBe(true);
   const candidate = dialog.getByRole("button", { name: /^Choose / }).first();
   await expect(candidate).toBeVisible();
   await candidate.click();
@@ -91,6 +138,7 @@ test("manager retrieves a real Commons photograph, approves it and sees it on th
   await dialog.getByRole("button", { name: "Approve and apply" }).click();
   const approved = await approval;
   expect(approved.ok(), await approved.text()).toBe(true);
+  await expect(dialog.getByRole("link", { name: "Openverse", exact: true }).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("article").getByText("APPROVED", { exact: true })).toBeVisible({
     timeout: 60_000,

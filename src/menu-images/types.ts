@@ -1,4 +1,9 @@
-export type PhotoProvider = "pexels" | "commons";
+export type PhotoProvider = "openverse" | "pexels" | "commons";
+export type ProviderSetting = {
+  provider: PhotoProvider | "unsplash" | "ai";
+  enabled: boolean;
+  priority: number;
+};
 export type ProviderFilter = PhotoProvider | "auto";
 export type PhotoCandidate = {
   id: string;
@@ -17,6 +22,9 @@ export type PhotoCandidate = {
   width: number;
   height: number;
   score: number;
+  commonsPageId?: string;
+  libraryId?: string;
+  discoveredVia?: string;
 };
 export type CulinaryItem = {
   name: string;

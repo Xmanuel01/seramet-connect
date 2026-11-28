@@ -8,8 +8,16 @@ import { DatabaseRateLimiter } from "@/server/rate-limit";
 import { invalidateAuthoritativeConfiguration } from "@/server/database/authoritative-configuration";
 import { buildPhotoQuery, culinaryTerms, rankPhotos } from "./matching";
 import { searchPhotoProvider, PhotoProviderError } from "./providers";
-import { downloadPhoto, validatePhoto } from "./provider-safety";
+import { downloadPhoto, validatePhoto, sameCommonsOriginal } from "./provider-safety";
 import { effectiveMenuImage, type ImageAssignment } from "./image-state";
+import {
+  isPhotoAdmin,
+  providerSettings,
+  searchLibrary,
+  libraryEntry,
+  libraryCandidate,
+  sharedPhotoUrl,
+} from "./library";
 import type {
   ImageCredit,
   ImageMenuItem,
@@ -18,6 +26,7 @@ import type {
   PhotoProvider,
   ProviderFilter,
   CulinaryItem,
+  ProviderSetting,
 } from "./types";
 
 type ItemRow = {
@@ -83,6 +92,38 @@ export class MenuImageService {
   }
   require(permission: string) {
     if (!this.actor.permissions.includes(permission)) fail("Menu image permission required", 403);
+  }
+  async configureProviders(settings: ProviderSetting[]) {
+    if (!isPhotoAdmin(this.env, this.actor)) fail("Platform administrator required", 403);
+    if (
+      settings.length !== 5 ||
+      new Set(settings.map((s) => s.provider)).size !== 5 ||
+      new Set(settings.map((s) => s.priority)).size !== 5 ||
+      settings.some(
+        (s) =>
+          !["openverse", "commons", "pexels", "unsplash", "ai"].includes(s.provider) ||
+          !Number.isInteger(s.priority) ||
+          s.priority < 1 ||
+          s.priority > 5 ||
+          typeof s.enabled !== "boolean",
+      )
+    )
+      fail("Provide every provider with a unique priority");
+    if (settings.some((s) => s.enabled && ["unsplash", "ai"].includes(s.provider)))
+      fail("Unsupported and AI providers cannot be enabled");
+    if (settings.some((s) => s.provider === "pexels" && s.enabled) && !this.env.PEXELS_API_KEY)
+      fail("Pexels has no server credential; use the keyless providers");
+    await this.db.batch([
+      ...settings.map((s) =>
+        this.db
+          .prepare(
+            "UPDATE menu_image_provider_settings SET enabled=?,priority=?,updated_at=? WHERE provider=?",
+          )
+          .bind(s.enabled ? 1 : 0, s.priority, stamp(), s.provider),
+      ),
+      this.audit("MENU_IMAGE_PROVIDERS_CHANGED", "providers", "", { settings }),
+    ]);
+    return { settings: await providerSettings(this.db) };
   }
   scope(branchId: string) {
     if (branchId) authorizeBranchRead(this.actor, this.actor.tenantId, branchId);
@@ -172,18 +213,22 @@ export class MenuImageService {
       )
       .bind(this.actor.tenantId, branchId)
       .all();
-    const platformAdmin =
-      this.actor.permissions.includes(permissions.menuImagesPlatform) &&
-      (this.env.SERAMET_PLATFORM_ADMINS ?? "")
-        .split(",")
-        .map((part) => part.trim())
-        .includes(`${this.actor.tenantId}:${this.actor.id}`);
+    const platformAdmin = isPhotoAdmin(this.env, this.actor);
+    const settings = await providerSettings(this.db);
     const providerUsage = platformAdmin
       ? await this.db
           .prepare(
-            "SELECT CASE WHEN provider_key='commons' THEN 'commons' ELSE 'pexels' END AS provider,period,request_count,blocked_until,remaining FROM menu_image_provider_usage WHERE period<>'lease' ORDER BY period DESC LIMIT 100",
+            "SELECT CASE WHEN provider_key LIKE 'pexels:%' THEN 'pexels' ELSE provider_key END AS provider,period,request_count,blocked_until,remaining FROM menu_image_provider_usage WHERE period<>'lease' ORDER BY period DESC LIMIT 100",
           )
           .all()
+      : undefined;
+    const sharedStorage = platformAdmin
+      ? await this.db
+          .prepare(
+            `SELECT COALESCE(SUM(size_bytes),0) AS bytes FROM stored_objects o WHERE EXISTS(
+      SELECT 1 FROM menu_image_library l WHERE l.active=1 AND l.owner_tenant_id=o.tenant_id AND (l.object_id=o.id OR l.thumbnail_id=o.id))`,
+          )
+          .first<{ bytes: number }>()
       : undefined;
     return {
       items,
@@ -194,8 +239,19 @@ export class MenuImageService {
       storageBytes: storage?.bytes ?? 0,
       activity: activity.results ?? [],
       usage: usage.results ?? [],
-      ...(platformAdmin ? { providerUsage: providerUsage?.results ?? [] } : {}),
-      providers: { pexels: Boolean(this.env.PEXELS_API_KEY), commons: true },
+      ...(platformAdmin
+        ? {
+            providerUsage: providerUsage?.results ?? [],
+            providerSettings: settings,
+            sharedStorageBytes: sharedStorage?.bytes ?? 0,
+          }
+        : {}),
+      providers: Object.fromEntries(
+        settings.map((s) => [
+          s.provider,
+          s.enabled && (s.provider !== "pexels" || Boolean(this.env.PEXELS_API_KEY)),
+        ]),
+      ),
       enabled: this.env.SERAMET_MENU_IMAGES_ENABLED === "true",
       bulkLimit: limit(this.env.SERAMET_MENU_IMAGE_BULK_LIMIT, 200, 500),
     };
@@ -204,6 +260,11 @@ export class MenuImageService {
     this.require(permissions.menuImagesSearch);
     this.scope(branchId);
     if (ids.length > 1) this.require(permissions.menuImagesBulk);
+    if (
+      provider !== "auto" &&
+      !(await providerSettings(this.db)).some((s) => s.provider === provider && s.enabled)
+    )
+      fail("This photo provider is disabled");
     if (this.env.SERAMET_MENU_IMAGES_ENABLED !== "true")
       fail("Photo sourcing is not enabled; complete the provider terms review first", 503);
     if (!this.env.SERAMET_WORK_QUEUE) fail("Background image processing is unavailable", 503);
@@ -389,7 +450,7 @@ export class MenuImageService {
       .first<SearchRow>();
     if (!search || search.status !== "REVIEW" || search.expires_at <= stamp())
       fail("Search expired or no longer awaiting approval", 409);
-    const candidate = (JSON.parse(search.candidates_json) as PhotoCandidate[]).find(
+    let candidate = (JSON.parse(search.candidates_json) as PhotoCandidate[]).find(
       (photo) => photo.id === candidateId,
     );
     if (!candidate) fail("Choose a candidate from this search");
@@ -401,76 +462,176 @@ export class MenuImageService {
       this.require(permissions.menuImagesReplace);
       if (!replace) fail("Explicit replacement approval is required", 409);
     }
-    const reused = await this.db
-      .prepare(
-        `SELECT h.object_id,h.thumbnail_id FROM menu_image_history h JOIN stored_objects o ON o.tenant_id=h.tenant_id AND o.id=h.object_id WHERE h.tenant_id=? AND json_extract(h.metadata_json,'$.provenance.candidate.id')=? AND o.status='ACTIVE' ORDER BY h.created_at DESC LIMIT 1`,
-      )
-      .bind(this.actor.tenantId, candidate.id)
-      .first<{ object_id: string; thumbnail_id: string | null }>();
-    const credit: ImageCredit = {
-      sourceUrl: candidate.sourceUrl,
-      photographer: candidate.photographer,
-      license: candidate.license,
-      licenseUrl: candidate.licenseUrl,
-      attribution: candidate.attribution,
-      provider: candidate.provider,
-      representative: true,
-    };
-    if (reused)
+    // Shared records contain only verified external photos. Never read another
+    // tenant's upload/history to resolve a candidate supplied by a browser.
+    if (candidate.libraryId) {
+      const shared = await libraryEntry(this.db, candidate.libraryId);
+      if (!shared) fail("Shared photograph is unavailable; search again", 409);
+      const verified = libraryCandidate(shared);
       return this.assign(
         search.item_id,
         branchId,
-        reused.object_id,
-        reused.thumbnail_id,
+        null,
+        null,
+        {
+          ...verified,
+          representative: true,
+        },
+        expectedImage,
+        replace,
+        "APPROVED",
+        { candidate: verified, searchId, libraryId: shared.id },
+      );
+    }
+    if (
+      !(await providerSettings(this.db)).some(
+        (s) => s.provider === candidate!.provider && s.enabled,
+      )
+    )
+      fail("This photo provider was disabled; search again", 409);
+    // Serialize a canonical source across businesses, including download and publication.
+    const sourceKey = candidate.commonsPageId ? `commons:${candidate.commonsPageId}` : candidate.id;
+    const releaseSource = await leaseResource(this.env, `photo-source:${sourceKey}`, 120000);
+    try {
+      const shared = await this.db
+        .prepare("SELECT id FROM menu_image_library WHERE source_key=? AND active=1")
+        .bind(sourceKey)
+        .first<{ id: string }>();
+      if (shared) {
+        const entry = await libraryEntry(this.db, shared.id);
+        if (entry) {
+          const verified = libraryCandidate(entry);
+          return this.assign(
+            search.item_id,
+            branchId,
+            null,
+            null,
+            { ...verified, representative: true },
+            expectedImage,
+            replace,
+            "APPROVED",
+            { candidate: verified, searchId, libraryId: entry.id },
+          );
+        }
+      }
+      const reused = await this.db
+        .prepare(
+          `SELECT h.object_id,h.thumbnail_id FROM menu_image_history h JOIN stored_objects o ON o.tenant_id=h.tenant_id AND o.id=h.object_id WHERE h.tenant_id=? AND json_extract(h.metadata_json,'$.provenance.candidate.id')=? AND o.status='ACTIVE' ORDER BY h.created_at DESC LIMIT 1`,
+        )
+        .bind(this.actor.tenantId, candidate.id)
+        .first<{ object_id: string; thumbnail_id: string | null }>();
+      let thumbnailUrl = candidate.thumbnailUrl;
+      if (candidate.provider === "commons" || candidate.provider === "openverse") {
+        const release = await leaseProvider(this.env, "commons");
+        try {
+          await reserveProvider(this.env, "commons");
+          const metadata = await searchPhotoProvider("commons", "", {
+            fetcher: this.fetcher,
+            contact: this.env.SERAMET_WIKIMEDIA_CONTACT,
+            commonsPageId: candidate.commonsPageId ?? candidate.providerId,
+          });
+          const verified = metadata.photos[0];
+          if (
+            !verified ||
+            !sameCommonsOriginal(verified.originalImageUrl, candidate.originalImageUrl) ||
+            verified.licenseUrl.replace(/\/$/, "") !== candidate.licenseUrl.replace(/\/$/, "")
+          )
+            fail("Photo licence or source changed; search again before approving", 409);
+          candidate = {
+            ...verified,
+            id: candidate.id,
+            provider: candidate.provider,
+            providerId: candidate.providerId,
+            discoveredVia: candidate.discoveredVia,
+            attribution:
+              verified.attribution +
+              (candidate.provider === "openverse" ? " Discovered through Openverse." : ""),
+          };
+          await reserveProvider(this.env, "commons");
+          const small = await searchPhotoProvider("commons", "", {
+            fetcher: this.fetcher,
+            contact: this.env.SERAMET_WIKIMEDIA_CONTACT,
+            commonsPageId: verified.providerId,
+            thumbnailSize: 300,
+          });
+          const thumb = small.photos[0];
+          if (
+            !thumb ||
+            thumb.licenseUrl !== verified.licenseUrl ||
+            !sameCommonsOriginal(thumb.originalImageUrl, verified.originalImageUrl)
+          )
+            fail("Photo licence changed during verification", 409);
+          thumbnailUrl = thumb.imageUrl;
+        } finally {
+          await release();
+        }
+      }
+      const credit: ImageCredit = {
+        sourceUrl: candidate.sourceUrl,
+        photographer: candidate.photographer,
+        license: candidate.license,
+        licenseUrl: candidate.licenseUrl,
+        attribution: candidate.attribution,
+        provider: candidate.provider,
+        representative: true,
+      };
+      if (reused)
+        return this.assign(
+          search.item_id,
+          branchId,
+          reused.object_id,
+          reused.thumbnail_id,
+          credit,
+          expectedImage,
+          replace,
+          "APPROVED",
+          { candidate, query: search.query, searchId },
+        );
+      // The download target comes exclusively from saved, validated provider metadata.
+      const photo = await downloadPhoto(candidate.imageUrl, candidate.provider, this.fetcher);
+      const objectId = await this.store(photo.bytes, photo.contentType);
+      const thumbnail =
+        thumbnailUrl === candidate.imageUrl
+          ? photo
+          : await downloadPhoto(thumbnailUrl, candidate.provider, this.fetcher);
+      const thumbnailId =
+        thumbnailUrl === candidate.imageUrl
+          ? objectId
+          : await this.store(thumbnail.bytes, thumbnail.contentType);
+      const result = await this.assign(
+        search.item_id,
+        branchId,
+        objectId,
+        thumbnailId,
         credit,
         expectedImage,
         replace,
         "APPROVED",
         { candidate, query: search.query, searchId },
       );
-    let thumbnailUrl = candidate.thumbnailUrl;
-    if (candidate.provider === "commons") {
-      const release = await leaseProvider(this.env, "commons");
-      try {
-        await reserveProvider(this.env, "commons");
-        const metadata = await searchPhotoProvider("commons", "", {
-          fetcher: this.fetcher,
-          contact: this.env.SERAMET_WIKIMEDIA_CONTACT,
-          commonsPageId: candidate.providerId,
-          thumbnailSize: 300,
-        });
-        const thumbnail = metadata.photos.find(
-          (photo) =>
-            photo.providerId === candidate.providerId && photo.licenseUrl === candidate.licenseUrl,
-        );
-        if (!thumbnail) fail("Photo licence or source changed; search again before approving", 409);
-        thumbnailUrl = thumbnail.imageUrl;
-      } finally {
-        await release();
+      if (candidate.provider !== "pexels") {
+        const libraryId = crypto.randomUUID();
+        await this.db
+          .prepare(
+            `INSERT INTO menu_image_library(id,source_key,candidate_json,owner_tenant_id,object_id,thumbnail_id,verified_at,created_at)
+        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_key) DO NOTHING`,
+          )
+          .bind(
+            libraryId,
+            sourceKey,
+            json(candidate),
+            this.actor.tenantId,
+            objectId,
+            thumbnailId,
+            stamp(),
+            stamp(),
+          )
+          .run();
       }
+      return result;
+    } finally {
+      await releaseSource();
     }
-    // The download target comes exclusively from saved, validated provider metadata.
-    const photo = await downloadPhoto(candidate.imageUrl, candidate.provider, this.fetcher);
-    const objectId = await this.store(photo.bytes, photo.contentType);
-    const thumbnail =
-      thumbnailUrl === candidate.imageUrl
-        ? photo
-        : await downloadPhoto(thumbnailUrl, candidate.provider, this.fetcher);
-    const thumbnailId =
-      thumbnailUrl === candidate.imageUrl
-        ? objectId
-        : await this.store(thumbnail.bytes, thumbnail.contentType);
-    return this.assign(
-      search.item_id,
-      branchId,
-      objectId,
-      thumbnailId,
-      credit,
-      expectedImage,
-      replace,
-      "APPROVED",
-      { candidate, query: search.query, searchId },
-    );
   }
   async upload(
     itemId: string,
@@ -520,7 +681,9 @@ export class MenuImageService {
       )
       .bind(this.actor.tenantId, historyId, itemId, branchId)
       .first<{ object_id: string | null; thumbnail_id: string | null; metadata_json: string }>();
-    if (!row?.object_id) fail("This history entry has no restorable stored photograph");
+    const metadata = row ? JSON.parse(row.metadata_json) : {};
+    if (!row || (!row.object_id && !metadata.libraryId))
+      fail("This history entry has no restorable stored photograph");
     return this.assign(
       itemId,
       branchId,
@@ -530,7 +693,7 @@ export class MenuImageService {
       expected,
       true,
       "RESTORED",
-      { historyId },
+      { historyId, libraryId: metadata.libraryId },
     );
   }
   private async assign(
@@ -569,16 +732,27 @@ export class MenuImageService {
     }
     const url = (id: string) =>
       `/api/seramet/public/assets/${encodeURIComponent(tenant.slug)}/${encodeURIComponent(id)}`;
-    const next: ImageAssignment = objectId
+    const sharedId =
+      typeof provenance["libraryId"] === "string" ? provenance["libraryId"] : undefined;
+    if (sharedId && !(await libraryEntry(this.db, sharedId)))
+      fail("Shared photograph is unavailable", 409);
+    const next: ImageAssignment = sharedId
       ? {
-          imageUrl: url(objectId),
-          imageObjectId: objectId,
-          ...(thumbnailId
-            ? { thumbnailUrl: url(thumbnailId), thumbnailObjectId: thumbnailId }
-            : {}),
-          ...(credit ? { imageCredit: credit } : {}),
+          libraryId: sharedId,
+          imageUrl: sharedPhotoUrl(sharedId),
+          thumbnailUrl: sharedPhotoUrl(sharedId, true),
+          imageCredit: credit,
         }
-      : {};
+      : objectId
+        ? {
+            imageUrl: url(objectId),
+            imageObjectId: objectId,
+            ...(thumbnailId
+              ? { thumbnailUrl: url(thumbnailId), thumbnailObjectId: thumbnailId }
+              : {}),
+            ...(credit ? { imageCredit: credit } : {}),
+          }
+        : {};
     if (branchId)
       payload["branchImages"] = {
         ...((payload["branchImages"] as Record<string, unknown>) ?? {}),
@@ -590,6 +764,7 @@ export class MenuImageService {
       delete payload["thumbnailUrl"];
       delete payload["thumbnailObjectId"];
       delete payload["imageCredit"];
+      delete payload["libraryId"];
       Object.assign(payload, next);
     }
     const time = stamp(),
@@ -610,6 +785,7 @@ export class MenuImageService {
             imageUrl: assignment.imageUrl ?? null,
             thumbnailUrl: assignment.thumbnailUrl,
             credit: assignment.imageCredit,
+            libraryId: assignment.libraryId,
             provenance: source,
           }),
           this.actor.id,
@@ -673,9 +849,7 @@ export class MenuImageService {
 }
 
 async function providerIdentity(env: SerametEnv, provider: PhotoProvider) {
-  return provider === "pexels"
-    ? `pexels:${await hash(env.PEXELS_API_KEY ?? "missing")}`
-    : "commons";
+  return provider === "pexels" ? `pexels:${await hash(env.PEXELS_API_KEY ?? "missing")}` : provider;
 }
 async function leaseProvider(env: SerametEnv, provider: PhotoProvider) {
   return leaseResource(env, await providerIdentity(env, provider), 30000);
@@ -719,7 +893,12 @@ async function reserveProvider(env: SerametEnv, provider: PhotoProvider) {
             cap: limit(env.SERAMET_PEXELS_MONTHLY_LIMIT, 20000, 1000000),
           },
         ]
-      : [{ period: time.slice(0, 16), cap: 30 }];
+      : provider === "openverse"
+        ? [
+            { period: time.slice(0, 16), cap: limit(env.SERAMET_OPENVERSE_MINUTE_LIMIT, 5, 100) },
+            { period: time.slice(0, 10), cap: limit(env.SERAMET_OPENVERSE_DAILY_LIMIT, 100, 1000) },
+          ]
+        : [{ period: time.slice(0, 16), cap: 30 }];
   for (const { period, cap } of periods) {
     const row = await db
       .prepare(
@@ -775,10 +954,26 @@ export async function runMenuImageSearch(
     succeeded = false;
   let error = "No suitable photographs found";
   let retryable = false;
+  let providerFailed = false;
   try {
-    const providers: PhotoProvider[] =
-      search.provider === "auto" ? ["pexels", "commons"] : [search.provider];
+    photos = (await searchLibrary(db, culinaryItem(item), search.query)).filter(
+      (photo) => search.provider === "auto" || photo.provider === search.provider,
+    );
+    succeeded = photos.length > 0;
+    const providers = (await providerSettings(db))
+      .filter(
+        (s) =>
+          s.enabled &&
+          (search.provider === "auto" || search.provider === s.provider) &&
+          ["openverse", "commons", "pexels"].includes(s.provider),
+      )
+      .map((s) => s.provider as PhotoProvider);
     for (const provider of providers) {
+      if (
+        search.provider === "auto" &&
+        (photos.some((photo) => photo.libraryId) || photos.length >= 3)
+      )
+        break;
       if (provider === "pexels" && !env.PEXELS_API_KEY) {
         error = "Pexels API key is not configured";
         continue;
@@ -791,11 +986,10 @@ export async function runMenuImageSearch(
         .bind(tenantId, key, stamp())
         .first<{ candidates_json: string }>();
       if (cached) {
-        photos = rankPhotos(
-          culinaryItem(item),
-          search.query,
-          JSON.parse(cached.candidates_json) as PhotoCandidate[],
-        );
+        photos = rankPhotos(culinaryItem(item), search.query, [
+          ...photos,
+          ...(JSON.parse(cached.candidates_json) as PhotoCandidate[]),
+        ]);
         succeeded = true;
       } else {
         let providerKey = "";
@@ -809,13 +1003,12 @@ export async function runMenuImageSearch(
             .bind(tenantId, key, stamp())
             .first<{ candidates_json: string }>();
           if (completed) {
-            photos = rankPhotos(
-              culinaryItem(item),
-              search.query,
-              JSON.parse(completed.candidates_json) as PhotoCandidate[],
-            );
+            photos = rankPhotos(culinaryItem(item), search.query, [
+              ...photos,
+              ...(JSON.parse(completed.candidates_json) as PhotoCandidate[]),
+            ]);
             succeeded = true;
-            if (photos.length) break;
+            if (photos.length >= 3) break;
             continue;
           }
           await new DatabaseRateLimiter(db).consume(`menu-image:${tenantId}`, {
@@ -826,6 +1019,7 @@ export async function runMenuImageSearch(
           providerKey = await reserveProvider(env, provider);
           const result = await searchPhotoProvider(provider, search.query, {
             apiKey: env.PEXELS_API_KEY,
+            accessToken: env.OPENVERSE_ACCESS_TOKEN,
             fetcher,
             contact: env.SERAMET_WIKIMEDIA_CONTACT,
           });
@@ -835,7 +1029,7 @@ export async function runMenuImageSearch(
             )
             .bind(tenantId, key, json(result.photos), after(86400000))
             .run();
-          photos = rankPhotos(culinaryItem(item), search.query, result.photos);
+          photos = rankPhotos(culinaryItem(item), search.query, [...photos, ...result.photos]);
           succeeded = true;
           await db
             .prepare(
@@ -844,6 +1038,7 @@ export async function runMenuImageSearch(
             .bind(providerKey, result.remaining)
             .run();
         } catch (cause) {
+          providerFailed = true;
           retryable ||= !(cause instanceof PhotoProviderError) || cause.status >= 500;
           error = cause instanceof Error ? cause.message : "Photo search failed";
           if (
@@ -867,18 +1062,18 @@ export async function runMenuImageSearch(
           await release?.();
         }
       }
-      if (photos.length) break;
+      if (photos.length >= 3) break;
     }
     await db
       .prepare(
         "UPDATE menu_image_searches SET status=?,candidates_json=?,error=?,updated_at=? WHERE tenant_id=? AND id=? AND status='SEARCHING'",
       )
       .bind(
-        photos.length ? "REVIEW" : succeeded ? "NO_MATCH" : "FAILED",
+        photos.length ? "REVIEW" : succeeded && !providerFailed ? "NO_MATCH" : "FAILED",
         json(photos),
         photos.length
           ? null
-          : succeeded
+          : succeeded && !providerFailed
             ? "No suitable photographs; try another query or upload"
             : error,
         stamp(),
@@ -906,7 +1101,7 @@ export async function runMenuImageSearch(
       .prepare("DELETE FROM menu_image_cache WHERE tenant_id=? AND expires_at<?")
       .bind(tenantId, stamp())
       .run();
-    if (!succeeded && retryable)
+    if (!photos.length && retryable)
       throw new Error("Photo providers temporarily unavailable; queued retry");
     await db
       .prepare(

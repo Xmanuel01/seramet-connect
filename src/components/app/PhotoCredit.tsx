@@ -14,7 +14,21 @@ export function PhotoCredit({ credit }: { credit?: ImageCredit }) {
       <a href={credit.licenseUrl} target="_blank" rel="noopener noreferrer" className="underline">
         {credit.license}
       </a>
-      {credit.provider === "commons" && <span> (resized)</span>}
+      {credit.provider !== "pexels" && <span> (resized)</span>}
+      {credit.provider === "openverse" && (
+        <>
+          {" "}
+          /{" "}
+          <a
+            href="https://openverse.org"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline"
+          >
+            Openverse
+          </a>
+        </>
+      )}
     </div>
   );
 }

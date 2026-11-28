@@ -24,16 +24,34 @@ worker retry/backoff policy. Retry failed items explicitly after quota exhaustio
 
 ## Provider setup and rights
 
-1. Review the [Pexels API documentation](https://www.pexels.com/api/documentation/)
-   and [Pexels licence](https://www.pexels.com/license/). Obtain a free API key for
-   this application. Add `PEXELS_API_KEY` using the existing protected Worker-secret
-   process. Never place it in a `VITE_` variable, browser storage, a commit or chat.
+1. Review the [Openverse API](https://api.openverse.org/v1/) and
+   [reuse guidance](https://openverse.org/about). Anonymous search works without keys.
+   Openverse is the primary discovery provider, not an authority for licence validity.
 2. Review [Commons reuse requirements](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia)
    and [API etiquette](https://www.mediawiki.org/wiki/API:Etiquette). No Commons key
    is needed. Configure an operator contact URL/email for its User-Agent.
 3. Only after the deployment owner approves these storage/display arrangements,
    set `SERAMET_MENU_IMAGES_ENABLED=true` through the normal protected release.
-   Default is disabled. Without a Pexels key, automatic search uses Commons.
+   The feature rollout flag defaults to disabled. Once enabled, no API key is needed:
+   provider defaults are Openverse enabled/priority 1, Commons enabled/priority 2,
+   Pexels disabled/priority 3, Unsplash disabled/priority 4, AI disabled/priority 5.
+   Pexels is optional legacy functionality and is never enabled merely by adding a key.
+
+The platform administrator panel in Image Manager persists provider enablement and
+priority in the database. Both `platform.menu-images.view` and the existing platform
+administrator allowlist are required; a restaurant owner cannot change this global
+configuration. Unsupported Unsplash and AI cannot be enabled. No paid integration exists.
+
+Openverse requests `license_type=commercial,modification` and `license=cc0,pdm,by`.
+Only its Wikimedia-backed results are currently eligible: those have an implemented
+original-source verifier and strict download-host allowlist. Unsupported source hosts
+are excluded, not trusted based on indexed licence text. Approval re-reads MediaWiki
+`imageinfo`/`extmetadata`, checks the original URL and licence against the candidate,
+and uses current creator attribution and provider-produced image derivatives.
+Changed, unverifiable or incompatible licences fail before storage. Other Openverse
+sources need a source-specific verifier before they can safely be enabled.
+Commons supplies additional results when Openverse produces fewer than three relevant
+matches, fails, or reaches its allowance. Exact source IDs deduplicate both providers.
 
 Commons accepts only explicitly matched CC BY, CC0 and public-domain-mark metadata
 with creator/source information. NC, ND, ShareAlike, unclear licences, non-bitmap
@@ -53,7 +71,10 @@ Redirects, credentials in URLs and other hosts are rejected.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PEXELS_API_KEY` | absent | Server-only free Pexels API credential |
+| `OPENVERSE_ACCESS_TOKEN` | absent | Optional server-only OAuth bearer token; anonymous requests are the default |
+| `SERAMET_OPENVERSE_MINUTE_LIMIT` | 5 | Conservative global Openverse requests/minute; configurable up to 100 |
+| `SERAMET_OPENVERSE_DAILY_LIMIT` | 100 | Global Openverse daily ceiling; configurable up to 1000 |
+| `PEXELS_API_KEY` | absent | Optional legacy credential; Pexels remains disabled until explicitly enabled |
 | `SERAMET_MENU_IMAGES_ENABLED` | false | Enable sourcing after terms review |
 | `SERAMET_WIKIMEDIA_CONTACT` | POS website URL | Identifiable API User-Agent contact |
 | `SERAMET_PEXELS_HOURLY_LIMIT` | 200 | Shared-key hourly ceiling |
@@ -63,12 +84,45 @@ Redirects, credentials in URLs and other hosts are rejected.
 | `SERAMET_MENU_IMAGE_STORAGE_MB` | 100 | Business image-storage allowance; maximum 1000 |
 | `SERAMET_MENU_IMAGE_DICTIONARY` | built-in dictionary | JSON phrase-to-query overrides |
 
-Quotas are stored in PostgreSQL, shared by all Workers/businesses using the same
-Pexels key. Provider request leases limit concurrency; 429 responses trigger a
+Quotas are stored in PostgreSQL, shared by all Workers/businesses (and by credential
+fingerprint for the optional Pexels adapter). Provider request leases limit concurrency; 429 responses trigger a
 cooldown and automatic-source fallback. The key itself is never stored in usage
 records. No automatic paid upgrade exists. Existing hosting usage still consumes
 the account's existing allowance; this feature does not guarantee zero provider
 hosting charges if that allowance is already exhausted.
+
+The observed Openverse anonymous headers on 2026-11-28 advertised 100/minute and
+1000/day; Seramet deliberately defaults below those values. Honour current provider
+headers/terms, not this historical observation. Optional bearer tokens are not refreshed
+automatically; expiry falls back to Commons and does not trigger a paid upgrade.
+
+## Shared licensed catalogue
+
+Automatic search checks the approved public catalogue before calling external APIs.
+A relevant shared result avoids another external search and another image download.
+Managers still review and approve every assignment. Choose a specific provider in the
+source filter to request alternatives rather than stopping at the internal result.
+
+Only newly approved Commons/source-verified Openverse photographs enter this catalogue.
+Its public metadata contains provider data, attribution and licence evidence, never
+restaurant queries, item descriptions, employee identities, or uploaded private photos.
+Custom uploads and Pexels photos are not added. Existing historical assignments are
+not automatically republished. Shared photos are representative, not actual-dish claims.
+
+The catalogue references immutable existing R2 objects through internal owner/object
+foreign keys. An allowlisted catalogue-ID asset route serves these explicitly public
+photos without disclosing owner IDs. A second tenant gets a local assignment/history
+record pointing to the same catalogue ID, not access to the first tenant's files API.
+Source-level leases prevent concurrent duplicate downloads; stored-byte hashes deduplicate
+identical standard/thumbnail files. Removing an assignment never deletes the shared file.
+Private uploads retain existing public-menu display behaviour but never become discoverable
+or assignable through this cross-business catalogue.
+
+Platform statistics include unique shared storage bytes and best-effort daily origin bytes served.
+Browser/CDN cache hits are not origin egress; total edge bandwidth remains in existing
+Cloudflare analytics. No additional monitoring service or storage bucket is provisioned.
+Counters are 64-bit in PostgreSQL; a telemetry write failure never blocks a stored
+photo response. These counters are operational estimates, not billing records.
 
 ## Database and permissions
 
@@ -78,6 +132,11 @@ an in-flight uniqueness constraint. It enables PostgreSQL RLS with no anonymous 
 authenticated Supabase Data API policies, matching this repository's Worker-only
 access architecture. Do not add public table policies or expose service-role keys.
 
+Additive migration `0041_shared_menu_images.sql` adds provider configuration and the
+verified shared catalogue, with source uniqueness, object foreign keys and Worker-only
+RLS on both tables. Schema version becomes 41. The shared asset endpoint returns image
+bytes only; it does not expose the catalogue's internal tenant/object ownership columns.
+
 Seven `menu.images.*` permissions cover view/search/upload/approve/replace/delete/
 bulk. Existing roles with `setup.import` receive them in the migration; owners of
 new businesses receive normal business permissions. Other roles are assigned
@@ -86,7 +145,7 @@ management permissions. Shared images require all-branch authority. Branch
 assignments require branch access and existing menu-item membership.
 
 `platform.menu-images.view` plus the existing `SERAMET_PLATFORM_ADMINS` allowlist
-is required for shared provider usage. It is not a business-owner permission.
+is required for global provider management and usage. It is not a business-owner permission.
 
 Images reuse immutable tenant-scoped PUBLIC_ASSET objects. Content hashes and
 provider IDs prevent repeated storage within a business. Branch overrides live in
@@ -98,7 +157,8 @@ query, source metadata, creator/licence, actor, timestamps, object IDs and hashe
 ## Image sizing and limits
 
 Custom uploads use the existing browser Canvas WebP encoder at 800 and 300 pixel
-bounding sizes. Pexels uses its permitted WebP derivatives. Commons uses its own
+bounding sizes. Optional Pexels uses its permitted WebP derivatives. Commons and
+Openverse results verified against Commons use the source's own
 advertised derivatives, preserving its format and standard thumbnail sizes; exact
 800x800/300x300 dimensions and 50-150 KB are not guaranteed. Portrait/landscape
 images are contained in square UI frames without stretching or destructive cropping.
@@ -122,7 +182,7 @@ npm run audit:bundle
 node node_modules/vite-node/dist/cli.mjs --config vitest.config.ts scripts/check-menu-photo-providers.ts
 ```
 
-The optional real Commons browser test uses a disposable loopback tenant, not a
+The optional real keyless-provider browser test uses a disposable loopback tenant, not a
 production account. Set `SERAMET_MENU_IMAGES_ENABLED=true` and
 `SERAMET_LIVE_PHOTO_CHECK=true`, then run:
 
@@ -132,7 +192,7 @@ node scripts/run-pilot-e2e.mjs tests/e2e/menu-images.spec.ts
 
 Install the Playwright browser expected by the lockfile, or set
 `SERAMET_TEST_BROWSER` to an existing compatible executable. Screenshots are saved
-under `.seramet/menu-images-*.png`. This opt-in test consumes public Commons
+under `.seramet/menu-images-*.png`. This opt-in test consumes public Openverse/Commons
 requests and writes only local test records. Do not point it at production.
 
 The direct Vitest command runs the same suite as `npm test`, with a bounded worker
@@ -144,11 +204,12 @@ disabled or increased.
 
 1. Review this feature branch and run required CI; do not push directly to main.
 2. Verify a current backup and restore evidence before the additive migration.
-3. Apply migration 0040 through the existing protected PostgreSQL migration process.
+3. Apply pending migrations 0040 and 0041 through the existing protected PostgreSQL migration process.
    Verify runtime-role access and denied Supabase Data API access in the target
    environment. SQLite tests alone are not evidence of production PostgreSQL grants.
 4. Deploy through existing release gates. Reuse current R2 and queue bindings;
-   provision no new resources. Add the Pexels secret separately if desired.
+   provision no new resources. No provider secrets are required. Optional authenticated
+   access must use protected server secrets, never `VITE_*` variables.
 5. Complete terms/configuration review, enable sourcing and perform an authorised
    non-live-business smoke test. Never create restaurant test records implicitly.
 6. Disable sourcing via the flag if providers fail. Approved stored photos, ordering,
@@ -162,6 +223,6 @@ an interrupted approval are retained and counted toward storage until reviewed;
 no destructive file garbage collector was introduced. Legacy menu-editor uploads
 retain their existing behaviour; full photo history applies to Image Manager actions.
 
-Live Pexels validation and target PostgreSQL migration verification remain release
-requirements when credentials/environment access are supplied. No production
-migration or deployment is performed by local verification.
+Target PostgreSQL runtime-grant/backup verification remains a protected release
+requirement. Pexels validation is only relevant if that optional disabled provider is
+later enabled. No production migration or deployment is performed by local verification.

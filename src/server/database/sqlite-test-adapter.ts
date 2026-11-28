@@ -125,6 +125,7 @@ export const migrationFiles = [
   "0038_etims_oscu.sql",
   "0039_authoritative_working_set_index.sql",
   "0040_menu_image_manager.sql",
+  "0041_shared_menu_images.sql",
 ] as const;
 
 export function applyPendingMigrations(database: SqliteD1TestDatabase) {

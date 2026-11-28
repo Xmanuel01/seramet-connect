@@ -1,5 +1,9 @@
 # Smart Menu Image Manager: implementation and verification
 
+Historical report for the initial Pexels/Commons implementation. The keyless provider
+revision and current release requirements are documented in
+[the revised report](smart-menu-image-manager-keyless-verification.md).
+
 Date: 2026-11-28. Branch: `codex/smart-menu-image-manager`.
 Base: `e5891e2b`. No production deployment, migration, credentials or restaurant
 records were changed. Existing uncommitted printing work remains in its separate
