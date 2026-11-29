@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertTriangle, Check, Clock3, RefreshCw, Store, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -34,7 +34,7 @@ import {
   type AvailabilityDuration,
   type OrderStage,
 } from "@/integrations/marketplace/operations-view";
-import { MarketplaceConnections } from "@/components/app/MarketplaceConnections";
+import { canAccessPath } from "@/platform/module-access-registry";
 import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
 import { StoreMenuEditor } from "@/components/app/StoreMenuEditor";
 
@@ -44,7 +44,7 @@ export const Route = createFileRoute("/marketplace")({
       { title: "Marketplace - Seramet" },
       {
         name: "description",
-        content: "Two-way marketplace orders, menu synchronization and live exceptions.",
+        content: "Manage online orders, menus, stores and orders that need attention.",
       },
     ],
   }),
@@ -80,7 +80,9 @@ function MarketplaceControlCentre() {
     timeZone,
     currency,
     hasPermission,
+    moduleAccess,
   } = useAppContext();
+  const canOpenClosing = canAccessPath(moduleAccess, "/period-close");
   const engine = useTransactionEngine();
   const { state, syncFromBackend } = engine;
   const configuration = useMemo(() => getConfigurationRepository(), []);
@@ -100,9 +102,9 @@ function MarketplaceControlCentre() {
   const { store: storeParam } = Route.useSearch();
   const store = connections.find((connection) => connection.id === storeParam);
   const [tab, setTab] = useState<
-    "ORDERS" | "STORE_MENU" | "MENU_SYNC" | "RECONCILIATION" | "EXCEPTIONS" | "CONNECTIONS"
+    "ORDERS" | "STORE_MENU" | "MENU_SYNC" | "STORES" | "HISTORY" | "EXCEPTIONS" | "RECONCILIATION"
   >("ORDERS");
-  const [history, setHistory] = useState(false);
+  const history = tab === "HISTORY";
   const [search, setSearch] = useState("");
   const [now, setNow] = useState(() => new Date());
   const [providerFilter, setProviderFilter] = useState("ALL");
@@ -284,25 +286,24 @@ function MarketplaceControlCentre() {
         .includes(search.toLowerCase()),
     );
 
-  const marketplaceOrders = allOrders.filter(
-    (order) =>
-      history ||
-      (stage === "All active"
-        ? !order.progress.closed
-        : orderStage(order, diagnostics.outbox) === stage),
-  );
+  const marketplaceOrders = allOrders.filter((order) => {
+    if (history) return order.progress.closed;
+    return stage === "All active"
+      ? !order.progress.closed
+      : orderStage(order, diagnostics.outbox) === stage;
+  });
 
-  const outstandingReceivables = state.marketplaceReceivables
-    .filter((item) => matchesBranch(item.branchId))
-    .filter((item) => !["SETTLED", "CANCELLED"].includes(item.status));
-  const receivableCurrencies = new Set(outstandingReceivables.map((item) => item.currency));
-  const totalReceivable =
-    receivableCurrencies.size > 1
-      ? "Multiple currencies"
-      : formatMoney(
-          outstandingReceivables.reduce((sum, item) => sum + item.outstandingAmount, 0),
-          outstandingReceivables[0]?.currency ?? currency,
-        );
+  const storeOrders = branchOrders.filter(
+    (order) => providerFilter === "ALL" || order.source.connectionId === providerFilter,
+  );
+  const stageCount = (value: OrderStage) =>
+    storeOrders.filter((order) => orderStage(order, diagnostics.outbox) === value).length;
+  const completedToday = storeOrders.filter(
+    (order) =>
+      order.source.completedAt &&
+      businessDateForTimestamp(order.source.completedAt, timeZone) ===
+        businessDateForTimestamp(now, timeZone),
+  ).length;
   const openExceptions = diagnostics.deadLetters.filter((letter) => letter.status === "OPEN");
   const selectedConnection = connections.find(
     (connection) => connection.id === selectedConnectionId,
@@ -496,11 +497,18 @@ function MarketplaceControlCentre() {
   return (
     <AppShell
       title={store ? store.displayName : "Marketplace"}
-      subtitle={store ? `${branchLabel} · Marketplace store` : branchLabel}
+      subtitle={`${branchLabel} · Manage online orders and stores`}
       actions={
-        <Btn onClick={() => void loadDiagnostics()} disabled={working}>
-          <RefreshCw className="h-4 w-4" /> Refresh
-        </Btn>
+        <>
+          {hasPermission(permissions.financeView) && canOpenClosing && (
+            <Link to="/period-close">
+              <Btn>Financial closing</Btn>
+            </Link>
+          )}
+          <Btn onClick={() => void loadDiagnostics()} disabled={working}>
+            <RefreshCw className="h-4 w-4" /> Refresh
+          </Btn>
+        </>
       }
     >
       {notice && (
@@ -514,18 +522,10 @@ function MarketplaceControlCentre() {
         </div>
       )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Metric label="Marketplace orders" value={marketplaceOrders.length} />
-        <Metric label="Awaiting payout" value={totalReceivable} money />
-        <Metric
-          label="Needs attention"
-          value={openExceptions.length + branchOrders.filter((order) => order.slaWarning).length}
-          invert
-        />
-        <Metric
-          label="Preparation overdue"
-          value={marketplaceOrders.filter((order) => order.slaWarning).length}
-          invert
-        />
+        <Metric label="New orders" value={stageCount("New")} />
+        <Metric label="Preparing" value={stageCount("Preparing")} />
+        <Metric label="Ready" value={stageCount("Ready")} />
+        <Metric label="Completed today" value={completedToday} />
       </div>
 
       <div className="mt-4 flex gap-1 overflow-x-auto border-b border-border pb-2">
@@ -534,17 +534,27 @@ function MarketplaceControlCentre() {
             "ORDERS",
             "STORE_MENU",
             "MENU_SYNC",
-            "RECONCILIATION",
+            "STORES",
+            "HISTORY",
             "EXCEPTIONS",
-            "CONNECTIONS",
+            "RECONCILIATION",
           ] as const
         )
-          .filter((item) => item !== "RECONCILIATION" || hasPermission(permissions.financeView))
+          .filter(
+            (item) =>
+              item !== "RECONCILIATION" ||
+              (hasPermission(permissions.financeView) && !canOpenClosing),
+          )
           .filter((item) => item !== "STORE_MENU" || Boolean(store))
           .map((item) => (
             <button
               key={item}
-              onClick={() => setTab(item)}
+              onClick={() => {
+                setTab(item);
+                setStatusFilter("ALL");
+                setStage("All active");
+                setSelectedOrderId("");
+              }}
               className={`h-9 whitespace-nowrap rounded-md px-3 text-[12px] font-semibold ${tab === item ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary"}`}
             >
               {
@@ -552,9 +562,10 @@ function MarketplaceControlCentre() {
                   ORDERS: "Orders",
                   STORE_MENU: "Store menu",
                   MENU_SYNC: "Menu",
-                  RECONCILIATION: "Daily closing",
+                  STORES: "Stores",
+                  HISTORY: "History",
                   EXCEPTIONS: "Needs attention",
-                  CONNECTIONS: "Connections",
+                  RECONCILIATION: "Financial closing",
                 }[item]
               }
             </button>
@@ -571,36 +582,37 @@ function MarketplaceControlCentre() {
         />
       )}
 
-      {tab === "ORDERS" && (
+      {(tab === "ORDERS" || tab === "HISTORY") && (
         <>
-          <div
-            role="tablist"
-            aria-label="Order stage"
-            className="my-4 flex gap-2 overflow-x-auto pb-2"
-          >
-            {orderStages.map((value) => (
-              <button
-                key={value}
-                role="tab"
-                aria-selected={stage === value && !history}
-                onClick={() => {
-                  setStage(value);
-                  setHistory(false);
-                }}
-                className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm ${stage === value && !history ? "border-primary text-primary font-semibold" : "border-transparent text-muted-foreground"}`}
-              >
-                {value} (
-                {
-                  allOrders.filter((order) =>
-                    value === "All active"
-                      ? !order.progress.closed
-                      : orderStage(order, diagnostics.outbox) === value,
-                  ).length
-                }
-                )
-              </button>
-            ))}
-          </div>
+          {!history && (
+            <div
+              role="tablist"
+              aria-label="Order stage"
+              className="my-4 flex gap-2 overflow-x-auto pb-2"
+            >
+              {orderStages.map((value) => (
+                <button
+                  key={value}
+                  role="tab"
+                  aria-selected={stage === value && !history}
+                  onClick={() => {
+                    setStage(value);
+                  }}
+                  className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm ${stage === value && !history ? "border-primary text-primary font-semibold" : "border-transparent text-muted-foreground"}`}
+                >
+                  {value} (
+                  {
+                    allOrders.filter((order) =>
+                      value === "All active"
+                        ? !order.progress.closed
+                        : orderStage(order, diagnostics.outbox) === value,
+                    ).length
+                  }
+                  )
+                </button>
+              ))}
+            </div>
+          )}
           {selectedOrder?.externalSource && (
             <section className="my-4 border-y border-border py-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
@@ -808,12 +820,12 @@ function MarketplaceControlCentre() {
                 )}
             </section>
           )}
-          <div className="my-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="my-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <Select
               value={providerFilter}
               onChange={setProviderFilter}
               options={[
-                { value: "ALL", label: "All providers" },
+                { value: "ALL", label: "All stores" },
                 ...connections.map((connection) => ({
                   value: connection.id,
                   label: connection.displayName,
@@ -843,14 +855,6 @@ function MarketplaceControlCentre() {
               onChange={(event) => setSearch(event.target.value)}
               className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-sm"
             />
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={history}
-                onChange={(event) => setHistory(event.target.checked)}
-              />{" "}
-              All history
-            </label>
           </div>
           <Panel>
             <PanelHead
@@ -861,32 +865,28 @@ function MarketplaceControlCentre() {
             <div className="hidden md:block overflow-x-auto">
               <DataTable
                 cols={[
-                  "Provider",
-                  "External order",
-                  "Seramet order",
+                  "Order",
                   "Customer",
                   { l: "Amount", r: true },
                   "Received",
-                  "Prep timer",
-                  "Kitchen / handover",
-                  "Provider confirmation",
+                  "Preparation",
+                  "Status",
+                  "App confirmation",
                   "Payment",
-                  "Health",
+                  "",
                 ]}
               >
                 {marketplaceOrders.map((order) => (
                   <tr key={order.id} className="hover:bg-secondary/50">
-                    <TD className="font-semibold">{order.provider?.displayName ?? "Provider"}</TD>
-                    <TD className="num">
-                      {order.source.providerDisplayReference ?? order.source.externalOrderId}
-                    </TD>
-                    <TD className="num font-semibold">
-                      <button
-                        className="text-primary underline"
-                        onClick={() => setSelectedOrderId(order.id)}
-                      >
-                        {order.id}
-                      </button>
+                    <TD>
+                      <div className="num font-semibold">
+                        {order.source.providerDisplayReference ?? order.source.externalOrderId}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {order.provider?.displayName ?? "Delivery app"} ·{" "}
+                        {connections.find((item) => item.id === order.source.connectionId)
+                          ?.displayName ?? "Store"}
+                      </div>
                     </TD>
                     <TD>{order.customer}</TD>
                     <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
@@ -904,13 +904,13 @@ function MarketplaceControlCentre() {
                       <Status>{order.receivable?.status ?? order.paymentStatus}</Status>
                     </TD>
                     <TD>
-                      <Status>{order.health?.status ?? "NOT CHECKED"}</Status>
+                      <Btn onClick={() => setSelectedOrderId(order.id)}>View</Btn>
                     </TD>
                   </tr>
                 ))}
                 {!marketplaceOrders.length && (
                   <tr>
-                    <TD colSpan={11} className="text-muted-foreground">
+                    <TD colSpan={9} className="text-muted-foreground">
                       No marketplace orders match these filters.
                     </TD>
                   </tr>
@@ -924,7 +924,7 @@ function MarketplaceControlCentre() {
                     className="mb-2 text-primary underline"
                     onClick={() => setSelectedOrderId(order.id)}
                   >
-                    Review {order.id}
+                    View order
                   </button>
                   <div className="flex items-start justify-between gap-3">
                     <div>
@@ -939,7 +939,7 @@ function MarketplaceControlCentre() {
                     <Status>{order.progress.progress}</Status>
                   </div>
                   <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
-                    <Mini label="Provider confirmation" value={order.progress.provider} />
+                    <Mini label="App confirmation" value={order.progress.provider} />
                     <Mini label="Amount" value={formatMoney(order.total)} />
                     <Mini
                       label="Prep"
@@ -947,7 +947,7 @@ function MarketplaceControlCentre() {
                       warning={order.slaWarning}
                     />
                     <Mini
-                      label="Receivable"
+                      label="Payment"
                       value={order.receivable?.status ?? order.paymentStatus}
                     />
                   </div>
@@ -962,7 +962,7 @@ function MarketplaceControlCentre() {
       )}
 
       {tab === "MENU_SYNC" && (
-        <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="mt-4 grid gap-4">
           <Panel>
             <PanelHead
               title="Marketplace menu"
@@ -1335,12 +1335,29 @@ function MarketplaceControlCentre() {
               )}
             </div>
           </Panel>
+        </div>
+      )}
+      {tab === "STORES" && (
+        <div className="mt-4 grid gap-4">
           <Panel>
             <PanelHead
               title="Store control"
               sub={selectedConnection?.displayName ?? "Select a connection"}
             />
             <div className="space-y-4 p-4">
+              <Select
+                value={selectedConnectionId}
+                onChange={(value) => {
+                  setSelectedConnectionId(value);
+                  setPreview(null);
+                  setPreviewMenu(null);
+                  setSelectedItems([]);
+                }}
+                options={connections.map((connection) => ({
+                  value: connection.id,
+                  label: connection.displayName,
+                }))}
+              />
               <div className="text-sm" role="status">
                 {(() => {
                   const mapping = selectedMappings.find((row) => row.resourceType === "STORE");
@@ -1479,52 +1496,29 @@ function MarketplaceControlCentre() {
                   onClick={() => void recoverOrders()}
                   disabled={!selectedConnectionId || working}
                 >
-                  <RefreshCw className="h-4 w-4" /> Recover active orders
+                  <RefreshCw className="h-4 w-4" /> Check for missing orders
                 </Btn>
               )}
               <a
                 href="/integrations"
                 className="block rounded-md border border-border px-3 py-2 text-center text-[12px] font-semibold text-primary hover:bg-secondary"
               >
-                Resolve mappings in Integrations
+                Manage store connection in Settings
               </a>
             </div>
           </Panel>
         </div>
       )}
 
-      {tab === "CONNECTIONS" && (
-        <MarketplaceConnections
-          timeZone={timeZone}
-          connections={connections}
-          providers={providers}
-          diagnostics={diagnostics}
-          working={working}
-          canManage={hasPermission(permissions.settingsIntegrationManage)}
-          onCheck={(id) =>
-            void postAction(
-              `/api/seramet/integrations/connections/${encodeURIComponent(id)}/test`,
-              {},
-              "Connection check completed.",
-            )
-          }
-          onMenu={(id) => {
-            setSelectedConnectionId(id);
-            setPreview(null);
-            setPreviewMenu(null);
-            setTab("MENU_SYNC");
-          }}
-        />
-      )}
-      {tab === "RECONCILIATION" && hasPermission(permissions.financeView) && (
+      {tab === "RECONCILIATION" && !canOpenClosing && hasPermission(permissions.financeView) && (
         <MarketplaceClosing engine={engine} connections={connections} />
       )}
 
       {tab === "EXCEPTIONS" && (
         <Panel className="mt-4">
           <PanelHead
-            title="Live order exceptions"
-            sub="Mapping, provider, SLA and outbound synchronization failures"
+            title="Needs attention"
+            sub="Orders and store updates that require a review"
           />
           <div className="divide-y divide-border">
             {branchOrders
@@ -1551,11 +1545,11 @@ function MarketplaceControlCentre() {
               <ExceptionRow
                 key={letter.id}
                 title={`${connections.find((connection) => connection.id === letter.connectionId)?.displayName ?? "Marketplace"}: update needs review`}
-                detail={`${letter.error} · ${letter.attemptCount} attempts`}
+                detail="The delivery app update could not be confirmed."
                 kind="danger"
                 action={
                   <a href="/integrations" className="text-primary text-sm">
-                    Review connection
+                    Review in Settings
                   </a>
                 }
               />
