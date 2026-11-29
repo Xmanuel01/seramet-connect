@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
+import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { NeedsAttention } from "@/finance/finance-ui";
 import { humanize } from "@/finance/finance-labels";
 import { useAppContext } from "@/lib/app-context";
@@ -14,7 +16,20 @@ export const Route = createFileRoute("/period-close")({
 });
 
 function PeriodClose() {
-  const { branchLabel, hasPermission } = useAppContext();
+  const { branchLabel, branchId, activeTenantId, platformState, hasPermission, isAllBranches } =
+    useAppContext();
+  const engine = useTransactionEngine();
+  const deliveryProviders = new Set(
+    platformState.providers
+      .filter((provider) => provider.category === "DELIVERY")
+      .map((provider) => provider.id),
+  );
+  const connections = platformState.connections.filter(
+    (connection) =>
+      connection.tenantId === activeTenantId &&
+      (!connection.branchId || connection.branchId === branchId) &&
+      deliveryProviders.has(connection.providerId),
+  );
   const management = useManagementIntelligence();
   const readiness = management.control?.closeReadiness;
   const ready = readiness ? readiness.blockerCount === 0 : false;
@@ -64,6 +79,21 @@ function PeriodClose() {
             />
           </Panel>
         </>
+      )}
+      {hasPermission(permissions.financeView) && (
+        <Panel className="mt-4 p-4">
+          {isAllBranches ? (
+            <p className="text-sm text-muted-foreground">
+              Select a branch to review its marketplace closing report.
+            </p>
+          ) : (
+            <MarketplaceClosing
+              key={`${activeTenantId}:${branchId}`}
+              engine={engine}
+              connections={connections}
+            />
+          )}
+        </Panel>
       )}
     </AppShell>
   );
