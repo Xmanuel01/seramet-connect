@@ -8,7 +8,8 @@ Main retains strict current-commit GitHub Actions checks (`validate`,
 `postgres-crm`, `postgres-recovery-fixture`), administrator enforcement,
 conversation resolution, and bans on force-push/deletion. It additionally
 requires `owner-approved-production-candidate`, an explicit owner approval of
-the exact tested commit for production promotion. A new push has no approval
+the exact tested commit for production promotion, except the standing presentation
+authorization described below. A new push has no approval
 status and cannot reuse an old commit's approval.
 
 ## Standing authorization for narrowly scoped presentation changes
@@ -73,7 +74,7 @@ the approval before any operator-controlled merge or deployment.
 
 This is an owner-controlled workflow, not two-person separation of duties.
 The repository currently has only the owner as a writer, workflow credentials
-default to read-only, and CI does not receive permission to publish this status.
+default to read-only, and ordinary candidate CI does not receive permission to publish this status. The separate trusted presentation gate is the narrowly scoped exception.
 Reassess status-publishing permissions before adding collaborators or granting
 automation write access. An owner/admin credential remains a high-trust secret.
 
