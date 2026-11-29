@@ -220,6 +220,23 @@ describe("Pass 3 Uber Eats official contract", () => {
         payment: { externallyPaid: true, amountPaid: 3000 },
       },
     });
+    // Item and modifier prices arrive as { amount, currency_code } objects, like the order totals.
+    // Reading them as bare numbers priced every item at 0 and failed the subtotal check.
+    expect(normalized.ok && normalized.value.items).toMatchObject([
+      {
+        externalItemId: "dish-1",
+        quantity: 1,
+        unitPrice: 3000,
+        total: 3000,
+        modifiers: [{ externalModifierId: "modifier-1", unitPrice: 0 }],
+      },
+    ]);
+    const pricedModifier = structuredClone(uberOrderFixture);
+    pricedModifier.cart.items[0]!.selected_modifier_groups[0]!.selected_items[0]!.price.unit_price.amount = 25000;
+    const withModifier = await adapter.normalizeIncomingOrder!(pricedModifier, connectionValue);
+    expect(withModifier.ok && withModifier.value.items[0]?.modifiers).toMatchObject([
+      { externalModifierId: "modifier-1", unitPrice: 250 },
+    ]);
   });
 
   it("prefers a dedicated webhook key, rejects altered payloads, and enforces environment", async () => {
