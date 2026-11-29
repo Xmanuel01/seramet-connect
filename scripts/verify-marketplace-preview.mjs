@@ -28,7 +28,7 @@ try {
     .getByRole("row")
     .filter({ has: page.getByText(reference, { exact: true }) });
   await first.getByRole("button").click();
-  const accept = page.getByRole("button", { name: "Accept", exact: true });
+  const accept = page.getByRole("button", { name: "Accept order", exact: true });
   await accept.waitFor();
   {
     await page.getByLabel("Preparation minutes", { exact: true }).fill("20");
@@ -106,7 +106,7 @@ try {
   await page
     .getByLabel("Rejection reason", { exact: true })
     .fill("Local verification: unavailable item");
-  await page.getByRole("button", { name: "Reject", exact: true }).click();
+  await page.getByRole("button", { name: "Reject order", exact: true }).click();
   await page.getByText("Rejection queued. Awaiting marketplace confirmation.").waitFor();
   await page.getByRole("button", { name: "History", exact: true }).click();
   await page.waitForFunction(
