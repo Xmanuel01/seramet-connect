@@ -3833,7 +3833,7 @@ function asRejectionReason(value: unknown) {
     ? (value as (typeof allowed)[number])
     : ("OTHER" as const);
 }
-function validateOrderTotals(order: NormalizedExternalOrder) {
+export function validateOrderTotals(order: NormalizedExternalOrder) {
   if (!order.items.length) throw new IntegrationValidationError("Order contains no items");
   if (
     order.items.some(
@@ -3856,8 +3856,16 @@ function validateOrderTotals(order: NormalizedExternalOrder) {
     (order.pricing.deliveryFee ?? 0) +
     (order.pricing.serviceFee ?? 0) +
     (order.pricing.tip ?? 0);
-  if (Math.abs(expectedTotal - order.pricing.total) > 1)
-    throw new IntegrationValidationError("Provider order total is inconsistent");
+  if (Math.abs(expectedTotal - order.pricing.total) > 1) {
+    // Amounts only, so the failed event shows which provider charge was not accounted for.
+    const providerCharges = order.fulfilmentMetadata?.["providerCharges"];
+    throw new IntegrationValidationError(
+      `Provider order total is inconsistent: expected ${expectedTotal} from ${JSON.stringify(
+        order.pricing,
+      )}, provider total ${order.pricing.total}` +
+        (providerCharges ? `; provider charges ${JSON.stringify(providerCharges)}` : ""),
+    );
+  }
 }
 function marketplaceFinancials(order: NormalizedExternalOrder, charge?: DeliveryCharge) {
   const nonTaxRevenue =
