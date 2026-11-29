@@ -231,6 +231,12 @@ describe("Pass 3 Uber Eats official contract", () => {
         modifiers: [{ externalModifierId: "modifier-1", unitPrice: 0 }],
       },
     ]);
+    const pricedModifier = structuredClone(uberOrderFixture);
+    pricedModifier.cart.items[0]!.selected_modifier_groups[0]!.selected_items[0]!.price.unit_price.amount = 25000;
+    const withModifier = await adapter.normalizeIncomingOrder!(pricedModifier, connectionValue);
+    expect(withModifier.ok && withModifier.value.items[0]?.modifiers).toMatchObject([
+      { externalModifierId: "modifier-1", unitPrice: 250 },
+    ]);
   });
 
   it("prefers a dedicated webhook key, rejects altered payloads, and enforces environment", async () => {
