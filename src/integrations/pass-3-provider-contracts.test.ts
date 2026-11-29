@@ -7,6 +7,7 @@ import {
   serializeUberMenu,
 } from "@/integrations/delivery/uber-eats/adapter";
 import type { NormalizedMarketplaceMenu } from "@/integrations/marketplace/types";
+import { validateOrderTotals } from "@/integrations/runtime/integration-runtime";
 import { ProviderHttpClient } from "@/integrations/runtime/provider-http-client";
 import { StructuredIntegrationLogger } from "@/integrations/runtime/redaction";
 import { ProviderTokenService } from "@/integrations/runtime/token-service";
@@ -237,6 +238,66 @@ describe("Pass 3 Uber Eats official contract", () => {
     expect(withModifier.ok && withModifier.value.items[0]?.modifiers).toMatchObject([
       { externalModifierId: "modifier-1", unitPrice: 250 },
     ]);
+  });
+
+  it("reconciles Uber's total with fee taxes, tips and merchant-funded promotions", async () => {
+    const adapter = createUberEatsAdapter();
+    const connectionValue = connection("provider-delivery-uber-eats", {
+      externalStoreId: "uber-store-1",
+    });
+    const money = (amount: number) => ({ amount, currency_code: "KES" });
+    const normalize = async (charges: Record<string, unknown>) => {
+      const order = structuredClone(uberOrderFixture) as Record<string, unknown>;
+      order["payment"] = { payment_method: "UBER", charges };
+      const result = await adapter.normalizeIncomingOrder!(order, connectionValue);
+      if (!result.ok) throw new Error(result.message);
+      return result.value;
+    };
+
+    // Uber's documented example: total = sub_total + tax + total_fee, plus the tax on that fee.
+    const withFeeTax = await normalize({
+      sub_total: money(300000),
+      tax: money(48000),
+      total_fee: money(20000),
+      total_fee_tax: money(3200),
+      tip: money(10000),
+      total: money(381200),
+    });
+    expect(withFeeTax.pricing).toMatchObject({
+      taxes: 512,
+      serviceFee: 200,
+      tip: 100,
+      total: 3812,
+    });
+    expect(() => validateOrderTotals(withFeeTax)).not.toThrow();
+    expect(withFeeTax.fulfilmentMetadata?.["providerCharges"]).toMatchObject({
+      sub_total: 3000,
+      total_fee_tax: 32,
+      total: 3812,
+    });
+
+    // A merchant-funded promotion: `total` is before the discount, `total_promo_applied` after it.
+    const promoted = await normalize({
+      sub_total: money(300000),
+      sub_total_promo_applied: money(250000),
+      tax: money(48000),
+      tax_promo_applied: money(40000),
+      total: money(348000),
+      total_promo_applied: money(290000),
+    });
+    expect(promoted.pricing).toMatchObject({
+      subtotal: 3000,
+      discounts: 500,
+      taxes: 400,
+      total: 2900,
+    });
+    expect(() => validateOrderTotals(promoted)).not.toThrow();
+
+    // A total Seramet cannot account for still stops the order, and says why.
+    const unexplained = await normalize({ sub_total: money(300000), total: money(350000) });
+    expect(() => validateOrderTotals(unexplained)).toThrow(
+      /expected 3000 .* provider total 3500; provider charges \{"sub_total":3000,"total":3500\}/,
+    );
   });
 
   it("prefers a dedicated webhook key, rejects altered payloads, and enforces environment", async () => {
