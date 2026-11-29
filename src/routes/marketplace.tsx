@@ -596,27 +596,29 @@ function MarketplaceControlCentre() {
               aria-label="Order stage"
               className="my-4 flex gap-2 overflow-x-auto pb-2"
             >
-              {orderStages.filter((value) => value !== "Completed").map((value) => (
-                <button
-                  key={value}
-                  role="tab"
-                  aria-selected={stage === value && !history}
-                  onClick={() => {
-                    setStage(value);
-                  }}
-                  className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm ${stage === value && !history ? "border-primary text-primary font-semibold" : "border-transparent text-muted-foreground"}`}
-                >
-                  {value} (
-                  {
-                    allOrders.filter((order) =>
-                      value === "All active"
-                        ? !order.progress.closed
-                        : orderStage(order, diagnostics.outbox) === value,
-                    ).length
-                  }
-                  )
-                </button>
-              ))}
+              {orderStages
+                .filter((value) => value !== "Completed")
+                .map((value) => (
+                  <button
+                    key={value}
+                    role="tab"
+                    aria-selected={stage === value && !history}
+                    onClick={() => {
+                      setStage(value);
+                    }}
+                    className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm ${stage === value && !history ? "border-primary text-primary font-semibold" : "border-transparent text-muted-foreground"}`}
+                  >
+                    {value} (
+                    {
+                      allOrders.filter((order) =>
+                        value === "All active"
+                          ? !order.progress.closed
+                          : orderStage(order, diagnostics.outbox) === value,
+                      ).length
+                    }
+                    )
+                  </button>
+                ))}
             </div>
           )}
           {selectedOrder?.externalSource && (
@@ -634,14 +636,20 @@ function MarketplaceControlCentre() {
                 <Mini label="Order total" value={formatMoney(selectedOrder.total)} />
                 <Mini
                   label="Payment"
-                  value={selectedOrder.externalSource.externallyPaid ? "Paid through app" : "Collection due"}
+                  value={
+                    selectedOrder.externalSource.externallyPaid
+                      ? "Paid through app"
+                      : "Collection due"
+                  }
                 />
               </div>
               <h3 className="text-sm font-semibold">Order items</h3>
               <ul className="divide-y divide-border rounded-md border border-border px-3">
                 {selectedOrder.lines.map((line) => (
                   <li key={line.id} className="py-2 text-sm">
-                    <div className="font-medium">{line.quantity} × {line.name}</div>
+                    <div className="font-medium">
+                      {line.quantity} × {line.name}
+                    </div>
                     {line.itemNote && (
                       <p className="mt-1 text-xs text-muted-foreground">{line.itemNote}</p>
                     )}
@@ -1362,19 +1370,22 @@ function MarketplaceControlCentre() {
                 );
                 const provider = providers.find((row) => row.id === connection.providerId);
                 const confirmed = mapping?.metadata["confirmedStoreStatus"];
-                const label = mapping?.syncStatus === "FAILED"
-                  ? "Needs attention"
-                  : mapping?.syncStatus === "PENDING"
-                    ? "Updating store"
-                    : typeof confirmed === "string"
-                      ? `Confirmed: ${confirmed.toLowerCase()}`
-                      : "Status not verified";
+                const label =
+                  mapping?.syncStatus === "FAILED"
+                    ? "Needs attention"
+                    : mapping?.syncStatus === "PENDING"
+                      ? "Updating store"
+                      : typeof confirmed === "string"
+                        ? `Confirmed: ${confirmed.toLowerCase()}`
+                        : "Status not verified";
                 return (
                   <div key={connection.id} className="space-y-3 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="break-words font-semibold">{connection.displayName}</div>
-                        <div className="text-xs text-muted-foreground">{provider?.displayName ?? "Delivery app"}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {provider?.displayName ?? "Delivery app"}
+                        </div>
                       </div>
                       <Status>{label}</Status>
                     </div>
@@ -1492,7 +1503,9 @@ function MarketplaceControlCentre() {
                 </select>
               </label>
               <details className="rounded-md border border-border p-3">
-                <summary className="cursor-pointer text-sm font-medium">Store update details</summary>
+                <summary className="cursor-pointer text-sm font-medium">
+                  Store update details
+                </summary>
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <Mini
                     label="Linked stores"
