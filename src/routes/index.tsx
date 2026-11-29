@@ -454,13 +454,9 @@ function Home() {
                     className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]"
                   >
                     <span className="min-w-0 break-words text-muted-foreground">
-                      {payment.method === "MPESA"
-                        ? "M-Pesa"
-                        : payment.method.replace(/_/g, " ")}
+                      {payment.method === "MPESA" ? "M-Pesa" : payment.method.replace(/_/g, " ")}
                     </span>
-                    <span className="num shrink-0 font-semibold">
-                      {formatMoney(payment.value)}
-                    </span>
+                    <span className="num shrink-0 font-semibold">{formatMoney(payment.value)}</span>
                   </li>
                 ))}
               </ul>
