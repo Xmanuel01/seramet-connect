@@ -49,8 +49,10 @@ export const Route = createFileRoute("/marketplace")({
     ],
   }),
   // `store` opens one linked storefront (from its entry under Marketplace in the side menu).
-  validateSearch: (search: Record<string, unknown>): { store?: string } =>
-    typeof search["store"] === "string" && search["store"] ? { store: search["store"] } : {},
+  validateSearch: (search: Record<string, unknown>): { store?: string; view?: "menu" } => ({
+    ...(typeof search["store"] === "string" && search["store"] ? { store: search["store"] } : {}),
+    ...(search["view"] === "menu" ? { view: "menu" } : {}),
+  }),
   component: MarketplaceControlCentre,
 });
 
@@ -99,7 +101,7 @@ function MarketplaceControlCentre() {
         ),
     [activeTenantId, branchId, configuration, providers],
   );
-  const { store: storeParam } = Route.useSearch();
+  const { store: storeParam, view } = Route.useSearch();
   const store = connections.find((connection) => connection.id === storeParam);
   const [tab, setTab] = useState<
     "ORDERS" | "STORE_MENU" | "MENU_SYNC" | "STORES" | "HISTORY" | "EXCEPTIONS" | "RECONCILIATION"
@@ -231,7 +233,8 @@ function MarketplaceControlCentre() {
     setProviderFilter(store.id);
     setPreview(null);
     setPreviewMenu(null);
-  }, [store]);
+    if (view === "menu") setTab("MENU_SYNC");
+  }, [store, view]);
   useEffect(() => {
     if (connections.some((connection) => connection.id === selectedConnectionId)) return;
     setSelectedConnectionId(connections[0]?.id ?? "");
@@ -318,7 +321,7 @@ function MarketplaceControlCentre() {
   );
 
   const previewSync = async () => {
-    if (!selectedConnectionId) return setNotice("Select a marketplace connection first.");
+    if (!selectedConnectionId) return setNotice("Select a store first.");
     setWorking(true);
     try {
       const response = await fetch(
@@ -501,8 +504,11 @@ function MarketplaceControlCentre() {
       actions={
         <>
           {hasPermission(permissions.financeView) && canOpenClosing && (
-            <Link to="/period-close">
-              <Btn>Financial closing</Btn>
+            <Link
+              to="/period-close"
+              className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-[13px] font-semibold hover:bg-secondary"
+            >
+              Financial closing
             </Link>
           )}
           <Btn onClick={() => void loadDiagnostics()} disabled={working}>
@@ -846,7 +852,7 @@ function MarketplaceControlCentre() {
                 "Collected",
                 "Fulfilled",
                 "Cancelled",
-              ].map((value) => ({ value, label: value.replace("_", " ") }))}
+              ].map((value) => ({ value, label: value === "ALL" ? "All statuses" : value }))}
             />
             <input
               aria-label="Search marketplace orders"
@@ -946,10 +952,7 @@ function MarketplaceControlCentre() {
                       value={prepCountdown(order, now)}
                       warning={order.slaWarning}
                     />
-                    <Mini
-                      label="Payment"
-                      value={order.receivable?.status ?? order.paymentStatus}
-                    />
+                    <Mini label="Payment" value={order.receivable?.status ?? order.paymentStatus} />
                   </div>
                 </div>
               ))}
@@ -1003,7 +1006,7 @@ function MarketplaceControlCentre() {
                     !hasPermission(permissions.integrationsMenuSync)
                   }
                 >
-                  Publish reviewed menu
+                  Publish menu
                 </Btn>
                 <Btn
                   onClick={() => void syncIncremental("availability")}
@@ -1014,7 +1017,7 @@ function MarketplaceControlCentre() {
                     !hasPermission(permissions.integrationsMenuSync)
                   }
                 >
-                  Sync availability
+                  Update availability
                 </Btn>
                 <Btn
                   onClick={() => void syncIncremental("price")}
@@ -1025,7 +1028,7 @@ function MarketplaceControlCentre() {
                     !hasPermission(permissions.integrationsMenuSync)
                   }
                 >
-                  Sync prices
+                  Update prices
                 </Btn>
               </div>
               {selectedProvider && !supports("SYNC_MENU") && (
@@ -1291,7 +1294,7 @@ function MarketplaceControlCentre() {
                     <Mini label="Availability" value={String(preview.counts.availabilityChanges)} />
                     <Mini label="New" value={String(preview.counts.newItems)} />
                     <Mini
-                      label="Unmapped"
+                      label="Unlinked products"
                       value={String(preview.counts.unmapped)}
                       warning={preview.counts.unmapped > 0}
                     />
@@ -1331,7 +1334,7 @@ function MarketplaceControlCentre() {
                   </div>
                 </>
               ) : (
-                <Empty text="Choose a connection and preview the current Seramet menu." />
+                <Empty text="Select a store and review its online menu." />
               )}
             </div>
           </Panel>
@@ -1341,8 +1344,8 @@ function MarketplaceControlCentre() {
         <div className="mt-4 grid gap-4">
           <Panel>
             <PanelHead
-              title="Store control"
-              sub={selectedConnection?.displayName ?? "Select a connection"}
+              title="Store availability"
+              sub={selectedConnection?.displayName ?? "Select a store"}
             />
             <div className="space-y-4 p-4">
               <Select
@@ -1422,34 +1425,37 @@ function MarketplaceControlCentre() {
                   <option value="MANUAL">Until reopened</option>
                 </select>
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <Mini
-                  label="Store mappings"
-                  value={String(
-                    selectedMappings.filter((mapping) => mapping.resourceType === "STORE").length,
-                  )}
-                />
-                <Mini
-                  label="Item mappings"
-                  value={String(
-                    selectedMappings.filter((mapping) => mapping.resourceType === "ITEM").length,
-                  )}
-                />
-                <Mini
-                  label="Unmapped"
-                  value={String(
-                    selectedMappings.filter((mapping) =>
-                      ["UNMAPPED", "CONFLICT"].includes(mapping.status),
-                    ).length,
-                  )}
-                />
-                <Mini
-                  label="Pending sync"
-                  value={String(
-                    selectedMappings.filter((mapping) => mapping.syncStatus === "PENDING").length,
-                  )}
-                />
-              </div>
+              <details className="rounded-md border border-border p-3">
+                <summary className="cursor-pointer text-sm font-medium">Store update details</summary>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <Mini
+                    label="Linked stores"
+                    value={String(
+                      selectedMappings.filter((mapping) => mapping.resourceType === "STORE").length,
+                    )}
+                  />
+                  <Mini
+                    label="Linked products"
+                    value={String(
+                      selectedMappings.filter((mapping) => mapping.resourceType === "ITEM").length,
+                    )}
+                  />
+                  <Mini
+                    label="Unmapped"
+                    value={String(
+                      selectedMappings.filter((mapping) =>
+                        ["UNMAPPED", "CONFLICT"].includes(mapping.status),
+                      ).length,
+                    )}
+                  />
+                  <Mini
+                    label="Updates pending"
+                    value={String(
+                      selectedMappings.filter((mapping) => mapping.syncStatus === "PENDING").length,
+                    )}
+                  />
+                </div>
+              </details>
               <div className="grid grid-cols-3 gap-2">
                 <Btn
                   onClick={() => void setStoreStatus("OPEN")}
@@ -1500,7 +1506,7 @@ function MarketplaceControlCentre() {
                 </Btn>
               )}
               <a
-                href="/integrations"
+                href="/integrations?section=delivery"
                 className="block rounded-md border border-border px-3 py-2 text-center text-[12px] font-semibold text-primary hover:bg-secondary"
               >
                 Manage store connection in Settings
@@ -1516,10 +1522,7 @@ function MarketplaceControlCentre() {
 
       {tab === "EXCEPTIONS" && (
         <Panel className="mt-4">
-          <PanelHead
-            title="Needs attention"
-            sub="Orders and store updates that require a review"
-          />
+          <PanelHead title="Needs attention" sub="Orders and store updates that require a review" />
           <div className="divide-y divide-border">
             {branchOrders
               .filter((order) => order.slaWarning)
@@ -1548,7 +1551,7 @@ function MarketplaceControlCentre() {
                 detail="The delivery app update could not be confirmed."
                 kind="danger"
                 action={
-                  <a href="/integrations" className="text-primary text-sm">
+                  <a href="/integrations?section=delivery" className="text-primary text-sm">
                     Review in Settings
                   </a>
                 }
