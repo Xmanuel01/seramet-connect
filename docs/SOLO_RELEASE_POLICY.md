@@ -11,6 +11,41 @@ requires `owner-approved-production-candidate`, an explicit owner approval of
 the exact tested commit for production promotion. A new push has no approval
 status and cannot reuse an old commit's approval.
 
+## Standing authorization for narrowly scoped presentation changes
+
+The owner authorized a limited automatic approval path on 29 November 2026.
+This policy amendment requires its own exact-commit owner approval and
+successful CI before activation on main. Until it is merged, the existing
+manual release procedure remains authoritative.
+
+The trusted default-branch workflow `low-risk-ui-release.yml` may publish
+the existing required production-candidate status on the exact tested head of
+an open, non-draft, same-repository PR authored by the owner. The status
+description identifies standing policy authorization, not a human review.
+Ordinary PR CI remains read-only and cannot publish this status. The privileged
+workflow never checks out or executes candidate code, installs candidate
+dependencies, or consumes candidate artifacts.
+
+Initially only literal presentation attribute replacements in the dashboard
+route and simple CSS custom-property value replacements qualify. An incomplete
+diff or check inventory, a rename, an added/deleted file, an executable change,
+or a missing, pending or failing check denies automated authorization. All
+three existing required core checks must pass at the current candidate SHA.
+Main remains protected by strict current checks, conversation resolution,
+administrator enforcement, and bans on force pushes and deletions.
+
+Any financial calculation, navigation permission, integration, database,
+security, backend, shared component or release-policy change stays on the
+explicit owner-approval path. Expand the allowlist only by an independently
+approved policy amendment. This classification is intentionally conservative;
+it is not a claim that every presentation change is harmless.
+
+The operator can merge qualifying PRs after status issuance, normal review and
+visual verification without a fresh owner comment. The workflow does not
+itself merge or deploy, or issue staging authorization. If a PR was draft when
+its checks completed, mark it ready and rerun a monitored check. If authorization
+cannot be obtained, use the existing manual procedure, never disable a gate.
+
 Staging approval is a separate scope. It cannot create the production approval
 status. Because the existing Cloudflare connection may publish main, approving
 staging work is not authorization to merge main. No merge or production
