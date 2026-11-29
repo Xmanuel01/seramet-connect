@@ -73,9 +73,7 @@ export function eligibleChecks(checks, sha) {
     core.every((name) => {
       const check = latest.get(name);
       return (
-        check?.app?.id === 15368 &&
-        check.status === "completed" &&
-        check.conclusion === "success"
+        check?.app?.id === 15368 && check.status === "completed" && check.conclusion === "success"
       );
     }) &&
     [...latest.values()].every(
@@ -111,7 +109,8 @@ async function main() {
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) throw new Error(`GitHub API failed: ${response.status}`);
-    if (response.headers.get("link")?.includes('rel="next"')) throw new Error("Incomplete API inventory");
+    if (response.headers.get("link")?.includes('rel="next"'))
+      throw new Error("Incomplete API inventory");
     return response.json();
   };
   const candidates = await api(`commits/${sha}/pulls?per_page=100`);
