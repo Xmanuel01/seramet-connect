@@ -24,9 +24,7 @@ try {
   await page.getByText(/marketplace order\(s\) awaiting confirmation/).waitFor({ timeout: 30_000 });
   await page.keyboard.press("Escape");
   await page.screenshot({ path: output + "/orders-desktop.png", fullPage: true });
-  const first = page
-    .getByRole("row")
-    .filter({ has: page.getByText(reference, { exact: true }) });
+  const first = page.getByRole("row").filter({ has: page.getByText(reference, { exact: true }) });
   await first.getByRole("button").click();
   const accept = page.getByRole("button", { name: "Accept order", exact: true });
   await accept.waitFor();
@@ -126,10 +124,7 @@ try {
     await page.setViewportSize({ width, height: 844 });
     await page.getByRole("button", { name: "Orders", exact: true }).click();
     if (width < 768)
-      await page
-        .getByRole("button", { name: "View order", exact: true })
-        .first()
-        .waitFor();
+      await page.getByRole("button", { name: "View order", exact: true }).first().waitFor();
     else await page.getByText("SAMPLE-1", { exact: true }).waitFor();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > innerWidth + 1,
