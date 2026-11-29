@@ -15,7 +15,7 @@ function presentationShape(filename, line) {
     const declaration = /^(\s*--[\w-]+:\s*)([\w#.% -]+)(;\s*)$/.exec(line);
     return declaration ? declaration[1] + "<value>" + declaration[3] : null;
   }
-  const literal = /\b(className|title|sub|aria-label)="([\w\s#.%:/\[\](),&-]+)"/g;
+  const literal = /\b(className|title|sub|aria-label)="([\w\s#.%:/(),&-]+)"/g;
   const matches = [...line.matchAll(literal)];
   if (matches.length !== 1 || /url\s*\(/i.test(matches[0][2])) return null;
   return line.replace(literal, '$1="<value>"');
@@ -111,8 +111,7 @@ async function main() {
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) throw new Error(`GitHub API failed: ${response.status}`);
-    if (response.headers.get("link")?.includes('rel="next"'))
-      throw new Error("Incomplete API inventory");
+    if (response.headers.get("link")?.includes('rel="next"')) throw new Error("Incomplete API inventory");
     return response.json();
   };
   const candidates = await api(`commits/${sha}/pulls?per_page=100`);
