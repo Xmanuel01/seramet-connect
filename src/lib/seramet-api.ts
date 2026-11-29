@@ -7,13 +7,12 @@ import {
   exchangeUberAuthorizationCode,
   listUberStores,
   sealUberLinkTicket,
+  resolveUberWebhookEnvironment,
   uberCallbackPath,
-  uberDeliveryEnvironment,
   uberLinkReturnPath,
   uberPlatformCredentials,
   uberWebhookPath,
   verifyUberLinkState,
-  verifyUberSignature,
 } from "@/integrations/delivery/uber-eats/store-link";
 import { uberEatsDefinition } from "@/integrations/delivery/uber-eats/adapter";
 import { unmatchedDirectPayments } from "@/payments/mpesa-matching";
@@ -1037,12 +1036,26 @@ async function receiveIntegrationWebhook(
  */
 export async function receiveUberPlatformWebhook(request: Request, env: SerametEnv) {
   const rawBody = await readBoundedBody(request, 1_048_576);
-  const environment = uberDeliveryEnvironment(request.headers.get("x-environment"));
-  const credentials = uberPlatformCredentials(env, environment);
-  if (!credentials) throw new SerametHttpError(503, "Uber Eats is not configured on this server");
   const signature = request.headers.get("x-uber-signature") ?? "";
-  if (!(await verifyUberSignature(rawBody, signature, credentials.webhookSigningSecret)))
+  const verified = await resolveUberWebhookEnvironment(
+    env,
+    rawBody,
+    signature,
+    request.headers.get("x-environment"),
+  );
+  if ("error" in verified) {
+    console.warn(
+      JSON.stringify({
+        event: "uber_webhook_rejected",
+        reason: verified.error,
+        environmentHeader: request.headers.get("x-environment") ?? null,
+      }),
+    );
+    if (verified.error === "unconfigured")
+      throw new SerametHttpError(503, "Uber Eats is not configured on this server");
     throw new SerametHttpError(401, "Webhook signature is invalid");
+  }
+  const { environment } = verified;
   let storeId: string | undefined;
   try {
     const parsed = JSON.parse(new TextDecoder().decode(rawBody)) as {
@@ -1068,17 +1081,25 @@ export async function receiveUberPlatformWebhook(request: Request, env: SerametE
         .all<{ connection_id: string }>()
     ).results ?? [];
   if (owners.length !== 1) {
-    console.warn(
+    console.error(
       JSON.stringify({
         event: "uber_webhook_unrouted",
         environment,
+        storeId,
         reason: owners.length ? "store linked to more than one connection" : "store not linked",
       }),
     );
+    // Two live links for one store is a Seramet fault: answer with an error so Uber retries the
+    // order once the links are repaired, instead of acknowledging and losing it.
+    if (owners.length) throw new SerametHttpError(503, "Uber store link is ambiguous");
     return new Response(null, { status: 200 });
   }
+  // The signature has proven which Uber app sent this, so the connection sees that environment
+  // even when Uber left the header out.
+  const headers = new Headers(request.headers);
+  headers.set("x-environment", environment.toLowerCase());
   return receiveIntegrationWebhook(
-    new Request(request.url, { method: "POST", headers: request.headers, body: rawBody }),
+    new Request(request.url, { method: "POST", headers, body: rawBody }),
     env,
     uberEatsDefinition.code,
     owners[0]!.connection_id,

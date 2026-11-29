@@ -1654,6 +1654,109 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
     ).toMatchObject({ status: "MAPPED" });
   });
 
+  it("queues readiness for several stores on the same branch without job ID collisions", async () => {
+    const prefix = "connection-provider-delivery-uber-eats-546bed1f-a40f-483b-ab4a-0fc5b51f36c4";
+    const stores = ["32324577-4289-4", "0279fa12-719b-4", "a9c6f1f6-f606-4"];
+    for (const externalId of stores) {
+      const connectionId = `${prefix}-${externalId}`;
+      await service.configureProviderConnection({
+        id: connectionId,
+        branchId,
+        providerId: "provider-delivery-uber-eats",
+        environment: "SANDBOX",
+        secretReference: "managed://configured/uber",
+        configuration: { externalStoreId: externalId },
+      });
+      expect(
+        await service.configureExternalMapping({
+          connectionId,
+          branchId,
+          resourceType: "STORE",
+          internalId: branchId,
+          externalId,
+          status: "MAPPED",
+          reviewConfirmed: true,
+        }),
+      ).toMatchObject({ status: "MAPPED" });
+    }
+    const jobs = await db
+      .prepare(
+        "SELECT id,idempotency_key FROM worker_jobs WHERE tenant_id=? AND idempotency_key LIKE 'setup-mapping-readiness:%'",
+      )
+      .bind(tenantId)
+      .all<{ id: string; idempotency_key: string }>();
+    expect(jobs.results).toHaveLength(stores.length);
+    expect(new Set(jobs.results?.map((job) => job.id)).size).toBe(stores.length);
+    expect(new Set(jobs.results?.map((job) => job.idempotency_key)).size).toBe(stores.length);
+    const mappings = await service.listExternalMappings();
+    expect(mappings.filter((mapping) => mapping.resourceType === "STORE")).toHaveLength(
+      stores.length,
+    );
+  });
+
+  it("keeps store mappings apart when long connection ids differ only past 80 characters", async () => {
+    // The mapping id input is `${connectionId}:STORE:${externalId}`; with this prefix the old
+    // 80-character cut left every store with the same mapping id, and each link overwrote the last.
+    const prefix =
+      "connection-provider-delivery-uber-eats-546bed1f-a40f-483b-ab4a-0fc5b51f36c4-store";
+    const stores = ["32324577-4289-4b84-b874-535a538e79e7", "0279fa12-719b-417e-96fd-52cc81f307c6"];
+    const ids: string[] = [];
+    for (const externalId of stores) {
+      const connectionId = `${prefix}-${externalId}`;
+      await service.configureProviderConnection({
+        id: connectionId,
+        branchId,
+        providerId: "provider-delivery-uber-eats",
+        environment: "SANDBOX",
+        secretReference: "managed://configured/uber",
+        configuration: { externalStoreId: externalId },
+      });
+      const mapping = {
+        connectionId,
+        branchId,
+        resourceType: "STORE" as const,
+        internalId: branchId,
+        externalId,
+        status: "MAPPED" as const,
+        reviewConfirmed: true,
+      };
+      const first = await service.configureExternalMapping(mapping);
+      // Saving the same store again keeps its mapping instead of adding another.
+      expect((await service.configureExternalMapping(mapping)).id).toBe(first.id);
+      ids.push(first.id);
+    }
+    expect(new Set(ids).size).toBe(stores.length);
+    const mappings = (await service.listExternalMappings()).filter(
+      (mapping) => mapping.resourceType === "STORE" && mapping.connectionId.startsWith(prefix),
+    );
+    expect(mappings.map((mapping) => mapping.externalId).sort()).toEqual([...stores].sort());
+  });
+
+  it("does not let an older readiness calculation overwrite a newer one", async () => {
+    const scopeKey = `BRANCH:${branchId}`;
+    await service.recalculateReadiness(branchId, true);
+    // A newer calculation has already saved (its stamp is later than any about to start).
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await db
+      .prepare(
+        "UPDATE setup_stage_snapshots SET calculated_at=?,progress_bps=1234 WHERE tenant_id=? AND scope_key=?",
+      )
+      .bind(later, tenantId, scopeKey)
+      .run();
+    await service.recalculateReadiness(branchId, true);
+    const rows = await db
+      .prepare(
+        "SELECT calculated_at,progress_bps FROM setup_stage_snapshots WHERE tenant_id=? AND scope_key=?",
+      )
+      .bind(tenantId, scopeKey)
+      .all<{ calculated_at: string; progress_bps: number }>();
+    expect(rows.results?.length).toBeGreaterThan(0);
+    for (const row of rows.results ?? []) {
+      expect(row.calculated_at).toBe(later);
+      expect(Number(row.progress_bps)).toBe(1234);
+    }
+  });
+
   it("keeps device health unknown until observed and marks test documents", async () => {
     const device = await service.configureDevice({
       branchId,
