@@ -86,6 +86,36 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
         inRange(order.createdAt, order.businessDate) &&
         !["DRAFT", "HELD", "CANCELLED", "REFUNDED"].includes(order.status),
     );
+    const periodInvoiceIds = new Set(
+      input.state.bills
+        .filter(
+          (bill) =>
+            bill.branchId === branch.id &&
+            inRange(bill.issuedAt, bill.businessDate) &&
+            !["DRAFT_BILL", "VOID", "MERGED", "SPLIT"].includes(bill.status),
+        )
+        .map((bill) => bill.id),
+    );
+    const marketplaceOutstandingMinor = sumMinor(
+      input.state.marketplaceReceivables
+        .filter(
+          (row) =>
+            row.tenantId === input.tenantId &&
+            row.branchId === branch.id &&
+            row.currency === input.currency &&
+            periodInvoiceIds.has(row.invoiceId) &&
+            !["CANCELLED", "SETTLED"].includes(row.status),
+        )
+        .map((row) =>
+          parseMajorAmount(
+            Math.max(
+              0,
+              (row.platformExpectedAmount ?? row.externallyCollectedAmount) - row.settledAmount,
+            ),
+            input.currency,
+          ),
+        ),
+    );
     const movements = input.state.stockMovements.filter(
       (movement) =>
         branchMatches(movement.branchId ?? movement.branch, branch) &&
@@ -114,6 +144,7 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
       costMinor,
       netRevenueMinor,
       collectedMinor,
+      marketplaceOutstandingMinor,
       currentBusinessDate,
       projectionFor,
     };
@@ -203,7 +234,51 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
     };
   });
 
+  // Rank settled orders by recorded item value, not invoice totals: split bills must
+  // not count the same ordered product twice. Item value is before invoice adjustments.
+  const products = new Map<string, { name: string; quantity: number; valueMinor: number }>();
+  for (const order of branchReports.flatMap((report) => report.orders)) {
+    if (!["PAID", "PROVIDER_RECEIVABLE"].includes(order.paymentStatus)) continue;
+    for (const line of order.lines) {
+      if (line.quantity <= 0 || line.productionStatus === "CANCELLED") continue;
+      const key = line.productId ? `product:${line.productId}` : `name:${line.name}`;
+      const product = products.get(key) ?? { name: line.name, quantity: 0, valueMinor: 0 };
+      product.quantity += line.quantity;
+      product.valueMinor = sumMinor([
+        product.valueMinor,
+        parseMajorAmount(line.quantity * line.unitPrice, input.currency),
+      ]);
+      products.set(key, product);
+    }
+  }
+  const topProducts = [...products.entries()].map(([id, product]) => ({
+    id,
+    name: product.name,
+    quantity: product.quantity,
+    value: majorFromMinor(product.valueMinor, input.currency),
+  }));
+  const tenderTotals = new Map<string, number>();
+  for (const report of branchReports) {
+    for (const projection of report.projections) {
+      for (const tender of projection.tenders) {
+        tenderTotals.set(
+          tender.method,
+          sumMinor([tenderTotals.get(tender.method) ?? 0, tender.amountMinor]),
+        );
+      }
+    }
+  }
+  const paymentBreakdown = [...tenderTotals.entries()]
+    .map(([method, minor]) => ({ method, value: majorFromMinor(minor, input.currency) }))
+    .sort((a, b) => b.value - a.value || a.method.localeCompare(b.method));
+
   return {
+    topProducts,
+    paymentBreakdown,
+    marketplaceOutstanding: majorFromMinor(
+      sumMinor(branchReports.map((report) => report.marketplaceOutstandingMinor)),
+      input.currency,
+    ),
     netSales: majorFromMinor(
       sumMinor(branchReports.map((report) => report.netRevenueMinor)),
       input.currency,
