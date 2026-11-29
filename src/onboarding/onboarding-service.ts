@@ -3811,10 +3811,30 @@ export class OnboardingService {
     await this.requireMarketplaceChannel(orderChannelId);
     // One connection per Uber store: a branch can sell through several Uber storefronts (for
     // example two brands cooked in one kitchen), and each keeps its own link and health.
-    const connectionId = stableId(
-      "connection",
-      `${uberEatsDefinition.id}:${ticket.branchId}:${store.storeId.toLowerCase()}`,
-    );
+    // Linking a store again reuses its connection (older ids were cut to 80 characters, which
+    // could make two stores on one branch share an id).
+    const previous = await this.db
+      .prepare(
+        `SELECT c.id FROM provider_connections c
+         JOIN provider_mappings m ON m.tenant_id=c.tenant_id AND m.connection_id=c.id
+         WHERE c.tenant_id=? AND c.branch_id=? AND c.provider_id=? AND c.environment=?
+           AND m.resource_type='STORE' AND LOWER(m.external_id)=LOWER(?)
+         ORDER BY m.created_at LIMIT 1`,
+      )
+      .bind(
+        this.actor.tenantId,
+        ticket.branchId,
+        uberEatsDefinition.id,
+        ticket.environment,
+        store.storeId,
+      )
+      .first<{ id: string }>();
+    const connectionId =
+      previous?.id ??
+      uniqueStableId(
+        "connection",
+        `${uberEatsDefinition.id}:${ticket.branchId}:${store.storeId.toLowerCase()}`,
+      );
     const owner = await this.uberStoreOwner(store.storeId, ticket.environment);
     if (owner && (owner.tenant_id !== this.actor.tenantId || owner.connection_id !== connectionId))
       throw validation("This Uber store is already linked to another Seramet location");
@@ -3862,21 +3882,51 @@ export class OnboardingService {
         metadata: { displayName: store.name, linkedThrough: "UBER_SIGN_IN" },
       });
     } catch (error) {
-      await deprovisionUberStore({
-        fetch: (url, init) => fetch(url, init),
-        environment: ticket.environment,
-        accessToken: ticket.merchantAccessToken,
-        storeId: store.storeId,
-      }).catch((undo: unknown) =>
-        console.warn(
+      // A failure after the link is saved (for example its follow-up readiness job) must not
+      // switch the store off at Uber: Uber would then send its orders to the tablet instead of
+      // Seramet while Seramet still shows the store as linked.
+      const saved = await this.db
+        .prepare(
+          `SELECT 1 AS ok FROM provider_mappings
+           WHERE tenant_id=? AND connection_id=? AND resource_type='STORE' AND status='MAPPED'
+             AND LOWER(external_id)=LOWER(?) LIMIT 1`,
+        )
+        .bind(this.actor.tenantId, connectionId, store.storeId)
+        .first<{ ok: number }>()
+        .catch(() => null);
+      if (saved) {
+        console.error(
           JSON.stringify({
-            event: "uber_store_activation_undo_failed",
+            event: "uber_store_link_follow_up_failed",
             environment: ticket.environment,
-            message: undo instanceof Error ? undo.message : "unknown",
+            connectionId,
+            message: error instanceof Error ? error.message : "unknown",
           }),
-        ),
-      );
-      throw error;
+        );
+        connection = {
+          id: connectionId,
+          status: "CONFIGURED",
+          providerId: uberEatsDefinition.id,
+          capabilities: uberEatsDefinition.capabilities,
+          secretConfigured: true,
+        };
+      } else {
+        await deprovisionUberStore({
+          fetch: (url, init) => fetch(url, init),
+          environment: ticket.environment,
+          accessToken: ticket.merchantAccessToken,
+          storeId: store.storeId,
+        }).catch((undo: unknown) =>
+          console.warn(
+            JSON.stringify({
+              event: "uber_store_activation_undo_failed",
+              environment: ticket.environment,
+              message: undo instanceof Error ? undo.message : "unknown",
+            }),
+          ),
+        );
+        throw error;
+      }
     }
     // Two restaurants linking the same store at once: the earlier link keeps it.
     const winner = await this.uberStoreOwner(store.storeId, ticket.environment);
@@ -4040,10 +4090,19 @@ export class OnboardingService {
       if (!item) throw validation("Mapped menu item is not active in this tenant");
     }
     const provider = getProviderRegistry().get(connection.provider_id);
-    const id = stableId(
-      "mapping",
-      `${input.connectionId}:${input.resourceType}:${input.externalId}`,
-    );
+    // An existing mapping of the same external record keeps its id (older ids were cut to 80
+    // characters); a new one gets an id that stays unique however long the connection id is.
+    const existing = await this.db
+      .prepare(
+        `SELECT id FROM provider_mappings
+         WHERE tenant_id=? AND connection_id=? AND resource_type=? AND LOWER(external_id)=LOWER(?)
+         ORDER BY created_at LIMIT 1`,
+      )
+      .bind(this.actor.tenantId, input.connectionId, input.resourceType, input.externalId)
+      .first<{ id: string }>();
+    const id =
+      existing?.id ??
+      uniqueStableId("mapping", `${input.connectionId}:${input.resourceType}:${input.externalId}`);
     const stamp = now();
     await createIntegrationRepository(this.db).upsertMapping({
       id,
@@ -4958,11 +5017,29 @@ export class OnboardingService {
       : results.some((row) => row.status === "WARNING")
         ? "WARNING"
         : "READY";
-    if (persist) {
+    // Two recalculations of one scope can overlap (one job per mapping change). A calculation
+    // that started earlier must not replace one that started later and already saved: it read
+    // older facts. The check below skips that case; the guarded delete covers the race where
+    // the newer one saves between the check and this write (its rows then block the inserts,
+    // and this older batch rolls back as a whole).
+    const newer =
+      persist &&
+      (await this.db
+        .prepare(
+          `SELECT 1 AS newer FROM setup_stage_snapshots
+           WHERE tenant_id=? AND scope_key=? AND calculated_at>? LIMIT 1`,
+        )
+        .bind(this.actor.tenantId, scopeKey, stamp)
+        .first<{ newer: number }>());
+    if (persist && !newer) {
       const statements: D1PreparedStatement[] = [
         this.db
-          .prepare("DELETE FROM setup_readiness_results WHERE tenant_id=? AND scope_key=?")
-          .bind(this.actor.tenantId, scopeKey),
+          .prepare(
+            `DELETE FROM setup_readiness_results WHERE tenant_id=? AND scope_key=?
+             AND NOT EXISTS (SELECT 1 FROM setup_stage_snapshots s
+               WHERE s.tenant_id=? AND s.scope_key=? AND s.calculated_at>?)`,
+          )
+          .bind(this.actor.tenantId, scopeKey, this.actor.tenantId, scopeKey, stamp),
       ];
       for (const row of results) statements.push(this.readinessStatement(row, scopeKey, stamp));
       for (const stage of stages) {
@@ -4974,7 +5051,8 @@ export class OnboardingService {
                VALUES (?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(tenant_id,scope_key,section_key) DO UPDATE SET status=excluded.status,
                  readiness_status=excluded.readiness_status,progress_bps=excluded.progress_bps,
-                 evidence_json=excluded.evidence_json,calculated_at=excluded.calculated_at`,
+                 evidence_json=excluded.evidence_json,calculated_at=excluded.calculated_at
+               WHERE setup_stage_snapshots.calculated_at<=excluded.calculated_at`,
             )
             .bind(
               this.actor.tenantId,
@@ -7783,6 +7861,31 @@ export function stableId(prefix: string, value: string) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 80)}`;
+}
+
+/**
+ * Like `stableId`, but a value too long for 80 characters keeps a hash of the whole value, so
+ * two long values that share a prefix (connection ids of several stores on one branch) no longer
+ * get the same id. Values that fit are unchanged, so existing short ids stay the same.
+ */
+export function uniqueStableId(prefix: string, value: string) {
+  const slug = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (slug.length <= 80) return `${prefix}-${slug}`;
+  return `${prefix}-${slug.slice(0, 63).replace(/-$/, "")}-${fnv64(value.trim().toLowerCase())}`;
+}
+
+/** 64-bit FNV-1a as 16 hex characters: a short, deterministic fingerprint (not a secret). */
+function fnv64(value: string) {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(value)) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, "0");
 }
 function clean(value: string) {
   return value.trim().replace(/\s+/g, " ");

@@ -412,6 +412,39 @@ export async function verifyUberSignature(rawBody: Uint8Array, signature: string
   );
 }
 
+/**
+ * The key Uber signs this app's webhooks with: the dashboard's "Basic HMAC" key when one is
+ * saved (then a client-secret signature is refused), otherwise the client secret.
+ */
+export function uberWebhookKeys(env: UberPlatformEnv, environment: UberEnvironment) {
+  const credentials = uberPlatformCredentials(env, environment);
+  return credentials ? [credentials.webhookSigningSecret] : [];
+}
+
+/**
+ * Finds which Uber app (sandbox or live) signed a webhook. The `X-Environment` header is only a
+ * hint for which app to try first: the signature decides, so a missing or unexpected header can
+ * no longer send a sandbox order down the live path (where no store matches) and drop it.
+ */
+export async function resolveUberWebhookEnvironment(
+  env: UberPlatformEnv,
+  rawBody: Uint8Array,
+  signature: string,
+  header: string | null | undefined,
+): Promise<{ environment: UberEnvironment } | { error: "unconfigured" | "signature" }> {
+  const hinted = header?.trim() ? uberDeliveryEnvironment(header) : undefined;
+  const order: UberEnvironment[] =
+    hinted === "SANDBOX" ? ["SANDBOX", "PRODUCTION"] : ["PRODUCTION", "SANDBOX"];
+  let configured = false;
+  for (const environment of order) {
+    for (const key of uberWebhookKeys(env, environment)) {
+      configured = true;
+      if (await verifyUberSignature(rawBody, signature, key)) return { environment };
+    }
+  }
+  return { error: configured ? "signature" : "unconfigured" };
+}
+
 /** Uber marks each delivery `sandbox` or `production`; anything else is treated as production. */
 export function uberDeliveryEnvironment(header: string | null | undefined): UberEnvironment {
   return header?.trim().toLowerCase() === "sandbox" ? "SANDBOX" : "PRODUCTION";
