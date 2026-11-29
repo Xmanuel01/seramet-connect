@@ -19,21 +19,37 @@ test("literal UI changes are eligible, executable or out-of-scope changes are no
   assert.equal(eligibleFiles([{ ...view, patch: undefined }], 1), false);
   assert.equal(
     eligibleFiles(
-      [{ ...view, patch: '@@ -1 +1 @@\n-<PanelHead title="Old" />\n+<PanelHead title="New" onClick={mutate} />' }],
+      [
+        {
+          ...view,
+          patch: '@@ -1 +1 @@\n-<PanelHead title="Old" />\n+<PanelHead title="New" onClick={mutate} />',
+        },
+      ],
       1,
     ),
     false,
   );
   assert.equal(
     eligibleFiles(
-      [{ ...view, patch: '@@ -1 +1 @@\n-<div className="p-2" />\n+<div className="bg-[url(https://example.com)]" />' }],
+      [
+        {
+          ...view,
+          patch: '@@ -1 +1 @@\n-<div className="p-2" />\n+<div className="bg-[url(https://example.com)]" />',
+        },
+      ],
       1,
     ),
     false,
   );
   assert.equal(
     eligibleFiles(
-      [{ ...view, filename: "src/styles.css", patch: "@@ -1 +1 @@\n-  --radius: 4px;\n+  --radius: 6px;" }],
+      [
+        {
+          ...view,
+          filename: "src/styles.css",
+          patch: "@@ -1 +1 @@\n-  --radius: 4px;\n+  --radius: 6px;",
+        },
+      ],
       1,
     ),
     true,
