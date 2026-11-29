@@ -37,14 +37,19 @@ export function MarketplaceConnections({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Connected stores</h2>
         {canManage && (
-          <a href="/seramet-setup?section=DELIVERY_INTEGRATIONS" className="inline-flex gap-2 text-primary">
+          <a
+            href="/seramet-setup?section=DELIVERY_INTEGRATIONS"
+            className="inline-flex gap-2 text-primary"
+          >
             <Settings className="h-4 w-4" />
             Connect or manage stores
           </a>
         )}
       </div>
       {!connections.length && (
-        <p className="py-8 text-muted-foreground">No delivery apps are linked to this branch. Connect an app to get started.</p>
+        <p className="py-8 text-muted-foreground">
+          No delivery apps are linked to this branch. Connect an app to get started.
+        </p>
       )}
       {connections.map((connection) => {
         const health = diagnostics.health.find((row) => row.connectionId === connection.id);
@@ -100,7 +105,10 @@ export function MarketplaceConnections({
           },
         ];
         return (
-          <article key={connection.id} className="rounded-xl border border-border bg-card p-4 shadow-card">
+          <article
+            key={connection.id}
+            className="rounded-xl border border-border bg-card p-4 shadow-card"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-semibold">{connection.displayName}</h3>
