@@ -1,0 +1,39 @@
+name: Authorize allowlisted presentation releases
+
+on:
+  workflow_run:
+    workflows:
+      - Seramet CI
+      - Verify Pilot Browser Workflows
+      - Seramet Certification Contract (cheap PR guard)
+      - Verify menu import PostgreSQL
+    types: [completed]
+
+# This workflow executes only trusted default-branch code, never the PR.
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: write
+
+concurrency:
+  group: low-risk-ui-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  authorize-presentation:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test scripts/low-risk-ui-release.test.mjs
+      - run: node scripts/low-risk-ui-release.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
