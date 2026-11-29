@@ -8,8 +8,58 @@ Main retains strict current-commit GitHub Actions checks (`validate`,
 `postgres-crm`, `postgres-recovery-fixture`), administrator enforcement,
 conversation resolution, and bans on force-push/deletion. It additionally
 requires `owner-approved-production-candidate`, an explicit owner approval of
-the exact tested commit for production promotion. A new push has no approval
+the exact tested commit for production promotion, except the standing presentation
+authorization described below. A new push has no approval
 status and cannot reuse an old commit's approval.
+
+## Standing authorization for narrowly scoped presentation changes
+
+The owner authorized a limited automatic approval path on 29 November 2026.
+This policy amendment requires its own exact-commit owner approval and
+successful CI before activation on main. Until it is merged, the existing
+manual release procedure remains authoritative.
+
+The trusted default-branch workflow `low-risk-ui-release.yml` may publish
+the existing required production-candidate status on the exact tested head of
+an open, non-draft, same-repository PR authored by the owner. The status
+description identifies standing policy authorization, not a human review.
+Ordinary PR CI remains read-only and cannot publish this status. The privileged
+workflow never checks out or executes candidate code, installs candidate
+dependencies, or consumes candidate artifacts.
+
+Initially only literal presentation attribute replacements in the dashboard
+route and simple CSS custom-property value replacements qualify. Dashboard
+changes are confirmed with the TypeScript parser (installed from the default
+branch lockfile with install scripts disabled): only string values of real
+`className`, `title`, `sub` or `aria-label` JSX attributes may differ, so
+lookalike text in strings, template literals, comments or JSX children is
+denied. An incomplete diff or check inventory, a rename, an added/deleted file,
+an executable change, a source that does not parse, or a missing, pending or
+failing check denies automated authorization. The three core checks plus the
+browser (`two-terminal`) and certification-contract checks, whose workflows
+always run for the allowlisted paths, must all be present and successful at
+the current candidate SHA.
+
+The gate re-evaluates on every start and completion of a watched workflow. A
+failed, cancelled or restarted run, or a PR that no longer qualifies, replaces
+a standing authorization with a failing status until a fresh successful
+evaluation. It never alters an explicit owner approval. GitHub API rate limits,
+server errors and timeouts are retried a bounded number of times (four
+attempts, at most 30 seconds between them) before the gate fails closed.
+Main remains protected by strict current checks, conversation resolution,
+administrator enforcement, and bans on force pushes and deletions.
+
+Any financial calculation, navigation permission, integration, database,
+security, backend, shared component or release-policy change stays on the
+explicit owner-approval path. Expand the allowlist only by an independently
+approved policy amendment. This classification is intentionally conservative;
+it is not a claim that every presentation change is harmless.
+
+The operator can merge qualifying PRs after status issuance, normal review and
+visual verification without a fresh owner comment. The workflow does not
+itself merge or deploy, or issue staging authorization. If a PR was draft when
+its checks completed, mark it ready and rerun a monitored check. If authorization
+cannot be obtained, use the existing manual procedure, never disable a gate.
 
 Staging approval is a separate scope. It cannot create the production approval
 status. Because the existing Cloudflare connection may publish main, approving
@@ -38,7 +88,7 @@ the approval before any operator-controlled merge or deployment.
 
 This is an owner-controlled workflow, not two-person separation of duties.
 The repository currently has only the owner as a writer, workflow credentials
-default to read-only, and CI does not receive permission to publish this status.
+default to read-only, and ordinary candidate CI does not receive permission to publish this status. The separate trusted presentation gate is the narrowly scoped exception.
 Reassess status-publishing permissions before adding collaborators or granting
 automation write access. An owner/admin credential remains a high-trust secret.
 
