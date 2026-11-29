@@ -28,10 +28,24 @@ workflow never checks out or executes candidate code, installs candidate
 dependencies, or consumes candidate artifacts.
 
 Initially only literal presentation attribute replacements in the dashboard
-route and simple CSS custom-property value replacements qualify. An incomplete
-diff or check inventory, a rename, an added/deleted file, an executable change,
-or a missing, pending or failing check denies automated authorization. All
-three existing required core checks must pass at the current candidate SHA.
+route and simple CSS custom-property value replacements qualify. Dashboard
+changes are confirmed with the TypeScript parser (installed from the default
+branch lockfile with install scripts disabled): only string values of real
+`className`, `title`, `sub` or `aria-label` JSX attributes may differ, so
+lookalike text in strings, template literals, comments or JSX children is
+denied. An incomplete diff or check inventory, a rename, an added/deleted file,
+an executable change, a source that does not parse, or a missing, pending or
+failing check denies automated authorization. The three core checks plus the
+browser (`two-terminal`) and certification-contract checks, whose workflows
+always run for the allowlisted paths, must all be present and successful at
+the current candidate SHA.
+
+The gate re-evaluates on every start and completion of a watched workflow. A
+failed, cancelled or restarted run, or a PR that no longer qualifies, replaces
+a standing authorization with a failing status until a fresh successful
+evaluation. It never alters an explicit owner approval. GitHub API rate limits,
+server errors and timeouts are retried a bounded number of times (four
+attempts, at most 30 seconds between them) before the gate fails closed.
 Main remains protected by strict current checks, conversation resolution,
 administrator enforcement, and bans on force pushes and deletions.
 
