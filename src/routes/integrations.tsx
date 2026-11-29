@@ -36,7 +36,8 @@ function Integrations() {
   const { activeTenantId, branchId, branchRecords, platformState, currentUser } = useAppContext();
   const { section: requestedSection } = Route.useSearch();
   const navigate = useNavigate();
-  const section: IntegrationSection = requestedSection === "delivery" ? "Delivery apps" : "Payments";
+  const section: IntegrationSection =
+    requestedSection === "delivery" ? "Delivery apps" : "Payments";
   const registeredAdapters = getProviderRegistry().list();
   const registeredById = new Map(
     registeredAdapters.map((adapter) => [adapter.definition.id, adapter.definition]),
@@ -139,12 +140,18 @@ function DeliveryConnections() {
         if (!response.ok || payload.ok === false) throw new Error("Connection check failed");
         if (signal?.aborted) return;
         setDiagnostics({
-          events: (payload.events ?? []).filter((row) => !row.branchId || row.branchId === branchId),
+          events: (payload.events ?? []).filter(
+            (row) => !row.branchId || row.branchId === branchId,
+          ),
           mappings: (payload.mappings ?? []).filter(
             (row) => !row.branchId || row.branchId === branchId,
           ),
-          outbox: (payload.outbox ?? []).filter((row) => !row.branchId || row.branchId === branchId),
-          health: (payload.health ?? []).filter((row) => !row.branchId || row.branchId === branchId),
+          outbox: (payload.outbox ?? []).filter(
+            (row) => !row.branchId || row.branchId === branchId,
+          ),
+          health: (payload.health ?? []).filter(
+            (row) => !row.branchId || row.branchId === branchId,
+          ),
         });
         setNotice("");
       } catch {
