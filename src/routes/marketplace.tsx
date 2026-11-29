@@ -596,7 +596,7 @@ function MarketplaceControlCentre() {
               aria-label="Order stage"
               className="my-4 flex gap-2 overflow-x-auto pb-2"
             >
-              {orderStages.map((value) => (
+              {orderStages.filter((value) => value !== "Completed").map((value) => (
                 <button
                   key={value}
                   role="tab"
@@ -620,7 +620,7 @@ function MarketplaceControlCentre() {
             </div>
           )}
           {selectedOrder?.externalSource && (
-            <section className="my-4 border-y border-border py-4 space-y-3">
+            <section className="my-4 space-y-3 rounded-xl border border-border bg-card p-4 shadow-card">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-lg font-semibold">
                   Order{" "}
@@ -629,21 +629,31 @@ function MarketplaceControlCentre() {
                 </h2>
                 <Btn onClick={() => setSelectedOrderId("")}>Close</Btn>
               </div>
-              <div>
-                {selectedOrder.customer} · {formatMoney(selectedOrder.total)} ·{" "}
-                {selectedOrder.externalSource.externallyPaid
-                  ? "Paid to marketplace"
-                  : "Collection due"}
+              <div className="grid gap-2 sm:grid-cols-3">
+                <Mini label="Customer" value={selectedOrder.customer} />
+                <Mini label="Order total" value={formatMoney(selectedOrder.total)} />
+                <Mini
+                  label="Payment"
+                  value={selectedOrder.externalSource.externallyPaid ? "Paid through app" : "Collection due"}
+                />
               </div>
-              <ul className="space-y-1">
+              <h3 className="text-sm font-semibold">Order items</h3>
+              <ul className="divide-y divide-border rounded-md border border-border px-3">
                 {selectedOrder.lines.map((line) => (
-                  <li key={line.id}>
-                    {line.quantity} × {line.name}
-                    {line.itemNote ? ` — ${line.itemNote}` : ""}
+                  <li key={line.id} className="py-2 text-sm">
+                    <div className="font-medium">{line.quantity} × {line.name}</div>
+                    {line.itemNote && (
+                      <p className="mt-1 text-xs text-muted-foreground">{line.itemNote}</p>
+                    )}
                   </li>
                 ))}
               </ul>
-              {selectedOrder.kitchenNote && <p>{selectedOrder.kitchenNote}</p>}
+              {selectedOrder.kitchenNote && (
+                <p className="rounded-md bg-secondary/40 p-3 text-sm">
+                  <span className="font-semibold">Kitchen instructions: </span>
+                  {selectedOrder.kitchenNote}
+                </p>
+              )}
               {selectedOrder.delivery?.rider && <p>Courier: {selectedOrder.delivery.rider}</p>}
               {selectedOrder.externalSource.scheduledFor && (
                 <p>
@@ -677,6 +687,7 @@ function MarketplaceControlCentre() {
                       />
                     </label>
                     <Btn
+                      variant="primary"
                       disabled={
                         working ||
                         !orderProvider?.capabilities.includes("ACCEPT_ORDER") ||
@@ -693,7 +704,7 @@ function MarketplaceControlCentre() {
                       }
                     >
                       <Check className="h-4 w-4" />
-                      Accept
+                      Accept order
                     </Btn>
                     <label className="text-sm">
                       Rejection reason
@@ -746,7 +757,7 @@ function MarketplaceControlCentre() {
                       }
                     >
                       <X className="h-4 w-4" />
-                      Reject
+                      Reject order
                     </Btn>
                   </div>
                 )}
@@ -815,7 +826,7 @@ function MarketplaceControlCentre() {
                       }
                     >
                       <RefreshCw className="h-4 w-4" />
-                      Verify with provider
+                      Check with delivery app
                     </Btn>
                     {decision.lastError && (
                       <p className="w-full break-words text-sm text-destructive">
@@ -864,7 +875,7 @@ function MarketplaceControlCentre() {
           </div>
           <Panel>
             <PanelHead
-              title={history ? "Order history" : stage}
+              title={history ? "Order history" : stage === "All active" ? "Active orders" : stage}
               sub={branchLabel}
               right={<RefreshCw className="h-4 w-4 text-primary" />}
             />
@@ -1341,7 +1352,62 @@ function MarketplaceControlCentre() {
         </div>
       )}
       {tab === "STORES" && (
-        <div className="mt-4 grid gap-4">
+        <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <Panel>
+            <PanelHead title="Your online stores" sub="Select a store to manage its availability" />
+            <div className="divide-y divide-border">
+              {connections.map((connection) => {
+                const mapping = diagnostics.mappings.find(
+                  (row) => row.connectionId === connection.id && row.resourceType === "STORE",
+                );
+                const provider = providers.find((row) => row.id === connection.providerId);
+                const confirmed = mapping?.metadata["confirmedStoreStatus"];
+                const label = mapping?.syncStatus === "FAILED"
+                  ? "Needs attention"
+                  : mapping?.syncStatus === "PENDING"
+                    ? "Updating store"
+                    : typeof confirmed === "string"
+                      ? `Confirmed: ${confirmed.toLowerCase()}`
+                      : "Status not verified";
+                return (
+                  <div key={connection.id} className="space-y-3 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="break-words font-semibold">{connection.displayName}</div>
+                        <div className="text-xs text-muted-foreground">{provider?.displayName ?? "Delivery app"}</div>
+                      </div>
+                      <Status>{label}</Status>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Btn
+                        variant={connection.id === selectedConnectionId ? "primary" : "default"}
+                        onClick={() => {
+                          setSelectedConnectionId(connection.id);
+                          setPreview(null);
+                          setPreviewMenu(null);
+                          setSelectedItems([]);
+                        }}
+                      >
+                        Manage store
+                      </Btn>
+                      <Btn
+                        onClick={() => {
+                          setSelectedConnectionId(connection.id);
+                          setPreview(null);
+                          setPreviewMenu(null);
+                          setSelectedItems([]);
+                          setTab("MENU_SYNC");
+                        }}
+                      >
+                        Store menu
+                      </Btn>
+                    </div>
+                  </div>
+                );
+              })}
+              {!connections.length && <Empty text="No online stores linked to this branch." />}
+            </div>
+          </Panel>
           <Panel>
             <PanelHead
               title="Store availability"
