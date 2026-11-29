@@ -22,7 +22,8 @@ test("literal UI changes are eligible, executable or out-of-scope changes are no
       [
         {
           ...view,
-          patch: '@@ -1 +1 @@\n-<PanelHead title="Old" />\n+<PanelHead title="New" onClick={mutate} />',
+          patch:
+            '@@ -1 +1 @@\n-<PanelHead title="Old" />\n+<PanelHead title="New" onClick={mutate} />',
         },
       ],
       1,
@@ -34,7 +35,8 @@ test("literal UI changes are eligible, executable or out-of-scope changes are no
       [
         {
           ...view,
-          patch: '@@ -1 +1 @@\n-<div className="p-2" />\n+<div className="bg-[url(https://example.com)]" />',
+          patch:
+            '@@ -1 +1 @@\n-<div className="p-2" />\n+<div className="bg-[url(https://example.com)]" />',
         },
       ],
       1,
@@ -75,7 +77,10 @@ test("only current successful core checks and completed non-failing checks quali
     false,
   );
   assert.equal(
-    eligibleChecks([...checks, { ...checks[0], id: 10, name: "review", conclusion: "failure" }], sha),
+    eligibleChecks(
+      [...checks, { ...checks[0], id: 10, name: "review", conclusion: "failure" }],
+      sha,
+    ),
     false,
   );
 });
