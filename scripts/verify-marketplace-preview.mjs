@@ -19,16 +19,16 @@ try {
   await page
     .getByText("Local simulation · sample orders · no marketplace requests")
     .waitFor({ timeout: 120_000 });
-  await page.getByRole("cell", { name: reference, exact: true }).waitFor({ timeout: 60_000 });
+  await page.getByText(reference, { exact: true }).waitFor({ timeout: 60_000 });
   await page.getByRole("button", { name: /^Notifications \(/ }).click();
   await page.getByText(/marketplace order\(s\) awaiting confirmation/).waitFor({ timeout: 30_000 });
   await page.keyboard.press("Escape");
   await page.screenshot({ path: output + "/orders-desktop.png", fullPage: true });
   const first = page
     .getByRole("row")
-    .filter({ has: page.getByRole("cell", { name: reference, exact: true }) });
+    .filter({ has: page.getByText(reference, { exact: true }) });
   await first.getByRole("button").click();
-  const accept = page.getByRole("button", { name: "Accept", exact: true });
+  const accept = page.getByRole("button", { name: "Accept order", exact: true });
   await accept.waitFor();
   {
     await page.getByLabel("Preparation minutes", { exact: true }).fill("20");
@@ -37,12 +37,12 @@ try {
     await page.getByText("Kitchen queued", { exact: true }).first().waitFor({ timeout: 40_000 });
   }
   await page.reload();
-  await page.getByRole("cell", { name: reference, exact: true }).waitFor({ timeout: 60_000 });
+  await page.getByText(reference, { exact: true }).waitFor({ timeout: 60_000 });
   assert.ok(
     (
       await page
         .getByRole("row")
-        .filter({ has: page.getByRole("cell", { name: reference, exact: true }) })
+        .filter({ has: page.getByText(reference, { exact: true }) })
         .innerText()
     ).includes("Accepted"),
   );
@@ -63,10 +63,12 @@ try {
     .first()
     .waitFor({ timeout: 40_000 });
   await page.screenshot({ path: output + "/menu-desktop.png", fullPage: true });
+  await page.getByRole("button", { name: "Stores", exact: true }).click();
+  await page.getByRole("combobox").first().selectOption("local-preview-uber");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByText("Confirmed: paused", { exact: true }).waitFor({ timeout: 40_000 });
   await page.reload();
-  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.getByRole("button", { name: "Stores", exact: true }).click();
   await page.getByRole("combobox").first().selectOption("local-preview-uber");
   await page.getByText("Confirmed: paused", { exact: true }).waitFor({ timeout: 40_000 });
   await page.getByRole("button", { name: "Open", exact: true }).click();
@@ -75,17 +77,22 @@ try {
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByText("Pause scheduled", { exact: true }).waitFor({ timeout: 40_000 });
   await page.reload();
-  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.getByRole("button", { name: "Stores", exact: true }).click();
   await page.getByRole("combobox").first().selectOption("local-preview-uber");
   await page.getByText("Pause scheduled", { exact: true }).waitFor({ timeout: 40_000 });
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await page.getByText("Confirmed: open", { exact: true }).waitFor({ timeout: 40_000 });
-  await page.getByRole("button", { name: "Connections", exact: true }).click();
-  await page.getByRole("heading", { name: "Marketplace connections", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Manage store connection in Settings" }).click();
+  await page.getByRole("heading", { name: "Connected stores", exact: true }).waitFor();
   await page.screenshot({ path: output + "/connections-desktop.png", fullPage: true });
-  await page.getByRole("button", { name: "Daily closing", exact: true }).click();
+  await page.goto(origin + "/marketplace");
+  await page.getByText("Local simulation · sample orders · no marketplace requests").waitFor();
+  const financeLink = page.getByRole("link", { name: "Financial closing", exact: true });
+  if (await financeLink.count()) await financeLink.click();
+  else await page.getByRole("button", { name: "Financial closing", exact: true }).click();
   await page.getByRole("heading", { name: "Marketplace closing", exact: true }).waitFor();
   await page.screenshot({ path: output + "/closing-desktop.png", fullPage: true });
+  await page.goto(origin + "/marketplace");
   const rejectResponse = await fetch(origin + "/api/seramet/integrations/preview-order", {
     method: "POST",
   });
@@ -93,15 +100,15 @@ try {
   const rejected = await rejectResponse.json();
   await page.reload();
   const rejectedRow = page.getByRole("row").filter({
-    has: page.getByRole("cell", { name: rejected.reference, exact: true }),
+    has: page.getByText(rejected.reference, { exact: true }),
   });
   await rejectedRow.getByRole("button").click();
   await page
     .getByLabel("Rejection reason", { exact: true })
     .fill("Local verification: unavailable item");
-  await page.getByRole("button", { name: "Reject", exact: true }).click();
+  await page.getByRole("button", { name: "Reject order", exact: true }).click();
   await page.getByText("Rejection queued. Awaiting marketplace confirmation.").waitFor();
-  await page.getByRole("checkbox", { name: "All history" }).check();
+  await page.getByRole("button", { name: "History", exact: true }).click();
   await page.waitForFunction(
     (reference) =>
       [...document.querySelectorAll("tr")].some(
@@ -111,19 +118,19 @@ try {
     { timeout: 40_000 },
   );
   await page.reload();
-  await page.getByRole("checkbox", { name: "All history" }).check();
+  await page.getByRole("button", { name: "History", exact: true }).click();
   await rejectedRow.waitFor();
   assert.ok((await rejectedRow.innerText()).includes("Rejected"));
-  await page.getByRole("checkbox", { name: "All history" }).uncheck();
+  await page.getByRole("button", { name: "Orders", exact: true }).click();
   for (const width of [390, 768]) {
     await page.setViewportSize({ width, height: 844 });
     await page.getByRole("button", { name: "Orders", exact: true }).click();
     if (width < 768)
       await page
-        .getByRole("button", { name: /Review ORD-/ })
+        .getByRole("button", { name: "View order", exact: true })
         .first()
         .waitFor();
-    else await page.getByRole("cell", { name: "SAMPLE-1", exact: true }).waitFor();
+    else await page.getByText("SAMPLE-1", { exact: true }).waitFor();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > innerWidth + 1,
     );
