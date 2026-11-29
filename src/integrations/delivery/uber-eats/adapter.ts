@@ -850,8 +850,9 @@ function numberAt(value: unknown, ...path: string[]): number | undefined {
   }
   return typeof current === "number" ? current : undefined;
 }
+/** Uber sends money as `{ amount, currency_code }`; a bare number is accepted as well. */
 function moneyAt(value: unknown, factor: number, ...path: string[]) {
-  const amount = numberAt(value, ...path);
+  const amount = numberAt(value, ...path) ?? numberAt(value, ...path, "amount");
   return amount === undefined ? undefined : amount / factor;
 }
 function arrayAt(value: unknown, ...path: string[]): unknown[] | undefined {
