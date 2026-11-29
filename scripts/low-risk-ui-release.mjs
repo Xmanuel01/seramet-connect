@@ -7,6 +7,46 @@ import { pathToFileURL } from "node:url";
 export const allowedPaths = new Set(["src/routes/index.tsx", "src/styles.css"]);
 const core = ["validate", "postgres-crm", "postgres-recovery-fixture"];
 
+// A path alone is not enough: allow only replacements of literal presentation
+// attributes or CSS custom-property values. Any executable/data change requires
+// a fresh explicit owner approval, including a dashboard reporting change.
+function presentationShape(filename, line) {
+  if (filename === "src/styles.css") {
+    const declaration = /^(\s*--[\w-]+:\s*)([\w#.% -]+)(;\s*)$/.exec(line);
+    return declaration ? declaration[1] + "<value>" + declaration[3] : null;
+  }
+  const literal = /\b(className|title|sub|aria-label)="([\w\s#.%:/\[\](),&-]+)"/g;
+  const matches = [...line.matchAll(literal)];
+  if (matches.length !== 1 || /url\s*\(/i.test(matches[0][2])) return null;
+  return line.replace(literal, '$1="<value>"');
+}
+
+export function presentationOnly(file) {
+  if (typeof file.patch !== "string" || !file.patch.startsWith("@@")) return false;
+  let removed = [];
+  let added = [];
+  let count = 0;
+  const flush = () => {
+    if (!removed.length && !added.length) return true;
+    if (removed.length !== added.length) return false;
+    for (let i = 0; i < removed.length; i++) {
+      const before = presentationShape(file.filename, removed[i]);
+      const after = presentationShape(file.filename, added[i]);
+      if (before === null || before !== after) return false;
+    }
+    count += added.length;
+    removed = [];
+    added = [];
+    return true;
+  };
+  for (const line of file.patch.split("\n")) {
+    if (line.startsWith("-")) removed.push(line.slice(1));
+    else if (line.startsWith("+")) added.push(line.slice(1));
+    else if (!flush()) return false;
+  }
+  return flush() && count > 0 && count === file.additions && count === file.deletions;
+}
+
 export function eligibleFiles(files, changedFiles) {
   return (
     Number.isSafeInteger(changedFiles) &&
@@ -16,7 +56,8 @@ export function eligibleFiles(files, changedFiles) {
       (file) =>
         file.status === "modified" &&
         !file.previous_filename &&
-        allowedPaths.has(file.filename),
+        allowedPaths.has(file.filename) &&
+        presentationOnly(file),
     )
   );
 }
