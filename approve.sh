@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=Xmanuel01/seramet-connect
-pr=280
-sha=9e51cc40df45182842224604df408c8fe0890803
+pr=282
+sha=eadf01c253fa31d4c8bb1f77794199e65f3d543d
 cd "$(git rev-parse --show-toplevel)"
 test "$(gh api user --jq .login)" = Xmanuel01 || { echo "Authenticate as Xmanuel01 first."; exit 1; }
 test "$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid)" = "$sha" || { echo "PR head changed. Do not proceed."; exit 1; }
@@ -14,7 +14,7 @@ read -r -p "Type APPROVE to authorize this exact production release: " answer </
 test "$answer" = APPROVE || { echo "Cancelled."; exit 1; }
 expiry=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
 nonce=$(node -e "console.log(require('crypto').randomUUID())")
-body=$(printf 'SERAMET_SOLO_RELEASE_APPROVAL_V1\n{"commit":"%s","pull_request":280,"scope":"production-promotion","expires_at":"%s","nonce":"%s"}' "$sha" "$expiry" "$nonce")
+body=$(printf 'SERAMET_SOLO_RELEASE_APPROVAL_V1\n{"commit":"%s","pull_request":282,"scope":"production-promotion","expires_at":"%s","nonce":"%s"}' "$sha" "$expiry" "$nonce")
 id=$(gh api "repos/$repo/issues/$pr/comments" -f "body=$body" --jq .id)
 verifier=$(mktemp --suffix=.mjs)
 trap 'rm -f "$verifier"' EXIT
