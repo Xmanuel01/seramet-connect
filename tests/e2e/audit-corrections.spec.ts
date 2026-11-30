@@ -366,7 +366,6 @@ test("rider creation waits for server acknowledgement, retains failures and surv
   await expect(page.getByRole("cell", { name, exact: true })).toBeVisible();
 });
 
-
 test("kitchen display follows the saved branch mode without changing other kitchen navigation", async ({
   context,
   page,
