@@ -154,8 +154,13 @@ export const navGroups: NavGroup[] = [
         icon: RotateCcw,
         permission: permissions.paymentsRefundRequest,
       },
-      { label: "Delivery", to: "/delivery", icon: Bike, permission: permissions.deliveryDispatch },
-      { label: "Riders", to: "/riders", icon: Bike, permission: permissions.ridersManage },
+      {
+        label: "Delivery Management",
+        to: "/delivery",
+        activePaths: ["/riders"],
+        icon: Bike,
+        permission: permissions.deliveryDispatch,
+      },
     ],
   },
   {
@@ -454,6 +459,7 @@ export const movedPaths: Record<string, string> = {
   "/leave": "/people",
   "/recruitment": "/people",
   "/returns": "/payment-control",
+  "/riders": "/delivery",
 };
 
 export function roleCanAccessPath(
