@@ -609,10 +609,7 @@ function SerametPrinters() {
       )}
 
       <Panel className="mb-4">
-        <PanelHead
-          title="What prints where"
-          sub="Each document and the printer it prints on."
-        />
+        <PanelHead title="What prints where" sub="Each document and the printer it prints on." />
         <div className="border-b border-border p-4">
           <KitchenModeChooser
             key={`${activeTenantId}:${selectedBranchId}`}
