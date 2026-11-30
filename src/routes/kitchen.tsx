@@ -64,12 +64,18 @@ function KDS() {
   return <ActiveKDS key={`${activeTenantId}:${branchId}:${currentUser.id}`} />;
 }
 
-function KitchenDisplayUnavailable({ reason }: { reason: "DISABLED" | "UNCONFIGURED" | "SELECT_BRANCH" }) {
+function KitchenDisplayUnavailable({
+  reason,
+}: {
+  reason: "DISABLED" | "UNCONFIGURED" | "SELECT_BRANCH";
+}) {
   const { branchLabel, moduleAccess } = useAppContext();
   return (
     <AppShell title="Kitchen Display" subtitle={branchLabel}>
       <Panel>
-        <PanelHead title={reason === "SELECT_BRANCH" ? "Select a branch" : "Kitchen display unavailable"} />
+        <PanelHead
+          title={reason === "SELECT_BRANCH" ? "Select a branch" : "Kitchen display unavailable"}
+        />
         <div className="space-y-3 p-4 text-sm">
           <p className="text-muted-foreground">
             {reason === "SELECT_BRANCH"
@@ -80,10 +86,20 @@ function KitchenDisplayUnavailable({ reason }: { reason: "DISABLED" | "UNCONFIGU
           </p>
           <div className="flex flex-wrap gap-2">
             {canAccessPath(moduleAccess, "/seramet-printers") && (
-              <Link to="/seramet-printers" className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground">Printers &amp; Devices</Link>
+              <Link
+                to="/seramet-printers"
+                className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground"
+              >
+                Printers &amp; Devices
+              </Link>
             )}
             {canAccessPath(moduleAccess, "/") && (
-              <Link to="/" className="inline-flex h-9 items-center rounded-md border border-border px-3 text-sm font-semibold">Dashboard</Link>
+              <Link
+                to="/"
+                className="inline-flex h-9 items-center rounded-md border border-border px-3 text-sm font-semibold"
+              >
+                Dashboard
+              </Link>
             )}
           </div>
         </div>
