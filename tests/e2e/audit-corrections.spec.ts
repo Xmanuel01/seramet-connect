@@ -372,9 +372,8 @@ test("kitchen display follows the saved branch mode without changing other kitch
 }) => {
   const { api, headers, branchId } = await session(context, page);
   const { configuration } = await api("configuration");
-  const originalMode = configuration.branches.find(
-    (item: { id: string }) => item.id === branchId,
-  )?.metadata?.kitchenMode;
+  const originalMode = configuration.branches.find((item: { id: string }) => item.id === branchId)
+    ?.metadata?.kitchenMode;
   const otherMode = configuration.branches.find(
     (item: { id: string }) => item.id === fixture.secondBranchId,
   )?.metadata?.kitchenMode;
