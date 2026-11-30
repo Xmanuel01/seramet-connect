@@ -193,3 +193,98 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test("kitchen display follows the saved branch mode without changing other kitchen navigation", async ({
+  context,
+  page,
+}) => {
+  if (
+    process.env.SERAMET_E2E !== "true" ||
+    process.env.CI !== "true" ||
+    process.env.SERAMET_E2E_BASE_URL
+  )
+    throw new Error("Disposable loopback-only kitchen acceptance required");
+  const fixture = JSON.parse(readFileSync(resolve(".seramet/e2e-fixture.json"), "utf8"));
+  if (!/^e2e-[a-f0-9-]+$/.test(fixture.tenantId))
+    throw new Error("Disposable kitchen fixture required");
+  const branchId = fixture.firstBranchId;
+  const headers = {
+    authorization: `Bearer ${fixture.managerAccessToken}`,
+    "x-seramet-tenant-id": fixture.tenantId,
+    "x-seramet-branch-id": branchId,
+  };
+  const api = async (path: string) => {
+    const response = await context.request.get(`/api/seramet/${path}`, { headers });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  };
+  await context.route("**/api/seramet/**", (route) =>
+    route.continue({ headers: { ...route.request().headers(), ...headers } }),
+  );
+  await page.goto("/login?account=1");
+  await page.evaluate((fixture) => {
+    sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+    localStorage.setItem("seramet.session.tenant-id", fixture.tenantId);
+    localStorage.setItem("seramet.session.user-id", fixture.userId);
+    localStorage.setItem(
+      "seramet.session.branch-scope.v2",
+      JSON.stringify({ type: "BRANCH", branchId: fixture.firstBranchId }),
+    );
+  }, fixture);
+  const { configuration } = await api("configuration");
+  const originalMode = configuration.branches.find((item: { id: string }) => item.id === branchId)
+    ?.metadata?.kitchenMode;
+  const otherMode = configuration.branches.find(
+    (item: { id: string }) => item.id === fixture.secondBranchId,
+  )?.metadata?.kitchenMode;
+  const setMode = async (kitchenMode: string) => {
+    const response = await context.request.put("/api/seramet/printing/kitchen-mode", {
+      headers,
+      data: { branchId, kitchenMode },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  try {
+    await setMode("PRINTER_ONLY");
+    await page.goto("/seramet-printers");
+    const mode = page.getByLabel("Kitchen orders go to", { exact: true });
+    await expect(mode).toHaveValue("PRINTER_ONLY");
+    const kitchenLink = page.locator('nav[aria-label="Main navigation"] a[href="/kitchen"]');
+    await expect(kitchenLink).toHaveCount(0);
+    const barLink = page.locator('nav[aria-label="Main navigation"] a[href="/bar"]');
+    await expect(barLink.first()).toBeAttached();
+
+    await mode.selectOption("KDS_ONLY");
+    await expect(kitchenLink).toHaveCount(0);
+    await page.getByRole("button", { name: "Save configuration", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(kitchenLink.first()).toBeAttached();
+    await page.goto("/kitchen");
+    await expect(page.getByRole("heading", { name: "Kitchen display", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "NEW", exact: true })).toBeVisible();
+
+    await page.goto("/seramet-printers");
+    await mode.selectOption("KDS_AND_PRINTER");
+    await page.getByRole("button", { name: "Save configuration", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(kitchenLink.first()).toBeAttached();
+
+    await mode.selectOption("NO_DEDICATED_KITCHEN_SYSTEM");
+    await page.getByRole("button", { name: "Save configuration", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(kitchenLink).toHaveCount(0);
+    await page.goto("/kitchen");
+    await expect(
+      page.getByRole("heading", { name: "Kitchen display unavailable", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(0);
+
+    const after = (await api("configuration")).configuration;
+    expect(
+      after.branches.find((item: { id: string }) => item.id === fixture.secondBranchId)?.metadata
+        ?.kitchenMode,
+    ).toBe(otherMode);
+  } finally {
+    await setMode(originalMode ?? "PRINTER_ONLY");
+  }
+});
