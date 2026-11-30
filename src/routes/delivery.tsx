@@ -678,7 +678,7 @@ function DeliveryWorkspace() {
           {canDispatch && <Btn
             variant="primary"
             disabled={dispatchQueue.length === 0 || availableRiders.length === 0}
-            onClick={() => dispatchQueue[0] && setTab("Active Deliveries", dispatchQueue[0].orderId)}
+            onClick={() => { setView("OWN"); if (dispatchQueue[0]) setTab("Active Deliveries", dispatchQueue[0].orderId); }}
           >
             Assign next rider
           </Btn>}
@@ -715,11 +715,11 @@ function DeliveryWorkspace() {
         ))}
       </div>
       {currentTab === "Riders" && (
-        <DeliveryRiders key={scope} engine={engine} onViewTrips={(name, branch) => {
+        <DeliveryRiders key={scope} engine={engine} onViewTrips={canDispatch ? (name, branch) => {
           setTab("Active Deliveries");
           setView("OWN");
           setRiderFilter({ name, branch });
-        }} />
+        } : undefined} />
       )}
       {currentTab === "Cash Due" && <DeliveryCashDue key={scope} engine={engine} orders={ownRows.map((row) => row.orderRecord)} />}
       {currentTab === "Overview" && (
@@ -734,7 +734,7 @@ function DeliveryWorkspace() {
                     <p className="text-xs text-muted-foreground">{row.channel} · {row.rider}</p>
                   </div>
                   <Status>{row.status}</Status>
-                  <Btn onClick={() => setTab("Active Deliveries", row.orderId)}>{row.ownDispatch && row.rider === "Unassigned" ? "Assign rider" : "View delivery"}</Btn>
+                  <Btn onClick={() => { setView("ALL"); setTab("Active Deliveries", row.orderId); }}>{row.ownDispatch && row.rider === "Unassigned" ? "Assign rider" : "View delivery"}</Btn>
                 </div>
               ))}
               {!active.length && <p className="p-4 text-sm text-muted-foreground">No active deliveries.</p>}
