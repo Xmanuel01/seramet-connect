@@ -104,3 +104,16 @@ describe("marketplace store entries in the side menu", () => {
     expect(navItemIsActive(grill, "/orders", { store: "c-grill" }, items)).toBe(false);
   });
 });
+
+
+it("consolidates delivery navigation without losing either existing access permission", () => {
+  for (const permission of [permissions.deliveryDispatch, permissions.ridersManage]) {
+    const paths = pathsFor([permission]);
+    expect(paths.filter((item) => item.to === "/delivery")).toEqual([
+      { group: "Sales", to: "/delivery", label: "Delivery Management" },
+    ]);
+    expect(paths.some((item) => item.to === "/riders")).toBe(false);
+    expect(roleCanAccessPath("Owner", "/riders", undefined, [permission])).toBe(true);
+  }
+  expect(pathsFor([]).some((item) => item.to === "/delivery")).toBe(false);
+});
