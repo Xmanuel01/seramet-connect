@@ -135,11 +135,12 @@ test("configured rider delivery saves a separate amount and displays it on the d
   const row = page.getByRole("row").filter({ has: page.getByText(order.id, { exact: true }) });
   await expect(row).toBeVisible();
   await expect(row).toContainText("150");
-  await row.getByRole("button").first().click();
-  await expect(
-    page.getByRole("table").getByText("Test Road, Example Building", { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("table").getByText("4B", { exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "View", exact: true }).click();
+  const details = page.getByRole("button", { name: "Close details", exact: true });
+  await expect(details).toBeVisible();
+  const panel = details.locator("../..");
+  await expect(panel.getByText("Test Road, Example Building", { exact: true })).toBeVisible();
+  await expect(panel.getByText("4B", { exact: true })).toBeVisible();
   await page.screenshot({ path: ".seramet/channel-rider-delivery/delivery.png", fullPage: true });
   await api(
     `configuration/order-channels/${channel.id}`,
