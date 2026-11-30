@@ -169,7 +169,11 @@ export function MarketplaceClosing({
         </DataTable>
       </div>
       {canAccessPath(moduleAccess, "/payment-control") && (
-        <Link to="/payment-control" search={{ tab: "settlements" }} className="inline-block text-primary">
+        <Link
+          to="/payment-control"
+          search={{ tab: "settlements" }}
+          className="inline-block text-primary"
+        >
           Review payments and payout exceptions
         </Link>
       )}
