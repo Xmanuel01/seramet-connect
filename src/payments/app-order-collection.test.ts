@@ -6,6 +6,11 @@ import {
   TransactionEngine,
   type TransactionState,
 } from "@/lib/transaction-engine";
+import {
+  riderHeldAmount,
+  riderOutstandingForOrder,
+  riderRemittedForOrder,
+} from "@/delivery/delivery-model";
 import { appOrderBalance, appOrderBalanceLabel } from "@/payments/app-order-balance";
 import { custodyLedger } from "@/payments/custody-ledger";
 import {
@@ -113,6 +118,69 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
         cashier(),
       ),
     ).toThrow(/exceeds/);
+  });
+
+  it("keeps partial rider handovers distinct from direct payments and app receivables", () => {
+    configure("RIDER");
+    let state = appOrder({ total: 950, paidInApp: 350, payOnDelivery: 600 });
+    const orderId = state.orders[0]!.id;
+    state = custodyLedger.assignRider(state, {
+      tenantId,
+      orderId,
+      riderName: "Test rider",
+    });
+    state = applyServerMutation(
+      state,
+      "recordRiderCollection",
+      { input: { obligationId: obligationId(state), amountMinor: 40_000, tender: "CASH" } },
+      cashier(),
+    );
+    state = applyServerMutation(
+      state,
+      "recordDirectCompanyCollection",
+      { input: collect(state, 20_000, "payment-demo-cash") },
+      cashier(),
+    );
+    const invoiceId = state.bills[0]!.id;
+    const balance = () => riderOutstandingForOrder(state, state.orders[0]!);
+    const handover = (amountMinor: number) =>
+      applyServerMutation(
+        state,
+        "recordRiderRemittance",
+        {
+          input: {
+            obligationId: obligationId(state),
+            amountMinor,
+            tender: "CASH",
+            toHolder: "CASH_DRAWER",
+            destinationAccountId: "account-demo-cash",
+          },
+        },
+        cashier(),
+      );
+    expect(balance()).toBe(400);
+    expect(riderHeldAmount(state, state.orders[0]!)).toBe(400);
+    expect(riderRemittedForOrder(state, state.orders[0]!)).toBe(0);
+    expect(appOrderBalance(state, invoiceId)).toMatchObject({ appOwes: 350, toCollect: 0 });
+    expect(() => handover(40_001)).toThrow(/exceeds/);
+
+    const before = state.paymentOperations!.transactions.length;
+    state = handover(15_000);
+    expect(balance()).toBe(250);
+    expect(riderRemittedForOrder(state, state.orders[0]!)).toBe(150);
+    expect(state.paymentOperations!.custodyMovements[0]).toMatchObject({
+      fromHolder: "RIDER",
+      toHolder: "CASH_DRAWER",
+      amountMinor: 15_000,
+    });
+    expect(() => handover(25_001)).toThrow(/exceeds/);
+
+    state = handover(25_000);
+    expect(balance()).toBe(0);
+    expect(riderRemittedForOrder(state, state.orders[0]!)).toBe(400);
+    expect(state.paymentOperations!.transactions.length).toBe(before);
+    expect(appOrderBalance(state, invoiceId)).toMatchObject({ appOwes: 350, toCollect: 0 });
+    expect(() => handover(1)).toThrow(/exceeds/);
   });
 
   it("holds money against a rider only where the channel says riders carry it", () => {
