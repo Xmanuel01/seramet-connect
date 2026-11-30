@@ -504,21 +504,23 @@ function PaymentControlWorkspace() {
       <Panel className="mt-4 overflow-hidden">
         <div className="border-b border-border p-3">
           <div className="flex gap-1 overflow-x-auto">
-            {tabs.filter((item) => !unifiedClosing || item.id !== "daily-closing").map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.id}
-                onClick={() => setTab(item.id)}
-                className={cn(
-                  "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
-                  tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
+            {tabs
+              .filter((item) => !unifiedClosing || item.id !== "daily-closing")
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  onClick={() => setTab(item.id)}
+                  className={cn(
+                    "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
+                    tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
