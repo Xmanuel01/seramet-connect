@@ -68,14 +68,25 @@ export function CommandPalette({
   onOpenChange: (o: boolean) => void;
 }) {
   const navigate = useNavigate();
-  const { activeTenantId, role, branch, branchId, isAllBranches, platformState, permissions, matchesBranch, moduleAccess } = useAppContext();
+  const {
+    activeTenantId,
+    role,
+    branch,
+    branchId,
+    isAllBranches,
+    platformState,
+    permissions,
+    matchesBranch,
+    moduleAccess,
+  } = useAppContext();
   const showKitchenDisplay =
     kitchenDisplayAvailability(platformState.branches, activeTenantId, branchId, isAllBranches) ===
     "ENABLED";
   const { state } = useTransactionEngine();
-  const availableGoto = goto.filter((item) =>
-    (item.to !== "/kitchen" || showKitchenDisplay) &&
-    roleCanAccessPath(role, item.to, branch, permissions, activeTenantId, moduleAccess),
+  const availableGoto = goto.filter(
+    (item) =>
+      (item.to !== "/kitchen" || showKitchenDisplay) &&
+      roleCanAccessPath(role, item.to, branch, permissions, activeTenantId, moduleAccess),
   );
   const recentOrders = state.orders
     .filter((order) => matchesBranch(order.branchId ?? order.branch))
