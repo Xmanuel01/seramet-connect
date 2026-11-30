@@ -106,6 +106,11 @@ function deliveryStatus(order: TransactionOrder, ownDispatch: boolean) {
         : "Preparing";
     }
   }
+  if (!ownDispatch && order.externalSource) {
+    if (order.externalSource.completedAt) return "Delivered";
+    if (order.externalSource.pickedUpAt) return "Out for delivery";
+    if (order.status === "PAID") return "Awaiting delivery confirmation";
+  }
   if (order.status === "PAID") return "Delivered";
   if (order.status === "READY" || order.status === "SERVED") return "Ready for pickup";
   if (order.status === "IN_PROGRESS" || order.status === "SENT_TO_KITCHEN") return "Preparing";
@@ -113,12 +118,12 @@ function deliveryStatus(order: TransactionOrder, ownDispatch: boolean) {
   return "Received";
 }
 
-function deliveryEta(order: TransactionOrder) {
+function deliveryEta(order: TransactionOrder, status: string) {
   const ageMinutes = Math.max(
     0,
     Math.round((Date.now() - new Date(order.createdAt).getTime()) / 60000),
   );
-  if (order.delivery?.status === "DELIVERED" || (!order.delivery && order.status === "PAID")) return "Completed";
+  if (["Delivered", "Cancelled", "Returned"].includes(status)) return "Completed";
   if (order.delivery?.status === "OUT_FOR_DELIVERY") return `${ageMinutes} min since intake`;
   if (order.status === "READY" || order.status === "SERVED")
     return `Ready ${ageMinutes} min after intake`;
@@ -141,8 +146,11 @@ function DeliveryWorkspace() {
   const visibleTabs = deliveryTabs.filter((item) => item === "Riders" ? canManageRiders || canDispatch : canDispatch);
   const currentTab = visibleTabs.find((item) => tabKeys[item] === requestedTab) ?? visibleTabs[0];
   const [focusedOrder, setFocusedOrder] = useState("");
+  const [riderFilter, setRiderFilter] = useState<{ name: string; branch: string } | null>(null);
+  const [historyStatus, setHistoryStatus] = useState("All statuses");
   const setTab = (item: DeliveryTab, focus = "") => {
     setFocusedOrder(focus);
+    setRiderFilter(null);
     void navigate({ to: "/delivery", search: item === "Overview" ? {} : { tab: tabKeys[item] } });
   };
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
@@ -194,7 +202,7 @@ function DeliveryWorkspace() {
 
   const scopedRows: DeliveryTask[] = state.orders
     .filter((order) => matchesBranch(order.branchId ?? order.branch))
-    .flatMap((order, index) => {
+    .flatMap((order) => {
       const channel = resolveChannel(order.channel);
       if (!channel) return [];
       const fulfilment = resolveDeliveryFulfilment(order, channel);
@@ -203,7 +211,7 @@ function DeliveryWorkspace() {
       const providerRider = order.delivery?.rider?.trim();
       return [
         {
-          id: `DLT-${order.id.replace(/\D/g, "").slice(-6) || String(index + 1).padStart(4, "0")}`,
+          id: order.id,
           orderId: order.id,
           order: order.id,
           channel: channel.displayName,
@@ -215,7 +223,7 @@ function DeliveryWorkspace() {
           value: order.total,
           deliveryFee: order.delivery?.charge?.amountMinor ?? 0,
           status: deliveryStatus(order, ownDispatch),
-          eta: deliveryEta(order),
+          eta: deliveryEta(order, deliveryStatus(order, ownDispatch)),
           ownDispatch,
           fulfilment,
           deliveryState: ownDispatch ? (order.delivery?.status ?? "UNASSIGNED") : "PLATFORM",
@@ -238,7 +246,10 @@ function DeliveryWorkspace() {
   const ownActive = active.filter((row) => row.ownDispatch);
   const platformRows = scopedRows.filter((row) => !row.ownDispatch);
   const channelRows = view === "OWN" ? ownRows : view === "PLATFORM" ? platformRows : scopedRows;
-  const visibleRows = channelRows.filter((row) => currentTab === "History" ? !active.includes(row) : active.includes(row));
+  const visibleRows = channelRows
+    .filter((row) => currentTab === "History" ? !active.includes(row) : active.includes(row))
+    .filter((row) => !riderFilter || (row.rider === riderFilter.name && row.branch === riderFilter.branch))
+    .filter((row) => currentTab !== "History" || historyStatus === "All statuses" || row.status === historyStatus);
   const focused = scopedRows.find((row) => row.orderId === focusedOrder);
   const dispatchQueue = ownActive.filter((row) => row.status === "Ready for pickup" && row.rider === "Unassigned");
   const idleRiders = availableRiders.filter((rider) => !ownActive.some((row) => row.rider === rider.name && row.branch === rider.branch));
@@ -264,7 +275,7 @@ function DeliveryWorkspace() {
     }
     try {
       const result = await mutate("assignDeliveryRider", { orderId: row.orderId, rider });
-      if (!result?.state.orders.some((order) => order.id === row.orderId && order.delivery?.rider === rider)) throw new Error("Rider assignment was not confirmed.");
+      if (!result?.state?.orders.some((order) => order.id === row.orderId && order.delivery?.rider === rider)) throw new Error("Rider assignment was not confirmed.");
       setNotice(`${rider} assigned to ${row.orderId}.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Rider assignment failed.");
@@ -278,7 +289,7 @@ function DeliveryWorkspace() {
     if (!canDispatch || !row.ownDispatch || !active.includes(row)) return;
     try {
       const result = await mutate("setDeliveryStatus", { orderId: row.orderId, status });
-      if (!result?.state.orders.some((order) => order.id === row.orderId && order.delivery?.status === status)) throw new Error("Delivery update was not confirmed.");
+      if (!result?.state?.orders.some((order) => order.id === row.orderId && order.delivery?.status === status)) throw new Error("Delivery update was not confirmed.");
       if (status === "DELIVERED") setTab("History", row.orderId);
       const collectionMissing =
         status === "DELIVERED" && cashDueRemaining(state, row.orderRecord) > 0;
@@ -703,7 +714,13 @@ function DeliveryWorkspace() {
           </button>
         ))}
       </div>
-      {currentTab === "Riders" && <DeliveryRiders key={scope} engine={engine} />}
+      {currentTab === "Riders" && (
+        <DeliveryRiders key={scope} engine={engine} onViewTrips={(name, branch) => {
+          setTab("Active Deliveries");
+          setView("OWN");
+          setRiderFilter({ name, branch });
+        }} />
+      )}
       {currentTab === "Cash Due" && <DeliveryCashDue key={scope} engine={engine} orders={ownRows.map((row) => row.orderRecord)} />}
       {currentTab === "Overview" && (
         <div className="grid gap-4 xl:grid-cols-2">
@@ -764,7 +781,7 @@ function DeliveryWorkspace() {
             <button
               key={key}
               type="button"
-              onClick={() => setView(key)}
+              onClick={() => { setView(key); setFocusedOrder(""); setRiderFilter(null); }}
               className={cn(
                 "rounded-md px-3 py-2 text-[12px] font-semibold transition-colors",
                 view === key
@@ -777,6 +794,20 @@ function DeliveryWorkspace() {
           ))}
         </div>
 
+        {currentTab === "History" && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+            <label className="text-sm">Delivery status</label>
+            <select aria-label="Delivery status" value={historyStatus} onChange={(event) => {setHistoryStatus(event.target.value);setFocusedOrder("");}} className="h-9 rounded-md border border-border bg-card px-2 text-sm">
+              {["All statuses", "Delivered", "Cancelled", "Returned"].map((status) => <option key={status}>{status}</option>)}
+            </select>
+          </div>
+        )}
+        {riderFilter && (
+          <div className="flex items-center gap-3 border-b border-border px-4 py-3">
+            <span className="text-sm">{riderFilter.name} · {riderFilter.branch}</span>
+            <Btn onClick={() => setRiderFilter(null)}>Clear rider filter</Btn>
+          </div>
+        )}
         <EnterpriseTable
           key={currentTab}
           rows={visibleRows}
@@ -792,7 +823,7 @@ function DeliveryWorkspace() {
           ]}
 
         />
-        {focused && (
+        {focused && visibleRows.some((row) => row.orderId === focused.orderId) && (
           <div className="space-y-3 border-t border-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">{focused.order} · {focused.customer}</h3>
