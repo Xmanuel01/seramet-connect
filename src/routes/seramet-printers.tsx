@@ -424,7 +424,10 @@ function SerametPrinters() {
                   Choose how orders reach the kitchen. Until you do, tills can&apos;t send orders to
                   the kitchen.
                 </p>
-                <KitchenModeChooser key={`${activeTenantId}:${selectedBranchId}`} selectedBranchId={selectedBranchId} />
+                <KitchenModeChooser
+                  key={`${activeTenantId}:${selectedBranchId}`}
+                  selectedBranchId={selectedBranchId}
+                />
               </>
             ) : (
               <p className="max-w-2xl text-muted-foreground">
@@ -611,7 +614,10 @@ function SerametPrinters() {
           sub="Each document and the printer it prints on."
         />
         <div className="border-b border-border p-4">
-          <KitchenModeChooser key={`${activeTenantId}:${selectedBranchId}`} selectedBranchId={selectedBranchId} />
+          <KitchenModeChooser
+            key={`${activeTenantId}:${selectedBranchId}`}
+            selectedBranchId={selectedBranchId}
+          />
         </div>
         <div className="overflow-x-auto">
           <table aria-label="What prints where" className="w-full">
