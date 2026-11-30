@@ -10,13 +10,13 @@ import type { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import type { TransactionOrder } from "@/lib/transaction-engine";
 import { formatMoney } from "@/lib/currency";
-import { parseMajorAmount } from "@/payments/money";
+import { formatMinor, parseMajorAmount } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
 
 type Engine = ReturnType<typeof useTransactionEngine>;
 
 export function DeliveryCashDue({ engine, orders }: { engine: Engine; orders: TransactionOrder[] }) {
-  const { activeTenantId, branchId, isAllBranches, hasPermission } = useAppContext();
+  const { activeTenantId, branchId, isAllBranches, hasPermission, timeZone } = useAppContext();
   const { state, mutate, backendStatus } = engine;
   const [selected, setSelected] = useState("");
   const [amount, setAmount] = useState("");
@@ -51,6 +51,8 @@ export function DeliveryCashDue({ engine, orders }: { engine: Engine; orders: Tr
     group.due += row.due;
     groups.set(key, group);
   }
+  const obligationIds = new Set(rows.map((row) => row.obligation.id));
+  const handovers = (state.paymentOperations?.custodyMovements ?? []).filter((movement) => movement.tenantId === activeTenantId && obligationIds.has(movement.obligationId) && movement.fromHolder === "RIDER" && ["CASH_DRAWER", "MOBILE_MONEY_TILL", "BANK", "OTHER"].includes(movement.toHolder));
   const current = rows.find((row) => row.obligation.id === selected);
   const canReconcile = hasPermission(permissions.paymentsReconcile) && !isAllBranches;
   const accounts = (state.paymentOperations?.accounts ?? []).filter(
@@ -100,7 +102,8 @@ export function DeliveryCashDue({ engine, orders }: { engine: Engine; orders: Tr
           ...(reference.trim() ? { reference: reference.trim() } : {}),
         },
       });
-      if (!result || ("offline" in result && result.offline)) {
+      const confirmed = result?.state?.paymentOperations?.custodyObligations.find((item) => item.id === current.obligation.id);
+      if (!confirmed || confirmed.remittedMinor < current.obligation.remittedMinor + amountMinor || (result && "offline" in result && result.offline)) {
         throw new Error("Handover has not been confirmed. Refresh before trying again.");
       }
       setNotice("Rider handover recorded.");
@@ -180,6 +183,25 @@ export function DeliveryCashDue({ engine, orders }: { engine: Engine; orders: Tr
             </div>
           </div>
         )}
+      </Panel>
+      <Panel>
+        <PanelHead title="Handover history" sub="Recorded transfers from riders to the restaurant" />
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead><tr><TH>Order</TH><TH>Rider</TH><TH>Amount</TH><TH>Received</TH><TH>Reference</TH></tr></thead>
+            <tbody>
+              {handovers.slice(0, 50).map((movement) => (
+                <tr key={movement.id}>
+                  <TD>{movement.orderId}</TD><TD>{movement.riderName ?? "Rider not identified"}</TD>
+                  <TD>{formatMinor(movement.amountMinor, movement.currency)}</TD>
+                  <TD>{new Date(movement.occurredAt).toLocaleString(undefined, { timeZone })}</TD>
+                  <TD>{movement.reference ?? "—"}</TD>
+                </tr>
+              ))}
+              {!handovers.length && <tr><TD colSpan={5}>No handovers recorded.</TD></tr>}
+            </tbody>
+          </table>
+        </div>
       </Panel>
     </div>
   );
