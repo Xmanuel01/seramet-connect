@@ -105,7 +105,6 @@ describe("marketplace store entries in the side menu", () => {
   });
 });
 
-
 it("consolidates delivery navigation without losing either existing access permission", () => {
   for (const permission of [permissions.deliveryDispatch, permissions.ridersManage]) {
     const paths = pathsFor([permission]);
