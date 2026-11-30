@@ -5,7 +5,8 @@ import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/
 import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
 import { DailyClosingPanel } from "@/components/app/DailyClosingPanel";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
-import { NeedsAttention } from "@/finance/finance-ui";
+import { FinanceFetchState, FinanceQuality, NeedsAttention } from "@/finance/finance-ui";
+import { useFinanceReport, type FinanceStatement } from "@/finance/use-finance-report";
 import { humanize } from "@/finance/finance-labels";
 import { useAppContext } from "@/lib/app-context";
 import { ManagementReadModelState } from "@/management/ui";
@@ -73,11 +74,11 @@ function PeriodCloseWorkspace() {
   const branch = platformState.branches.find(
     (item) => item.tenantId === activeTenantId && item.id === branchId,
   );
-  const currentMonth = businessDateForTimestamp(
+  const currentDate = businessDateForTimestamp(
     new Date(),
     branch?.timezone ?? timeZone,
     Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0),
-  ).slice(0, 7);
+  );
   const deliveryProviders = new Set(
     platformState.providers
       .filter((provider) => provider.category === "DELIVERY")
@@ -204,7 +205,7 @@ function PeriodCloseWorkspace() {
           <DailyClosingPanel engine={engine} historyOnly />
         </Panel>
       ) : (
-        <PeriodReview kind={tab} currentMonth={currentMonth} engine={engine} />
+        <PeriodReview kind={tab} currentDate={currentDate} engine={engine} />
       )}
     </AppShell>
   );
@@ -212,16 +213,26 @@ function PeriodCloseWorkspace() {
 
 function PeriodReview({
   kind,
-  currentMonth,
+  currentDate,
   engine,
 }: {
   kind: PeriodReviewKind;
-  currentMonth: string;
+  currentDate: string;
   engine: ReturnType<typeof useTransactionEngine>;
 }) {
   const { activeTenantId, branchId, moduleAccess } = useAppContext();
-  const [month, setMonth] = useState(currentMonth);
+  const [month, setMonth] = useState(currentDate.slice(0, 7));
   const bounds = reviewPeriodBounds(kind, month);
+  const reportEnd = bounds && bounds.end < currentDate ? bounds.end : currentDate;
+  const report = useFinanceReport<FinanceStatement>("statement", bounds?.start ?? "", reportEnd, {
+    enabled: Boolean(bounds && bounds.start <= reportEnd),
+  });
+  const statement = report.report;
+  const scopedStatement = statement &&
+    statement.scope.from === bounds?.start &&
+    statement.scope.to === reportEnd &&
+    statement.scope.branchIds.length === 1 &&
+    statement.scope.branchIds[0] === branchId ? statement : null;
   const days =
     bounds && engine.state.tenantId === activeTenantId
       ? scopedClosingDays(
@@ -246,7 +257,7 @@ function PeriodReview({
                 type="month"
                 aria-label="Review month"
                 value={month}
-                max={currentMonth}
+                max={currentDate.slice(0, 7)}
                 onChange={(event) => setMonth(event.target.value)}
                 className="h-9 rounded-md border border-border bg-card px-3"
               />
@@ -286,6 +297,31 @@ function PeriodReview({
             Period finalisation and accounting locks are not available until independently verified.
             No financial records will be changed from this review.
           </p>
+        </div>
+      </Panel>
+      <Panel>
+        <PanelHead title="Financial statement" sub="Posted accounting records for the selected period, through the current business date." />
+        <div className="space-y-3 p-4">
+          <FinanceFetchState status={report.status} error={report.error} retry={report.refresh} />
+          {scopedStatement && (
+            <>
+              <FinanceQuality quality={scopedStatement.quality} issues={scopedStatement.issues} />
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                <Metric label="Income" value={formatMinor(scopedStatement.incomeStatement.incomeMinor, scopedStatement.scope.currency)} />
+                <Metric label="Expenses" value={formatMinor(scopedStatement.incomeStatement.expenseMinor, scopedStatement.scope.currency)} />
+                <Metric label="Net result" value={formatMinor(scopedStatement.incomeStatement.netResultMinor, scopedStatement.scope.currency)} />
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Report dates: {scopedStatement.scope.from} to {scopedStatement.scope.to}. This is a
+                live statement, not a finalized period.
+              </p>
+            </>
+          )}
+          {report.status === "ready" && !scopedStatement && (
+            <p role="status" className="text-sm text-muted-foreground">
+              The returned statement does not match this branch and date range.
+            </p>
+          )}
         </div>
       </Panel>
       <Panel>
