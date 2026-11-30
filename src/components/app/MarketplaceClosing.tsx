@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { canAccessPath } from "@/platform/module-access-registry";
 import { DailyClosingPanel } from "./DailyClosingPanel";
 import { DataTable } from "./Tabs";
 import { TD, Status } from "./ui";
@@ -23,7 +25,7 @@ export function MarketplaceClosing({
   businessDate?: string;
   includeDailyClosing?: boolean;
 }) {
-  const { activeTenantId, branchId, timeZone, hasPermission, currency } = useAppContext();
+  const { activeTenantId, branchId, timeZone, hasPermission, currency, moduleAccess } = useAppContext();
   const branch = getConfigurationRepository().getBranch(activeTenantId, branchId);
   const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
   const [selectedDate, setDate] = useState("");
@@ -166,9 +168,11 @@ export function MarketplaceClosing({
           )}
         </DataTable>
       </div>
-      <a href="/payments" className="inline-block text-primary">
-        Review payments and payout exceptions
-      </a>
+      {canAccessPath(moduleAccess, "/payment-control") && (
+        <Link to="/payment-control" search={{ tab: "settlements" }} className="inline-block text-primary">
+          Review payments and payout exceptions
+        </Link>
+      )}
       {includeDailyClosing && hasPermission(permissions.financeManage) && (
         <DailyClosingPanel
           engine={engine}
