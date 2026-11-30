@@ -2,7 +2,7 @@
 set -euo pipefail
 repo=Xmanuel01/seramet-connect
 pr=282
-sha=eadf01c253fa31d4c8bb1f77794199e65f3d543d
+sha=3e9a9e9ff13096cd4ba84564f95d6ff295b02a26
 cd "$(git rev-parse --show-toplevel)"
 test "$(gh api user --jq .login)" = Xmanuel01 || { echo "Authenticate as Xmanuel01 first."; exit 1; }
 test "$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid)" = "$sha" || { echo "PR head changed. Do not proceed."; exit 1; }
