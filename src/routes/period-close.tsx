@@ -1,7 +1,9 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
+import { DailyClosingPanel } from "@/components/app/DailyClosingPanel";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { NeedsAttention } from "@/finance/finance-ui";
 import { humanize } from "@/finance/finance-labels";
@@ -9,16 +11,73 @@ import { useAppContext } from "@/lib/app-context";
 import { ManagementReadModelState } from "@/management/ui";
 import { useManagementIntelligence } from "@/management/use-management-intelligence";
 import { permissions } from "@/platform/permissions";
+import { canAccessPath } from "@/platform/module-access-registry";
+import { cn } from "@/lib/utils";
+import { businessDateForTimestamp } from "@/lib/business-date";
+import { formatMinor, sumMinor } from "@/payments/money";
+import {
+  canUseUnifiedDailyClose,
+  confirmedDailySnapshots,
+  reviewPeriodBounds,
+  scopedClosingDays,
+  type PeriodReviewKind,
+} from "@/finance/period-close-review";
+
+const tabs = [
+  { id: "daily", label: "Daily" },
+  { id: "monthly", label: "Monthly" },
+  { id: "quarterly", label: "Quarterly" },
+  { id: "annual", label: "Annual" },
+  { id: "history", label: "History" },
+] as const;
+type Tab = (typeof tabs)[number]["id"];
 
 export const Route = createFileRoute("/period-close")({
+  validateSearch: (search: Record<string, unknown>): { tab: Tab } => ({
+    tab: tabs.some((item) => item.id === search["tab"]) ? (search["tab"] as Tab) : "daily",
+  }),
   head: () => ({ meta: [{ title: "Period Close - Seramet" }] }),
   component: PeriodClose,
 });
 
 function PeriodClose() {
-  const { branchLabel, branchId, activeTenantId, platformState, hasPermission, isAllBranches } =
-    useAppContext();
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return (
+    <PeriodCloseWorkspace
+      key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`}
+    />
+  );
+}
+
+function PeriodCloseWorkspace() {
+  const {
+    branchLabel,
+    branchId,
+    activeTenantId,
+    platformState,
+    hasPermission,
+    permissions: granted,
+    moduleAccess,
+    isAllBranches,
+    timeZone,
+  } = useAppContext();
   const engine = useTransactionEngine();
+  const { tab } = Route.useSearch();
+  const navigate = useNavigate();
+  const [date, setDate] = useState<string>();
+  const management = useManagementIntelligence();
+  const readiness = management.control?.closeReadiness;
+  const canDaily = canUseUnifiedDailyClose(moduleAccess, granted);
+  const canReadHistory = canDaily && hasPermission(permissions.reconciliationView);
+  const canMarketplace = hasPermission(permissions.financeView);
+  const branch = platformState.branches.find(
+    (item) => item.tenantId === activeTenantId && item.id === branchId,
+  );
+  const currentMonth = businessDateForTimestamp(
+    new Date(),
+    branch?.timezone ?? timeZone,
+    Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0),
+  ).slice(0, 7);
   const deliveryProviders = new Set(
     platformState.providers
       .filter((provider) => provider.category === "DELIVERY")
@@ -30,71 +89,241 @@ function PeriodClose() {
       (!connection.branchId || connection.branchId === branchId) &&
       deliveryProviders.has(connection.providerId),
   );
-  const management = useManagementIntelligence();
-  const readiness = management.control?.closeReadiness;
-  const ready = readiness ? readiness.blockerCount === 0 : false;
   return (
     <AppShell
       title="Period close"
       subtitle={branchLabel}
       actions={
-        <>
-          <Btn onClick={() => void management.refresh()}>Refresh</Btn>
-          {hasPermission(permissions.reconciliationView) && (
-            <Link to="/payment-control" search={{ tab: "daily-closing" }}>
-              <Btn variant="primary">Go to daily closing</Btn>
-            </Link>
-          )}
-        </>
+        <Btn
+          onClick={() => {
+            void management.refresh();
+            void engine.syncFromBackend().catch(() => undefined);
+          }}
+        >
+          Refresh
+        </Btn>
       }
     >
-      <ManagementReadModelState
-        status={management.status}
-        error={management.error}
-        empty={!readiness}
-      />
-      {management.status === "ready" && readiness && (
-        <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Metric label="Business date" value={readiness.businessDate} />
-            <Metric label="Must fix" value={readiness.blockerCount} invert />
-            <Metric label="Should review" value={readiness.warningCount} invert />
-            <div className="rounded-xl border border-border bg-card p-3.5 shadow-card">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                Status
-              </div>
-              <div className="mt-2">
-                <Status>{ready ? "Ready to close" : humanize(readiness.status)}</Status>
-              </div>
-            </div>
-          </div>
-          <Panel className="mt-4">
-            <PanelHead
-              title="Before closing"
-              sub="Fix each item, then close the day from Daily closing."
-            />
-            <NeedsAttention
-              blockers={readiness.blockers}
-              empty="Everything is in order. Close the day from Daily closing."
-            />
-          </Panel>
-        </>
-      )}
-      {hasPermission(permissions.financeView) && (
-        <Panel className="mt-4 p-4">
-          {isAllBranches ? (
-            <p className="text-sm text-muted-foreground">
-              Select a branch to review its marketplace closing report.
-            </p>
-          ) : (
-            <MarketplaceClosing
-              key={`${activeTenantId}:${branchId}`}
-              engine={engine}
-              connections={connections}
-            />
-          )}
+      <div role="tablist" aria-label="Closing periods" className="mb-4 flex gap-1 overflow-x-auto">
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.id}
+            onClick={() => void navigate({ to: "/period-close", search: { tab: item.id } })}
+            className={cn(
+              "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
+              tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {isAllBranches ? (
+        <Panel>
+          <PanelHead title="Select a branch" sub="Closing and report reviews are branch-specific." />
+          <p className="p-4 text-sm text-muted-foreground">
+            Select a specific branch using the branch selector. No business day can be closed in
+            all-branches scope.
+          </p>
         </Panel>
+      ) : tab === "daily" ? (
+        <div className="space-y-4">
+          <ManagementReadModelState
+            status={management.status}
+            error={management.error}
+            empty={!readiness}
+          />
+          {management.status === "ready" && readiness && (!date || date === readiness.businessDate) && (
+            <>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <Metric label="Business date" value={readiness.businessDate} />
+                <Metric label="Must fix" value={readiness.blockerCount} invert />
+                <Metric label="Should review" value={readiness.warningCount} invert />
+                <div className="rounded-xl border border-border bg-card p-3.5 shadow-card">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                    Readiness
+                  </div>
+                  <div className="mt-2">
+                    <Status>{humanize(readiness.status)}</Status>
+                  </div>
+                </div>
+              </div>
+              <Panel>
+                <PanelHead
+                  title="Before closing"
+                  sub="Current business-day checks. The closing engine makes the final decision."
+                />
+                <NeedsAttention
+                  blockers={readiness.blockers}
+                  empty="No reported blockers. Review the closing details before confirming."
+                />
+              </Panel>
+            </>
+          )}
+          {canDaily ? (
+            <Panel>
+              <PanelHead title="Daily closing" sub="Cashier shifts, reconciliation and confirmation" />
+              <DailyClosingPanel
+                engine={engine}
+                selectedBusinessDate={date}
+                onBusinessDateChange={setDate}
+              />
+            </Panel>
+          ) : (
+            <Panel>
+              <PanelHead title="Daily closing" />
+              <p className="p-4 text-sm text-muted-foreground">
+                Your current access does not include the daily closing workspace.
+              </p>
+            </Panel>
+          )}
+          {canMarketplace && (!canDaily || date) && (
+            <Panel className="p-4">
+              <MarketplaceClosing
+                engine={engine}
+                connections={connections}
+                businessDate={canDaily ? date : undefined}
+                includeDailyClosing={false}
+              />
+            </Panel>
+          )}
+        </div>
+      ) : !canReadHistory ? (
+        <Panel>
+          <PanelHead title="Closing reports unavailable" />
+          <p className="p-4 text-sm text-muted-foreground">
+            Reconciliation viewing permission and existing daily closing access are required.
+          </p>
+        </Panel>
+      ) : tab === "history" ? (
+        <Panel>
+          <PanelHead title="Closing history" sub="Saved daily report revisions and delivery status" />
+          <DailyClosingPanel engine={engine} historyOnly />
+        </Panel>
+      ) : (
+        <PeriodReview kind={tab} currentMonth={currentMonth} engine={engine} />
       )}
     </AppShell>
+  );
+}
+
+function PeriodReview({
+  kind,
+  currentMonth,
+  engine,
+}: {
+  kind: PeriodReviewKind;
+  currentMonth: string;
+  engine: ReturnType<typeof useTransactionEngine>;
+}) {
+  const { activeTenantId, branchId, moduleAccess } = useAppContext();
+  const [month, setMonth] = useState(currentMonth);
+  const bounds = reviewPeriodBounds(kind, month);
+  const days =
+    bounds && engine.state.tenantId === activeTenantId
+      ? scopedClosingDays(
+          engine.state.paymentOperations?.dayCloses ?? [],
+          activeTenantId,
+          branchId,
+          bounds,
+        )
+      : [];
+  const snapshots = confirmedDailySnapshots(days);
+  const currencies = [...new Set(snapshots.map((snapshot) => snapshot.currency))];
+  const label = kind === "monthly" ? "Monthly" : kind === "quarterly" ? "Quarterly" : "Annual";
+  return (
+    <div className="space-y-4">
+      <Panel>
+        <PanelHead title={`${label} review`} sub="Read-only review of saved daily closing evidence" />
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="grid gap-1 text-sm">
+              {kind === "monthly" ? "Month" : kind === "quarterly" ? "Month within quarter" : "Month within year"}
+              <input
+                type="month"
+                aria-label="Review month"
+                value={month}
+                max={currentMonth}
+                onChange={(event) => setMonth(event.target.value)}
+                className="h-9 rounded-md border border-border bg-card px-3"
+              />
+            </label>
+            {bounds && <Status>{bounds.start} to {bounds.end}</Status>}
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Calendar periods only. These figures cover confirmed daily report snapshots, not all
+            financial activity. Missing dates do not establish whether the branch traded.
+          </p>
+          {engine.backendStatus !== "synced" && (
+            <p role="status" className="text-sm text-muted-foreground">
+              The latest server state is unavailable. Review may be incomplete.
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <Metric label="Confirmed daily reports" value={snapshots.length} />
+            <Metric label="Other closing records" value={days.length - snapshots.length} />
+          </div>
+          {currencies.map((currency) => {
+            const rows = snapshots.filter((snapshot) => snapshot.currency === currency);
+            return (
+              <div key={currency} className="grid grid-cols-2 gap-3">
+                <Metric
+                  label={`Invoiced in saved days (${currency})`}
+                  value={formatMinor(sumMinor(rows.map((row) => row.invoicedMinor)), currency)}
+                />
+                <Metric
+                  label={`Collected in saved days (${currency})`}
+                  value={formatMinor(sumMinor(rows.map((row) => row.collectedMinor)), currency)}
+                />
+              </div>
+            );
+          })}
+          <Btn disabled>Finalize {label.toLowerCase()} period</Btn>
+          <p className="text-sm text-muted-foreground">
+            Period finalisation and accounting locks are not available until independently verified.
+            No financial records will be changed from this review.
+          </p>
+        </div>
+      </Panel>
+      <Panel>
+        <PanelHead title="Daily closing evidence" sub="Latest status of recorded business dates" />
+        <div className="overflow-x-auto">
+          <table aria-label="Period daily closing evidence" className="w-full">
+            <thead>
+              <tr>
+                <TH>Business date</TH>
+                <TH>Status</TH>
+                <TH>Report revision</TH>
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((day) => (
+                <tr key={day.id}>
+                  <TD>{day.businessDate}</TD>
+                  <TD><Status>{humanize(day.status)}</Status></TD>
+                  <TD>{day.snapshot?.revision ?? "—"}</TD>
+                </tr>
+              ))}
+              {!days.length && <tr><TD colSpan={3}>No closing records in this period.</TD></tr>}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+      <Panel>
+        <PanelHead title="Review financial controls" sub="Open existing authorised financial workspaces" />
+        <div className="flex flex-wrap gap-3 p-4 text-sm">
+          {canAccessPath(moduleAccess, "/statements") && <Link to="/statements" search={{ tab: "profit-loss" }} className="text-primary">Financial statements</Link>}
+          {canAccessPath(moduleAccess, "/payment-control") && <Link to="/payment-control" search={{ tab: "bank" }} className="text-primary">Bank reconciliation</Link>}
+          {canAccessPath(moduleAccess, "/payment-control") && <Link to="/payment-control" search={{ tab: "settlements" }} className="text-primary">Marketplace settlements</Link>}
+          {canAccessPath(moduleAccess, "/receivables") && <Link to="/receivables" className="text-primary">Receivables</Link>}
+          {canAccessPath(moduleAccess, "/payables") && <Link to="/payables" className="text-primary">Payables</Link>}
+          {canAccessPath(moduleAccess, "/general-ledger") && <Link to="/general-ledger" className="text-primary">General ledger</Link>}
+          <Link to="/period-close" search={{ tab: "history" }} className="text-primary">Closing history</Link>
+        </div>
+      </Panel>
+    </div>
   );
 }
