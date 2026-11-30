@@ -276,6 +276,42 @@ describe("Pass 3 Uber Eats official contract", () => {
       total: 3812,
     });
 
+    // `total_fee` already contains `delivery_fee` (a production Uber order from 29 Nov 2026 was
+    // rejected because the delivery fee was counted twice: expected 4094, provider total 3924).
+    const withDeliveryFee = await normalize({
+      sub_total: money(300000),
+      total_fee: money(17000),
+      delivery_fee: money(17000),
+      total: money(317000),
+    });
+    expect(withDeliveryFee.pricing).toMatchObject({
+      subtotal: 3000,
+      deliveryFee: 170,
+      total: 3170,
+    });
+    expect(withDeliveryFee.pricing.serviceFee ?? 0).toBe(0);
+    expect(() => validateOrderTotals(withDeliveryFee)).not.toThrow();
+
+    // A delivery fee alongside another fee: only the remainder of `total_fee` is a service fee,
+    // and `total_fee_tax` already holds the tax on the delivery fee.
+    const mixedFees = await normalize({
+      sub_total: money(300000),
+      tax: money(48000),
+      total_fee: money(25000),
+      delivery_fee: money(15000),
+      small_order_fee: money(10000),
+      total_fee_tax: money(4000),
+      delivery_fee_tax: money(2400),
+      total: money(377000),
+    });
+    expect(mixedFees.pricing).toMatchObject({
+      taxes: 520,
+      deliveryFee: 150,
+      serviceFee: 100,
+      total: 3770,
+    });
+    expect(() => validateOrderTotals(mixedFees)).not.toThrow();
+
     // A merchant-funded promotion: `total` is before the discount, `total_promo_applied` after it.
     const promoted = await normalize({
       sub_total: money(300000),

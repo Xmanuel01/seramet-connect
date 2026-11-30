@@ -457,16 +457,22 @@ function normalizeUberOrder(
     promotionalSubtotal === undefined ? 0 : Math.max(0, subtotal - promotionalSubtotal);
   const charge = (field: string) => moneyAt(order, factor, "payment", "charges", field);
   const promoted = discount > 0;
-  const deliveryFee = charge("delivery_fee") ?? 0;
   // Uber's `total` is what the merchant is paid: the subtotal, its tax, merchant fees and the tax on
   // those fees. With a merchant-funded promotion, `total_promo_applied` and `tax_promo_applied`
   // are the amounts after the discount, which is what the discounted subtotal adds up to.
+  // `total_fee` is the sum of every fee (delivery, small order, ...) and `total_fee_tax` the sum of
+  // their taxes; the per-fee charges are a breakdown of those sums, so they are never added on top.
+  const totalFee = charge("total_fee");
+  const deliveryFeeCharge = charge("delivery_fee") ?? 0;
+  const deliveryFee =
+    totalFee === undefined ? deliveryFeeCharge : Math.min(deliveryFeeCharge, totalFee);
+  const serviceFee =
+    totalFee === undefined ? (charge("small_order_fee") ?? 0) : Math.max(0, totalFee - deliveryFee);
+  const totalFeeTax = charge("total_fee_tax");
+  const feeTaxes =
+    totalFeeTax ?? (charge("delivery_fee_tax") ?? 0) + (charge("small_order_fee_tax") ?? 0);
   const taxes =
-    ((promoted ? charge("tax_promo_applied") : undefined) ?? charge("tax") ?? 0) +
-    (charge("total_fee_tax") ?? 0) +
-    (charge("delivery_fee_tax") ?? 0) +
-    (charge("small_order_fee_tax") ?? 0);
-  const serviceFee = charge("total_fee") ?? 0;
+    ((promoted ? charge("tax_promo_applied") : undefined) ?? charge("tax") ?? 0) + feeTaxes;
   const tip = charge("tip") ?? 0;
   const total =
     (promoted ? charge("total_promo_applied") : undefined) ??
