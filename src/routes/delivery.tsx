@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { DeliveryRiders } from "@/components/app/DeliveryRiders";
 import { DeliveryCashDue } from "@/components/app/DeliveryCashDue";
 import { EnterpriseTable, type EnterpriseColumn } from "@/components/app/EnterpriseTable";
@@ -59,10 +59,12 @@ type CollectionDraft = {
 type DeliveryView = "OWN" | "PLATFORM" | "ALL";
 const deliveryTabs = ["Overview", "Active Deliveries", "Riders", "Cash Due", "History"] as const;
 type DeliveryTab = (typeof deliveryTabs)[number];
+const tabKeys = { Overview: "overview", "Active Deliveries": "active", Riders: "riders", "Cash Due": "cash", History: "history" } as const;
+type DeliveryTabKey = (typeof tabKeys)[DeliveryTab];
 
 export const Route = createFileRoute("/delivery")({
-  validateSearch: (search: Record<string, unknown>): { tab?: "riders" } =>
-    search.tab === "riders" ? { tab: "riders" } : {},
+  validateSearch: (search: Record<string, unknown>): { tab?: DeliveryTabKey } =>
+    Object.values(tabKeys).includes(search.tab as DeliveryTabKey) ? { tab: search.tab as DeliveryTabKey } : {},
   head: () => ({
     meta: [
       { title: "Delivery Management - Seramet" },
@@ -97,6 +99,12 @@ function deliveryStatus(order: TransactionOrder, ownDispatch: boolean) {
     if (status === "DELIVERED") return "Delivered";
     if (status === "OUT_FOR_DELIVERY") return "Out for delivery";
     if (status === "PICKED_UP") return "Picked up";
+    if (order.status === "PAID" && order.delivery) {
+      const lines = order.lines.filter((line) => line.productionStatus !== "CANCELLED");
+      return lines.length > 0 && lines.every((line) => line.productionStatus === "READY" || line.productionStatus === "SERVED")
+        ? "Ready for pickup"
+        : "Preparing";
+    }
   }
   if (order.status === "PAID") return "Delivered";
   if (order.status === "READY" || order.status === "SERVED") return "Ready for pickup";
@@ -110,7 +118,7 @@ function deliveryEta(order: TransactionOrder) {
     0,
     Math.round((Date.now() - new Date(order.createdAt).getTime()) / 60000),
   );
-  if (order.delivery?.status === "DELIVERED" || order.status === "PAID") return "Completed";
+  if (order.delivery?.status === "DELIVERED" || (!order.delivery && order.status === "PAID")) return "Completed";
   if (order.delivery?.status === "OUT_FOR_DELIVERY") return `${ageMinutes} min since intake`;
   if (order.status === "READY" || order.status === "SERVED")
     return `Ready ${ageMinutes} min after intake`;
@@ -118,16 +126,25 @@ function deliveryEta(order: TransactionOrder) {
 }
 
 function Delivery() {
-  const { activeTenantId, branchId, branch, branchLabel, matchesBranch, hasPermission, currentUser } =
-    useAppContext();
+  const { activeTenantId, branchId, currentUser } = useAppContext();
+  return <DeliveryWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}`} />;
+}
+
+function DeliveryWorkspace() {
+  const { activeTenantId, branchId, branch, branchLabel, matchesBranch, hasPermission, currentUser } = useAppContext();
+  const navigate = useNavigate();
   const engine = useTransactionEngine();
   const { state, mutate } = engine;
   const { tab: requestedTab } = Route.useSearch();
   const canDispatch = hasPermission(permissions.deliveryDispatch);
   const canManageRiders = hasPermission(permissions.ridersManage);
-  const [tab, setTab] = useState<DeliveryTab>(requestedTab === "riders" || !canDispatch ? "Riders" : "Overview");
   const visibleTabs = deliveryTabs.filter((item) => item === "Riders" ? canManageRiders || canDispatch : canDispatch);
-  const currentTab = visibleTabs.includes(tab) ? tab : visibleTabs[0];
+  const currentTab = visibleTabs.find((item) => tabKeys[item] === requestedTab) ?? visibleTabs[0];
+  const [focusedOrder, setFocusedOrder] = useState("");
+  const setTab = (item: DeliveryTab, focus = "") => {
+    setFocusedOrder(focus);
+    void navigate({ to: "/delivery", search: item === "Overview" ? {} : { tab: tabKeys[item] } });
+  };
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
   const [selectedRiders, setSelectedRiders] = useState<Record<string, string>>({});
   const [collectionDrafts, setCollectionDrafts] = useState<Record<string, CollectionDraft>>({});
@@ -222,6 +239,7 @@ function Delivery() {
   const platformRows = scopedRows.filter((row) => !row.ownDispatch);
   const channelRows = view === "OWN" ? ownRows : view === "PLATFORM" ? platformRows : scopedRows;
   const visibleRows = channelRows.filter((row) => currentTab === "History" ? !active.includes(row) : active.includes(row));
+  const focused = scopedRows.find((row) => row.orderId === focusedOrder);
   const dispatchQueue = ownActive.filter((row) => row.status === "Ready for pickup" && row.rider === "Unassigned");
   const idleRiders = availableRiders.filter((rider) => !ownActive.some((row) => row.rider === rider.name && row.branch === rider.branch));
   const outstanding = ownRows.filter((row) => row.toRemit > 0);
@@ -229,7 +247,7 @@ function Delivery() {
   const dueTotal = dueCurrencies.size > 1 ? "Multiple currencies" : formatMoney(outstanding.reduce((sum, row) => sum + row.toRemit, 0), [...dueCurrencies][0] ?? tenant.defaultCurrency);
 
   const assign = async (row: DeliveryTask, riderOverride?: string) => {
-    if (!canDispatch || !row.ownDispatch || !active.includes(row) || !["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) || row.toRemit > 0) return;
+    if (!canDispatch || !row.ownDispatch || !active.includes(row) || !["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) || row.riderCollected > 0) return;
     const rider =
       riderOverride ??
       selectedRiders[row.orderId] ??
@@ -245,7 +263,8 @@ function Delivery() {
       return;
     }
     try {
-      await mutate("assignDeliveryRider", { orderId: row.orderId, rider });
+      const result = await mutate("assignDeliveryRider", { orderId: row.orderId, rider });
+      if (!result?.state.orders.some((order) => order.id === row.orderId && order.delivery?.rider === rider)) throw new Error("Rider assignment was not confirmed.");
       setNotice(`${rider} assigned to ${row.orderId}.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Rider assignment failed.");
@@ -258,7 +277,9 @@ function Delivery() {
   ) => {
     if (!canDispatch || !row.ownDispatch || !active.includes(row)) return;
     try {
-      await mutate("setDeliveryStatus", { orderId: row.orderId, status });
+      const result = await mutate("setDeliveryStatus", { orderId: row.orderId, status });
+      if (!result?.state.orders.some((order) => order.id === row.orderId && order.delivery?.status === status)) throw new Error("Delivery update was not confirmed.");
+      if (status === "DELIVERED") setTab("History", row.orderId);
       const collectionMissing =
         status === "DELIVERED" && cashDueRemaining(state, row.orderRecord) > 0;
       setNotice(
@@ -488,141 +509,11 @@ function Delivery() {
       ),
     },
     { key: "eta", label: "ETA" },
-    { key: "status", label: "Status", render: (row) => <Status>{row.status}</Status> },
+    { key: "status", label: "Status", render: (row) => <Status>{row.status === "Ready for pickup" && row.deliveryState === "ASSIGNED" ? "Assigned" : row.status}</Status> },
+    { key: "orderId", label: "Action", render: (row) => <Btn onClick={() => setFocusedOrder(row.orderId)}>View</Btn> },
   ];
 
-  return (
-    <AppShell
-      title="Delivery Management"
-      subtitle={`${branchLabel} · Manage dispatch, riders and collections`}
-      actions={
-        <>
-          {canDispatch && <Btn
-            variant="primary"
-            disabled={dispatchQueue.length === 0 || availableRiders.length === 0}
-            onClick={() => dispatchQueue[0] && void assign(dispatchQueue[0])}
-          >
-            Assign next rider
-          </Btn>}
-        </>
-      }
-    >
-      {notice && (
-        <div className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[13px] font-medium">
-          {notice}
-        </div>
-      )}
-
-      {canDispatch && (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Metric label="Active deliveries" value={active.length} />
-          <Metric label="Available riders" value={idleRiders.length} />
-          <Metric label="Awaiting dispatch" value={dispatchQueue.length} invert />
-          <Metric label="Rider cash due" value={dueTotal} />
-        </div>
-      )}
-      <div className="my-4 flex flex-wrap gap-1 border-b border-border pb-2">
-        {visibleTabs.map((item) => (
-          <button
-            key={item}
-            type="button"
-            onClick={() => setTab(item)}
-            className={cn(
-              "rounded-md px-3 py-2 text-[12px] font-semibold",
-              currentTab === item ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary",
-            )}
-          >
-            {item}
-          </button>
-        ))}
-      </div>
-      {currentTab === "Riders" && <DeliveryRiders key={scope} engine={engine} />}
-      {currentTab === "Cash Due" && <DeliveryCashDue key={scope} engine={engine} orders={ownRows.map((row) => row.orderRecord)} />}
-      {currentTab === "Overview" && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <Panel>
-            <PanelHead title="Dispatch queue" sub="Orders awaiting or out for delivery" right={<Btn onClick={() => setTab("Active Deliveries")}>View all</Btn>} />
-            <div className="divide-y divide-border">
-              {active.slice(0, 6).map((row) => (
-                <div key={row.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                  <div className="min-w-0">
-                    <div className="font-semibold">{row.order} · {row.customer}</div>
-                    <p className="text-xs text-muted-foreground">{row.channel} · {row.rider}</p>
-                  </div>
-                  <Status>{row.status}</Status>
-                </div>
-              ))}
-              {!active.length && <p className="p-4 text-sm text-muted-foreground">No active deliveries.</p>}
-            </div>
-          </Panel>
-          <div className="space-y-4">
-            <Panel>
-              <PanelHead title="Rider availability" right={<Btn onClick={() => setTab("Riders")}>View riders</Btn>} />
-              <div className="divide-y divide-border">
-                {availableRiders.map((rider) => {
-                  const count = ownActive.filter((row) => row.rider === rider.name && row.branch === rider.branch).length;
-                  return (
-                    <div key={rider.id} className="flex items-center justify-between gap-3 p-4">
-                      <div><div className="font-semibold">{rider.name}</div><p className="text-xs text-muted-foreground">{count} active deliveries</p></div>
-                      <Status>{count ? "On delivery" : "Available"}</Status>
-                    </div>
-                  );
-                })}
-                {!availableRiders.length && <p className="p-4 text-sm text-muted-foreground">No riders clocked in.</p>}
-              </div>
-            </Panel>
-            <Panel>
-              <PanelHead title="Outstanding rider collections" sub={dueTotal} right={<Btn onClick={() => setTab("Cash Due")}>Review</Btn>} />
-            </Panel>
-          </div>
-        </div>
-      )}
-      {(currentTab === "Active Deliveries" || currentTab === "History") && (
-      <Panel className="mt-4">
-        <PanelHead
-          title={currentTab === "History" ? "Delivery history" : "Active deliveries"}
-          sub="Manage restaurant riders and track delivery app couriers"
-          right={<Status>{availableRiders.length} rider(s) eligible</Status>}
-        />
-
-        <div className="flex flex-wrap gap-2 border-b border-border px-4 py-3">
-          {(
-            [
-              ["ALL", "All deliveries"],
-              ["OWN", "Our riders"],
-              ["PLATFORM", "Delivery apps"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setView(key)}
-              className={cn(
-                "rounded-md px-3 py-2 text-[12px] font-semibold transition-colors",
-                view === key
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-secondary text-foreground hover:bg-secondary/80",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <EnterpriseTable
-          key={currentTab}
-          rows={visibleRows}
-          columns={columns}
-          savedViews={["All"]}
-          filters={[
-            `Branch: ${branch}`,
-            view === "OWN"
-              ? "Fulfilment: Restaurant rider"
-              : view === "PLATFORM"
-                ? "Fulfilment: Platform rider"
-                : "Fulfilment: All delivery",
-          ]}
-          renderExpanded={(row) => {
+  const renderDetails = (row: DeliveryTask) => {
             const draft = draftFor(row);
             if (!row.ownDispatch) {
               return (
@@ -700,7 +591,7 @@ function Delivery() {
                   </select>
                   <Btn
                     onClick={() => void assign(row)}
-                    disabled={!["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) || row.toRemit > 0 || !availableRiders.some((rider) => rider.branch === row.branch)}
+                    disabled={!["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) || row.riderCollected > 0 || !availableRiders.some((rider) => rider.branch === row.branch)}
                   >
                     {row.rider === "Unassigned" ? "Assign rider" : "Reassign"}
                   </Btn>
@@ -765,10 +656,152 @@ function Delivery() {
                 </p>
               </div>
             );
-          }}
-        />
-      </Panel>
+  };
 
+  return (
+    <AppShell
+      title="Delivery Management"
+      subtitle={`${branchLabel} · Manage dispatch, riders and collections`}
+      actions={
+        <>
+          {canDispatch && <Btn
+            variant="primary"
+            disabled={dispatchQueue.length === 0 || availableRiders.length === 0}
+            onClick={() => dispatchQueue[0] && setTab("Active Deliveries", dispatchQueue[0].orderId)}
+          >
+            Assign next rider
+          </Btn>}
+        </>
+      }
+    >
+      {notice && (
+        <div className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[13px] font-medium">
+          {notice}
+        </div>
+      )}
+
+      {canDispatch && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Metric label="Active deliveries" value={active.length} />
+          <Metric label="Available riders" value={idleRiders.length} />
+          <Metric label="Awaiting dispatch" value={dispatchQueue.length} invert />
+          <Metric label="Rider cash due" value={dueTotal} />
+        </div>
+      )}
+      <div className="my-4 flex flex-wrap gap-1 border-b border-border pb-2">
+        {visibleTabs.map((item) => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => setTab(item)}
+            className={cn(
+              "rounded-md px-3 py-2 text-[12px] font-semibold",
+              currentTab === item ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary",
+            )}
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+      {currentTab === "Riders" && <DeliveryRiders key={scope} engine={engine} />}
+      {currentTab === "Cash Due" && <DeliveryCashDue key={scope} engine={engine} orders={ownRows.map((row) => row.orderRecord)} />}
+      {currentTab === "Overview" && (
+        <div className="grid gap-4 xl:grid-cols-2">
+          <Panel>
+            <PanelHead title="Dispatch queue" sub="Orders awaiting or out for delivery" right={<Btn onClick={() => setTab("Active Deliveries")}>View all</Btn>} />
+            <div className="divide-y divide-border">
+              {active.slice(0, 6).map((row) => (
+                <div key={row.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                  <div className="min-w-0">
+                    <div className="font-semibold">{row.order} · {row.customer}</div>
+                    <p className="text-xs text-muted-foreground">{row.channel} · {row.rider}</p>
+                  </div>
+                  <Status>{row.status}</Status>
+                  <Btn onClick={() => setTab("Active Deliveries", row.orderId)}>{row.ownDispatch && row.rider === "Unassigned" ? "Assign rider" : "View delivery"}</Btn>
+                </div>
+              ))}
+              {!active.length && <p className="p-4 text-sm text-muted-foreground">No active deliveries.</p>}
+            </div>
+          </Panel>
+          <div className="space-y-4">
+            <Panel>
+              <PanelHead title="Rider availability" right={<Btn onClick={() => setTab("Riders")}>View riders</Btn>} />
+              <div className="divide-y divide-border">
+                {availableRiders.map((rider) => {
+                  const count = ownActive.filter((row) => row.rider === rider.name && row.branch === rider.branch).length;
+                  return (
+                    <div key={rider.id} className="flex items-center justify-between gap-3 p-4">
+                      <div><div className="font-semibold">{rider.name}</div><p className="text-xs text-muted-foreground">{count} active deliveries</p></div>
+                      <Status>{count ? "On delivery" : "Available"}</Status>
+                    </div>
+                  );
+                })}
+                {!availableRiders.length && <p className="p-4 text-sm text-muted-foreground">No riders clocked in.</p>}
+              </div>
+            </Panel>
+            <Panel>
+              <PanelHead title="Outstanding rider collections" sub={dueTotal} right={<Btn onClick={() => setTab("Cash Due")}>Review</Btn>} />
+            </Panel>
+          </div>
+        </div>
+      )}
+      {(currentTab === "Active Deliveries" || currentTab === "History") && (
+      <Panel className="mt-4">
+        <PanelHead
+          title={currentTab === "History" ? "Delivery history" : "Active deliveries"}
+          sub="Manage restaurant riders and track delivery app couriers"
+          right={<Status>{availableRiders.length} rider(s) eligible</Status>}
+        />
+
+        <div className="flex flex-wrap gap-2 border-b border-border px-4 py-3">
+          {(
+            [
+              ["ALL", "All deliveries"],
+              ["OWN", "Our riders"],
+              ["PLATFORM", "Delivery apps"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setView(key)}
+              className={cn(
+                "rounded-md px-3 py-2 text-[12px] font-semibold transition-colors",
+                view === key
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-secondary text-foreground hover:bg-secondary/80",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <EnterpriseTable
+          key={currentTab}
+          rows={visibleRows}
+          columns={columns}
+          savedViews={["All"]}
+          filters={[
+            `Branch: ${branch}`,
+            view === "OWN"
+              ? "Fulfilment: Restaurant rider"
+              : view === "PLATFORM"
+                ? "Fulfilment: Platform rider"
+                : "Fulfilment: All delivery",
+          ]}
+
+        />
+        {focused && (
+          <div className="space-y-3 border-t border-border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold">{focused.order} · {focused.customer}</h3>
+              <Btn onClick={() => setFocusedOrder("")}>Close details</Btn>
+            </div>
+            {renderDetails(focused)}
+          </div>
+        )}
+      </Panel>
       )}
     </AppShell>
   );
