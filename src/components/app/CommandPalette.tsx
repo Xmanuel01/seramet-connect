@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/command";
 import { roleCanAccessPath } from "@/components/app/nav";
 import { useAppContext } from "@/lib/app-context";
+import { kitchenDisplayAvailability } from "@/kitchen/kds-availability";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 
 const goto: { label: string; to: string }[] = [
@@ -67,10 +68,14 @@ export function CommandPalette({
   onOpenChange: (o: boolean) => void;
 }) {
   const navigate = useNavigate();
-  const { activeTenantId, role, branch, permissions, matchesBranch } = useAppContext();
+  const { activeTenantId, role, branch, branchId, isAllBranches, platformState, permissions, matchesBranch, moduleAccess } = useAppContext();
+  const showKitchenDisplay =
+    kitchenDisplayAvailability(platformState.branches, activeTenantId, branchId, isAllBranches) ===
+    "ENABLED";
   const { state } = useTransactionEngine();
   const availableGoto = goto.filter((item) =>
-    roleCanAccessPath(role, item.to, branch, permissions, activeTenantId),
+    (item.to !== "/kitchen" || showKitchenDisplay) &&
+    roleCanAccessPath(role, item.to, branch, permissions, activeTenantId, moduleAccess),
   );
   const recentOrders = state.orders
     .filter((order) => matchesBranch(order.branchId ?? order.branch))
