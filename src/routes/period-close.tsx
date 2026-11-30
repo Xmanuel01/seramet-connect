@@ -124,7 +124,10 @@ function PeriodCloseWorkspace() {
       </div>
       {isAllBranches ? (
         <Panel>
-          <PanelHead title="Select a branch" sub="Closing and report reviews are branch-specific." />
+          <PanelHead
+            title="Select a branch"
+            sub="Closing and report reviews are branch-specific."
+          />
           <p className="p-4 text-sm text-muted-foreground">
             Select a specific branch using the branch selector. No business day can be closed in
             all-branches scope.
@@ -137,36 +140,41 @@ function PeriodCloseWorkspace() {
             error={management.error}
             empty={!readiness}
           />
-          {management.status === "ready" && readiness && (!date || date === readiness.businessDate) && (
-            <>
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <Metric label="Business date" value={readiness.businessDate} />
-                <Metric label="Must fix" value={readiness.blockerCount} invert />
-                <Metric label="Should review" value={readiness.warningCount} invert />
-                <div className="rounded-xl border border-border bg-card p-3.5 shadow-card">
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                    Readiness
-                  </div>
-                  <div className="mt-2">
-                    <Status>{humanize(readiness.status)}</Status>
+          {management.status === "ready" &&
+            readiness &&
+            (!date || date === readiness.businessDate) && (
+              <>
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                  <Metric label="Business date" value={readiness.businessDate} />
+                  <Metric label="Must fix" value={readiness.blockerCount} invert />
+                  <Metric label="Should review" value={readiness.warningCount} invert />
+                  <div className="rounded-xl border border-border bg-card p-3.5 shadow-card">
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                      Readiness
+                    </div>
+                    <div className="mt-2">
+                      <Status>{humanize(readiness.status)}</Status>
+                    </div>
                   </div>
                 </div>
-              </div>
-              <Panel>
-                <PanelHead
-                  title="Before closing"
-                  sub="Current business-day checks. The closing engine makes the final decision."
-                />
-                <NeedsAttention
-                  blockers={readiness.blockers}
-                  empty="No reported blockers. Review the closing details before confirming."
-                />
-              </Panel>
-            </>
-          )}
+                <Panel>
+                  <PanelHead
+                    title="Before closing"
+                    sub="Current business-day checks. The closing engine makes the final decision."
+                  />
+                  <NeedsAttention
+                    blockers={readiness.blockers}
+                    empty="No reported blockers. Review the closing details before confirming."
+                  />
+                </Panel>
+              </>
+            )}
           {canDaily ? (
             <Panel>
-              <PanelHead title="Daily closing" sub="Cashier shifts, reconciliation and confirmation" />
+              <PanelHead
+                title="Daily closing"
+                sub="Cashier shifts, reconciliation and confirmation"
+              />
               <DailyClosingPanel
                 engine={engine}
                 selectedBusinessDate={date}
@@ -201,7 +209,10 @@ function PeriodCloseWorkspace() {
         </Panel>
       ) : tab === "history" ? (
         <Panel>
-          <PanelHead title="Closing history" sub="Saved daily report revisions and delivery status" />
+          <PanelHead
+            title="Closing history"
+            sub="Saved daily report revisions and delivery status"
+          />
           <DailyClosingPanel engine={engine} historyOnly />
         </Panel>
       ) : (
@@ -228,11 +239,14 @@ function PeriodReview({
     enabled: Boolean(bounds && bounds.start <= reportEnd),
   });
   const statement = report.report;
-  const scopedStatement = statement &&
+  const scopedStatement =
+    statement &&
     statement.scope.from === bounds?.start &&
     statement.scope.to === reportEnd &&
     statement.scope.branchIds.length === 1 &&
-    statement.scope.branchIds[0] === branchId ? statement : null;
+    statement.scope.branchIds[0] === branchId
+      ? statement
+      : null;
   const days =
     bounds && engine.state.tenantId === activeTenantId
       ? scopedClosingDays(
@@ -248,11 +262,18 @@ function PeriodReview({
   return (
     <div className="space-y-4">
       <Panel>
-        <PanelHead title={`${label} review`} sub="Read-only review of saved daily closing evidence" />
+        <PanelHead
+          title={`${label} review`}
+          sub="Read-only review of saved daily closing evidence"
+        />
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-end gap-3">
             <label className="grid gap-1 text-sm">
-              {kind === "monthly" ? "Month" : kind === "quarterly" ? "Month within quarter" : "Month within year"}
+              {kind === "monthly"
+                ? "Month"
+                : kind === "quarterly"
+                  ? "Month within quarter"
+                  : "Month within year"}
               <input
                 type="month"
                 aria-label="Review month"
@@ -262,7 +283,11 @@ function PeriodReview({
                 className="h-9 rounded-md border border-border bg-card px-3"
               />
             </label>
-            {bounds && <Status>{bounds.start} to {bounds.end}</Status>}
+            {bounds && (
+              <Status>
+                {bounds.start} to {bounds.end}
+              </Status>
+            )}
           </div>
           <p className="text-sm text-muted-foreground">
             Calendar periods only. These figures cover confirmed daily report snapshots, not all
@@ -300,16 +325,41 @@ function PeriodReview({
         </div>
       </Panel>
       <Panel>
-        <PanelHead title="Financial statement" sub="Posted accounting records for the selected period, through the current business date." />
+        <PanelHead
+          title="Financial statement"
+          sub="Posted accounting records for the selected period, through the current business date."
+        />
         <div className="space-y-3 p-4">
-          <FinanceFetchState status={report.status} error={report.error} retry={report.refresh} />
+          {bounds && bounds.start <= reportEnd ? (
+            <FinanceFetchState status={report.status} error={report.error} retry={report.refresh} />
+          ) : (
+            <p className="text-sm text-muted-foreground">Choose a valid elapsed or current period.</p>
+          )}
           {scopedStatement && (
             <>
               <FinanceQuality quality={scopedStatement.quality} issues={scopedStatement.issues} />
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-                <Metric label="Income" value={formatMinor(scopedStatement.incomeStatement.incomeMinor, scopedStatement.scope.currency)} />
-                <Metric label="Expenses" value={formatMinor(scopedStatement.incomeStatement.expenseMinor, scopedStatement.scope.currency)} />
-                <Metric label="Net result" value={formatMinor(scopedStatement.incomeStatement.netResultMinor, scopedStatement.scope.currency)} />
+                <Metric
+                  label="Income"
+                  value={formatMinor(
+                    scopedStatement.incomeStatement.incomeMinor,
+                    scopedStatement.scope.currency,
+                  )}
+                />
+                <Metric
+                  label="Expenses"
+                  value={formatMinor(
+                    scopedStatement.incomeStatement.expenseMinor,
+                    scopedStatement.scope.currency,
+                  )}
+                />
+                <Metric
+                  label="Net result"
+                  value={formatMinor(
+                    scopedStatement.incomeStatement.netResultMinor,
+                    scopedStatement.scope.currency,
+                  )}
+                />
               </div>
               <p className="text-sm text-muted-foreground">
                 Report dates: {scopedStatement.scope.from} to {scopedStatement.scope.to}. This is a
@@ -339,25 +389,60 @@ function PeriodReview({
               {days.map((day) => (
                 <tr key={day.id}>
                   <TD>{day.businessDate}</TD>
-                  <TD><Status>{humanize(day.status)}</Status></TD>
+                  <TD>
+                    <Status>{humanize(day.status)}</Status>
+                  </TD>
                   <TD>{day.snapshot?.revision ?? "—"}</TD>
                 </tr>
               ))}
-              {!days.length && <tr><TD colSpan={3}>No closing records in this period.</TD></tr>}
+              {!days.length && (
+                <tr>
+                  <TD colSpan={3}>No closing records in this period.</TD>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
       </Panel>
       <Panel>
-        <PanelHead title="Review financial controls" sub="Open existing authorised financial workspaces" />
+        <PanelHead
+          title="Review financial controls"
+          sub="Open existing authorised financial workspaces"
+        />
         <div className="flex flex-wrap gap-3 p-4 text-sm">
-          {canAccessPath(moduleAccess, "/statements") && <Link to="/statements" search={{ tab: "profit-loss" }} className="text-primary">Financial statements</Link>}
-          {canAccessPath(moduleAccess, "/payment-control") && <Link to="/payment-control" search={{ tab: "bank" }} className="text-primary">Bank reconciliation</Link>}
-          {canAccessPath(moduleAccess, "/payment-control") && <Link to="/payment-control" search={{ tab: "settlements" }} className="text-primary">Marketplace settlements</Link>}
-          {canAccessPath(moduleAccess, "/receivables") && <Link to="/receivables" className="text-primary">Receivables</Link>}
-          {canAccessPath(moduleAccess, "/payables") && <Link to="/payables" className="text-primary">Payables</Link>}
-          {canAccessPath(moduleAccess, "/general-ledger") && <Link to="/general-ledger" className="text-primary">General ledger</Link>}
-          <Link to="/period-close" search={{ tab: "history" }} className="text-primary">Closing history</Link>
+          {canAccessPath(moduleAccess, "/statements") && (
+            <Link to="/statements" search={{ tab: "profit-loss" }} className="text-primary">
+              Financial statements
+            </Link>
+          )}
+          {canAccessPath(moduleAccess, "/payment-control") && (
+            <Link to="/payment-control" search={{ tab: "bank" }} className="text-primary">
+              Bank reconciliation
+            </Link>
+          )}
+          {canAccessPath(moduleAccess, "/payment-control") && (
+            <Link to="/payment-control" search={{ tab: "settlements" }} className="text-primary">
+              Marketplace settlements
+            </Link>
+          )}
+          {canAccessPath(moduleAccess, "/receivables") && (
+            <Link to="/receivables" className="text-primary">
+              Receivables
+            </Link>
+          )}
+          {canAccessPath(moduleAccess, "/payables") && (
+            <Link to="/payables" className="text-primary">
+              Payables
+            </Link>
+          )}
+          {canAccessPath(moduleAccess, "/general-ledger") && (
+            <Link to="/general-ledger" className="text-primary">
+              General ledger
+            </Link>
+          )}
+          <Link to="/period-close" search={{ tab: "history" }} className="text-primary">
+            Closing history
+          </Link>
         </div>
       </Panel>
     </div>
