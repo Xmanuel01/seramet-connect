@@ -15,9 +15,13 @@ import type { useTransactionEngine } from "@/hooks/use-transaction-engine";
 export function MarketplaceClosing({
   engine,
   connections,
+  businessDate,
+  includeDailyClosing = true,
 }: {
   engine: ReturnType<typeof useTransactionEngine>;
   connections: IntegrationConnection[];
+  businessDate?: string;
+  includeDailyClosing?: boolean;
 }) {
   const { activeTenantId, branchId, timeZone, hasPermission, currency } = useAppContext();
   const branch = getConfigurationRepository().getBranch(activeTenantId, branchId);
@@ -29,7 +33,7 @@ export function MarketplaceClosing({
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => setDate(""), [activeTenantId, branchId]);
-  const date = selectedDate || businessDateForTimestamp(now, timeZone, cutoff);
+  const date = businessDate ?? (selectedDate || businessDateForTimestamp(now, timeZone, cutoff));
   const closedDay = engine.state.paymentOperations?.dayCloses.find(
     (day) =>
       day.tenantId === activeTenantId &&
@@ -66,13 +70,17 @@ export function MarketplaceClosing({
     <section className="mt-4 space-y-6">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h2 className="text-lg font-semibold">Marketplace closing</h2>
-        <input
-          aria-label="Closing date"
-          type="date"
-          value={date}
-          onChange={(event) => setDate(event.target.value)}
-          className="h-10 rounded-md border border-border bg-card px-3"
-        />
+        {businessDate === undefined ? (
+          <input
+            aria-label="Closing date"
+            type="date"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+            className="h-10 rounded-md border border-border bg-card px-3"
+          />
+        ) : (
+          <span className="text-sm text-muted-foreground">{businessDate}</span>
+        )}
       </div>
       <Status>
         {closedDay?.snapshot?.dailyReport?.marketplace ? "Closed-day snapshot" : "Current balances"}
@@ -161,7 +169,7 @@ export function MarketplaceClosing({
       <a href="/payments" className="inline-block text-primary">
         Review payments and payout exceptions
       </a>
-      {hasPermission(permissions.financeManage) && (
+      {includeDailyClosing && hasPermission(permissions.financeManage) && (
         <DailyClosingPanel
           engine={engine}
           selectedBusinessDate={date}
