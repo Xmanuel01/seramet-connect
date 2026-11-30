@@ -36,8 +36,8 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
   const lock = useRef(false);
   const authorizedBranch = Boolean(
     selectedBranch &&
-      ((!isAllBranches && selectedBranchId === branchId) ||
-        switchableBranchRecords.some((item) => item.id === selectedBranchId)),
+    ((!isAllBranches && selectedBranchId === branchId) ||
+      switchableBranchRecords.some((item) => item.id === selectedBranchId)),
   );
   const mayManage = authorizedBranch && hasPermission(permissions.settingsHardwareManage);
   const selected = draft || current || "";
@@ -68,7 +68,9 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
       saved = true;
       await refreshConfiguration();
       window.dispatchEvent(
-        new CustomEvent("seramet:hardware-profile-change", { detail: { branchId: selectedBranchId } }),
+        new CustomEvent("seramet:hardware-profile-change", {
+          detail: { branchId: selectedBranchId },
+        }),
       );
       setDraft("");
       setNotice("Saved.");
