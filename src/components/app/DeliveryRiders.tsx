@@ -56,7 +56,13 @@ const strategies = [
   "First rider to accept",
 ];
 
-export function DeliveryRiders({ engine, onViewTrips }: { engine: ReturnType<typeof useTransactionEngine>; onViewTrips?: (name: string, branch: string) => void }) {
+export function DeliveryRiders({
+  engine,
+  onViewTrips,
+}: {
+  engine: ReturnType<typeof useTransactionEngine>;
+  onViewTrips?: (name: string, branch: string) => void;
+}) {
   const {
     branch,
     branchId,
@@ -309,45 +315,64 @@ export function DeliveryRiders({ engine, onViewTrips }: { engine: ReturnType<typ
           renderExpanded={(row) => (
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div><p className="text-muted-foreground">Shift</p><strong>{row.shift}</strong></div>
-                <div><p className="text-muted-foreground">Active trips</p><strong>{row.activeTasks}</strong></div>
-                <div><p className="text-muted-foreground">Completed today</p><strong>{row.completedToday}</strong></div>
-                <div><p className="text-muted-foreground">Invoiced delivery fees</p><strong>{row.deliveryFees}</strong></div>
+                <div>
+                  <p className="text-muted-foreground">Shift</p>
+                  <strong>{row.shift}</strong>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Active trips</p>
+                  <strong>{row.activeTasks}</strong>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Completed today</p>
+                  <strong>{row.completedToday}</strong>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Invoiced delivery fees</p>
+                  <strong>{row.deliveryFees}</strong>
+                </div>
               </div>
-              {onViewTrips && <Btn onClick={() => onViewTrips(row.name, row.branch)}>View active trips</Btn>}
+              {onViewTrips && (
+                <Btn onClick={() => onViewTrips(row.name, row.branch)}>View active trips</Btn>
+              )}
             </div>
           )}
         />
       </Panel>
       <details className="mt-4 rounded-lg border border-border bg-card p-4">
-        <summary className="cursor-pointer text-sm font-semibold">Rider assignment information</summary>
+        <summary className="cursor-pointer text-sm font-semibold">
+          Rider assignment information
+        </summary>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <Panel>
-          <PanelHead title="Eligibility rules" sub="A rider must satisfy these before assignment" />
-          <ul className="space-y-2 px-4 py-4 text-[13px]">
-            {eligibility.map((rule) => (
-              <li key={rule} className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                {rule}
-              </li>
-            ))}
-          </ul>
-        </Panel>
-        <Panel>
-          <PanelHead
-            title="Assignment strategy"
-            sub="Manual assignment is active; automation can be enabled per branch later"
-          />
-          <div className="flex flex-wrap gap-2 px-4 py-4">
-            {strategies.map((strategy) => (
-              <Status key={strategy}>{strategy}</Status>
-            ))}
-          </div>
-          <p className="border-t border-border px-4 py-3 text-[12px] text-muted-foreground">
-            If no eligible rider is found, Seramet leaves the task unassigned and exposes it in the
-            Delivery operations queue.
-          </p>
-        </Panel>
+          <Panel>
+            <PanelHead
+              title="Eligibility rules"
+              sub="A rider must satisfy these before assignment"
+            />
+            <ul className="space-y-2 px-4 py-4 text-[13px]">
+              {eligibility.map((rule) => (
+                <li key={rule} className="flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                  {rule}
+                </li>
+              ))}
+            </ul>
+          </Panel>
+          <Panel>
+            <PanelHead
+              title="Assignment strategy"
+              sub="Manual assignment is active; automation can be enabled per branch later"
+            />
+            <div className="flex flex-wrap gap-2 px-4 py-4">
+              {strategies.map((strategy) => (
+                <Status key={strategy}>{strategy}</Status>
+              ))}
+            </div>
+            <p className="border-t border-border px-4 py-3 text-[12px] text-muted-foreground">
+              If no eligible rider is found, Seramet leaves the task unassigned and exposes it in
+              the Delivery operations queue.
+            </p>
+          </Panel>
         </div>
       </details>
     </>
