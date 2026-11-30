@@ -107,11 +107,21 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
           ))}
         </select>
       </label>
-      <Btn variant="primary" disabled={!mayManage || busy || !selected || selected === current} onClick={() => void save()}>
+      <Btn
+        variant="primary"
+        disabled={!mayManage || busy || !selected || selected === current}
+        onClick={() => void save()}
+      >
         {busy ? "Saving..." : "Save configuration"}
       </Btn>
-      {notice && <span role="status" className="text-[12px] text-muted-foreground">{notice}</span>}
-      {!authorizedBranch && <span className="text-[12px] text-muted-foreground">Select a branch first.</span>}
+      {notice && (
+        <span role="status" className="text-[12px] text-muted-foreground">
+          {notice}
+        </span>
+      )}
+      {!authorizedBranch && (
+        <span className="text-[12px] text-muted-foreground">Select a branch first.</span>
+      )}
     </div>
   );
 }
