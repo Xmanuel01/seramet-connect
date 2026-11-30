@@ -131,6 +131,7 @@ test("configured rider delivery saves a separate amount and displays it on the d
   await page.screenshot({ path: ".seramet/channel-rider-delivery/pos-mobile.png", fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/delivery");
+  await page.getByRole("button", { name: "Active Deliveries", exact: true }).click();
   const row = page.getByRole("row").filter({ has: page.getByText(order.id, { exact: true }) });
   await expect(row).toBeVisible();
   await expect(row).toContainText("150");
