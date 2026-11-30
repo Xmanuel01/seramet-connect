@@ -1597,13 +1597,16 @@ function MarketplaceControlCentre() {
         </div>
       )}
 
-      {tab === "RECONCILIATION" && !canOpenClosing && hasPermission(permissions.financeView) && (
-        isAllBranches ? (
-          <Panel className="p-4 text-sm text-muted-foreground">Select a branch to review financial closing.</Panel>
+      {tab === "RECONCILIATION" &&
+        !canOpenClosing &&
+        hasPermission(permissions.financeView) &&
+        (isAllBranches ? (
+          <Panel className="p-4 text-sm text-muted-foreground">
+            Select a branch to review financial closing.
+          </Panel>
         ) : (
           <MarketplaceClosing engine={engine} connections={connections} />
-        )
-      )}
+        ))}
 
       {tab === "EXCEPTIONS" && (
         <Panel className="mt-4">
