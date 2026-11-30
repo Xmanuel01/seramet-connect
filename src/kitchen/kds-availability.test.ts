@@ -7,7 +7,14 @@ function branches(mode: unknown): PlatformState["branches"] {
     { id: "a", tenantId: "tenant", active: true, metadata: { kitchenMode: mode } },
     { id: "b", tenantId: "tenant", active: true, metadata: { kitchenMode: "KDS_AND_PRINTER" } },
     { id: "a", tenantId: "other", active: true, metadata: { kitchenMode: "KDS_ONLY" } },
-  ] as PlatformState["branches"];
+  ].map((branch) => ({
+    ...branch,
+    code: branch.id,
+    name: branch.id,
+    address: "",
+    phone: "",
+    email: "",
+  }));
 }
 
 describe("conditional kitchen display", () => {
