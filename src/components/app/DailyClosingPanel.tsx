@@ -299,50 +299,52 @@ export function DailyClosingPanel({
       {days.length === 0 && (
         <p className="mt-2 text-sm text-muted-foreground">No closing records for this branch.</p>
       )}
-      {[...days].sort((a, b) => b.businessDate.localeCompare(a.businessDate)).flatMap((day) =>
-        day.snapshots
-          .filter((s) => s.dailyReport)
-          .map((snapshot) => (
-            <div
-              key={`${day.id}:${snapshot.revision}`}
-              role="group"
-              aria-label={`Closing report ${day.businessDate} revision ${snapshot.revision}`}
-              className="flex flex-wrap items-center justify-between gap-3 border-b py-3"
-            >
-              <div>
-                {day.businessDate} / Revision {snapshot.revision} <Status>{day.status}</Status>
-              </div>
-              {snapshot.dailyReport?.mpesa && (
-                <details className="w-full text-sm">
-                  <summary className="cursor-pointer text-muted-foreground">
-                    M-Pesa for this close
-                  </summary>
-                  <div className="mt-2">
-                    <MpesaDaySummaryView
-                      summary={snapshot.dailyReport.mpesa}
-                      {...(snapshot.dailyReport.mpesaCarryOverReason
-                        ? { carryOverReason: snapshot.dailyReport.mpesaCarryOverReason }
-                        : {})}
-                    />
-                  </div>
-                </details>
-              )}
-              <Btn
-                disabled={!hasPermission(permissions.reconciliationView)}
-                onClick={() => void download(day.id, snapshot.revision)}
+      {[...days]
+        .sort((a, b) => b.businessDate.localeCompare(a.businessDate))
+        .flatMap((day) =>
+          day.snapshots
+            .filter((s) => s.dailyReport)
+            .map((snapshot) => (
+              <div
+                key={`${day.id}:${snapshot.revision}`}
+                role="group"
+                aria-label={`Closing report ${day.businessDate} revision ${snapshot.revision}`}
+                className="flex flex-wrap items-center justify-between gap-3 border-b py-3"
               >
-                <Download className="h-4 w-4" />
-                Download PDF
-              </Btn>
-              <ClosingDeliveryStatus
-                tenantId={activeTenantId}
-                branchId={branchId}
-                dayId={day.id}
-                revision={snapshot.revision}
-              />
-            </div>
-          )),
-      )}
+                <div>
+                  {day.businessDate} / Revision {snapshot.revision} <Status>{day.status}</Status>
+                </div>
+                {snapshot.dailyReport?.mpesa && (
+                  <details className="w-full text-sm">
+                    <summary className="cursor-pointer text-muted-foreground">
+                      M-Pesa for this close
+                    </summary>
+                    <div className="mt-2">
+                      <MpesaDaySummaryView
+                        summary={snapshot.dailyReport.mpesa}
+                        {...(snapshot.dailyReport.mpesaCarryOverReason
+                          ? { carryOverReason: snapshot.dailyReport.mpesaCarryOverReason }
+                          : {})}
+                      />
+                    </div>
+                  </details>
+                )}
+                <Btn
+                  disabled={!hasPermission(permissions.reconciliationView)}
+                  onClick={() => void download(day.id, snapshot.revision)}
+                >
+                  <Download className="h-4 w-4" />
+                  Download PDF
+                </Btn>
+                <ClosingDeliveryStatus
+                  tenantId={activeTenantId}
+                  branchId={branchId}
+                  dayId={day.id}
+                  revision={snapshot.revision}
+                />
+              </div>
+            )),
+        )}
     </div>
   );
   if (historyOnly) {

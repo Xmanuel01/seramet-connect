@@ -333,7 +333,9 @@ function PeriodReview({
           {bounds && bounds.start <= reportEnd ? (
             <FinanceFetchState status={report.status} error={report.error} retry={report.refresh} />
           ) : (
-            <p className="text-sm text-muted-foreground">Choose a valid elapsed or current period.</p>
+            <p className="text-sm text-muted-foreground">
+              Choose a valid elapsed or current period.
+            </p>
           )}
           {scopedStatement && (
             <>

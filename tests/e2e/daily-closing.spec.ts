@@ -103,7 +103,9 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
     const date = await page.getByLabel("Closing business date", { exact: true }).inputValue();
     await page.getByRole("tab", { name: "History", exact: true }).click();
     await expect(page.getByRole("region", { name: "Closing history" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Close Business Day", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Close Business Day", exact: true })).toHaveCount(
+      0,
+    );
     const download = page.waitForEvent("download");
     await page
       .getByRole("group", { name: `Closing report ${date} revision ${revision}`, exact: true })
@@ -114,8 +116,12 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
     await report.saveAs(resolve(".seramet/daily-closing/disposable-report.pdf"));
     for (const period of ["Monthly", "Quarterly", "Annual"]) {
       await page.getByRole("tab", { name: period, exact: true }).click();
-      await expect(page.getByRole("button", { name: `Finalize ${period.toLowerCase()} period` })).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Close Business Day", exact: true })).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: `Finalize ${period.toLowerCase()} period` }),
+      ).toBeDisabled();
+      await expect(
+        page.getByRole("button", { name: "Close Business Day", exact: true }),
+      ).toHaveCount(0);
     }
     await page.goto("/payment-control?tab=daily-closing");
     await expect(page).toHaveURL(/\/period-close\?tab=daily$/);

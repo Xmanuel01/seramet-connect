@@ -25,7 +25,8 @@ export function MarketplaceClosing({
   businessDate?: string;
   includeDailyClosing?: boolean;
 }) {
-  const { activeTenantId, branchId, timeZone, hasPermission, currency, moduleAccess } = useAppContext();
+  const { activeTenantId, branchId, timeZone, hasPermission, currency, moduleAccess } =
+    useAppContext();
   const branch = getConfigurationRepository().getBranch(activeTenantId, branchId);
   const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
   const [selectedDate, setDate] = useState("");
