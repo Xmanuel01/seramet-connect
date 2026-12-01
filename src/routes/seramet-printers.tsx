@@ -419,18 +419,19 @@ function SerametPrinters() {
           />
           <div className="space-y-3 p-4 text-[13px]">
             {configurationError === "Kitchen operating mode is not configured" ? (
-              <>
-                <p className="max-w-2xl">
-                  Choose how orders reach the kitchen. Until you do, tills can&apos;t send orders to
-                  the kitchen.
-                </p>
-                <KitchenModeChooser />
-              </>
+              <p className="max-w-2xl">
+                Choose how orders reach the kitchen. Until you do, tills can&apos;t send orders to
+                the kitchen.
+              </p>
             ) : (
               <p className="max-w-2xl text-muted-foreground">
                 {configurationError ?? "Printing isn't set up for this branch yet."}
               </p>
             )}
+            <KitchenModeChooser
+              key={`${activeTenantId}:${selectedBranchId}`}
+              selectedBranchId={selectedBranchId}
+            />
             <p className="max-w-2xl text-muted-foreground">
               Finish printer setup in Setup Centre, then come back to print a test page.
             </p>
@@ -606,11 +607,13 @@ function SerametPrinters() {
       )}
 
       <Panel className="mb-4">
-        <PanelHead
-          title="What prints where"
-          sub="Each document and the printer it prints on."
-          right={<KitchenModeChooser current={profile.kitchenMode} />}
-        />
+        <PanelHead title="What prints where" sub="Each document and the printer it prints on." />
+        <div className="border-b border-border p-4">
+          <KitchenModeChooser
+            key={`${activeTenantId}:${selectedBranchId}`}
+            selectedBranchId={selectedBranchId}
+          />
+        </div>
         <div className="overflow-x-auto">
           <table aria-label="What prints where" className="w-full">
             <thead>

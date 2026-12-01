@@ -1,7 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Status } from "@/components/app/ui";
+import { Panel, PanelHead, Status } from "@/components/app/ui";
+import { kitchenDisplayAvailability } from "@/kitchen/kds-availability";
+import { canAccessPath } from "@/platform/module-access-registry";
 import { formatTime } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { useOperationalMenu } from "@/hooks/use-operational-menu";
@@ -49,6 +51,64 @@ function urgency(state: KitchenSlaState) {
 }
 
 function KDS() {
+  const { activeTenantId, branchId, isAllBranches, platformState, currentUser } = useAppContext();
+  const availability = kitchenDisplayAvailability(
+    platformState.branches,
+    activeTenantId,
+    branchId,
+    isAllBranches,
+  );
+  if (availability !== "ENABLED") {
+    return <KitchenDisplayUnavailable reason={availability} />;
+  }
+  return <ActiveKDS key={`${activeTenantId}:${branchId}:${currentUser.id}`} />;
+}
+
+function KitchenDisplayUnavailable({
+  reason,
+}: {
+  reason: "DISABLED" | "UNCONFIGURED" | "SELECT_BRANCH";
+}) {
+  const { branchLabel, moduleAccess } = useAppContext();
+  return (
+    <AppShell title="Kitchen Display" subtitle={branchLabel}>
+      <Panel>
+        <PanelHead
+          title={reason === "SELECT_BRANCH" ? "Select a branch" : "Kitchen display unavailable"}
+        />
+        <div className="space-y-3 p-4 text-sm">
+          <p className="text-muted-foreground">
+            {reason === "SELECT_BRANCH"
+              ? "Choose a specific branch using the branch selector to open its kitchen display."
+              : reason === "DISABLED"
+                ? "This branch sends kitchen orders to printers rather than a kitchen screen. Existing orders and printer recovery remain available."
+                : "The kitchen display configuration is not available. Ask an authorised manager to check the branch setup."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {canAccessPath(moduleAccess, "/seramet-printers") && (
+              <Link
+                to="/seramet-printers"
+                className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground"
+              >
+                Printers &amp; Devices
+              </Link>
+            )}
+            {canAccessPath(moduleAccess, "/") && (
+              <Link
+                to="/"
+                className="inline-flex h-9 items-center rounded-md border border-border px-3 text-sm font-semibold"
+              >
+                Dashboard
+              </Link>
+            )}
+          </div>
+        </div>
+      </Panel>
+    </AppShell>
+  );
+}
+
+function ActiveKDS() {
   const {
     activeTenantId,
     branch,
@@ -119,13 +179,8 @@ function KDS() {
 
   const hasKdsWorkflow =
     profile?.kitchenMode === "KDS_ONLY" || profile?.kitchenMode === "KDS_AND_PRINTER";
-  const canPrintProduction =
-    profile?.kitchenMode === "PRINTER_ONLY" ||
-    profile?.kitchenMode === "KDS_AND_PRINTER" ||
-    profile?.kitchenMode === "NO_DEDICATED_KITCHEN_SYSTEM";
+  const canPrintProduction = profile?.kitchenMode === "KDS_AND_PRINTER";
   const canRecall = hasPermission(permissions.productionAdjust);
-  // Only worth saying when the kitchen isn't set up; otherwise the tickets speak for themselves.
-  const modeSummary = profile ? "" : "Set up your kitchen in Setup Centre to see tickets here.";
 
   const counts = useMemo(
     () => ({
@@ -169,7 +224,7 @@ function KDS() {
   };
 
   const recallTicket = async (ticket: KitchenTicket) => {
-    if (!canRecall || ticket.state !== "READY") return;
+    if (!hasKdsWorkflow || !canRecall || ticket.state !== "READY") return;
     setNotice("");
     try {
       await mutate("recallProductionStation", {
@@ -192,6 +247,8 @@ function KDS() {
     window.location.assign("/seramet-printers");
   };
 
+  if (!hasKdsWorkflow) return <KitchenDisplayUnavailable reason="UNCONFIGURED" />;
+
   return (
     <AppShell bare>
       <div className="border-b border-border bg-card px-4 py-3">
@@ -205,7 +262,6 @@ function KDS() {
             </div>
             <p className="mt-1 text-[12px] text-muted-foreground">
               {branchLabel} · {visibleRows.length} open tickets
-              {modeSummary ? ` · ${modeSummary}` : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-[12px] font-semibold">
@@ -251,75 +307,50 @@ function KDS() {
         />
       </div>
 
-      {hasKdsWorkflow ? (
-        <div className="grid gap-3 p-3 md:grid-cols-3">
-          {kdsCols.map((column) => (
-            <div key={column} className="rounded-xl bg-secondary/50 p-2">
-              <div className="flex items-center justify-between px-2 py-2">
-                <h2 className="text-[12px] font-bold uppercase tracking-[0.12em]">{column}</h2>
-                <span className="num rounded bg-card px-1.5 text-[12px] font-bold">
-                  {visibleRows.filter((ticket) => ticket.state === column).length}
-                </span>
-              </div>
-              <div className="space-y-2">
-                {visibleRows
-                  .filter((ticket) => ticket.state === column)
-                  .map((ticket) => (
-                    <KitchenTicketCard
-                      key={ticket.id}
-                      ticket={ticket}
-                      order={state.orders.find((order) => order.id === ticket.orderId)}
-                      printJob={latestPhysicalPrintJob(printJobs, ticket)}
-                      canPrint={Boolean(canPrintProduction)}
-                      canRecall={canRecall}
-                      recalling={recallTicketId === ticket.id}
-                      recallReason={recallReason}
-                      onRecallReason={setRecallReason}
-                      onBeginRecall={() => {
-                        setRecallTicketId(ticket.id);
-                        setRecallReason("");
-                      }}
-                      onCancelRecall={() => {
-                        setRecallTicketId("");
-                        setRecallReason("");
-                      }}
-                      onConfirmRecall={() => void recallTicket(ticket)}
-                      onAdvance={() => void moveTicket(ticket)}
-                      onReprint={() => reprintTicket(ticket)}
-                      onRetryPrint={() => retryTicketPrint(ticket)}
-                    />
-                  ))}
-                {visibleRows.filter((ticket) => ticket.state === column).length === 0 && (
-                  <EmptyQueue />
-                )}
-              </div>
+      <div className="grid gap-3 p-3 md:grid-cols-3">
+        {kdsCols.map((column) => (
+          <div key={column} className="rounded-xl bg-secondary/50 p-2">
+            <div className="flex items-center justify-between px-2 py-2">
+              <h2 className="text-[12px] font-bold uppercase tracking-[0.12em]">{column}</h2>
+              <span className="num rounded bg-card px-1.5 text-[12px] font-bold">
+                {visibleRows.filter((ticket) => ticket.state === column).length}
+              </span>
             </div>
-          ))}
-        </div>
-      ) : (
-        <div className="grid gap-3 p-3 md:grid-cols-2 xl:grid-cols-3">
-          {visibleRows.map((ticket) => (
-            <KitchenTicketCard
-              key={ticket.id}
-              ticket={ticket}
-              order={state.orders.find((order) => order.id === ticket.orderId)}
-              printJob={latestPhysicalPrintJob(printJobs, ticket)}
-              canPrint={Boolean(canPrintProduction)}
-              canRecall={false}
-              recalling={false}
-              recallReason=""
-              onRecallReason={() => undefined}
-              onBeginRecall={() => undefined}
-              onCancelRecall={() => undefined}
-              onConfirmRecall={() => undefined}
-              onAdvance={() => undefined}
-              onReprint={() => reprintTicket(ticket)}
-              onRetryPrint={() => retryTicketPrint(ticket)}
-            />
-          ))}
-          {visibleRows.length === 0 && <EmptyQueue />}
-        </div>
-      )}
+            <div className="space-y-2">
+              {visibleRows
+                .filter((ticket) => ticket.state === column)
+                .map((ticket) => (
+                  <KitchenTicketCard
+                    key={ticket.id}
+                    ticket={ticket}
+                    order={state.orders.find((order) => order.id === ticket.orderId)}
+                    printJob={latestPhysicalPrintJob(printJobs, ticket)}
+                    canPrint={Boolean(canPrintProduction)}
+                    canRecall={canRecall}
+                    recalling={recallTicketId === ticket.id}
+                    recallReason={recallReason}
+                    onRecallReason={setRecallReason}
+                    onBeginRecall={() => {
+                      setRecallTicketId(ticket.id);
+                      setRecallReason("");
+                    }}
+                    onCancelRecall={() => {
+                      setRecallTicketId("");
+                      setRecallReason("");
+                    }}
+                    onConfirmRecall={() => void recallTicket(ticket)}
+                    onAdvance={() => void moveTicket(ticket)}
+                    onReprint={() => reprintTicket(ticket)}
+                    onRetryPrint={() => retryTicketPrint(ticket)}
+                  />
+                ))}
+              {visibleRows.filter((ticket) => ticket.state === column).length === 0 && (
+                <EmptyQueue />
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
     </AppShell>
   );
 }
