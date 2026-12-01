@@ -93,6 +93,7 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
       <label className="grid gap-1 text-[12px] font-semibold">
         Kitchen orders go to
         <select
+          aria-label="Kitchen orders go to"
           className="h-9 max-w-full rounded-md border border-border bg-card px-2 text-[12px]"
           value={selected}
           disabled={!mayManage || busy}
