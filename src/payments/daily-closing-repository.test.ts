@@ -445,7 +445,10 @@ describe("authoritative combined closing persistence", () => {
   });
   it("rejects reopening outside the active branch and without reopening authority", async () => {
     const initial = await opened();
-    await command("closeBusinessDay", payload(initial.state.paymentOperations!.drawerSessions[0]!.id));
+    await command(
+      "closeBusinessDay",
+      payload(initial.state.paymentOperations!.drawerSessions[0]!.id),
+    );
     const before = await repo.loadStateWithRevision(actor.tenantId);
     const day = before.state.paymentOperations!.dayCloses[0]!;
     const otherBranchId = randomUUID();
