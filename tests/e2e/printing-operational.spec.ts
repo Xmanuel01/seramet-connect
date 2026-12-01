@@ -1157,7 +1157,7 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
     await closingFile.saveAs(closingPath);
     expect((await PDFDocument.load(await readFile(closingPath))).getPageCount()).toBe(3);
     await manager.reload();
-    await manager.getByRole("button", { name: "Daily closing", exact: true }).click();
+    await expect(manager).toHaveURL(/\/period-close\?tab=daily$/);
     await expect(
       manager
         .getByRole("region", { name: "Daily closing", exact: true })
