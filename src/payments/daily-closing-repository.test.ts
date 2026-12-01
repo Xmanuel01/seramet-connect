@@ -443,6 +443,58 @@ describe("authoritative combined closing persistence", () => {
     ).rejects.toThrow(/different request/);
     await expect(opened()).rejects.toThrow(/closed/);
   });
+  it("rejects reopening outside the active branch and without reopening authority", async () => {
+    const initial = await opened();
+    await command(
+      "closeBusinessDay",
+      payload(initial.state.paymentOperations!.drawerSessions[0]!.id),
+    );
+    const before = await repo.loadStateWithRevision(actor.tenantId);
+    const day = before.state.paymentOperations!.dayCloses[0]!;
+    const otherBranchId = randomUUID();
+    await db
+      .prepare(
+        "INSERT INTO branches (tenant_id,id,code,name,timezone,business_day_cutoff_minutes,active,payload_json) VALUES (?,?,?,?,'Africa/Nairobi',240,1,'{}')",
+      )
+      .bind(actor.tenantId, otherBranchId, otherBranchId, "Other disposable branch")
+      .run();
+    const attempt = (scopedActor: ServerActor, reason: unknown = "Verified correction") => {
+      const key = randomUUID();
+      const request = { dayCloseId: day.id, reason };
+      return repo.commitMutation({
+        actor: scopedActor,
+        action: "reopenDay",
+        payload: request,
+        idempotencyKey: key,
+        requestHash: JSON.stringify(request),
+        correlationId: key,
+        expectedRevision: before.revision,
+      });
+    };
+    const otherActor: ServerActor = {
+      ...actor,
+      branchId: otherBranchId,
+      branch: "Other disposable branch",
+      assignedBranchIds: [otherBranchId],
+      assignedBranches: [{ id: otherBranchId, name: "Other disposable branch" }],
+      branchScope: { type: "BRANCH", branchId: otherBranchId },
+    };
+    await expect(attempt(otherActor)).rejects.toThrow(/active branch/);
+    await expect(
+      attempt({
+        ...actor,
+        permissions: actor.permissions.filter((permission) => permission !== "dayclose.reopen"),
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(attempt(actor, {})).rejects.toThrow(/reason/);
+    await expect(attempt(actor, " ")).rejects.toThrow(/reason/);
+    expect(await repo.revision(actor.tenantId)).toBe(before.revision);
+    const reopened = await attempt(actor);
+    const after = reopened.state.paymentOperations!.dayCloses[0]!;
+    expect(after.status).toBe("REOPENED");
+    expect(after.snapshots).toEqual(day.snapshots);
+  });
+
   it("rolls back all drawer, day, snapshot, audit and event writes on database failure", async () => {
     const initial = await opened();
     await db.exec(

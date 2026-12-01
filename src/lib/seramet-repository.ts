@@ -24,6 +24,7 @@ import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { SettlementService } from "@/payments/settlement-service";
 import {
   closeBusinessDay,
+  reopenBusinessDay,
   closeCashierShift,
   closeCompatibleDrawer,
   configureClosing,
@@ -1508,11 +1509,9 @@ export function applyServerMutation(
       });
     }
     case "reopenDay":
-      return reconciliationEngine.reopenDay(state, {
-        tenantId: actor.tenantId,
-        dayCloseId: String(input["dayCloseId"]),
-        actor: actor.name,
-        reason: String(input["reason"] ?? ""),
+      return reopenBusinessDay(state, actor, {
+        dayCloseId: input["dayCloseId"],
+        reason: input["reason"],
       });
     case "recordPeriodClose": {
       return closeBusinessDay(state, actor, {
