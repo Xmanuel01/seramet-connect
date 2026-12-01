@@ -221,7 +221,7 @@ test("kitchen display follows the saved branch mode without changing other kitch
   await context.route("**/api/seramet/**", (route) =>
     route.continue({ headers: { ...route.request().headers(), ...headers } }),
   );
-  await page.goto("/login?account=1");
+  await page.goto("/login");
   await page.evaluate((fixture) => {
     sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
     localStorage.setItem("seramet.session.tenant-id", fixture.tenantId);
