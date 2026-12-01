@@ -83,17 +83,33 @@ try {
     "INSERT INTO fiscal_calendars(tenant_id,branch_id,start_month,currency,created_at) VALUES ($1,$2,7,'KES',$3)",
     [tenantId, branchId, now],
   );
-  const periodSql = "INSERT INTO financial_periods(tenant_id,branch_id,fiscal_start_year,kind,ordinal,created_at) VALUES ($1,$2,2026,$3,$4,$5)";
+  const periodSql =
+    "INSERT INTO financial_periods(tenant_id,branch_id,fiscal_start_year,kind,ordinal,created_at) VALUES ($1,$2,2026,$3,$4,$5)";
   await client.query(periodSql, [tenantId, branchId, "MONTHLY", 1, now]);
-  await assert.rejects(client.query(periodSql, [tenantId, branchId, "MONTHLY", 1, now]), /duplicate/i);
-  await assert.rejects(client.query(periodSql, [tenantId, branchId, "QUARTERLY", 5, now]), /check constraint/i);
-  await assert.rejects(client.query(periodSql, [tenantId, "unknown", "ANNUAL", 1, now]), /foreign key/i);
   await assert.rejects(
-    client.query("UPDATE fiscal_calendars SET start_month=1 WHERE tenant_id=$1 AND branch_id=$2", [tenantId, branchId]),
+    client.query(periodSql, [tenantId, branchId, "MONTHLY", 1, now]),
+    /duplicate/i,
+  );
+  await assert.rejects(
+    client.query(periodSql, [tenantId, branchId, "QUARTERLY", 5, now]),
+    /check constraint/i,
+  );
+  await assert.rejects(
+    client.query(periodSql, [tenantId, "unknown", "ANNUAL", 1, now]),
+    /foreign key/i,
+  );
+  await assert.rejects(
+    client.query("UPDATE fiscal_calendars SET start_month=1 WHERE tenant_id=$1 AND branch_id=$2", [
+      tenantId,
+      branchId,
+    ]),
     /FISCAL_CALENDAR_IMMUTABLE/,
   );
   await assert.rejects(
-    client.query("DELETE FROM financial_periods WHERE tenant_id=$1 AND branch_id=$2", [tenantId, branchId]),
+    client.query("DELETE FROM financial_periods WHERE tenant_id=$1 AND branch_id=$2", [
+      tenantId,
+      branchId,
+    ]),
     /FINANCIAL_PERIOD_IMMUTABLE/,
   );
   console.log("PostgreSQL CRM schema, JSON scopes and immutable pipeline events: PASS");

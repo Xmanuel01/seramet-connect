@@ -102,7 +102,11 @@ export function fiscalPeriodsForBusinessDate(calendar: FiscalCalendar, businessD
   const fiscalStartYear = month < calendar.startMonth ? year - 1 : year;
   const offset = (month - calendar.startMonth + 12) % 12;
   return {
-    monthly: defineFiscalPeriod(calendar, { fiscalStartYear, kind: "MONTHLY", ordinal: offset + 1 }),
+    monthly: defineFiscalPeriod(calendar, {
+      fiscalStartYear,
+      kind: "MONTHLY",
+      ordinal: offset + 1,
+    }),
     quarterly: defineFiscalPeriod(calendar, {
       fiscalStartYear,
       kind: "QUARTERLY",

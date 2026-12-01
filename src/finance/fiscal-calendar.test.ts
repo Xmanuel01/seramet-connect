@@ -10,8 +10,18 @@ const calendar = { tenantId: "tenant", branchId: "branch", startMonth: 7, curren
 describe("fiscal calendar definitions", () => {
   it("supports non-calendar financial years and quarters", () => {
     expect(fiscalPeriodsForBusinessDate(calendar, "2026-01-01")).toMatchObject({
-      monthly: { fiscalStartYear: 2025, ordinal: 7, startDate: "2026-01-01", endDate: "2026-01-31" },
-      quarterly: { fiscalStartYear: 2025, ordinal: 3, startDate: "2026-01-01", endDate: "2026-03-31" },
+      monthly: {
+        fiscalStartYear: 2025,
+        ordinal: 7,
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+      },
+      quarterly: {
+        fiscalStartYear: 2025,
+        ordinal: 3,
+        startDate: "2026-01-01",
+        endDate: "2026-03-31",
+      },
       annual: { fiscalStartYear: 2025, ordinal: 1, startDate: "2025-07-01", endDate: "2026-06-30" },
     });
   });
@@ -20,7 +30,9 @@ describe("fiscal calendar definitions", () => {
     expect(fiscalPeriodsForBusinessDate(calendar, "2024-02-29").monthly.endDate).toBe("2024-02-29");
     expect(fiscalPeriodsForBusinessDate(calendar, "2026-06-30").annual.fiscalStartYear).toBe(2025);
     expect(fiscalPeriodsForBusinessDate(calendar, "2026-07-01").annual.fiscalStartYear).toBe(2026);
-    expect(fiscalPeriodsForBusinessDate({ ...calendar, startMonth: 1 }, "2026-12-31").annual.endDate).toBe("2026-12-31");
+    expect(
+      fiscalPeriodsForBusinessDate({ ...calendar, startMonth: 1 }, "2026-12-31").annual.endDate,
+    ).toBe("2026-12-31");
   });
 
   it("partitions every supported fiscal start month without gaps or overlaps at the same granularity", () => {
@@ -43,17 +55,22 @@ describe("fiscal calendar definitions", () => {
     expect(() => fiscalPeriodsForYear({ ...calendar, startMonth: 13 }, 2026)).toThrow();
     expect(() => fiscalPeriodsForYear({ ...calendar, currency: "kes" }, 2026)).toThrow();
     expect(() => fiscalPeriodsForYear(calendar, 2026.5)).toThrow();
-    expect(() => defineFiscalPeriod(calendar, { fiscalStartYear: 2026, kind: "QUARTERLY", ordinal: 5 })).toThrow();
+    expect(() =>
+      defineFiscalPeriod(calendar, { fiscalStartYear: 2026, kind: "QUARTERLY", ordinal: 5 }),
+    ).toThrow();
     expect(() => fiscalPeriodsForBusinessDate(calendar, "2026-02-29")).toThrow();
     expect(() => fiscalPeriodsForBusinessDate(calendar, "2026-07-01T00:00:00Z")).toThrow();
   });
 
   it("retains explicit tenant, branch and currency scope", () => {
     const other = { ...calendar, tenantId: "other", branchId: "other-branch", currency: "USD" };
-    expect(fiscalPeriodsForYear(other, 2026).every((period) =>
-      period.tenantId === other.tenantId &&
-      period.branchId === other.branchId &&
-      period.currency === other.currency,
-    )).toBe(true);
+    expect(
+      fiscalPeriodsForYear(other, 2026).every(
+        (period) =>
+          period.tenantId === other.tenantId &&
+          period.branchId === other.branchId &&
+          period.currency === other.currency,
+      ),
+    ).toBe(true);
   });
 });
