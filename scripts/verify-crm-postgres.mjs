@@ -20,7 +20,7 @@ const client = new pg.Client({ connectionString: url });
 await client.connect();
 try {
   const migrations = await client.query("SELECT MAX(version) AS version FROM schema_migrations");
-  assert.equal(Number(migrations.rows[0].version), 39, "All 39 migrations must apply");
+  assert.equal(Number(migrations.rows[0].version), 40, "All 40 migrations must apply");
   const json = await client.query("SELECT value FROM json_each($1::text) WHERE value=$2::text", [
     JSON.stringify(["westlands", "ngong"]),
     "ngong",
@@ -74,7 +74,46 @@ try {
     [tenantId, eventId],
   );
   assert.equal(remaining.rows[0].count, 1);
+  const fiscalTables = await client.query(
+    "SELECT relname,relrowsecurity FROM pg_class WHERE relnamespace='public'::regnamespace AND relname IN ('fiscal_calendars','financial_periods')",
+  );
+  assert.equal(fiscalTables.rows.length, 2);
+  assert.ok(fiscalTables.rows.every((row) => row.relrowsecurity));
+  await client.query(
+    "INSERT INTO fiscal_calendars(tenant_id,branch_id,start_month,currency,created_at) VALUES ($1,$2,7,'KES',$3)",
+    [tenantId, branchId, now],
+  );
+  const periodSql =
+    "INSERT INTO financial_periods(tenant_id,branch_id,fiscal_start_year,kind,ordinal,created_at) VALUES ($1,$2,2026,$3,$4,$5)";
+  await client.query(periodSql, [tenantId, branchId, "MONTHLY", 1, now]);
+  await assert.rejects(
+    client.query(periodSql, [tenantId, branchId, "MONTHLY", 1, now]),
+    /duplicate/i,
+  );
+  await assert.rejects(
+    client.query(periodSql, [tenantId, branchId, "QUARTERLY", 5, now]),
+    /check constraint/i,
+  );
+  await assert.rejects(
+    client.query(periodSql, [tenantId, "unknown", "ANNUAL", 1, now]),
+    /foreign key/i,
+  );
+  await assert.rejects(
+    client.query("UPDATE fiscal_calendars SET start_month=1 WHERE tenant_id=$1 AND branch_id=$2", [
+      tenantId,
+      branchId,
+    ]),
+    /FISCAL_CALENDAR_IMMUTABLE/,
+  );
+  await assert.rejects(
+    client.query("DELETE FROM financial_periods WHERE tenant_id=$1 AND branch_id=$2", [
+      tenantId,
+      branchId,
+    ]),
+    /FINANCIAL_PERIOD_IMMUTABLE/,
+  );
   console.log("PostgreSQL CRM schema, JSON scopes and immutable pipeline events: PASS");
+  console.log("PostgreSQL fiscal period scope, constraints, immutability and RLS: PASS");
 } finally {
   await client.end();
 }
