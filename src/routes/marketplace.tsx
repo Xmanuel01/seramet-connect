@@ -83,6 +83,7 @@ function MarketplaceControlCentre() {
     currency,
     hasPermission,
     moduleAccess,
+    isAllBranches,
   } = useAppContext();
   const canOpenClosing = canAccessPath(moduleAccess, "/period-close");
   const engine = useTransactionEngine();
@@ -506,6 +507,7 @@ function MarketplaceControlCentre() {
           {hasPermission(permissions.financeView) && canOpenClosing && (
             <Link
               to="/period-close"
+              search={{ tab: "daily" }}
               className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-[13px] font-semibold hover:bg-secondary"
             >
               Financial closing
@@ -1595,9 +1597,16 @@ function MarketplaceControlCentre() {
         </div>
       )}
 
-      {tab === "RECONCILIATION" && !canOpenClosing && hasPermission(permissions.financeView) && (
-        <MarketplaceClosing engine={engine} connections={connections} />
-      )}
+      {tab === "RECONCILIATION" &&
+        !canOpenClosing &&
+        hasPermission(permissions.financeView) &&
+        (isAllBranches ? (
+          <Panel className="p-4 text-sm text-muted-foreground">
+            Select a branch to review financial closing.
+          </Panel>
+        ) : (
+          <MarketplaceClosing engine={engine} connections={connections} />
+        ))}
 
       {tab === "EXCEPTIONS" && (
         <Panel className="mt-4">
