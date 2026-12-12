@@ -71,9 +71,12 @@ test("authenticated manager imports a menu in one step, through a reload, onto t
   await expect.poll(() => commitAttempts).toBeGreaterThanOrEqual(2);
   expect(commitKeys[0]).toBeTruthy();
   expect(commitKeys[1]).toBe(commitKeys[0]);
-  await expect(page.getByText("Menu imported. Your items are ready.")).toBeVisible({
-    timeout: 45_000,
-  });
+  // The closing dialog can remain mounted during its exit animation. Require
+  // the durable page-level confirmation, then verify the dialog has closed.
+  await expect(
+    page.getByRole("main").getByText("Menu imported. Your items are ready.", { exact: true }),
+  ).toBeVisible({ timeout: 45_000 });
+  await expect(dialog).toBeHidden();
 
   const published = await latestImport(page);
   expect(published.publishStatus).toBe("PUBLISHED");
