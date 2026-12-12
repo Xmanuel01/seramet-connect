@@ -127,8 +127,9 @@ function MenuImport() {
     commitImport,
     publishImport,
   } = centre;
-  const { activeTenantId, branchId, isAllBranches, currency, hasPermission } = useAppContext();
-  const pendingImportKey = `seramet.menu-import.pending:${activeTenantId}`;
+  const { activeTenantId, branchId, isAllBranches, currency, hasPermission, currentUser } = useAppContext();
+  const pendingImportKey = `seramet.menu-import.pending:${JSON.stringify([activeTenantId, currentUser.id, isAllBranches ? "ALL" : branchId])}`;
+  const confirmationKey = `${pendingImportKey}:confirmed`;
   const canManageMenu = hasPermission(permissions.setupImport);
   const canImport = canManageMenu && centre.fileImportCapability.available;
   const [importOpen, setImportOpen] = useState(false);
@@ -267,42 +268,71 @@ function MenuImport() {
     }
   };
 
-  // Restore a pending import after refresh without re-uploading or re-committing.
+  // Resume a confirmed import after refresh, including when navigation interrupted
+  // the original commit before the server accepted it.
   useEffect(() => {
     const savedId = window.sessionStorage.getItem(pendingImportKey);
-    if (!savedId) return;
+    if (!canManageMenu || !savedId) return;
     let active = true;
-    void inspectImport(savedId)
-      .then((restored) => {
-        if (!active) return;
-        setPreview((current) => current ?? restored);
+    let timer: number | undefined;
+    let attempts = 0;
+    const stillCurrent = () =>
+      active && window.sessionStorage.getItem(pendingImportKey) === savedId;
+    const restore = async () => {
+      if (!stillCurrent()) return;
+      try {
+        const restored = await inspectImport(savedId);
+        if (!stillCurrent()) return;
+        setPreview(restored);
         setImportOpen(true);
-        if (isReadyForMenu(restored)) {
-          addToMenu(restored);
-        } else if (restored.publishStatus === "PUBLISHED") {
+        if (restored.publishStatus === "PUBLISHED") {
+          window.sessionStorage.removeItem(pendingImportKey);
+          window.sessionStorage.removeItem(confirmationKey);
           setNotice("Menu imported. Your items are ready.");
           setNoticeTone("success");
+          setImportOpen(false);
+          void refreshMenuCatalog();
+        } else if (restored.status === "FAILED" || restored.publishStatus === "FAILED" || restored.rowCount === 0) {
           window.sessionStorage.removeItem(pendingImportKey);
-        } else if (restored.status === "FAILED" || restored.rowCount === 0) {
-          // An empty import has nothing to resume; stop reopening it.
-          window.sessionStorage.removeItem(pendingImportKey);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setNotice("Your last import is still being checked. This page will update.");
+          window.sessionStorage.removeItem(confirmationKey);
+          setNotice("The import did not finish. Check its details before trying again.");
           setNoticeTone("warning");
+        } else if (isReadyForMenu(restored)) {
+          addToMenu(restored);
+        } else if (
+          canImport &&
+          restored.canCommit &&
+          window.sessionStorage.getItem(confirmationKey) ===
+            JSON.stringify([restored.id, restored.commitKey])
+        ) {
+          // Only replay the exact previously confirmed commit, never a new preview.
+          setNotice("Resuming your confirmed menu import…");
+          setNoticeTone("warning");
+          await commitImport(restored);
+          if (!stillCurrent()) return;
+          setPreview({ ...restored, status: "COMMITTING", canCommit: false });
         }
-      });
+      } catch {
+        if (!stillCurrent()) return;
+        attempts += 1;
+        setNotice(attempts < 5
+          ? "Can't check your last import right now. Retrying…"
+          : "Can't resume your last import. Open import history to check its status.");
+        setNoticeTone("warning");
+        if (attempts < 5) timer = window.setTimeout(() => void restore(), 2_000);
+      }
+    };
+    void restore();
     return () => {
       active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-    // Runs once per import to pick up where the page left off.
+    // addToMenu reads the current refs and callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inspectImport, pendingImportKey]);
+  }, [canManageMenu, canImport, inspectImport, commitImport, refreshMenuCatalog, pendingImportKey, confirmationKey]);
 
   useEffect(() => {
-    if (preview?.status !== "COMMITTING" && preview?.publishStatus !== "PUBLISHING") return;
+    if (!preview || (preview.status !== "COMMITTING" && preview.publishStatus !== "PUBLISHING" && !(preview.status === "COMMITTED" && preview.publishStatus !== "PUBLISHED" && preview.publishStatus !== "FAILED"))) return;
     const importId = preview.id;
     if (currentProgressImport.current !== importId) {
       currentProgressImport.current = importId;
@@ -352,6 +382,7 @@ function MenuImport() {
           if (!active) return;
           setPreview(published);
           window.sessionStorage.removeItem(pendingImportKey);
+          window.sessionStorage.removeItem(confirmationKey);
           setNotice("Menu imported. Your items are ready.");
           setNoticeTone("success");
           setImportOpen(false);
@@ -369,11 +400,12 @@ function MenuImport() {
           const staged = await inspectImport(importId);
           if (!active) return;
           addToMenu(staged);
-        } else if (result.status === "FAILED" || result.worker?.status === "DEAD_LETTER") {
+        } else if (stage === "FAILED" || result.status === "FAILED" || result.worker?.status === "DEAD_LETTER") {
           setPreview((current) =>
-            current?.id === importId ? { ...current, status: "FAILED", canCommit: false } : current,
+            current?.id === importId ? { ...current, status: "FAILED", publishStatus: "FAILED", canCommit: false } : current,
           );
           window.sessionStorage.removeItem(pendingImportKey);
+          window.sessionStorage.removeItem(confirmationKey);
           setNotice(
             "The import did not finish, so nothing was added to your menu. Check the file and try again.",
           );
@@ -406,6 +438,7 @@ function MenuImport() {
     inspectImport,
     refreshMenuCatalog,
     pendingImportKey,
+    confirmationKey,
     preview?.id,
     preview?.publishStatus,
     preview?.status,
@@ -498,6 +531,7 @@ function MenuImport() {
     setProgress(null);
     setEtaSeconds(null);
     window.sessionStorage.setItem(pendingImportKey, pending.id);
+    window.sessionStorage.setItem(confirmationKey, JSON.stringify([pending.id, pending.commitKey]));
     void commitImport(pending)
       .then((response) => {
         if (response.result.queued) {
@@ -513,6 +547,7 @@ function MenuImport() {
         if (result?.status === "FAILED") {
           setPreview({ ...pending, status: "FAILED", canCommit: false });
           window.sessionStorage.removeItem(pendingImportKey);
+          window.sessionStorage.removeItem(confirmationKey);
           setNotice(
             "The import did not finish, so nothing was added to your menu. Check the file and try again.",
           );
@@ -523,6 +558,7 @@ function MenuImport() {
         } else {
           setPreview({ ...pending, canCommit: false });
           window.sessionStorage.removeItem(pendingImportKey);
+          window.sessionStorage.removeItem(confirmationKey);
           setNotice(error instanceof Error ? error.message : "The import could not start.");
         }
         setNoticeTone("warning");
@@ -544,6 +580,7 @@ function MenuImport() {
         if (response.result?.status !== "PUBLISHED") return;
         setPreview({ ...staged, publishStatus: "PUBLISHED" });
         window.sessionStorage.removeItem(pendingImportKey);
+          window.sessionStorage.removeItem(confirmationKey);
         setNotice("Menu imported. Your items are ready.");
         setNoticeTone("success");
         setImportOpen(false);
