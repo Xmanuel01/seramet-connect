@@ -127,7 +127,8 @@ function MenuImport() {
     commitImport,
     publishImport,
   } = centre;
-  const { activeTenantId, branchId, isAllBranches, currency, hasPermission, currentUser } = useAppContext();
+  const { activeTenantId, branchId, isAllBranches, currency, hasPermission, currentUser } =
+    useAppContext();
   const pendingImportKey = `seramet.menu-import.pending:${JSON.stringify([activeTenantId, currentUser.id, isAllBranches ? "ALL" : branchId])}`;
   const confirmationKey = `${pendingImportKey}:confirmed`;
   const canManageMenu = hasPermission(permissions.setupImport);
@@ -292,7 +293,11 @@ function MenuImport() {
           setNoticeTone("success");
           setImportOpen(false);
           void refreshMenuCatalog();
-        } else if (restored.status === "FAILED" || restored.publishStatus === "FAILED" || restored.rowCount === 0) {
+        } else if (
+          restored.status === "FAILED" ||
+          restored.publishStatus === "FAILED" ||
+          restored.rowCount === 0
+        ) {
           window.sessionStorage.removeItem(pendingImportKey);
           window.sessionStorage.removeItem(confirmationKey);
           setNotice("The import did not finish. Check its details before trying again.");
@@ -315,9 +320,11 @@ function MenuImport() {
       } catch {
         if (!stillCurrent()) return;
         attempts += 1;
-        setNotice(attempts < 5
-          ? "Can't check your last import right now. Retrying…"
-          : "Can't resume your last import. Open import history to check its status.");
+        setNotice(
+          attempts < 5
+            ? "Can't check your last import right now. Retrying…"
+            : "Can't resume your last import. Open import history to check its status.",
+        );
         setNoticeTone("warning");
         if (attempts < 5) timer = window.setTimeout(() => void restore(), 2_000);
       }
@@ -329,10 +336,28 @@ function MenuImport() {
     };
     // addToMenu reads the current refs and callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canManageMenu, canImport, inspectImport, commitImport, refreshMenuCatalog, pendingImportKey, confirmationKey]);
+  }, [
+    canManageMenu,
+    canImport,
+    inspectImport,
+    commitImport,
+    refreshMenuCatalog,
+    pendingImportKey,
+    confirmationKey,
+  ]);
 
   useEffect(() => {
-    if (!preview || (preview.status !== "COMMITTING" && preview.publishStatus !== "PUBLISHING" && !(preview.status === "COMMITTED" && preview.publishStatus !== "PUBLISHED" && preview.publishStatus !== "FAILED"))) return;
+    if (
+      !preview ||
+      (preview.status !== "COMMITTING" &&
+        preview.publishStatus !== "PUBLISHING" &&
+        !(
+          preview.status === "COMMITTED" &&
+          preview.publishStatus !== "PUBLISHED" &&
+          preview.publishStatus !== "FAILED"
+        ))
+    )
+      return;
     const importId = preview.id;
     if (currentProgressImport.current !== importId) {
       currentProgressImport.current = importId;
@@ -400,9 +425,15 @@ function MenuImport() {
           const staged = await inspectImport(importId);
           if (!active) return;
           addToMenu(staged);
-        } else if (stage === "FAILED" || result.status === "FAILED" || result.worker?.status === "DEAD_LETTER") {
+        } else if (
+          stage === "FAILED" ||
+          result.status === "FAILED" ||
+          result.worker?.status === "DEAD_LETTER"
+        ) {
           setPreview((current) =>
-            current?.id === importId ? { ...current, status: "FAILED", publishStatus: "FAILED", canCommit: false } : current,
+            current?.id === importId
+              ? { ...current, status: "FAILED", publishStatus: "FAILED", canCommit: false }
+              : current,
           );
           window.sessionStorage.removeItem(pendingImportKey);
           window.sessionStorage.removeItem(confirmationKey);
@@ -580,7 +611,7 @@ function MenuImport() {
         if (response.result?.status !== "PUBLISHED") return;
         setPreview({ ...staged, publishStatus: "PUBLISHED" });
         window.sessionStorage.removeItem(pendingImportKey);
-          window.sessionStorage.removeItem(confirmationKey);
+        window.sessionStorage.removeItem(confirmationKey);
         setNotice("Menu imported. Your items are ready.");
         setNoticeTone("success");
         setImportOpen(false);
