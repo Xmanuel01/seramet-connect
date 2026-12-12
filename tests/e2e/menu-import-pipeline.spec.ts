@@ -44,12 +44,33 @@ test("authenticated manager imports a menu in one step, through a reload, onto t
 
   await expect(dialog.getByText("Browser imported 01", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Import 41 items" })).toBeEnabled();
-  await dialog.getByRole("button", { name: "Import 41 items" }).click();
-  await expect(dialog.getByText(/Importing your menu/)).toBeVisible();
-
-  // Simulate navigation interruption. The page must pick the same import back up, and the
-  // items reach the menu without a second confirmation or a re-upload.
-  await page.reload();
+  // Hold the first confirmed request before it reaches the server.
+  let commitAttempts = 0;
+  const commitKeys: unknown[] = [];
+  let releaseFirstRequest: () => void = () => {};
+  const firstRequestGate = new Promise<void>((resolve) => {
+    releaseFirstRequest = resolve;
+  });
+  await page.route("**/api/seramet/setup/imports/*/commit", async (route) => {
+    commitAttempts += 1;
+    commitKeys.push(route.request().postDataJSON().idempotencyKey);
+    if (commitAttempts === 1) {
+      await firstRequestGate;
+      await route.abort().catch(() => undefined);
+      return;
+    }
+    await route.fallback();
+  });
+  try {
+    await dialog.getByRole("button", { name: "Import 41 items" }).click();
+    await expect.poll(() => commitAttempts).toBe(1);
+    await page.reload();
+  } finally {
+    releaseFirstRequest();
+  }
+  await expect.poll(() => commitAttempts).toBeGreaterThanOrEqual(2);
+  expect(commitKeys[0]).toBeTruthy();
+  expect(commitKeys[1]).toBe(commitKeys[0]);
   await expect(page.getByText("Menu imported. Your items are ready.")).toBeVisible({
     timeout: 45_000,
   });
