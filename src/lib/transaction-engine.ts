@@ -4255,8 +4255,7 @@ export function transactionMetrics(state: TransactionState) {
     .reduce((sum, bill) => sum + bill.total, 0);
   const outstanding = state.bills
     .filter(
-      (bill) =>
-        bill.paymentStatus !== "PAID" && bill.status !== "MERGED" && bill.status !== "SPLIT",
+      (bill) => bill.paymentStatus !== "PAID" && !["VOID", "MERGED", "SPLIT"].includes(bill.status),
     )
     .reduce((sum, bill) => sum + bill.total - bill.paid, 0);
   const unreconciled = state.externalTransactions.filter(

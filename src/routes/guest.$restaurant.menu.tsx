@@ -68,6 +68,7 @@ function GuestMenu() {
   const cartScope = `${restaurant}.${branch}${searchParams.qr ? `.qr.${searchParams.qr}` : ""}`;
   const submitting = useRef(false);
   const submissionAttempt = useRef<{ quoteId: string; key: string } | null>(null);
+  const attemptKey = `seramet.guest.attempt.${cartScope}`;
   const [serviceMode, setServiceMode] = useState<GuestServiceMode>(
     searchParams.qr
       ? "QR_TABLE"
@@ -113,10 +114,34 @@ function GuestMenu() {
         window.localStorage.getItem(`seramet.guest.cart.${key}`) ?? "[]",
       ) as CartEntry[];
       setCart(saved);
+      setQuote(null);
+      setConfirmed(null);
+      submissionAttempt.current = null;
+      if (searchParams.qr) {
+        setServiceMode("QR_TABLE");
+        const attempt = JSON.parse(window.sessionStorage.getItem(attemptKey) ?? "null") as {
+          quote: GuestQuote;
+          key: string;
+          customerName?: string;
+          fingerprint: string;
+        } | null;
+        if (
+          attempt?.quote?.id &&
+          typeof attempt.key === "string" &&
+          attempt.fingerprint === JSON.stringify(saved) &&
+          ["QR_TABLE", "PICKUP"].includes(attempt.quote.serviceMode)
+        ) {
+          setQuote(attempt.quote);
+          setServiceMode(attempt.quote.serviceMode);
+          setCustomerName(attempt.customerName ?? "");
+          submissionAttempt.current = { quoteId: attempt.quote.id, key: attempt.key };
+        }
+      }
     } catch {
       setCart([]);
+      setQuote(null);
     }
-  }, [branch, cartScope]);
+  }, [attemptKey, branch, cartScope, searchParams.qr]);
 
   useEffect(() => {
     if (!branch) return;
@@ -248,6 +273,16 @@ function GuestMenu() {
       setBusy("submit");
       if (submissionAttempt.current?.quoteId !== activeQuote.id)
         submissionAttempt.current = { quoteId: activeQuote.id, key: crypto.randomUUID() };
+      if (searchParams.qr)
+        window.sessionStorage.setItem(
+          attemptKey,
+          JSON.stringify({
+            quote: activeQuote,
+            key: submissionAttempt.current.key,
+            customerName,
+            fingerprint: JSON.stringify(cart),
+          }),
+        );
       const token = await ensureSession();
       const result = await guestRequest<{
         order: { orderReference: string; trackingToken: string };
@@ -280,8 +315,18 @@ function GuestMenu() {
       }
       setCart([]);
       setQuote(null);
+      submissionAttempt.current = null;
+      if (searchParams.qr) window.sessionStorage.removeItem(attemptKey);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Order could not be submitted");
+      const message = error instanceof Error ? error.message : "Order could not be submitted";
+      setNotice(message);
+      if (
+        /Quote expired|Quote is no longer active|Menu price or availability changed/.test(message)
+      ) {
+        setQuote(null);
+        submissionAttempt.current = null;
+        if (searchParams.qr) window.sessionStorage.removeItem(attemptKey);
+      }
     } finally {
       submitting.current = false;
       setBusy("");

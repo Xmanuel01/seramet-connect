@@ -1,3 +1,4 @@
+import { pendingGuestReview } from "@/guest/pending-review";
 import {
   TransactionEngine,
   type TransactionState,
@@ -36,7 +37,13 @@ export function voidOrder(
     if (!row || row.tenantId !== actor.tenantId || row.branchId !== actor.branchId)
       throw new Error("Void must belong to the active restaurant and branch");
   }
+  if (orders.some((order) => order && pendingGuestReview(order)))
+    throw new Error("Use cashier review to reject or change a pending guest order");
   const bills = state.bills.filter((bill) => bill.orderIds.some((id) => orderIds.includes(id)));
+  if (sourceBill && bills.some((bill) => bill.id !== sourceBill.id))
+    throw new Error(
+      "This order has multiple invoices; use the authorized invoice correction workflow",
+    );
   if (
     bills.some(
       (bill) =>
@@ -120,7 +127,20 @@ export function voidOrder(
   )
     throw new Error("Select valid active items to void");
   const selected = new Set(input.lineIds ?? active.map((line) => line.id));
-  const currency = getConfigurationRepository().getTenant(actor.tenantId).defaultCurrency;
+  const recordedCurrencies = new Set(
+    [
+      ...orders.flatMap((order) => [
+        order!.financialComponents?.currency,
+        order!.guestContext?.currency,
+      ]),
+      ...bills.map((bill) => bill.financialComponents?.currency),
+    ].filter((value): value is string => !!value),
+  );
+  if (recordedCurrencies.size > 1)
+    throw new Error("Recorded order and invoice currencies disagree; use an authorized correction");
+  const currency =
+    [...recordedCurrencies][0] ??
+    getConfigurationRepository().getTenant(actor.tenantId).defaultCurrency;
   let next = structuredClone(state);
   const stamp = new Date().toISOString();
   // Preserve the original tax/discount proportions rather than repricing at today's menu rates.

@@ -4,7 +4,8 @@ import { createDemoFixtureDatabase } from "@/server/database/local-development-d
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import type { SqliteD1TestDatabase } from "@/server/database/sqlite-test-adapter";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
-import { allPermissionCodes } from "@/platform/permissions";
+import { buildKitchenTickets, shouldShowKitchenOrder } from "@/kitchen/kds-model";
+import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { authorizeSerametMutation, type ServerActor } from "@/lib/seramet-auth";
 import { applyServerMutation } from "@/lib/seramet-repository";
 import { TransactionEngine } from "@/lib/transaction-engine";
@@ -40,6 +41,7 @@ describe("QR orders require cashier review", () => {
   });
   afterEach(() => {
     db?.close();
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
   async function placed(mode: GuestServiceMode = "QR_TABLE") {
@@ -85,6 +87,122 @@ describe("QR orders require cashier review", () => {
       priceHash: (preview as { priceHash: string }).priceHash,
     };
   }
+  it("keeps pending QR requests off every KDS station", async () => {
+    const { order } = await placed();
+    expect(shouldShowKitchenOrder(order)).toBe(false);
+    expect(buildKitchenTickets(order, [], [])).toEqual([]);
+    await service.reviewGuestOrder(actor, await prepared(order.id));
+    const accepted = (await repo.loadState(tenantId)).orders.find((row) => row.id === order.id)!;
+    expect(shouldShowKitchenOrder(accepted)).toBe(true);
+    expect(buildKitchenTickets(accepted, [], []).length).toBeGreaterThan(0);
+  });
+  it("preserves the prior waiter-review resume flow", async () => {
+    const { state, order } = await placed();
+    order.guestContext!.acceptancePolicy = "WAITER_REVIEW";
+    const resumed = TransactionEngine.releaseHeldOrder(state, order.id, "Waiter");
+    expect(resumed.orders.find((row) => row.id === order.id)!.status).toBe("OPEN");
+  });
+  it("rejects duplicate review items rather than assigning duplicate line ids", async () => {
+    const { order } = await placed();
+    await expect(
+      prepared(order.id, [
+        { itemId: "menu-demo-biryani", quantity: 1 },
+        { itemId: "menu-demo-biryani", quantity: 2 },
+      ]),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+  it("allows a consumed quote to be retried with a new caller key without a second order", async () => {
+    const { session, result, order } = await placed();
+    const repeated = await service.submitOrder(session.token, {
+      quoteId: order.guestContext!.quoteId,
+      idempotencyKey: crypto.randomUUID(),
+    });
+    expect(repeated.orderReference).toBe(result.orderReference);
+    expect((await repo.loadState(tenantId)).orders).toHaveLength(1);
+  });
+  it("rolls back acceptance if prices change at the atomic commit boundary", async () => {
+    const { order } = await placed();
+    const input = await prepared(order.id);
+    const commit = repo.commitMutation.bind(repo);
+    vi.spyOn(repo, "commitMutation").mockImplementationOnce(async (mutation) => {
+      await db
+        .prepare(
+          "UPDATE menu_catalog_items SET selling_price_minor=123456 WHERE tenant_id=? AND id='menu-demo-biryani'",
+        )
+        .bind(tenantId)
+        .run();
+      return commit(mutation);
+    });
+    await expect(service.reviewGuestOrder(actor, input)).rejects.toMatchObject({ status: 409 });
+    const next = await repo.loadState(tenantId);
+    expect(next.orders.find((row) => row.id === order.id)!.status).toBe("HELD");
+    expect(next.kitchenPrintObligations).toHaveLength(0);
+  });
+  it("rejects QR revocation between quote validation and order commit", async () => {
+    const qr = await service.rotateQrToken(actor, {
+      branchId,
+      tableId: "table-demo-w-01",
+      mode: "ORDERING_ENABLED",
+    });
+    const session = await service.createSession({
+      restaurantSlug: "mona-swahili-demo",
+      branchSlug: "westlands",
+      sessionType: "QR",
+      qrToken: qr.token,
+    });
+    const quote = await service.createQuote(session.token, {
+      serviceMode: "QR_TABLE",
+      items: [{ itemId: "menu-demo-biryani", quantity: 1 }],
+    });
+    const commit = repo.commitMutation.bind(repo);
+    vi.spyOn(repo, "commitMutation").mockImplementationOnce(async (mutation) => {
+      await db
+        .prepare("UPDATE table_qr_tokens SET status='DISABLED' WHERE tenant_id=? AND id=?")
+        .bind(tenantId, qr.id)
+        .run();
+      return commit(mutation);
+    });
+    await expect(
+      service.submitOrder(session.token, {
+        quoteId: quote.id,
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await repo.loadState(tenantId)).orders).toHaveLength(0);
+  });
+  it("retains the delivery zone when staff review a direct delivery", async () => {
+    const scoped = service as unknown as {
+      profileByScope: (tenant: string, branch: string) => Promise<Record<string, unknown>>;
+    };
+    const original = scoped.profileByScope.bind(service);
+    vi.spyOn(scoped, "profileByScope").mockImplementation(async (...args) => ({
+      ...(await original(...args)),
+      serviceConfiguration: { guestOrderAcceptancePolicy: "CASHIER_REVIEW" },
+    }));
+    const session = await service.createSession({
+      restaurantSlug: "mona-swahili-demo",
+      branchSlug: "westlands",
+      sessionType: "WEB",
+    });
+    const menu = await service.publicMenu("mona-swahili-demo", "westlands", "DIRECT_DELIVERY");
+    const zone = menu.deliveryZones![0]!;
+    const quote = await service.createQuote(session.token, {
+      serviceMode: "DIRECT_DELIVERY",
+      deliveryZoneId: zone.id,
+      items: [{ itemId: "menu-demo-biryani", quantity: 2 }],
+    });
+    const submitted = await service.submitOrder(session.token, {
+      quoteId: quote.id,
+      deliveryAddress: "Valid test delivery address",
+      idempotencyKey: crypto.randomUUID(),
+    });
+    const order = (await repo.loadState(tenantId)).orders.find(
+      (row) => row.guestContext?.trackingReference === submitted.orderReference,
+    )!;
+    await expect(service.reviewGuestOrder(actor, await prepared(order.id))).resolves.toMatchObject({
+      status: "SENT_TO_KITCHEN",
+    });
+  });
   it("holds QR orders despite default auto acceptance and blocks ordinary POS bypasses", async () => {
     const { state, order, result, session } = await placed();
     expect(order).toMatchObject({
@@ -177,7 +295,7 @@ describe("QR orders require cashier review", () => {
     expect((await repo.loadState(tenantId)).kitchenPrintObligations).toHaveLength(count);
   });
   it("rejects the entire order and invoice without creating kitchen work", async () => {
-    const { order } = await placed();
+    const { order, session, result: submitted } = await placed();
     const details = await service.guestOrderReviewDetails(actor, branchId, order.id);
     const result = await service.reviewGuestOrder(actor, {
       branchId,
@@ -191,6 +309,9 @@ describe("QR orders require cashier review", () => {
     const next = await repo.loadState(tenantId);
     expect(next.bills.find((bill) => bill.orderIds.includes(order.id))!.status).toBe("VOID");
     expect(next.kitchenPrintObligations?.filter((row) => row.orderId === order.id)).toHaveLength(0);
+    await expect(
+      service.guestPaymentContext(session.token, submitted.trackingToken, "anything"),
+    ).rejects.toMatchObject({ status: 409, message: "This order cannot accept payment" });
   });
   it("supports QR takeaway at in-restaurant prices and rejects other QR channels", async () => {
     const { session, order } = await placed("PICKUP");
@@ -224,7 +345,39 @@ describe("QR orders require cashier review", () => {
     expect((await service.trackOrder(result.trackingToken)).status).toBe("CANCELLED");
     await expect(
       service.guestPaymentContext(session.token, result.trackingToken, "anything"),
-    ).rejects.toBeTruthy();
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "Order does not belong to this guest session",
+    });
+  });
+  it("serializes competing caller keys for the same quote", async () => {
+    const qr = await service.rotateQrToken(actor, {
+      branchId,
+      tableId: "table-demo-w-01",
+      mode: "ORDERING_ENABLED",
+    });
+    const session = await service.createSession({
+      restaurantSlug: "mona-swahili-demo",
+      branchSlug: "westlands",
+      sessionType: "QR",
+      qrToken: qr.token,
+    });
+    const quote = await service.createQuote(session.token, {
+      serviceMode: "QR_TABLE",
+      items: [{ itemId: "menu-demo-biryani", quantity: 1 }],
+    });
+    const results = await Promise.allSettled([
+      service.submitOrder(session.token, {
+        quoteId: quote.id,
+        idempotencyKey: crypto.randomUUID(),
+      }),
+      service.submitOrder(session.token, {
+        quoteId: quote.id,
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    ]);
+    expect(results.some((result) => result.status === "fulfilled")).toBe(true);
+    expect((await repo.loadState(tenantId)).orders).toHaveLength(1);
   });
   it("checks permissions, branch and trusted server pricing", async () => {
     const { order } = await placed();

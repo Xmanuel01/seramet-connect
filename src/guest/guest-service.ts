@@ -1,3 +1,4 @@
+import { activeQrGuard, pricingGuards } from "@/guest/commit-guards";
 import { pendingGuestReview } from "@/guest/pending-review";
 import { LoyaltyValueService } from "@/crm/loyalty-value-service";
 import type { ServerActor } from "@/lib/seramet-auth";
@@ -408,9 +409,9 @@ export class GuestExperienceService {
     const existing = await this.db
       .prepare(
         `SELECT * FROM guest_order_submissions
-         WHERE tenant_id=? AND guest_session_id=? AND idempotency_key=?`,
+         WHERE tenant_id=? AND guest_session_id=? AND (idempotency_key=? OR quote_id=?) ORDER BY created_at LIMIT 1`,
       )
-      .bind(session.tenant_id, session.id, input.idempotencyKey)
+      .bind(session.tenant_id, session.id, input.idempotencyKey, input.quoteId)
       .first<Row>();
     if (existing) return this.resumeSubmission(session, existing);
 
@@ -433,6 +434,13 @@ export class GuestExperienceService {
       input.deliveryAddress,
       session.session_type === "QR",
     );
+    const durableInput = {
+      ...input,
+      ...(input.customerName ? { customerName: sanitizeGuestText(input.customerName, 120) } : {}),
+      ...(input.deliveryAddress
+        ? { deliveryAddress: sanitizeGuestText(input.deliveryAddress, 500) }
+        : {}),
+    };
     const submissionId = crypto.randomUUID();
     const trackingReference = publicReferenceFromSubmission(submissionId);
     const trackingToken = await deriveCapabilityToken(
@@ -449,7 +457,9 @@ export class GuestExperienceService {
             `INSERT INTO guest_order_submissions
             (tenant_id,id,branch_id,guest_session_id,table_session_id,quote_id,order_id,service_mode,
              tracking_token_hash,idempotency_key,customer_id,status,scheduled_for,created_at,updated_at)
-           VALUES (?,?,?,?,?,?,NULL,?,?,?,?, 'COMMAND_PENDING',?,?,?)`,
+           SELECT ?,?,?,?,?,?,NULL,?,?,?,?, 'COMMAND_PENDING',?,?,?
+           WHERE EXISTS (SELECT 1 FROM guest_checkout_quotes q WHERE q.tenant_id=? AND q.id=? AND q.status='ACTIVE' AND q.expires_at>?)
+           AND NOT EXISTS (SELECT 1 FROM guest_order_submissions existing WHERE existing.tenant_id=? AND existing.quote_id=?)`,
           )
           .bind(
             session.tenant_id,
@@ -465,6 +475,23 @@ export class GuestExperienceService {
             quote.scheduled_for,
             stamp,
             stamp,
+            session.tenant_id,
+            quote.id,
+            stamp,
+            session.tenant_id,
+            quote.id,
+          ),
+        this.db
+          .prepare(
+            `UPDATE guest_checkout_quotes SET status='CONSUMED',consumed_at=?,pricing_json=? WHERE tenant_id=? AND id=? AND status='ACTIVE' AND EXISTS (SELECT 1 FROM guest_order_submissions s WHERE s.tenant_id=? AND s.id=?)`,
+          )
+          .bind(
+            stamp,
+            JSON.stringify({ ...pricing, submissionInput: durableInput }),
+            session.tenant_id,
+            quote.id,
+            session.tenant_id,
+            submissionId,
           ),
       ];
       if (
@@ -478,7 +505,7 @@ export class GuestExperienceService {
               `INSERT INTO guest_addresses
               (tenant_id,id,branch_id,guest_session_id,customer_id,delivery_zone_id,address_text,
                instructions,retention_expires_at,created_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?)`,
+             SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM guest_order_submissions WHERE tenant_id=? AND id=?)`,
             )
             .bind(
               session.tenant_id,
@@ -491,18 +518,33 @@ export class GuestExperienceService {
               sanitizeGuestText(input.deliveryInstructions) ?? null,
               new Date(Date.now() + 30 * 86_400_000).toISOString(),
               stamp,
+              session.tenant_id,
+              submissionId,
             ),
         );
       }
-      await this.db.batch(statements);
+      const claimed = await this.db.batch(statements);
+      if (!Number(claimed[0]?.meta?.changes)) {
+        const winner = await this.db
+          .prepare(
+            "SELECT * FROM guest_order_submissions WHERE tenant_id=? AND guest_session_id=? AND quote_id=?",
+          )
+          .bind(session.tenant_id, session.id, quote.id)
+          .first<Row>();
+        if (winner) return this.resumeSubmission(session, winner);
+        throw new GuestDomainError(
+          "CONFLICT",
+          409,
+          "Quote was replaced or expired before placement",
+        );
+      }
     } catch (error) {
-      if (!constraintError(error)) throw error;
       const concurrent = await this.db
         .prepare(
           `SELECT * FROM guest_order_submissions
-           WHERE tenant_id=? AND guest_session_id=? AND idempotency_key=?`,
+           WHERE tenant_id=? AND guest_session_id=? AND (idempotency_key=? OR quote_id=?) ORDER BY created_at LIMIT 1`,
         )
-        .bind(session.tenant_id, session.id, input.idempotencyKey)
+        .bind(session.tenant_id, session.id, input.idempotencyKey, input.quoteId)
         .first<Row>();
       if (!concurrent) throw error;
       return this.resumeSubmission(session, concurrent);
@@ -515,7 +557,7 @@ export class GuestExperienceService {
       submissionId,
       trackingReference,
       trackingToken,
-      input,
+      input: durableInput,
     });
     return result;
   }
@@ -1910,6 +1952,7 @@ export class GuestExperienceService {
         "This order changed or was reviewed at another till. Refresh the review.",
       );
     let draft: OrderDraft | undefined;
+    let guards: import("@/lib/seramet-repository").TransactionGuard[] | undefined;
     if (input.decision !== "REJECT") {
       if (!input.items?.length)
         throw new GuestDomainError(
@@ -1923,15 +1966,43 @@ export class GuestExperienceService {
         .bind(actor.tenantId, input.branchId, order.guestContext.guestSessionId)
         .first<GuestSessionRow>();
       if (!session) throw new GuestDomainError("NOT_FOUND", 404, "Guest session is unavailable");
+      const sourceQuote = await this.db
+        .prepare(
+          "SELECT pricing_json FROM guest_checkout_quotes WHERE tenant_id=? AND branch_id=? AND id=?",
+        )
+        .bind(actor.tenantId, input.branchId, order.guestContext.quoteId)
+        .first<{ pricing_json: string }>();
+      const originalCart = sourceQuote
+        ? safeJson<{ cart: GuestCartInput }>(sourceQuote.pricing_json, {
+            cart: { items: [], serviceMode: order.guestContext.serviceMode },
+          }).cart
+        : { items: [], serviceMode: order.guestContext.serviceMode };
+      const before = await pricingGuards(
+        this.db,
+        actor.tenantId,
+        input.branchId,
+        input.items.map((item) => item.itemId),
+      );
+      const currentProfile = await this.profileByScope(actor.tenantId, input.branchId);
       const calculated = await this.priceCart(
-        profile,
+        currentProfile,
         session,
-        {
-          serviceMode: order.guestContext.serviceMode,
-          items: input.items,
-        },
+        { ...originalCart, serviceMode: order.guestContext.serviceMode, items: input.items },
         true,
       );
+      const after = await pricingGuards(
+        this.db,
+        actor.tenantId,
+        input.branchId,
+        input.items.map((item) => item.itemId),
+      );
+      if (before.fingerprint !== after.fingerprint)
+        throw new GuestDomainError(
+          "CONFLICT",
+          409,
+          "Menu prices or availability changed. Review the updated total.",
+        );
+      guards = after.guards;
       const priceHash = await hashGuestPayload(calculated);
       if (input.decision === "PREVIEW") return { ...calculated, priceHash };
       if (priceHash !== input.priceHash)
@@ -1980,6 +2051,7 @@ export class GuestExperienceService {
     const committed = await this.transactions.commitMutation({
       actor,
       action: "commitGuestOrderReview",
+      guards,
       payload: {
         orderId: order.id,
         decision: input.decision,
@@ -2956,6 +3028,17 @@ export class GuestExperienceService {
     const committed = await this.transactions.commitMutation({
       actor,
       action: "createGuestOrder",
+      guards:
+        input.session.session_type === "QR" && input.session.source_qr_token_id
+          ? [
+              await activeQrGuard(
+                this.db,
+                input.session.tenant_id,
+                input.session.branch_id,
+                input.session.source_qr_token_id,
+              ),
+            ]
+          : undefined,
       payload: {
         draft,
         ...(quotePricing.cart.voucherCode
@@ -3027,6 +3110,12 @@ export class GuestExperienceService {
       this.capabilitySecret,
       `${session.tenant_id}:${submissionId}`,
     );
+    if (row["status"] === "CANCELLED" && !row["order_id"])
+      throw new GuestDomainError(
+        "FORBIDDEN",
+        403,
+        "This request was cancelled before placement; scan the current QR code",
+      );
     if (row["status"] === "COMMAND_PENDING") {
       const quote = await this.quote(session, String(row["quote_id"]), true);
       const profile = await this.profileByScope(session.tenant_id, session.branch_id);
@@ -3037,7 +3126,11 @@ export class GuestExperienceService {
         submissionId,
         trackingReference: publicReferenceFromSubmission(submissionId),
         trackingToken: token,
-        input: { idempotencyKey: String(row["idempotency_key"]) },
+        input: {
+          ...safeJson<{ submissionInput?: Record<string, string> }>(quote.pricing_json, {})
+            .submissionInput,
+          idempotencyKey: String(row["idempotency_key"]),
+        },
       });
     }
     const state = await loadStateRecords(this.transactions, session.tenant_id, [

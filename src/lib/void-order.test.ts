@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { voidOrder } from "./void-order";
-import { TransactionEngine, createEmptyTransactionState } from "./transaction-engine";
+import {
+  TransactionEngine,
+  createEmptyTransactionState,
+  transactionMetrics,
+} from "./transaction-engine";
 import {
   createDefaultDemoPlatformState,
   DEMO_TENANT_ID,
@@ -61,6 +65,44 @@ function fixture() {
   return TransactionEngine.createOpenBill(state, state.orders[0]!.id);
 }
 describe("audited voids", () => {
+  it("refuses an invoice target when its order has sibling invoices", () => {
+    const state = fixture();
+    state.bills.push({ ...structuredClone(state.bills[0]!), id: "sibling" });
+    expect(() =>
+      voidOrder(state, { invoiceId: state.bills[0]!.id, reason: "Wrong invoice" }, actor),
+    ).toThrow(/multiple invoices/);
+    expect(state.bills.every((bill) => bill.status === "OPEN")).toBe(true);
+  });
+  it("uses a three-decimal recorded currency instead of the tenant default", () => {
+    const state = fixture();
+    for (const record of [state.orders[0]!, state.bills[0]!]) {
+      record.lines[0]!.unitPrice = 1.234;
+      record.lines[1]!.unitPrice = 5.678;
+      record.subtotal = 8.146;
+      record.tax = 0;
+      record.total = 8.146;
+      record.financialComponents = {
+        version: 1,
+        currency: "JOD",
+        grossSalesMinor: 8146,
+        discountsMinor: 0,
+        netSalesMinor: 8146,
+        serviceChargeMinor: 0,
+        taxMinor: 0,
+        totalMinor: 8146,
+      };
+    }
+    const next = voidOrder(
+      state,
+      { invoiceId: state.bills[0]!.id, lineIds: ["a"], reason: "Item not wanted" },
+      actor,
+    );
+    expect(next.bills[0]).toMatchObject({
+      total: 5.678,
+      financialComponents: { currency: "JOD", totalMinor: 5678 },
+    });
+  });
+
   it("keeps delivery charges when only food items are voided", () => {
     const state = fixture();
     for (const record of [state.orders[0]!, state.bills[0]!]) {
@@ -103,6 +145,7 @@ describe("audited voids", () => {
       actor,
     );
     expect(next.bills[0]!.status).toBe("VOID");
+    expect(transactionMetrics(next).outstanding).toBe(0);
     expect(next.orders[0]!.status).toBe("CANCELLED");
     expect(next.productionAmendments[0]!.type).toBe("CANCEL_ITEM");
   });
@@ -132,6 +175,7 @@ describe("audited voids", () => {
       actor,
     );
     expect(next.bills[0]!.status).toBe("VOID");
+    expect(transactionMetrics(next).outstanding).toBe(0);
     expect(next.orders[0]!.status).toBe("CANCELLED");
     expect(next.productionAmendments[0]!.lines).toHaveLength(2);
   });

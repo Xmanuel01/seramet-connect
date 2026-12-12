@@ -120,7 +120,10 @@ export function loadStateRecords(
     : repository.loadState(tenantId);
 }
 
+/** Trusted service-only predicates, never accepted from the public mutation request. */
+export type TransactionGuard = { predicate: string; bindings: unknown[] };
 export type TransactionMutationCommit = {
+  guards?: TransactionGuard[];
   actor: ServerActor;
   action: string;
   payload: unknown;
@@ -211,6 +214,8 @@ export class MemoryTransactionRepository implements TransactionRepository {
         duplicate: true,
       };
     }
+    if (input.guards?.length)
+      throw new Error("Guarded commands require an authoritative database repository");
     const currentRevision = memoryRevisions.get(input.actor.tenantId) ?? 0;
     if (input.expectedRevision !== undefined && input.expectedRevision !== currentRevision) {
       throw new TransactionConflictError(
@@ -725,6 +730,12 @@ export function applyServerMutation(
       const orderId = String(input["orderId"]);
       const order = state.orders.find((candidate) => candidate.id === orderId);
       if (!order) throw new Error(`Order ${orderId} was not found`);
+      if (
+        pendingGuestReview(order) &&
+        !actor.permissions.includes(permissions.guestOrderAccept) &&
+        actor.id !== `guest:${order.guestContext!.guestSessionId}`
+      )
+        throw new Error("Cashier review permission is required to reject this guest order");
       const cancellation = input["input"] as { reason?: unknown } | undefined;
       const reason = typeof cancellation?.reason === "string" ? cancellation.reason.trim() : "";
       if (!reason) throw new Error("Order cancellation requires a reason");
@@ -735,6 +746,12 @@ export function applyServerMutation(
           .filter((line) => line.productionStatus !== "CANCELLED")
           .map((line) => line.name),
       });
+      if (pendingGuestReview(order))
+        cancelled.bills
+          .filter((bill) => bill.orderIds.includes(orderId) && bill.paid === 0)
+          .forEach((bill) => {
+            bill.status = "VOID";
+          });
       return custodyLedger.cancelObligation(cancelled, {
         tenantId: actor.tenantId,
         orderId,

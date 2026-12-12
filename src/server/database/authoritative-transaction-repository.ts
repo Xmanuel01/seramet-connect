@@ -436,6 +436,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         reason: `Mutation ${input.action}`,
         requiredBaseRevision: baseRevision,
         currentRows,
+        guards: input.guards,
         ...(input.deviceId ? { deviceId: input.deviceId } : {}),
       });
       return { state: next, revision, duplicate: false };
@@ -451,6 +452,17 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         }
         return { ...(await this.replayState(input.actor.tenantId, duplicate)), duplicate: true };
       }
+      if (
+        input.guards?.length &&
+        error instanceof Error &&
+        /base_revision/i.test(error.message) &&
+        /null/i.test(error.message)
+      )
+        throw new ServerOperationError(
+          "CONFLICT",
+          409,
+          "Guarded menu or QR capability changed; refresh and retry.",
+        );
       if (isConstraintError(error)) {
         throw new ServerOperationError(
           "CONFLICT",
@@ -525,6 +537,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     requestHash: string;
     correlationId: string;
     requiredBaseRevision?: number;
+    guards?: import("@/lib/seramet-repository").TransactionGuard[];
     // Rows already read at requiredBaseRevision; the revision check below proves they are
     // still current, and the batch's unique base revision rejects a commit that lands after it.
     currentRows?: AuthoritativeRow[];
@@ -605,7 +618,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           `INSERT INTO mutation_commits
             (tenant_id, id, idempotency_key, action, actor_id, device_id, correlation_id,
              base_revision, new_revision, request_hash, response_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${input.guards?.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) THEN ? ELSE NULL END, ?, ?, ?, ?)`,
         )
         .bind(
           tenantId,
@@ -615,6 +628,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           input.actor.id,
           input.deviceId ?? null,
           input.correlationId,
+          ...(input.guards?.flatMap((guard) => guard.bindings) ?? []),
           baseRevision,
           newRevision,
           input.requestHash,

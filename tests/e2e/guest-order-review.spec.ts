@@ -71,6 +71,20 @@ test("a table QR order waits for the cashier, preserves the current sale, and se
     await expect(customer.getByRole("button", { name: "Review total", exact: true })).toHaveCount(
       0,
     );
+    let lostReceipt: { order: { orderReference: string } } | undefined;
+    await customer.route(
+      "**/api/seramet/guest/restaurants/*/*/orders",
+      async (route) => {
+        const response = await route.fetch();
+        lostReceipt = await response.json();
+        await route.abort("failed");
+      },
+      { times: 1 },
+    );
+    await customer.getByRole("button", { name: "Order", exact: true }).click();
+    await expect.poll(() => lostReceipt?.order.orderReference).toBeTruthy();
+    await customer.reload();
+    await customer.getByRole("button", { name: /1 item/ }).click();
     const placed = customer.waitForResponse(
       (response) => response.url().endsWith("/orders") && response.request().method() === "POST",
     );
@@ -90,6 +104,13 @@ test("a table QR order waits for the cashier, preserves the current sale, and se
         row.guestContext?.trackingReference === receipt.order.orderReference,
     );
     expect(order.status).toBe("HELD");
+    expect(receipt.order.orderReference).toBe(lostReceipt?.order.orderReference);
+    expect(
+      state.orders.filter(
+        (row: { guestContext?: { trackingReference: string } }) =>
+          row.guestContext?.trackingReference === receipt.order.orderReference,
+      ),
+    ).toHaveLength(1);
     expect(
       state.kitchenPrintObligations.filter((row: { orderId: string }) => row.orderId === order.id),
     ).toHaveLength(0);

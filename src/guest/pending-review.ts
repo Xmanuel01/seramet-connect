@@ -4,7 +4,6 @@ export function pendingGuestReview(order: TransactionOrder) {
     !["CANCELLED", "REFUNDED"].includes(order.status) &&
     !!order.guestContext &&
     !order.guestContext.reviewedAt &&
-    (order.guestContext.acceptancePolicy === "CASHIER_REVIEW" ||
-      order.guestContext.acceptancePolicy === "WAITER_REVIEW")
+    order.guestContext.acceptancePolicy === "CASHIER_REVIEW"
   );
 }

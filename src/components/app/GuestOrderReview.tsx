@@ -165,8 +165,12 @@ function ReviewDialog({
             Guest order · {query.data?.order.table ? `Table ${query.data.order.table}` : orderId}
           </DialogTitle>
           <DialogDescription>
-            {query.data?.order.guestContext?.serviceMode === "QR_TABLE" ? "Dine in" : "Takeaway"} ·
-            Review items before sending to the kitchen.
+            {query.data?.order.guestContext?.serviceMode === "QR_TABLE"
+              ? "Dine in"
+              : query.data?.order.guestContext?.serviceMode === "DIRECT_DELIVERY"
+                ? "Delivery"
+                : "Takeaway"}{" "}
+            · Review items before sending to the kitchen.
           </DialogDescription>
         </DialogHeader>
         {query.error && (
@@ -236,7 +240,7 @@ function ReviewEditor({
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Review could not be saved";
       setError(message);
-      if (/Menu prices or availability changed/.test(message)) setPreview(null);
+      if (/Menu prices or availability changed|Guarded menu/.test(message)) setPreview(null);
     } finally {
       setBusy(false);
     }
