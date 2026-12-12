@@ -1,6 +1,11 @@
+import { pendingGuestReview } from "@/guest/pending-review";
 import { LoyaltyValueService } from "@/crm/loyalty-value-service";
 import type { ServerActor } from "@/lib/seramet-auth";
-import { loadStateRecords, type TransactionRepository } from "@/lib/seramet-repository";
+import {
+  loadLiveState,
+  loadStateRecords,
+  type TransactionRepository,
+} from "@/lib/seramet-repository";
 import type { OrderDraft, TransactionState } from "@/lib/transaction-engine";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
@@ -174,6 +179,9 @@ export class GuestExperienceService {
          LEFT JOIN menu_item_branch_settings bs ON bs.tenant_id=m.tenant_id
            AND bs.menu_item_id=m.id AND bs.branch_id=?
          WHERE m.tenant_id=? AND m.active=1 AND m.sellable=1
+           AND (bs.menu_item_id IS NOT NULL OR NOT EXISTS (
+             SELECT 1 FROM menu_item_branch_settings scoped
+             WHERE scoped.tenant_id=m.tenant_id AND scoped.menu_item_id=m.id))
          ORDER BY m.category_code,m.name LIMIT 1000`,
       )
       .bind(profile.branchId, profile.tenantId)
@@ -419,7 +427,12 @@ export class GuestExperienceService {
         "Menu price or availability changed. Review a refreshed quote before ordering.",
       );
     }
-    this.validateOrderMode(profile, quote.service_mode, input.deliveryAddress);
+    this.validateOrderMode(
+      profile,
+      quote.service_mode,
+      input.deliveryAddress,
+      session.session_type === "QR",
+    );
     const submissionId = crypto.randomUUID();
     const trackingReference = publicReferenceFromSubmission(submissionId);
     const trackingToken = await deriveCapabilityToken(
@@ -529,7 +542,9 @@ export class GuestExperienceService {
     );
     if (!order) throw new GuestDomainError("NOT_FOUND", 404, "Order is not available");
     const bill = state.bills.find((candidate) => candidate.orderIds.includes(order.id));
-    const publicStatus = mapOrderStatus(order.status, order.delivery?.status);
+    const publicStatus = pendingGuestReview(order)
+      ? "ORDER_RECEIVED"
+      : mapOrderStatus(order.status, order.delivery?.status);
     const profile = await this.profileByScope(
       String(submission["tenant_id"]),
       String(submission["branch_id"]),
@@ -558,17 +573,23 @@ export class GuestExperienceService {
       },
       outstanding: {
         amountMinor: parseMajorAmount(
-          Math.max(0, (bill?.total ?? order.total) - (bill?.paid ?? 0)),
+          bill?.status === "VOID"
+            ? 0
+            : Math.max(0, (bill?.total ?? order.total) - (bill?.paid ?? 0)),
           order.guestContext?.currency ?? this.currency(order.tenantId!),
         ),
         currency: order.guestContext?.currency ?? this.currency(order.tenantId!),
       },
       paymentStatus:
-        bill?.paymentStatus === "PAID"
-          ? "PAID"
-          : bill?.paymentStatus === "PARTIAL"
-            ? "PROCESSING"
-            : "AWAITING_PAYMENT",
+        order.status === "CANCELLED"
+          ? "CANCELLED"
+          : pendingGuestReview(order)
+            ? "AWAITING_REVIEW"
+            : bill?.paymentStatus === "PAID"
+              ? "PAID"
+              : bill?.paymentStatus === "PARTIAL"
+                ? "PROCESSING"
+                : "AWAITING_PAYMENT",
       receiptAvailable: bill?.paymentStatus === "PAID",
       canCancel:
         bill?.paymentStatus === "UNPAID" &&
@@ -756,6 +777,10 @@ export class GuestExperienceService {
     );
     if (!order || !invoice)
       throw new GuestDomainError("NOT_FOUND", 404, "Order bill is not available");
+    if (order.status === "CANCELLED" || invoice.status === "VOID")
+      throw new GuestDomainError("CONFLICT", 409, "This order cannot accept payment");
+    if (pendingGuestReview(order))
+      throw new GuestDomainError("CONFLICT", 409, "Wait for cashier acceptance before paying");
     if (invoice.paymentStatus === "PAID")
       throw new GuestDomainError("CONFLICT", 409, "Bill is already paid");
     const method = getConfigurationRepository()
@@ -1010,6 +1035,9 @@ export class GuestExperienceService {
       throw new GuestDomainError("FORBIDDEN", 403, "Order does not belong to this member session");
     }
     const previous = await this.transactions.loadState(session.tenant_id);
+    const sourceOrder = previous.orders.find((row) => row.id === submission.order_id);
+    if (sourceOrder && pendingGuestReview(sourceOrder))
+      throw new GuestDomainError("CONFLICT", 409, "Wait for cashier acceptance before paying");
     const invoice = previous.bills.find(
       (candidate) =>
         candidate.orderIds.includes(submission.order_id) &&
@@ -1099,6 +1127,10 @@ export class GuestExperienceService {
     );
     if (!order || !invoice)
       throw new GuestDomainError("NOT_FOUND", 404, "Order bill is not available");
+    if (order.status === "CANCELLED" || invoice.status === "VOID")
+      throw new GuestDomainError("CONFLICT", 409, "This order cannot accept payment");
+    if (pendingGuestReview(order))
+      throw new GuestDomainError("CONFLICT", 409, "Wait for cashier acceptance before paying");
     const method = getConfigurationRepository()
       .listPaymentMethods(session.tenant_id, true)
       .find(
@@ -1772,6 +1804,201 @@ export class GuestExperienceService {
     return { id, status: "OPEN" as const };
   }
 
+  private assertOrderReviewer(actor: ServerActor, branchId: string) {
+    assertStaffBranchAccess(actor, branchId);
+    if (
+      !actor.permissions.includes(permissions.guestOrderAccept) ||
+      actor.salesTerminal === false ||
+      actor.branchId !== branchId
+    )
+      throw new GuestDomainError(
+        "FORBIDDEN",
+        403,
+        "Review guest orders from an enrolled cashier terminal in the selected branch",
+      );
+  }
+
+  async pendingOrderReviews(actor: ServerActor, branchId: string) {
+    this.assertOrderReviewer(actor, branchId);
+    const state = await loadLiveState(this.transactions, actor.tenantId);
+    return {
+      orders: state.orders
+        .filter(
+          (order) =>
+            order.branchId === branchId && order.status === "HELD" && pendingGuestReview(order),
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .map((order) => ({
+          id: order.id,
+          table: order.table,
+          customer: order.customer,
+          createdAt: order.createdAt,
+          reference: order.guestContext!.trackingReference,
+          serviceMode: order.guestContext!.serviceMode,
+          lines: order.lines,
+          total: order.total,
+        })),
+    };
+  }
+
+  async guestOrderReviewDetails(actor: ServerActor, branchId: string, orderId: string) {
+    this.assertOrderReviewer(actor, branchId);
+    const state = await loadStateRecords(this.transactions, actor.tenantId, [
+      { collection: "orders", id: orderId },
+    ]);
+    const order = state.orders.find((row) => row.id === orderId && row.branchId === branchId);
+    if (!order || order.status !== "HELD" || !pendingGuestReview(order))
+      throw new GuestDomainError("CONFLICT", 409, "This order was already reviewed or changed");
+    const profile = await this.profileByScope(actor.tenantId, branchId);
+    const quote = await this.db
+      .prepare(
+        "SELECT pricing_json FROM guest_checkout_quotes WHERE tenant_id=? AND id=? AND branch_id=?",
+      )
+      .bind(actor.tenantId, order.guestContext!.quoteId, branchId)
+      .first<{ pricing_json: string }>();
+    const cart = quote
+      ? safeJson<{ cart: GuestCartInput }>(quote.pricing_json, {
+          cart: { items: [], serviceMode: order.guestContext!.serviceMode },
+        }).cart.items
+      : [];
+    const menu = await this.publicMenu(
+      profile.restaurantSlug,
+      profile.branchSlug,
+      order.guestContext!.tableSessionId ? "QR_TABLE" : order.guestContext!.serviceMode,
+    );
+    return {
+      order,
+      orderHash: await hashGuestPayload(order),
+      items: cart,
+      menu: menu.items,
+      currency: profile.currency,
+    };
+  }
+
+  async reviewGuestOrder(
+    actor: ServerActor,
+    input: import("zod").infer<typeof import("@/guest/schemas").reviewGuestOrderSchema>,
+  ) {
+    this.assertOrderReviewer(actor, input.branchId);
+    const snapshot = this.transactions.loadStateWithRevision
+      ? await this.transactions.loadStateWithRevision(actor.tenantId)
+      : {
+          state: await this.transactions.loadState(actor.tenantId),
+          revision: await this.transactions.revision(actor.tenantId),
+        };
+    const order = snapshot.state.orders.find(
+      (row) => row.id === input.orderId && row.branchId === input.branchId,
+    );
+    if (!order?.guestContext)
+      throw new GuestDomainError("NOT_FOUND", 404, "Guest order is unavailable");
+    const requestHash = await hashGuestPayload({ ...input, actorId: actor.id });
+    if (
+      input.decision !== "PREVIEW" &&
+      order.guestContext.reviewOperationKey === input.idempotencyKey &&
+      order.guestContext.reviewedById === actor.id &&
+      order.guestContext.reviewRequestHash === requestHash
+    )
+      return { orderId: order.id, status: order.status, duplicate: true };
+    if (
+      order.status !== "HELD" ||
+      !pendingGuestReview(order) ||
+      (await hashGuestPayload(order)) !== input.orderHash
+    )
+      throw new GuestDomainError(
+        "CONFLICT",
+        409,
+        "This order changed or was reviewed at another till. Refresh the review.",
+      );
+    let draft: OrderDraft | undefined;
+    if (input.decision !== "REJECT") {
+      if (!input.items?.length)
+        throw new GuestDomainError(
+          "VALIDATION_FAILED",
+          400,
+          "Keep at least one item or reject the order",
+        );
+      const profile = await this.profileByScope(actor.tenantId, input.branchId);
+      const session = await this.db
+        .prepare("SELECT * FROM guest_sessions WHERE tenant_id=? AND branch_id=? AND id=?")
+        .bind(actor.tenantId, input.branchId, order.guestContext.guestSessionId)
+        .first<GuestSessionRow>();
+      if (!session) throw new GuestDomainError("NOT_FOUND", 404, "Guest session is unavailable");
+      const calculated = await this.priceCart(
+        profile,
+        session,
+        {
+          serviceMode: order.guestContext.serviceMode,
+          items: input.items,
+        },
+        true,
+      );
+      const priceHash = await hashGuestPayload(calculated);
+      if (input.decision === "PREVIEW") return { ...calculated, priceHash };
+      if (priceHash !== input.priceHash)
+        throw new GuestDomainError(
+          "CONFLICT",
+          409,
+          "Menu prices or availability changed. Review the updated total before accepting.",
+        );
+      draft = {
+        ...order,
+        cashier: actor.name,
+        lines: calculated.lines.map((line, index) => ({
+          id:
+            order.lines.find((row) => row.productId === line.itemId)?.id ??
+            `${order.id}:review:${index}:${line.itemId}`,
+          productId: line.itemId,
+          name: line.modifiers.length
+            ? `${line.name} (${line.modifiers.map((modifier) => modifier.name).join(", ")})`
+            : line.name,
+          category: line.categoryCode,
+          quantity: line.quantity,
+          unitPrice: majorFromMinor(
+            line.unitPriceMinor + line.modifierTotalMinor,
+            calculated.currency,
+          ),
+          productionStation: line.stationCode,
+          itemNote: line.specialRequest,
+        })),
+        financialOverride: {
+          subtotal: majorFromMinor(
+            calculated.totalMinor - calculated.taxMinor,
+            calculated.currency,
+          ),
+          tax: majorFromMinor(calculated.taxMinor, calculated.currency),
+          total: majorFromMinor(calculated.totalMinor, calculated.currency),
+        },
+        guestContext: {
+          ...order.guestContext,
+          quotedSubtotalMinor: calculated.subtotalMinor,
+          discountMinor: calculated.discountMinor,
+          amountDueMinor: calculated.totalMinor,
+          currency: calculated.currency,
+        },
+      };
+    }
+    const committed = await this.transactions.commitMutation({
+      actor,
+      action: "commitGuestOrderReview",
+      payload: {
+        orderId: order.id,
+        decision: input.decision,
+        draft,
+        reason: input.reason,
+        operationKey: input.idempotencyKey,
+        requestHash,
+      },
+      idempotencyKey: `guest-review:${actor.id}:${order.id}:${input.idempotencyKey}`,
+      requestHash,
+      correlationId: input.idempotencyKey,
+      expectedRevision: snapshot.revision,
+    });
+    if (this.captureEvents && !committed.duplicate)
+      await this.captureEvents(snapshot.state, committed.state);
+    const reviewed = committed.state.orders.find((row) => row.id === order.id)!;
+    return { orderId: reviewed.id, status: reviewed.status, duplicate: committed.duplicate };
+  }
+
   async hostDashboard(actor: ServerActor, branchId: string, businessDate?: string) {
     assertStaffBranchAccess(actor, branchId);
 
@@ -2336,6 +2563,12 @@ export class GuestExperienceService {
     if (!order || !invoice) {
       throw new GuestDomainError("NOT_FOUND", 404, "Reservation order invoice was not found");
     }
+    if (pendingGuestReview(order))
+      throw new GuestDomainError(
+        "CONFLICT",
+        409,
+        "Accept the guest order before applying its deposit",
+      );
     const profile = await this.profileByScope(actor.tenantId, input.branchId);
     const amountMinor = Number(deposit["amount_minor"]);
     const currency = String(deposit["currency"]);
@@ -2703,7 +2936,10 @@ export class GuestExperienceService {
         discountMinor: input.quote.discount_minor,
         amountDueMinor: input.quote.total_minor,
         currency: input.quote.currency,
-        acceptancePolicy: guestOrderAcceptancePolicy(input.profile),
+        acceptancePolicy:
+          input.session.session_type === "QR"
+            ? "CASHIER_REVIEW"
+            : guestOrderAcceptancePolicy(input.profile),
       },
       ...(input.quote.service_mode === "DIRECT_DELIVERY"
         ? {
@@ -2817,21 +3053,45 @@ export class GuestExperienceService {
     };
   }
 
-  private async priceCart(profile: ProfileScope, session: GuestSessionRow, cart: GuestCartInput) {
+  private async priceCart(
+    profile: ProfileScope,
+    session: GuestSessionRow,
+    cart: GuestCartInput,
+    staffReview = false,
+  ) {
     if (
       !profile.orderingEnabled ||
       ["CLOSED", "RESERVATIONS_ONLY", "COMING_SOON"].includes(profile.status)
     ) {
       throw new GuestDomainError("UNAVAILABLE", 409, "Ordering is not currently available");
     }
-    if (!profile.serviceModes.includes(cart.serviceMode)) {
+    if (
+      !profile.serviceModes.includes(cart.serviceMode) &&
+      !(
+        session.session_type === "QR" &&
+        cart.serviceMode === "PICKUP" &&
+        profile.serviceModes.includes("QR_TABLE")
+      )
+    ) {
       throw new GuestDomainError("FORBIDDEN", 403, "Service mode is not enabled for this branch");
     }
     if (cart.serviceMode === "QR_TABLE" && !session.table_session_id) {
       throw new GuestDomainError("FORBIDDEN", 403, "QR table ordering requires a table session");
     }
-    if (cart.serviceMode === "QR_TABLE") {
-      const qrMode = await this.qrMode(session);
+    if (session.session_type === "QR") {
+      if (!["QR_TABLE", "PICKUP"].includes(cart.serviceMode))
+        throw new GuestDomainError(
+          "FORBIDDEN",
+          403,
+          "Table QR orders support only Dine in and Takeaway",
+        );
+      if (cart.voucherCode || cart.tipMinor || cart.scheduledFor)
+        throw new GuestDomainError(
+          "FORBIDDEN",
+          403,
+          "The cashier confirms adjustments after reviewing the order",
+        );
+      const qrMode = staffReview ? "ORDERING_ENABLED" : await this.qrMode(session);
       if (!["ORDERING_ENABLED", "ORDER_AND_PAY"].includes(qrMode)) {
         throw new GuestDomainError("FORBIDDEN", 403, "Ordering is not enabled for this table QR");
       }
@@ -2856,7 +3116,7 @@ export class GuestExperienceService {
         "Scheduled time must be at least 10 minutes ahead",
       );
     }
-    if (cart.serviceMode !== "QR_TABLE") {
+    if (cart.serviceMode !== "QR_TABLE" && session.session_type !== "QR") {
       const fulfillmentAt = new Date(cart.scheduledFor ?? Date.now());
       const fulfillmentEnd = new Date(fulfillmentAt.getTime() + 60_000);
       if (!withinHours(fulfillmentAt, fulfillmentEnd, profile.timezone, profile.operatingHours)) {
@@ -2870,7 +3130,7 @@ export class GuestExperienceService {
     const menu = await this.publicMenu(
       profile.restaurantSlug,
       profile.branchSlug,
-      cart.serviceMode,
+      session.session_type === "QR" ? "QR_TABLE" : cart.serviceMode,
     );
     const byId = new Map(menu.items.map((item) => [item.id, item]));
     const requestedIds = new Set<string>();
@@ -2981,7 +3241,11 @@ export class GuestExperienceService {
           "Order is below the delivery-zone minimum",
         );
       deliveryChargeMinor = zone.delivery_fee_minor;
-    } else if (discountedSubtotal < profile.minimumOrderMinor && cart.serviceMode !== "QR_TABLE") {
+    } else if (
+      discountedSubtotal < profile.minimumOrderMinor &&
+      cart.serviceMode !== "QR_TABLE" &&
+      session.session_type !== "QR"
+    ) {
       throw new GuestDomainError("VALIDATION_FAILED", 400, "Order is below the configured minimum");
     }
     const tipMinor = cart.tipMinor ?? 0;
@@ -3618,8 +3882,12 @@ export class GuestExperienceService {
     profile: ProfileScope,
     mode: GuestServiceMode,
     deliveryAddress?: string,
+    tableQr = false,
   ) {
-    if (!profile.serviceModes.includes(mode))
+    if (
+      !profile.serviceModes.includes(mode) &&
+      !(tableQr && mode === "PICKUP" && profile.serviceModes.includes("QR_TABLE"))
+    )
       throw new GuestDomainError("FORBIDDEN", 403, "Service mode is disabled");
     if (mode === "DIRECT_DELIVERY" && !sanitizeGuestText(deliveryAddress, 500)) {
       throw new GuestDomainError("VALIDATION_FAILED", 400, "Delivery address is required");

@@ -2860,6 +2860,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         "upsertOrderDraft",
         "upsertAndSendKitchen",
         "amendKitchenOrder",
+        "commitGuestOrderReview",
       ].includes(input.action)
     ) {
       const sourceDate =
@@ -4114,6 +4115,7 @@ function dataQualityStatement(
 }
 
 const financiallyLockedActions = new Set([
+  "commitGuestOrderReview",
   "voidOrder",
   "openPaymentDrawer",
   "applyUnallocatedPayment",

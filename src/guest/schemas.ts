@@ -123,3 +123,16 @@ export const serviceRequestSchema = z
     note: boundedText.optional(),
   })
   .strict();
+
+export const reviewGuestOrderSchema = z
+  .object({
+    branchId: id,
+    orderId: id,
+    decision: z.enum(["PREVIEW", "ACCEPT", "REJECT"]),
+    items: guestCartSchema.shape.items.optional(),
+    orderHash: z.string().min(1).max(128),
+    priceHash: z.string().min(1).max(128).optional(),
+    reason: z.string().trim().min(1).max(500),
+    idempotencyKey: z.string().min(12).max(160),
+  })
+  .strict();

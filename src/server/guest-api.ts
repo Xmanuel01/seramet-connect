@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GuestExperienceService } from "@/guest/guest-service";
 import {
+  reviewGuestOrderSchema,
   createGuestSessionSchema,
   createReservationSchema,
   guestCartSchema,
@@ -464,6 +465,23 @@ async function handleGuestAdmin(
 ) {
   const actor = await authenticateSerametRequest(request, env);
   const branchId = url.searchParams.get("branchId") ?? actor.branchId;
+  if (route[0] === "order-review") {
+    if (request.method === "GET" && route[1])
+      return response({
+        ok: true,
+        ...(await service.guestOrderReviewDetails(actor, branchId, route[1])),
+      });
+    if (request.method === "GET")
+      return response({ ok: true, ...(await service.pendingOrderReviews(actor, branchId)) });
+    if (request.method === "POST")
+      return response({
+        ok: true,
+        ...(await service.reviewGuestOrder(
+          actor,
+          reviewGuestOrderSchema.parse(await readJson(request)),
+        )),
+      });
+  }
   if (route[0] === "host" && request.method === "GET") {
     return response({
       ok: true,

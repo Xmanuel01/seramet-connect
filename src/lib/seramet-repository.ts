@@ -1,3 +1,6 @@
+import { commandTargetIds } from "@/lib/command-rebase";
+import { pendingGuestReview } from "@/guest/pending-review";
+import { commitGuestOrderReview } from "@/guest/order-review";
 import { voidOrder } from "@/lib/void-order";
 import { directPaymentByReceipt, openBalanceMinor } from "@/payments/mpesa-matching";
 import { channelPayoutAccounts } from "@/payments/payout-accounts";
@@ -255,6 +258,24 @@ export function applyServerMutation(
   actor: ServerActor,
 ) {
   const input = payload as Record<string, unknown>;
+  if (!["commitGuestOrderReview", "cancelOrder"].includes(action)) {
+    const targets = commandTargetIds(payload);
+    for (const intent of state.paymentIntents)
+      if (targets.has(intent.id)) targets.add(intent.invoiceId);
+    for (const intent of state.paymentOperations?.intents ?? [])
+      if (targets.has(intent.id)) intent.invoiceIds.forEach((id) => targets.add(id));
+    if (
+      state.orders.some(
+        (order) =>
+          pendingGuestReview(order) &&
+          (targets.has(order.id) ||
+            state.bills.some((bill) => targets.has(bill.id) && bill.orderIds.includes(order.id))),
+      )
+    )
+      throw new Error(
+        "Accept or modify this guest order in cashier review before billing or dispatch",
+      );
+  }
   if (input["draft"] && typeof input["draft"] === "object") {
     const draft = input["draft"] as Parameters<typeof TransactionEngine.createOrder>[1];
     const channel = getConfigurationRepository()
@@ -444,6 +465,13 @@ export function applyServerMutation(
       const draft = input["draft"] as Parameters<typeof TransactionEngine.amendKitchenOrder>[2];
       return TransactionEngine.amendKitchenOrder(state, orderId, draft, actor.name);
     }
+    // No public mutationPermission entry: only the authenticated, server-priced review route may call this.
+    case "commitGuestOrderReview":
+      return commitGuestOrderReview(
+        state,
+        input as Parameters<typeof commitGuestOrderReview>[1],
+        actor,
+      );
     case "createGuestOrder": {
       const draft = input["draft"] as Parameters<typeof TransactionEngine.createOrder>[1];
       const customerValueInput = input["customerValueInput"] as

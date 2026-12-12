@@ -1,8 +1,24 @@
-# Table service timers, QR ordering and voids
+# Table service, scan to order and voids
 
-- **Tables, Seating, POS floor view and Orders** show elapsed times from saved session, booking-lock or order timestamps. Timers survive refreshes. A red **Late order** indicator appears when an unfinished order reaches 20 minutes from its oldest outstanding kitchen dispatch (or creation while awaiting dispatch). Scheduled orders use their scheduled or estimated ready time. Ready, served, cancelled, paid and refunded orders do not trigger late preparation alerts. These are live visual alerts on the open screen.
-- **Tables → Scan to order · Table QR codes** opens the existing QR management flow. Select a table, choose Ordering enabled or Order and pay, then generate and download/print its code. Customers scan to use the existing guest menu and ordering backend. Rotating a code revokes its predecessor. Guest ordering still requires an enabled guest profile and configured order channel.
-- **Orders → Void order / items** or **Invoices → Void selected invoice / items** opens a reasoned confirmation dialog. Choose whole record or select item lines (the full quantity of each selected line). Voids update source orders, unpaid invoices, kitchen cancellation amendments and audit records atomically. Partial voids retain recorded tax/discount proportions and delivery charges; entire invoice voids preserve the original document as VOID. Already consumed inventory remains recorded.
-- Voids require `orders.cancel` permission and an enrolled sales terminal where terminal policy requires one. They run online through the authoritative mutation/revision/idempotency flow. Received or pending payments, closed periods, provider orders and split/merged invoices are rejected with a correction/refund instruction. Paid sales use the existing refund flow.
+## Customer QR ordering
 
-No database migration or external-service configuration change is required for these additions.
+A table QR opens the public menu with a compact menu-and-cart layout. Customers see **Dine in** and **Takeaway**, their scanned table number, item quantities/modifiers/notes and one **Order** action. Both choices retain the table reference and use in-restaurant menu prices. Table QR sessions cannot select delivery, kiosk or web channels, vouchers, tips or scheduled orders. Menu-only and revoked QR capabilities cannot submit orders. Switching scanned tables validates a new capability rather than reusing another table's guest session/cart.
+
+Order submission creates a held request with mandatory cashier review, even if the restaurant normally accepts online orders automatically. The customer sees **Waiting for cashier acceptance**; payment is blocked while review is pending. Tracking reflects the reviewed items, total and subsequent preparation or rejection.
+
+## Cashier review
+
+On an enrolled sales terminal, staff with `guest_order.accept` see an automatic popup with the table number, order type, reference and requested items. The queue is visible throughout the staff workspace and refreshes through realtime events and a five-second poll while the page is open. Dismissing a popup leaves the order in the review queue. Existing roles must have this permission assigned; this change does not overwrite restaurant role permissions.
+
+The cashier can adjust quantities, notes and modifiers, reject individual lines, add available menu items, replace the entire order, or reject the entire request with a reason. Items remaining in the review are accepted as one batch. **Review final total** checks current server prices, taxes and availability. **Accept & send kitchen** then updates the order and unpaid invoice together and creates durable kitchen work for the accepted batch. Rejection voids the unpaid invoice and creates no kitchen work. Already-entered POS cart contents remain separate.
+
+The endpoint checks restaurant/branch/terminal permissions and stale order/price hashes. Revision checks and stable idempotency keys prevent two cashiers or network retries from dispatching the same request twice. Ordinary POS editing, billing, payment and kitchen actions cannot bypass pending review. Applying a reservation deposit also waits for acceptance. Staff may still reject an already-submitted request after its original QR has been rotated.
+
+## Timers and voids
+
+- **Tables, Seating, POS floor view and Orders** show elapsed times from saved session, booking-lock or order timestamps. Timers survive refreshes. A red **Late order** indicator appears when an unfinished order reaches 20 minutes from its oldest outstanding kitchen dispatch (or creation while awaiting dispatch). Scheduled orders use their expected ready time. These are visual alerts on the open staff screen.
+- **Tables → Scan to order · Table QR codes** opens QR management. Select a table, choose Ordering enabled, then generate and download/print its code. Rotating a code revokes its predecessor. An enabled public guest profile and configured QR channel are required.
+- **Orders → Void order / items** and **Invoices → Void selected invoice / items** require `orders.cancel` permission and a reason. Select full item lines or the whole unpaid record. Voids update orders, invoices, kitchen cancellation amendments and audit history atomically. Partial voids retain tax/discount proportions and delivery charges. Consumed inventory remains recorded. Pending guest requests use cashier review instead.
+- Received or pending payments, closed periods, provider orders and split/merged invoices require the appropriate payment/refund/correction flow. Paid sales use refunds. Voided invoices remain in history and are excluded from outstanding totals and settlement controls.
+
+No database migration or production configuration write is included. Local regression tests cover the backend rules; `npm run test:e2e -- tests/e2e/guest-order-review.spec.ts` uses disposable loopback fixtures for the customer-to-cashier flow. `SERAMET_E2E_CHROMIUM_PATH` can select an installed Chromium executable for that test.

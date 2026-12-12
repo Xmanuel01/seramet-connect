@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Check, ChevronRight, Clock3, Plus, ShoppingBag, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BranchFacts,
   EmptyGuestState,
@@ -65,6 +65,9 @@ function GuestMenu() {
   const { restaurant } = Route.useParams();
   const searchParams = Route.useSearch();
   const branch = searchParams.branch;
+  const cartScope = `${restaurant}.${branch}${searchParams.qr ? `.qr.${searchParams.qr}` : ""}`;
+  const submitting = useRef(false);
+  const submissionAttempt = useRef<{ quoteId: string; key: string } | null>(null);
   const [serviceMode, setServiceMode] = useState<GuestServiceMode>(
     searchParams.qr
       ? "QR_TABLE"
@@ -76,7 +79,7 @@ function GuestMenu() {
   );
   const query = useGuestQuery<MenuResponse>(
     branch
-      ? `/api/seramet/guest/restaurants/${encodeURIComponent(restaurant)}/${encodeURIComponent(branch)}/menu?serviceMode=${serviceMode}`
+      ? `/api/seramet/guest/restaurants/${encodeURIComponent(restaurant)}/${encodeURIComponent(branch)}/menu?serviceMode=${searchParams.qr ? "QR_TABLE" : serviceMode}`
       : null,
   );
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -90,16 +93,21 @@ function GuestMenu() {
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
-  const [qrContext, setQrContext] = useState<{ qrMode?: string; tableCode?: string } | null>(() =>
-    readGuestSessionContext(`${restaurant}.${branch}`),
-  );
+  const [qrContext, setQrContext] = useState<{
+    qrMode?: string;
+    tableCode?: string;
+    qrToken?: string;
+  } | null>(() => {
+    const context = readGuestSessionContext(`${restaurant}.${branch}`);
+    return context?.qrToken === searchParams.qr ? context : null;
+  });
   const [confirmed, setConfirmed] = useState<{ reference: string; trackingToken: string } | null>(
     null,
   );
 
   useEffect(() => {
     if (!branch) return;
-    const key = `${restaurant}.${branch}`;
+    const key = cartScope;
     try {
       const saved = JSON.parse(
         window.localStorage.getItem(`seramet.guest.cart.${key}`) ?? "[]",
@@ -108,12 +116,12 @@ function GuestMenu() {
     } catch {
       setCart([]);
     }
-  }, [branch, restaurant]);
+  }, [branch, cartScope]);
 
   useEffect(() => {
     if (!branch) return;
-    window.localStorage.setItem(`seramet.guest.cart.${restaurant}.${branch}`, JSON.stringify(cart));
-  }, [branch, cart, restaurant]);
+    window.localStorage.setItem(`seramet.guest.cart.${cartScope}`, JSON.stringify(cart));
+  }, [branch, cart, cartScope]);
 
   const profile = query.data?.profile;
   const items = useMemo(() => {
@@ -169,7 +177,9 @@ function GuestMenu() {
   const ensureSession = async () => {
     const key = `${restaurant}.${branch}`;
     const existing = readGuestSession(key);
-    if (existing) return existing;
+    const context = readGuestSessionContext(key);
+    if (existing && (searchParams.qr ? context?.qrToken === searchParams.qr : !context?.qrToken))
+      return existing;
     const result = await guestRequest<{
       session: { token: string; qrMode?: string; tableCode?: string };
     }>(`/api/seramet/guest/restaurants/${restaurant}/${branch}/sessions`, {
@@ -181,12 +191,13 @@ function GuestMenu() {
       ),
     });
     writeGuestSession(key, result.session.token);
-    const context = {
+    const newContext = {
+      ...(searchParams.qr ? { qrToken: searchParams.qr } : {}),
       ...(result.session.qrMode ? { qrMode: result.session.qrMode } : {}),
       ...(result.session.tableCode ? { tableCode: result.session.tableCode } : {}),
     };
-    writeGuestSessionContext(key, context);
-    setQrContext(context);
+    writeGuestSessionContext(key, newContext);
+    setQrContext(newContext);
     return result.session.token;
   };
 
@@ -198,29 +209,6 @@ function GuestMenu() {
     // The QR capability is validated by the server; reruns are intentionally keyed to the scanned token.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams.qr]);
-
-  const sendServiceRequest = async (
-    requestType: "CALL_WAITER" | "REQUEST_WATER" | "REQUEST_BILL" | "NEED_ASSISTANCE",
-  ) => {
-    setBusy(requestType);
-    try {
-      const token = await ensureSession();
-      await guestRequest(
-        "/api/seramet/guest/service-requests",
-        { method: "POST", body: JSON.stringify({ requestType }) },
-        token,
-      );
-      setNotice(
-        requestType === "REQUEST_BILL"
-          ? "The team has received your bill request."
-          : "A team member has been notified.",
-      );
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Request could not be sent");
-    } finally {
-      setBusy("");
-    }
-  };
 
   const requestQuote = async () => {
     setBusy("quote");
@@ -241,18 +229,25 @@ function GuestMenu() {
         token,
       );
       setQuote(result.quote);
+      return result.quote;
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Quote could not be created");
+      return null;
     } finally {
       setBusy("");
     }
   };
 
   const submit = async () => {
-    if (!quote) return;
-    setBusy("submit");
+    if (submitting.current) return;
+    submitting.current = true;
     setNotice("");
     try {
+      const activeQuote = quote ?? (searchParams.qr ? await requestQuote() : null);
+      if (!activeQuote) return;
+      setBusy("submit");
+      if (submissionAttempt.current?.quoteId !== activeQuote.id)
+        submissionAttempt.current = { quoteId: activeQuote.id, key: crypto.randomUUID() };
       const token = await ensureSession();
       const result = await guestRequest<{
         order: { orderReference: string; trackingToken: string };
@@ -261,8 +256,8 @@ function GuestMenu() {
         {
           method: "POST",
           body: JSON.stringify({
-            quoteId: quote.id,
-            idempotencyKey: crypto.randomUUID(),
+            quoteId: activeQuote.id,
+            idempotencyKey: submissionAttempt.current.key,
             ...(customerName.trim() ? { customerName: customerName.trim() } : {}),
             ...(serviceMode === "DIRECT_DELIVERY"
               ? { deliveryAddress: deliveryAddress.trim() }
@@ -284,9 +279,11 @@ function GuestMenu() {
         });
       }
       setCart([]);
+      setQuote(null);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Order could not be submitted");
     } finally {
+      submitting.current = false;
       setBusy("");
     }
   };
@@ -343,26 +340,37 @@ function GuestMenu() {
     );
 
   return (
-    <GuestShell profile={profile}>
+    <GuestShell profile={profile} orderingOnly={!!searchParams.qr}>
       <main className="pb-24 lg:pb-10">
-        <section className="relative h-[270px] overflow-hidden bg-black sm:h-[340px]">
-          <img
-            src={profile.coverUrl ?? "/guest-cover.png"}
-            alt="Fresh dishes from the restaurant"
-            className="h-full w-full object-cover"
-            fetchPriority="high"
-          />
-          <div className="absolute inset-0 bg-black/45" />
-          <div className="absolute inset-x-0 bottom-0 mx-auto max-w-7xl px-5 pb-7 text-white sm:px-6 sm:pb-9">
-            <h1 className="text-3xl font-extrabold leading-tight sm:text-5xl">
-              {profile.publicName}
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-white/90">{profile.description}</p>
-            <div className="mt-3">
-              <BranchFacts profile={profile} />
+        {!searchParams.qr && (
+          <section className="relative h-[270px] overflow-hidden bg-black sm:h-[340px]">
+            <img
+              src={profile.coverUrl ?? "/guest-cover.png"}
+              alt="Fresh dishes from the restaurant"
+              className="h-full w-full object-cover"
+              fetchPriority="high"
+            />
+            <div className="absolute inset-0 bg-black/45" />
+            <div className="absolute inset-x-0 bottom-0 mx-auto max-w-7xl px-5 pb-7 text-white sm:px-6 sm:pb-9">
+              <h1 className="text-3xl font-extrabold leading-tight sm:text-5xl">
+                {profile.publicName}
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm text-white/90">{profile.description}</p>
+              <div className="mt-3">
+                <BranchFacts profile={profile} />
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
+        {searchParams.qr && (
+          <section className="mx-auto max-w-7xl px-4 pt-5 sm:px-6">
+            <h1 className="text-2xl font-extrabold">Order from the menu</h1>
+            <p className="mt-1 text-sm text-black/60">
+              Table {qrContext?.tableCode ?? "…"} · Your cashier will review your order before
+              preparation.
+            </p>
+          </section>
+        )}
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <section className="min-w-0">
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -393,25 +401,29 @@ function GuestMenu() {
               )}
             </div>
             {searchParams.qr && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-black/10 bg-white p-3">
-                <span className="mr-auto text-xs font-bold">
-                  Table {qrContext?.tableCode ?? "session"} ·{" "}
-                  {(qrContext?.qrMode ?? "VALIDATING").replaceAll("_", " ")}
-                </span>
-                <GuestButton
-                  secondary
-                  onClick={() => sendServiceRequest("CALL_WAITER")}
-                  disabled={Boolean(busy)}
-                >
-                  Call waiter
-                </GuestButton>
-                <GuestButton
-                  secondary
-                  onClick={() => sendServiceRequest("REQUEST_BILL")}
-                  disabled={Boolean(busy)}
-                >
-                  Request bill
-                </GuestButton>
+              <div
+                className="mt-3 inline-flex gap-1 rounded-lg border border-black/10 bg-white p-1"
+                aria-label="Order type"
+              >
+                {(
+                  [
+                    { mode: "QR_TABLE", label: "Dine in" },
+                    { mode: "PICKUP", label: "Takeaway" },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.mode}
+                    disabled={Boolean(busy) || !profile.serviceModes.includes("QR_TABLE")}
+                    onClick={() => {
+                      setServiceMode(option.mode);
+                      setQuote(null);
+                    }}
+                    aria-pressed={serviceMode === option.mode}
+                    className={`min-h-10 rounded-md px-5 text-sm font-bold disabled:opacity-40 ${serviceMode === option.mode ? "bg-[var(--guest-primary)] text-white" : "text-black/60"}`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
             )}
             <div className="mt-4 flex gap-2 overflow-x-auto pb-2" aria-label="Menu categories">
@@ -575,15 +587,17 @@ function GuestMenu() {
                   onChange={(event) => setCustomerName(event.target.value)}
                   maxLength={120}
                 />
-                <GuestField
-                  label="Voucher (optional)"
-                  value={voucher}
-                  onChange={(event) => {
-                    setVoucher(event.target.value);
-                    setQuote(null);
-                  }}
-                  maxLength={128}
-                />
+                {!searchParams.qr && (
+                  <GuestField
+                    label="Voucher (optional)"
+                    value={voucher}
+                    onChange={(event) => {
+                      setVoucher(event.target.value);
+                      setQuote(null);
+                    }}
+                    maxLength={128}
+                  />
+                )}
                 {serviceMode === "DIRECT_DELIVERY" && (
                   <>
                     <label className="block text-sm font-semibold">
@@ -645,7 +659,19 @@ function GuestMenu() {
                     {notice}
                   </p>
                 )}
-                {!quote ? (
+                {searchParams.qr ? (
+                  <GuestButton
+                    onClick={() => void submit()}
+                    disabled={
+                      Boolean(busy) ||
+                      qrContext?.qrToken !== searchParams.qr ||
+                      !["ORDERING_ENABLED", "ORDER_AND_PAY"].includes(qrContext.qrMode ?? "")
+                    }
+                    className="w-full"
+                  >
+                    {busy ? "Sending order…" : "Order"}
+                  </GuestButton>
+                ) : !quote ? (
                   <GuestButton
                     onClick={() => void requestQuote()}
                     disabled={Boolean(busy)}
@@ -681,6 +707,11 @@ function GuestMenu() {
                 <Check className="h-6 w-6" />
               </div>
               <h2 className="mt-4 text-xl font-extrabold">Order received</h2>
+              <p className="mt-2 text-sm text-black/55">
+                {searchParams.qr
+                  ? "Waiting for cashier acceptance. Preparation starts after approval."
+                  : ""}
+              </p>
               <p className="mt-2 text-sm text-black/55">
                 Reference <strong>{confirmed.reference}</strong>
               </p>
