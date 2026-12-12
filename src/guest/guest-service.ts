@@ -3561,7 +3561,10 @@ export class GuestExperienceService {
                   WHERE l.tenant_id=t.tenant_id AND l.branch_id=t.branch_id AND l.table_id=t.id
                     AND l.slot_start BETWEEN datetime('now','-30 minutes') AND datetime('now','+30 minutes'))
                 THEN 'RESERVED' ELSE 'AVAILABLE' END AS status,
-              s.id AS table_session_id
+              s.id AS table_session_id, s.opened_at AS opened_at,
+              (SELECT MIN(l.created_at) FROM reservation_capacity_locks l
+                WHERE l.tenant_id=t.tenant_id AND l.branch_id=t.branch_id AND l.table_id=t.id
+                AND l.slot_start BETWEEN datetime('now','-30 minutes') AND datetime('now','+30 minutes')) AS booked_at
        FROM restaurant_tables t
        LEFT JOIN service_areas a ON a.tenant_id=t.tenant_id AND a.id=t.service_area_id
        LEFT JOIN guest_table_sessions s ON s.tenant_id=t.tenant_id AND s.table_id=t.id

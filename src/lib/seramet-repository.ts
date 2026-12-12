@@ -1,3 +1,4 @@
+import { voidOrder } from "@/lib/void-order";
 import { directPaymentByReceipt, openBalanceMinor } from "@/payments/mpesa-matching";
 import { channelPayoutAccounts } from "@/payments/payout-accounts";
 import { scheduledOrderTimes } from "@/orders/scheduled-orders";
@@ -690,6 +691,8 @@ export function applyServerMutation(
         input["splits"] as Parameters<typeof TransactionEngine.splitBill>[2],
         actor.name,
       );
+    case "voidOrder":
+      return voidOrder(state, input as Parameters<typeof voidOrder>[1], actor);
     case "cancelOrder": {
       const orderId = String(input["orderId"]);
       const order = state.orders.find((candidate) => candidate.id === orderId);

@@ -1,3 +1,4 @@
+import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charge";
 import { DeliveryChargeFields } from "@/delivery/DeliveryChargeFields";
@@ -2324,6 +2325,15 @@ function POS() {
                       </div>
                       <div className="mt-2">
                         <Status>{table.state}</Status>
+                        <ServiceTimer
+                          openedAt={
+                            transactionState.orders.find((order) => order.id === table.orderId)
+                              ?.createdAt
+                          }
+                          orders={transactionState.orders.filter(
+                            (order) => order.id === table.orderId,
+                          )}
+                        />
                       </div>
                       <div className="mt-2.5 space-y-1 text-[12px] text-muted-foreground">
                         <div className="flex justify-between">

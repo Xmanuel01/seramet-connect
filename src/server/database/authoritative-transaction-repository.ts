@@ -4114,6 +4114,7 @@ function dataQualityStatement(
 }
 
 const financiallyLockedActions = new Set([
+  "voidOrder",
   "openPaymentDrawer",
   "applyUnallocatedPayment",
   "collectCashPayment",
