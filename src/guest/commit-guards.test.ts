@@ -41,8 +41,18 @@ it("evaluates pricing and QR commit predicates on PostgreSQL and detects changed
       )?.holds;
     const snapshot = await pricingGuards(db, "tenant", "branch", ["meal"]);
     for (const guard of snapshot.guards) expect(await holds(guard)).toBe(1);
+    await pg.exec("CREATE TABLE guarded_commits (base_revision integer NOT NULL)");
+    const insert = (guard: TransactionGuard) =>
+      db
+        .prepare(
+          `INSERT INTO guarded_commits VALUES (CASE WHEN (${guard.predicate}) THEN CAST(? AS INTEGER) ELSE NULL END)`,
+        )
+        .bind(...guard.bindings, 1)
+        .run();
+    await insert(snapshot.guards[0]!);
     await pg.exec("UPDATE menu_catalog_items SET price=200");
     expect(await holds(snapshot.guards[0]!)).toBe(0);
+    await expect(insert(snapshot.guards[0]!)).rejects.toThrow(/null/i);
     await pg.exec("INSERT INTO tax_service_rules VALUES ('tenant',NULL,'new-tax')");
     expect(await holds(snapshot.guards[4]!)).toBe(0);
     const qr = await activeQrGuard(db, "tenant", "branch", "qr");

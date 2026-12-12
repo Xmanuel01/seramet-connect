@@ -618,7 +618,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           `INSERT INTO mutation_commits
             (tenant_id, id, idempotency_key, action, actor_id, device_id, correlation_id,
              base_revision, new_revision, request_hash, response_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${input.guards?.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) THEN ? ELSE NULL END, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${input.guards?.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) THEN CAST(? AS INTEGER) ELSE NULL END, ?, ?, ?, ?)`,
         )
         .bind(
           tenantId,
