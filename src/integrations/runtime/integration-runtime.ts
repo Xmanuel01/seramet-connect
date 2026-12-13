@@ -4,6 +4,10 @@ import type { CredentialResolver } from "@/integrations/runtime/credential-resol
 import { IntegrationEventStore } from "@/integrations/runtime/event-store";
 import { MAX_MARKETPLACE_DURATION_MINUTES } from "@/integrations/marketplace/policies";
 import {
+  validActionKey,
+  type AvailabilityOutcome,
+} from "@/integrations/marketplace/manual-actions";
+import {
   CircuitOpenError,
   IntegrationError,
   IntegrationValidationError,
@@ -16,6 +20,7 @@ import type { IntegrationRepository } from "@/integrations/runtime/integration-r
 import { IdempotencyService, stableHash } from "@/integrations/runtime/idempotency-service";
 import { ExternalMappingService } from "@/integrations/runtime/mapping-service";
 import type {
+  ExternalResourceMapping,
   IntegrationDeadLetter,
   IntegrationEvent,
   IntegrationReplay,
@@ -979,6 +984,73 @@ export class IntegrationRuntime {
     return { queued, preview };
   }
 
+  // Persist the binding before the mapping CAS. The outbox and recovery sweep both
+  // deduplicate on this version, even if the first response or queue publication is lost.
+  private async overrideVersion(
+    mapping: ExternalResourceMapping,
+    key: string | undefined,
+    previous: string | undefined,
+    command: unknown,
+  ) {
+    if (key === undefined) return crypto.randomUUID();
+    if (!validActionKey(key)) throw new IntegrationValidationError("Invalid action key");
+    const fingerprint = await stableHash([
+      mapping.id,
+      mapping.branchId,
+      mapping.externalId,
+      command,
+    ]);
+    const stamp = new Date().toISOString();
+    const { record } = await this.dependencies.repository.claimIdempotency({
+      id: crypto.randomUUID(),
+      tenantId: mapping.tenantId,
+      connectionId: mapping.connectionId,
+      key: "marketplace-override:" + key,
+      eventId: crypto.randomUUID(),
+      status: "COMPLETED",
+      result: { fingerprint, previous },
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+    const binding = record.result as { fingerprint: string; previous?: string };
+    if (binding.fingerprint !== fingerprint)
+      throw new IntegrationValidationError("Action key was already used for a different update");
+    if (previous !== record.eventId && previous !== binding.previous)
+      throw new IntegrationValidationError(
+        "Update was superseded; refresh before making a new change",
+      );
+    return record.eventId;
+  }
+
+  async queueManualAvailability(
+    input: Parameters<IntegrationRuntime["queueAvailabilitySync"]>[0] & {
+      connectionIds: string[];
+      idempotencyKey: string;
+    },
+  ) {
+    const outcomes: AvailabilityOutcome[] = [];
+    const queued = [];
+    for (const connectionId of new Set(input.connectionIds)) {
+      try {
+        const [result] = await this.queueAvailabilitySync({
+          ...input,
+          manual: true,
+          connectionIds: [connectionId],
+        });
+        if (!result) throw new IntegrationValidationError("No eligible mapping");
+        queued.push(result);
+        outcomes.push({ connectionId, status: result.record.status });
+      } catch (error) {
+        // An unexpected failure may follow a committed override or durable outbox insert.
+        // Do not report a rollback or return infrastructure errors to the operator.
+        if (error instanceof IntegrationValidationError)
+          outcomes.push({ connectionId, status: "REJECTED", message: error.message });
+        else outcomes.push({ connectionId, status: "UNKNOWN" });
+      }
+    }
+    return { queued, outcomes };
+  }
+
   async queueAvailabilitySync(input: {
     tenantId: string;
     branchId: string;
@@ -986,6 +1058,7 @@ export class IntegrationRuntime {
     available: boolean;
     quantityAvailable?: number;
     manual?: boolean;
+    idempotencyKey?: string;
     connectionIds?: string[];
     restoreAt?: string;
     actorId?: string;
@@ -1036,8 +1109,21 @@ export class IntegrationRuntime {
           ["MAPPED", "AUTO_MATCHED"].includes(candidate.status),
       );
       if (!mapping) continue;
-      const version = crypto.randomUUID();
-      if (input.manual) {
+      const previous = mapping.metadata["availabilityOverride"] as { version?: string } | undefined;
+      const version = input.manual
+        ? await this.overrideVersion(mapping, input.idempotencyKey, previous?.version, {
+            kind: "availability",
+            actorId: input.actorId,
+            branchId: input.branchId,
+            resourceType: mapping.resourceType,
+            internalItemId: input.internalItemId,
+            available: input.available,
+            quantityAvailable: input.quantityAvailable,
+            reason: input.reason,
+            restoreAt: input.restoreAt,
+          })
+        : crypto.randomUUID();
+      if (input.manual && previous?.version !== version) {
         const saved = await this.dependencies.repository.replaceMapping(mapping, {
           ...mapping,
           syncStatus: "PENDING",
@@ -1058,7 +1144,7 @@ export class IntegrationRuntime {
           throw new IntegrationValidationError(
             "Availability changed on another terminal. Refresh before retrying.",
           );
-      } else if (mapping.metadata["availabilityOverride"]) {
+      } else if (!input.manual && previous) {
         continue;
       }
       results.push(
@@ -1323,6 +1409,7 @@ export class IntegrationRuntime {
       resumeAt?: string;
       actorId?: string;
       expectedVersion?: string;
+      idempotencyKey?: string;
     } = {},
   ) {
     const connection = this.requireTenantConnection(tenantId, connectionId);
@@ -1330,6 +1417,7 @@ export class IntegrationRuntime {
     const config = parseMarketplaceConnectionConfig(connection.configuration);
     if (!config.storeStatusSyncEnabled)
       throw new IntegrationValidationError("Store status synchronization is disabled");
+    this.assertMarketplaceProviderEnabled(connection);
     this.dependencies.registry.resolve(connection, "UPDATE_STORE_STATUS");
     const context = await this.marketplaceContext(tenantId, connection);
     const startsAt = options.startsAt ? Date.parse(options.startsAt) : Date.now();
@@ -1357,9 +1445,16 @@ export class IntegrationRuntime {
     const previous = mapping.metadata["storeOverride"] as { version?: string } | undefined;
     if (options.expectedVersion && options.expectedVersion !== previous?.version)
       throw new IntegrationValidationError("Store settings changed; refresh before retrying");
-    const version = crypto.randomUUID();
+    const version = await this.overrideVersion(mapping, options.idempotencyKey, previous?.version, {
+      kind: "store",
+      status,
+      actorId: options.actorId,
+      startsAt: options.startsAt,
+      resumeAt: options.resumeAt,
+    });
     const changedAt = new Date().toISOString();
     if (
+      previous?.version !== version &&
       !(await this.dependencies.repository.replaceMapping(mapping, {
         ...mapping,
         syncStatus: "PENDING",
@@ -1483,6 +1578,8 @@ export class IntegrationRuntime {
     const connection = this.requireTenantConnection(tenantId, record.connectionId);
     if (record.status === "PROCESSED") return record;
     this.assertConnectionEnabled(connection);
+    if (record.eventType === "ITEM_AVAILABILITY" || record.eventType === "STORE_STATUS")
+      this.assertMarketplaceProviderEnabled(connection);
     const scheduledStart = (record.payload as { startsAt?: string }).startsAt;
     if (
       record.eventType === "STORE_STATUS" &&
@@ -2134,9 +2231,27 @@ export class IntegrationRuntime {
     return { released };
   }
 
+  private assertMarketplaceProviderEnabled(connection: IntegrationConnection) {
+    if (
+      !this.dependencies.configuration
+        .listProviders()
+        .some(
+          (provider) =>
+            provider.id === connection.providerId &&
+            provider.category === "DELIVERY" &&
+            provider.enabled,
+        ) ||
+      !this.dependencies.registry.resolve(connection).definition.enabled
+    )
+      throw new IntegrationValidationError("Marketplace provider is disabled");
+  }
+
   private marketplaceConnections(tenantId: string, branchId: string) {
     const registeredProviders = new Set(
-      this.dependencies.registry.list().map((adapter) => adapter.definition.id),
+      this.dependencies.registry
+        .list()
+        .filter((adapter) => adapter.definition.enabled)
+        .map((adapter) => adapter.definition.id),
     );
     return this.dependencies.configuration
       .listConnections(tenantId, branchId)
@@ -2146,6 +2261,7 @@ export class IntegrationRuntime {
           .find((candidate) => candidate.id === connection.providerId);
         return (
           provider?.category === "DELIVERY" &&
+          provider.enabled &&
           registeredProviders.has(connection.providerId) &&
           connection.branchId === branchId &&
           !["DISABLED", "UNCONFIGURED", "CREDENTIALS_REQUIRED"].includes(connection.status)

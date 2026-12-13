@@ -43,6 +43,12 @@ import { MarketplacePolicyEditor } from "@/components/app/MarketplacePolicyEdito
 import { pauseStart } from "@/integrations/marketplace/policies";
 import { startMarketplaceRefresh } from "@/integrations/marketplace/refresh";
 import { availabilityTargets } from "@/integrations/marketplace/availability-scope";
+import {
+  describeAvailability,
+  manualAttempt,
+  type AvailabilityOutcome,
+  type ManualAttempt,
+} from "@/integrations/marketplace/manual-actions";
 
 export const Route = createFileRoute("/marketplace")({
   head: () => ({
@@ -61,6 +67,12 @@ export const Route = createFileRoute("/marketplace")({
   }),
   component: MarketplaceControlCentre,
 });
+
+type AvailabilityItems = {
+  internalItemId: string;
+  available: boolean;
+  quantityAvailable?: number;
+}[];
 
 type Diagnostics = {
   events: IntegrationEvent[];
@@ -160,6 +172,20 @@ function MarketplaceControlCentre() {
   const [prices, setPrices] = useState<Record<string, string>>({});
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
   const currentScope = useRef(scope);
+  const pendingStore = useRef<ManualAttempt | undefined>(undefined);
+  const pendingAvailability = useRef<ManualAttempt | undefined>(undefined);
+  const [availabilityReport, setAvailabilityReport] = useState<{
+    scope: string;
+    store: string;
+    details: string[];
+    acknowledged: number;
+    retry: boolean;
+    items: AvailabilityItems;
+    resourceType: "ITEM" | "MODIFIER";
+    targets: typeof connections;
+    restoreDuration: AvailabilityDuration;
+    timeZone: string;
+  }>();
   const selectedOrder = state.orders.find(
     (order) => order.id === selectedOrderId && matchesBranch(order.branchId ?? order.branch),
   );
@@ -343,6 +369,7 @@ function MarketplaceControlCentre() {
   );
   useEffect(() => {
     setDuration(selectedPolicy.defaultUnavailableDuration);
+    setAvailabilityReport(undefined);
     setPauseDuration(selectedPolicy.defaultPauseDuration);
     setPauseDelay(String(selectedPolicy.defaultPauseDelayMinutes));
     setAllMarketplaces(false);
@@ -416,27 +443,31 @@ function MarketplaceControlCentre() {
   const syncIncremental = async (kind: "availability" | "price") => {
     if (!previewMenu?.items.length || !selectedConnectionId)
       return setNotice("Preview the current menu before queuing an incremental sync.");
+    if (kind === "availability") {
+      if (!selectedConnection) return;
+      return submitAvailability(
+        previewMenu.items.map((item) => ({
+          internalItemId: item.internalId,
+          available: item.available,
+          quantityAvailable: item.quantityAvailable,
+        })),
+        "ITEM",
+        [selectedConnection],
+        "MANUAL",
+      );
+    }
     setWorking(true);
     try {
       for (const item of previewMenu.items) {
         if (currentScope.current !== scope || currentConnection.current !== selectedConnectionId)
           return;
         const endpoint = `/api/seramet/integrations/marketplace/${kind}`;
-        const body =
-          kind === "availability"
-            ? {
-                branchId,
-                internalItemId: item.internalId,
-                connectionIds: [selectedConnectionId],
-                available: item.available,
-                quantityAvailable: item.quantityAvailable,
-              }
-            : {
-                connectionId: selectedConnectionId,
-                internalItemId: item.internalId,
-                price: item.price,
-                currency: previewMenu.currency,
-              };
+        const body = {
+          connectionId: selectedConnectionId,
+          internalItemId: item.internalId,
+          price: item.price,
+          currency: previewMenu.currency,
+        };
         const response = await fetch(endpoint, {
           method: "POST",
           headers,
@@ -456,7 +487,7 @@ function MarketplaceControlCentre() {
           throw new Error(payload.message ?? `${kind} synchronization failed`);
         }
       }
-      setNotice(`${kind === "price" ? "Price" : "Availability"} synchronization queued.`);
+      setNotice("Price synchronization queued.");
       await loadDiagnostics();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Incremental synchronization failed");
@@ -466,18 +497,26 @@ function MarketplaceControlCentre() {
   };
 
   const setStoreStatus = (status: "OPEN" | "PAUSED" | "CLOSED_TEMPORARILY") => {
+    const attempt = manualAttempt(pendingStore.current, [
+      scope,
+      selectedConnectionId,
+      status,
+      ...(status === "OPEN" ? [] : [pauseDelay, pauseDuration, timeZone]),
+    ]);
     let startsAt: Date;
     let resumeAt: string | undefined;
     try {
-      startsAt = status === "OPEN" ? new Date() : pauseStart(pauseDelay, new Date());
+      startsAt = status === "OPEN" ? attempt.now : pauseStart(pauseDelay, attempt.now);
       resumeAt = status === "OPEN" ? undefined : restorationTime(pauseDuration, startsAt, timeZone);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Invalid schedule");
       return;
     }
+    pendingStore.current = attempt;
     return postAction(
       "/api/seramet/integrations/marketplace/store-status",
       {
+        idempotencyKey: attempt.keys[0],
         connectionId: selectedConnectionId,
         status,
         ...(status !== "OPEN"
@@ -490,6 +529,7 @@ function MarketplaceControlCentre() {
       status !== "OPEN" && Number(pauseDelay) > 0
         ? "Store pause scheduled. Awaiting execution and marketplace confirmation."
         : "Store update requested. Awaiting marketplace confirmation.",
+      attempt,
     );
   };
 
@@ -500,12 +540,26 @@ function MarketplaceControlCentre() {
       "Recovery check completed. Review orders and exceptions for results.",
     );
 
-  async function postAction(path: string, body: unknown, success: string) {
+  async function postAction(path: string, body: unknown, success: string, attempt?: ManualAttempt) {
     setWorking(true);
     try {
       const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
-      const payload = (await response.json()) as { ok?: boolean; message?: string };
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        message?: string;
+        queued?: { record?: { status?: string } };
+      };
+      if (attempt && pendingStore.current === attempt && response.status === 400)
+        pendingStore.current = undefined;
       if (!response.ok || payload.ok !== true) throw new Error(payload.message ?? "Action failed");
+      if (attempt) {
+        const status = payload.queued?.record?.status;
+        if (!status) throw new Error("Store queue status unknown. Retry the same action.");
+        if (pendingStore.current === attempt) pendingStore.current = undefined;
+        if (status === "PROCESSED")
+          success = "Store request already processed. Check confirmed store status.";
+        if (status === "DEAD_LETTER") success = "Store update failed. Check exceptions.";
+      }
       if (currentScope.current !== scope) return;
       setNotice(success);
       await loadDiagnostics();
@@ -523,13 +577,6 @@ function MarketplaceControlCentre() {
     available: boolean,
     resourceType: "ITEM" | "MODIFIER" = "ITEM",
   ) {
-    let restore: string | undefined;
-    try {
-      restore = !available ? restorationTime(duration, new Date(), timeZone) : undefined;
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Invalid duration");
-      return;
-    }
     const targets = availabilityTargets({
       connections,
       providers,
@@ -550,53 +597,93 @@ function MarketplaceControlCentre() {
       )
     )
       return;
-    setWorking(true);
-    let queued = 0;
-    const errors: string[] = [];
+    return submitAvailability(
+      itemIds.map((internalItemId) => ({ internalItemId, available })),
+      resourceType,
+      targets,
+      available ? "MANUAL" : duration,
+    );
+  }
+
+  async function submitAvailability(
+    items: AvailabilityItems,
+    resourceType: "ITEM" | "MODIFIER",
+    targets: typeof connections,
+    restoreDuration: AvailabilityDuration,
+  ) {
+    const connectionIds = targets.map((connection) => connection.id);
+    const attempt = manualAttempt(
+      pendingAvailability.current,
+      [scope, selectedConnectionId, connectionIds, resourceType, items, restoreDuration, timeZone],
+      items.length,
+    );
+    let restoreAt: string | undefined;
     try {
-      for (const internalItemId of itemIds) {
+      restoreAt = restorationTime(restoreDuration, attempt.now, timeZone);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Invalid duration");
+      return;
+    }
+    pendingAvailability.current = attempt;
+    setAvailabilityReport(undefined);
+    setWorking(true);
+    const details: string[] = [];
+    let retry = false;
+    let acknowledged = 0;
+    try {
+      for (const [index, item] of items.entries()) {
         if (currentScope.current !== scope || currentConnection.current !== selectedConnectionId)
-          break;
-        const response = await fetch("/api/seramet/integrations/marketplace/availability", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            branchId,
-            internalItemId,
-            resourceType,
-            available,
-            connectionIds: targets.map((connection) => connection.id),
-            ...(restore ? { restoreAt: restore } : {}),
-          }),
-        });
-        const payload = (await response.json()) as {
-          ok?: boolean;
-          message?: string;
-          queued?: unknown[];
-        };
-        if (!response.ok || payload.ok !== true)
-          errors.push(`${internalItemId}: ${payload.message ?? "Update failed"}`);
-        else if (!payload.queued?.length)
-          errors.push(`${internalItemId}: no eligible marketplace mapping`);
-        else {
-          queued += payload.queued.length;
-          if (payload.queued.length !== targets.length)
-            errors.push(
-              `${internalItemId}: ${payload.queued.length} of ${targets.length} stores queued`,
-            );
+          return;
+        let outcomes: AvailabilityOutcome[] | undefined;
+        try {
+          const response = await fetch("/api/seramet/integrations/marketplace/availability", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              branchId,
+              ...item,
+              resourceType,
+              connectionIds,
+              restoreAt,
+              idempotencyKey: attempt.keys[index],
+            }),
+          });
+          const payload = (await response.json()) as {
+            outcomes?: AvailabilityOutcome[];
+            message?: string;
+          };
+          if (Array.isArray(payload.outcomes)) outcomes = payload.outcomes;
+          else if (response.status >= 400 && response.status < 500)
+            outcomes = connectionIds.map((connectionId) => ({
+              connectionId,
+              status: "REJECTED",
+              message: payload.message,
+            }));
+        } catch {
+          // A lost response is ambiguous, even if earlier stores or items acknowledged work.
         }
+        const result = describeAvailability(targets, outcomes);
+        acknowledged += result.acknowledged;
+        details.push(item.internalItemId + " - " + result.details);
+        retry ||= result.retry;
       }
-      if (currentScope.current === scope) {
-        setNotice(
-          `${queued} store-item updates queued; provider confirmation pending.${errors.length ? ` ${errors.join("; ")}` : ""}`,
-        );
+      if (!retry && pendingAvailability.current === attempt)
+        pendingAvailability.current = undefined;
+      if (currentScope.current === scope && currentConnection.current === selectedConnectionId) {
+        setAvailabilityReport({
+          scope,
+          store: selectedConnectionId,
+          details,
+          acknowledged,
+          retry,
+          items,
+          resourceType,
+          targets,
+          restoreDuration,
+          timeZone,
+        });
         await loadDiagnostics();
       }
-    } catch (error) {
-      if (currentScope.current === scope)
-        setNotice(
-          `${queued} updates queued. ${error instanceof Error ? error.message : "Connection interrupted"}`,
-        );
     } finally {
       if (currentScope.current === scope) setWorking(false);
     }
@@ -622,6 +709,45 @@ function MarketplaceControlCentre() {
         </>
       }
     >
+      {availabilityReport &&
+        availabilityReport.scope === scope &&
+        availabilityReport.store === selectedConnectionId && (
+          <div
+            role="status"
+            className="mb-4 space-y-2 rounded-md border border-border bg-card px-4 py-3 text-sm"
+          >
+            <p>
+              {availabilityReport.acknowledged} of{" "}
+              {availabilityReport.items.length * availabilityReport.targets.length} store-item
+              requests queued or processed.
+            </p>
+            <ul className="max-h-40 overflow-auto break-words">
+              {availabilityReport.details.map((detail, index) => (
+                <li key={index}>{detail}</li>
+              ))}
+            </ul>
+            {availabilityReport.retry &&
+              availabilityReport.timeZone === timeZone &&
+              hasPermission(permissions.integrationsMenuSync) && (
+                <Btn
+                  disabled={working}
+                  onClick={() => {
+                    const { items, resourceType, targets, restoreDuration } = availabilityReport;
+                    if (
+                      targets.length > 1 &&
+                      !window.confirm(
+                        `Retry the same ${items.length} item(s) in ${branchLabel}:\n${targets.map((row) => row.displayName).join("\n")}`,
+                      )
+                    )
+                      return;
+                    void submitAvailability(items, resourceType, targets, restoreDuration);
+                  }}
+                >
+                  <RefreshCw className="h-4 w-4" /> Retry same requests
+                </Btn>
+              )}
+          </div>
+        )}
       {notice && (
         <div className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[12px] font-medium">
           {notice}
