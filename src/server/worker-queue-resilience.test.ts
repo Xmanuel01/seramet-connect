@@ -14,7 +14,12 @@ function message(jobId: string, attempts = 1) {
   const queued: DurableQueueMessage<SerametWorkerMessage> = {
     id: `message-${jobId}`,
     timestamp: new Date(),
-    body: { kind: "worker-job", tenantId: "tenant-a", jobId, correlationId: `correlation-${jobId}` },
+    body: {
+      kind: "worker-job",
+      tenantId: "tenant-a",
+      jobId,
+      correlationId: `correlation-${jobId}`,
+    },
     attempts,
     ack,
     retry,
@@ -37,10 +42,10 @@ describe("durable queue failure handling", () => {
     const plain = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
       await expect(
-        handleWorkerQueue(
-          { queue: "disposable", messages: [first.queued, second.queued] },
-          { SERAMET_DB: unavailable, SERAMET_ENVIRONMENT: "test" } as SerametEnv,
-        ),
+        handleWorkerQueue({ queue: "disposable", messages: [first.queued, second.queued] }, {
+          SERAMET_DB: unavailable,
+          SERAMET_ENVIRONMENT: "test",
+        } as SerametEnv),
       ).resolves.toBeUndefined();
     } finally {
       log.mockRestore();

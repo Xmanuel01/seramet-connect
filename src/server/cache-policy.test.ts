@@ -25,9 +25,10 @@ describe("default cache policy by data class", () => {
 
   it("revalidates every HTML document and leaves other page responses alone", () => {
     expect(
-      applyDefaultCachePolicy(new Headers({ "content-type": "text/html; charset=utf-8" }), false).get(
-        "cache-control",
-      ),
+      applyDefaultCachePolicy(
+        new Headers({ "content-type": "text/html; charset=utf-8" }),
+        false,
+      ).get("cache-control"),
     ).toBe(HTML_DEFAULT_CACHE_CONTROL);
     expect(
       applyDefaultCachePolicy(new Headers({ "content-type": "image/png" }), false).get(
