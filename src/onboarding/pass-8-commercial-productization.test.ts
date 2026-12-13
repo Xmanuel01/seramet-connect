@@ -1585,6 +1585,58 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
     expect(preserved?.payload_json).not.toContain("sensitive");
   });
 
+  it("retains operational defaults only when relinking the same marketplace store and environment", async () => {
+    const setup = {
+      id: "connection-relink",
+      branchId,
+      providerId: "provider-delivery-uber-eats",
+      environment: "SANDBOX" as const,
+      secretReference: "env://SERAMET_UBER_CREDENTIALS",
+    };
+    const policy = {
+      defaultPrepMinutes: 16,
+      maximumPrepMinutes: 60,
+      slaWarningMinutes: 9,
+      defaultPauseDelayMinutes: 12,
+      defaultPauseDuration: "35",
+      defaultUnavailableDuration: "TODAY",
+    };
+    async function readConfig() {
+      const row = await db
+        .prepare("SELECT payload_json FROM provider_connections WHERE tenant_id=? AND id=?")
+        .bind(tenantId, setup.id)
+        .first<{ payload_json: string }>();
+      return JSON.parse(row!.payload_json).configuration;
+    }
+    for (const change of ["store", "environment"]) {
+      await service.configureProviderConnection({
+        ...setup,
+        configuration: { externalStoreId: "a", orderChannelId: "old", ...policy },
+      });
+      await service.configureProviderConnection({ ...setup, configuration: {} });
+      expect(await readConfig()).toEqual({
+        externalStoreId: "a",
+        orderChannelId: "old",
+        ...policy,
+      });
+      await service.configureProviderConnection({
+        ...setup,
+        configuration: { externalStoreId: "a", orderChannelId: "new" },
+      });
+      expect(await readConfig()).toEqual({
+        externalStoreId: "a",
+        orderChannelId: "new",
+        ...policy,
+      });
+      await service.configureProviderConnection({
+        ...setup,
+        environment: change === "environment" ? "PRODUCTION" : "SANDBOX",
+        configuration: { externalStoreId: change === "store" ? "b" : "a" },
+      });
+      expect(await readConfig()).toEqual({ externalStoreId: change === "store" ? "b" : "a" });
+    }
+  });
+
   it("generates provider callbacks with the public provider code", async () => {
     const result = await service.configureProviderConnection({
       id: "connection-uber-sandbox",

@@ -1,3 +1,9 @@
+import {
+  MAX_MARKETPLACE_DURATION_MINUTES,
+  policyDuration,
+  type AvailabilityDuration,
+} from "./policies";
+
 export type MarketplaceMenuSyncMode =
   "MANUAL" | "SERAMET_TO_PROVIDER" | "PROVIDER_TO_SERAMET" | "BIDIRECTIONAL";
 
@@ -26,6 +32,9 @@ export type MarketplaceConnectionConfig = {
   storeStatusSyncEnabled: boolean;
   defaultPrepMinutes: number;
   maximumPrepMinutes: number;
+  defaultPauseDuration: AvailabilityDuration;
+  defaultPauseDelayMinutes: number;
+  defaultUnavailableDuration: AvailabilityDuration;
   scheduledOrderBufferMinutes: number;
   allowScheduledOrders: boolean;
   fallbackStationId?: string;
@@ -180,6 +189,7 @@ export type MarketplaceRejectionReason =
 export function parseMarketplaceConnectionConfig(
   value: Record<string, unknown>,
 ): MarketplaceConnectionConfig {
+  const maximumPrepMinutes = policyMinutes(value["maximumPrepMinutes"], 90, 1, 480);
   return {
     orderChannelId: stringValue(value["orderChannelId"] ?? value["channelId"]),
     acceptancePolicy: enumValue(
@@ -204,8 +214,19 @@ export function parseMarketplaceConnectionConfig(
       : {}),
     auto86Enabled: booleanValue(value["auto86Enabled"], true),
     storeStatusSyncEnabled: booleanValue(value["storeStatusSyncEnabled"], false),
-    defaultPrepMinutes: boundedNumber(value["defaultPrepMinutes"], 25, 1, 240),
-    maximumPrepMinutes: boundedNumber(value["maximumPrepMinutes"], 90, 1, 480),
+    defaultPrepMinutes: Math.min(
+      maximumPrepMinutes,
+      policyMinutes(value["defaultPrepMinutes"], 25, 1, 240),
+    ),
+    maximumPrepMinutes,
+    defaultPauseDuration: policyDuration(value["defaultPauseDuration"], "30"),
+    defaultPauseDelayMinutes: policyMinutes(
+      value["defaultPauseDelayMinutes"],
+      0,
+      0,
+      MAX_MARKETPLACE_DURATION_MINUTES,
+    ),
+    defaultUnavailableDuration: policyDuration(value["defaultUnavailableDuration"], "MANUAL"),
     scheduledOrderBufferMinutes: boundedNumber(value["scheduledOrderBufferMinutes"], 5, 0, 120),
     allowScheduledOrders: booleanValue(value["allowScheduledOrders"], true),
     ...(stringValue(value["fallbackStationId"])
@@ -218,7 +239,7 @@ export function parseMarketplaceConnectionConfig(
       ? { settlementAccountId: stringValue(value["settlementAccountId"]) }
       : {}),
     currencyMinorUnitFactor: boundedNumber(value["currencyMinorUnitFactor"], 100, 1, 1000),
-    slaWarningMinutes: boundedNumber(value["slaWarningMinutes"], 20, 1, 240),
+    slaWarningMinutes: policyMinutes(value["slaWarningMinutes"], 20, 1, 240),
     metadata: objectValue(value["marketplaceMetadata"] ?? value["metadata"]),
   };
 }
@@ -229,6 +250,11 @@ function stringValue(value: unknown) {
 
 function booleanValue(value: unknown, fallback: boolean) {
   return typeof value === "boolean" ? value : fallback;
+}
+
+function policyMinutes(value: unknown, fallback: number, min: number, max: number) {
+  if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return fallback;
+  return Math.floor(boundedNumber(value, fallback, min, max));
 }
 
 function boundedNumber(value: unknown, fallback: number, min: number, max: number) {

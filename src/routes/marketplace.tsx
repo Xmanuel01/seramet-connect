@@ -31,12 +31,24 @@ import {
   orderStages,
   prepCountdown,
   restorationTime,
+  visibleInOperationalDay,
   type AvailabilityDuration,
   type OrderStage,
 } from "@/integrations/marketplace/operations-view";
 import { canAccessPath } from "@/platform/module-access-registry";
 import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
 import { StoreMenuEditor } from "@/components/app/StoreMenuEditor";
+import { MarketplaceDuration } from "@/components/app/MarketplaceDuration";
+import { MarketplacePolicyEditor } from "@/components/app/MarketplacePolicyEditor";
+import { pauseStart } from "@/integrations/marketplace/policies";
+import { startMarketplaceRefresh } from "@/integrations/marketplace/refresh";
+import { availabilityTargets } from "@/integrations/marketplace/availability-scope";
+import {
+  describeAvailability,
+  manualAttempt,
+  type AvailabilityOutcome,
+  type ManualAttempt,
+} from "@/integrations/marketplace/manual-actions";
 
 export const Route = createFileRoute("/marketplace")({
   head: () => ({
@@ -55,6 +67,12 @@ export const Route = createFileRoute("/marketplace")({
   }),
   component: MarketplaceControlCentre,
 });
+
+type AvailabilityItems = {
+  internalItemId: string;
+  available: boolean;
+  quantityAvailable?: number;
+}[];
 
 type Diagnostics = {
   events: IntegrationEvent[];
@@ -83,21 +101,29 @@ function MarketplaceControlCentre() {
     currency,
     hasPermission,
     moduleAccess,
+    refreshConfiguration,
   } = useAppContext();
   const canOpenClosing = canAccessPath(moduleAccess, "/period-close");
   const engine = useTransactionEngine();
   const { state, syncFromBackend } = engine;
   const configuration = useMemo(() => getConfigurationRepository(), []);
-  const providers = useMemo(
+  const readProviders = useCallback(
     () => configuration.listProviders().filter((provider) => provider.category === "DELIVERY"),
     [configuration],
+  );
+  const [providers, setProviders] = useState(readProviders);
+  useEffect(
+    () => configuration.subscribe(() => setProviders(readProviders())),
+    [configuration, readProviders],
   );
   const connections = useMemo(
     () =>
       configuration
         .listConnections(activeTenantId, branchId)
-        .filter((connection) =>
-          providers.some((provider) => provider.id === connection.providerId),
+        .filter(
+          (connection) =>
+            connection.branchId === branchId &&
+            providers.some((provider) => provider.id === connection.providerId),
         ),
     [activeTenantId, branchId, configuration, providers],
   );
@@ -112,10 +138,20 @@ function MarketplaceControlCentre() {
   const [providerFilter, setProviderFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [stage, setStage] = useState<OrderStage>("All active");
-  const [duration, setDuration] = useState<AvailabilityDuration>("MANUAL");
-  const [pauseDuration, setPauseDuration] = useState<AvailabilityDuration>("30");
-  const [pauseDelay, setPauseDelay] = useState("0");
-  const [selectedConnectionId, setSelectedConnectionId] = useState(connections[0]?.id ?? "");
+  const [selectedConnectionId, setSelectedConnectionId] = useState(
+    store?.id ?? connections[0]?.id ?? "",
+  );
+  const selectedConnection = connections.find(
+    (connection) => connection.id === selectedConnectionId,
+  );
+  const selectedPolicy = parseMarketplaceConnectionConfig(selectedConnection?.configuration ?? {});
+  const [duration, setDuration] = useState<AvailabilityDuration>(
+    selectedPolicy.defaultUnavailableDuration,
+  );
+  const [pauseDuration, setPauseDuration] = useState<AvailabilityDuration>(
+    selectedPolicy.defaultPauseDuration,
+  );
+  const [pauseDelay, setPauseDelay] = useState(String(selectedPolicy.defaultPauseDelayMinutes));
   const currentConnection = useRef(selectedConnectionId);
   useEffect(() => {
     currentConnection.current = selectedConnectionId;
@@ -126,14 +162,30 @@ function MarketplaceControlCentre() {
   const [notice, setNotice] = useState("");
   const [working, setWorking] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState("");
-  const [prepMinutes, setPrepMinutes] = useState(25);
+  const [prepMinutes, setPrepMinutes] = useState(
+    () => parseMarketplaceConnectionConfig({}).defaultPrepMinutes,
+  );
   const [rejectionReason, setRejectionReason] = useState("");
   const [rejectedOnApp, setRejectedOnApp] = useState(false);
-  const [allMarketplaces, setAllMarketplaces] = useState(true);
+  const [allMarketplaces, setAllMarketplaces] = useState(false);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [prices, setPrices] = useState<Record<string, string>>({});
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
   const currentScope = useRef(scope);
+  const pendingStore = useRef<ManualAttempt | undefined>(undefined);
+  const pendingAvailability = useRef<ManualAttempt | undefined>(undefined);
+  const [availabilityReport, setAvailabilityReport] = useState<{
+    scope: string;
+    store: string;
+    details: string[];
+    acknowledged: number;
+    retry: boolean;
+    items: AvailabilityItems;
+    resourceType: "ITEM" | "MODIFIER";
+    targets: typeof connections;
+    restoreDuration: AvailabilityDuration;
+    timeZone: string;
+  }>();
   const selectedOrder = state.orders.find(
     (order) => order.id === selectedOrderId && matchesBranch(order.branchId ?? order.branch),
   );
@@ -143,9 +195,13 @@ function MarketplaceControlCentre() {
   const orderConnection = connections.find(
     (connection) => connection.id === selectedOrder?.externalSource?.connectionId,
   );
-  const maximumPrepMinutes = parseMarketplaceConnectionConfig(
-    orderConnection?.configuration ?? {},
-  ).maximumPrepMinutes;
+  const orderPolicy = parseMarketplaceConnectionConfig(orderConnection?.configuration ?? {});
+  const { maximumPrepMinutes, defaultPrepMinutes } = orderPolicy;
+  useEffect(() => {
+    setPrepMinutes(defaultPrepMinutes);
+    setRejectionReason("");
+    setRejectedOnApp(false);
+  }, [selectedOrderId, orderConnection?.id, scope, defaultPrepMinutes, maximumPrepMinutes]);
   const decision = diagnostics.outbox.find(
     (record) =>
       record.connectionId === selectedOrder?.externalSource?.connectionId &&
@@ -158,7 +214,7 @@ function MarketplaceControlCentre() {
     setSelectedOrderId("");
     setRejectionReason("");
     setRejectedOnApp(false);
-    setDuration("MANUAL");
+    setAllMarketplaces(false);
     setStage("All active");
     setSelectedItems([]);
     setPrices({});
@@ -207,19 +263,15 @@ function MarketplaceControlCentre() {
 
   useEffect(() => {
     void loadDiagnostics();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) {
+    return startMarketplaceRefresh(
+      () => {
         void loadDiagnostics();
         void syncFromBackend();
-      }
-    }, 15_000);
-    return () => window.clearInterval(timer);
+      },
+      () => setNow(new Date()),
+      document,
+    );
   }, [loadDiagnostics, syncFromBackend]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const connectionScopeKey = connections.map((connection) => connection.id).join("|");
   // A store page works on that one storefront: its orders, menu and connection.
@@ -257,7 +309,9 @@ function MarketplaceControlCentre() {
       const receivedAt = new Date(source.receivedAt).getTime();
       const ageMinutes = Math.max(0, Math.floor((now.getTime() - receivedAt) / 60_000));
       const connection = connections.find((candidate) => candidate.id === source.connectionId);
-      const slaMinutes = Number(connection?.configuration["slaWarningMinutes"] ?? 20);
+      const slaMinutes = parseMarketplaceConnectionConfig(
+        connection?.configuration ?? {},
+      ).slaWarningMinutes;
       return {
         ...order,
         progress: marketplaceProgress(order, diagnostics.outbox),
@@ -276,12 +330,14 @@ function MarketplaceControlCentre() {
   const allOrders = branchOrders
     .filter((order) => providerFilter === "ALL" || order.source.connectionId === providerFilter)
     .filter((order) => statusFilter === "ALL" || order.progress.progress === statusFilter)
-    .filter(
-      (order) =>
-        history ||
-        !order.progress.closed ||
-        businessDateForTimestamp(order.source.receivedAt, timeZone) ===
-          businessDateForTimestamp(now, timeZone),
+    .filter((order) =>
+      visibleInOperationalDay(
+        order.progress.closed,
+        order.source.receivedAt,
+        now,
+        timeZone,
+        history,
+      ),
     )
     .filter((order) =>
       `${order.id} ${order.source.externalOrderId} ${order.source.providerDisplayReference ?? ""} ${order.customer}`
@@ -308,14 +364,36 @@ function MarketplaceControlCentre() {
         businessDateForTimestamp(now, timeZone),
   ).length;
   const openExceptions = diagnostics.deadLetters.filter((letter) => letter.status === "OPEN");
-  const selectedConnection = connections.find(
-    (connection) => connection.id === selectedConnectionId,
-  );
   const selectedProvider = providers.find(
     (provider) => provider.id === selectedConnection?.providerId,
   );
+  useEffect(() => {
+    setDuration(selectedPolicy.defaultUnavailableDuration);
+    setAvailabilityReport(undefined);
+    setPauseDuration(selectedPolicy.defaultPauseDuration);
+    setPauseDelay(String(selectedPolicy.defaultPauseDelayMinutes));
+    setAllMarketplaces(false);
+    setSelectedItems([]);
+    setPrices({});
+    setPreview(null);
+    setPreviewMenu(null);
+  }, [
+    scope,
+    selectedConnectionId,
+    selectedPolicy.defaultUnavailableDuration,
+    selectedPolicy.defaultPauseDuration,
+    selectedPolicy.defaultPauseDelayMinutes,
+  ]);
+  useEffect(() => {
+    setSelectedOrderId("");
+  }, [storeParam]);
   const supports = (capability: ProviderCapability) =>
     Boolean(selectedProvider?.capabilities.includes(capability));
+  const canUpdateStore =
+    supports("UPDATE_STORE_STATUS") &&
+    selectedPolicy.storeStatusSyncEnabled &&
+    !!selectedConnection &&
+    !["DISABLED", "UNCONFIGURED", "CREDENTIALS_REQUIRED"].includes(selectedConnection.status);
   const selectedMappings = diagnostics.mappings.filter(
     (mapping) => mapping.connectionId === selectedConnectionId,
   );
@@ -363,38 +441,53 @@ function MarketplaceControlCentre() {
   };
 
   const syncIncremental = async (kind: "availability" | "price") => {
-    if (!previewMenu || !selectedConnectionId)
+    if (!previewMenu?.items.length || !selectedConnectionId)
       return setNotice("Preview the current menu before queuing an incremental sync.");
+    if (kind === "availability") {
+      if (!selectedConnection) return;
+      return submitAvailability(
+        previewMenu.items.map((item) => ({
+          internalItemId: item.internalId,
+          available: item.available,
+          quantityAvailable: item.quantityAvailable,
+        })),
+        "ITEM",
+        [selectedConnection],
+        "MANUAL",
+      );
+    }
     setWorking(true);
     try {
       for (const item of previewMenu.items) {
+        if (currentScope.current !== scope || currentConnection.current !== selectedConnectionId)
+          return;
         const endpoint = `/api/seramet/integrations/marketplace/${kind}`;
-        const body =
-          kind === "availability"
-            ? {
-                branchId,
-                internalItemId: item.internalId,
-                connectionIds: [selectedConnectionId],
-                available: item.available,
-                quantityAvailable: item.quantityAvailable,
-              }
-            : {
-                connectionId: selectedConnectionId,
-                internalItemId: item.internalId,
-                price: item.price,
-                currency: previewMenu.currency,
-              };
+        const body = {
+          connectionId: selectedConnectionId,
+          internalItemId: item.internalId,
+          price: item.price,
+          currency: previewMenu.currency,
+        };
         const response = await fetch(endpoint, {
           method: "POST",
           headers,
           body: JSON.stringify(body),
         });
-        if (!response.ok) {
-          const payload = (await response.json()) as { message?: string };
+        const payload = (await response.json()) as {
+          ok?: boolean;
+          message?: string;
+          queued?: unknown;
+        };
+        if (
+          !response.ok ||
+          payload.ok !== true ||
+          !payload.queued ||
+          (Array.isArray(payload.queued) && !payload.queued.length)
+        ) {
           throw new Error(payload.message ?? `${kind} synchronization failed`);
         }
       }
-      setNotice(`${kind === "price" ? "Price" : "Availability"} synchronization queued.`);
+      setNotice("Price synchronization queued.");
       await loadDiagnostics();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Incremental synchronization failed");
@@ -404,22 +497,39 @@ function MarketplaceControlCentre() {
   };
 
   const setStoreStatus = (status: "OPEN" | "PAUSED" | "CLOSED_TEMPORARILY") => {
-    const startsAt = new Date(Date.now() + Number(pauseDelay) * 60_000);
+    const attempt = manualAttempt(pendingStore.current, [
+      scope,
+      selectedConnectionId,
+      status,
+      ...(status === "OPEN" ? [] : [pauseDelay, pauseDuration, timeZone]),
+    ]);
+    let startsAt: Date;
+    let resumeAt: string | undefined;
+    try {
+      startsAt = status === "OPEN" ? attempt.now : pauseStart(pauseDelay, attempt.now);
+      resumeAt = status === "OPEN" ? undefined : restorationTime(pauseDuration, startsAt, timeZone);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Invalid schedule");
+      return;
+    }
+    pendingStore.current = attempt;
     return postAction(
       "/api/seramet/integrations/marketplace/store-status",
       {
+        idempotencyKey: attempt.keys[0],
         connectionId: selectedConnectionId,
         status,
         ...(status !== "OPEN"
           ? {
-              ...(pauseDelay !== "0" ? { startsAt: startsAt.toISOString() } : {}),
-              resumeAt: restorationTime(pauseDuration, startsAt, timeZone),
+              ...(Number(pauseDelay) > 0 ? { startsAt: startsAt.toISOString() } : {}),
+              resumeAt,
             }
           : {}),
       },
-      status !== "OPEN" && pauseDelay !== "0"
-        ? "Store pause scheduled."
+      status !== "OPEN" && Number(pauseDelay) > 0
+        ? "Store pause scheduled. Awaiting execution and marketplace confirmation."
         : "Store update requested. Awaiting marketplace confirmation.",
+      attempt,
     );
   };
 
@@ -427,15 +537,29 @@ function MarketplaceControlCentre() {
     postAction(
       "/api/seramet/integrations/workers/recover-marketplace-orders",
       { connectionId: selectedConnectionId },
-      "Active provider orders recovered through the normal ingestion workflow.",
+      "Recovery check completed. Review orders and exceptions for results.",
     );
 
-  async function postAction(path: string, body: unknown, success: string) {
+  async function postAction(path: string, body: unknown, success: string, attempt?: ManualAttempt) {
     setWorking(true);
     try {
       const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
-      const payload = (await response.json()) as { ok?: boolean; message?: string };
-      if (!response.ok || payload.ok === false) throw new Error(payload.message ?? "Action failed");
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        message?: string;
+        queued?: { record?: { status?: string } };
+      };
+      if (attempt && pendingStore.current === attempt && response.status === 400)
+        pendingStore.current = undefined;
+      if (!response.ok || payload.ok !== true) throw new Error(payload.message ?? "Action failed");
+      if (attempt) {
+        const status = payload.queued?.record?.status;
+        if (!status) throw new Error("Store queue status unknown. Retry the same action.");
+        if (pendingStore.current === attempt) pendingStore.current = undefined;
+        if (status === "PROCESSED")
+          success = "Store request already processed. Check confirmed store status.";
+        if (status === "DEAD_LETTER") success = "Store update failed. Check exceptions.";
+      }
       if (currentScope.current !== scope) return;
       setNotice(success);
       await loadDiagnostics();
@@ -453,45 +577,113 @@ function MarketplaceControlCentre() {
     available: boolean,
     resourceType: "ITEM" | "MODIFIER" = "ITEM",
   ) {
-    const restore = !available ? restorationTime(duration, new Date(), timeZone) : undefined;
-    setWorking(true);
-    let queued = 0;
-    const errors: string[] = [];
+    const targets = availabilityTargets({
+      connections,
+      providers,
+      tenantId: activeTenantId,
+      branchId,
+      selectedConnectionId,
+      allMarketplaces,
+      resourceType,
+    });
+    if (!targets.length) {
+      setNotice("No eligible stores selected.");
+      return;
+    }
+    if (
+      allMarketplaces &&
+      !window.confirm(
+        `${available ? "Restore" : "Mark unavailable"}: ${itemIds.length} item(s) in ${targets.length} stores in ${branchLabel}:\n${targets.map((connection) => connection.displayName).join("\n")}`,
+      )
+    )
+      return;
+    return submitAvailability(
+      itemIds.map((internalItemId) => ({ internalItemId, available })),
+      resourceType,
+      targets,
+      available ? "MANUAL" : duration,
+    );
+  }
+
+  async function submitAvailability(
+    items: AvailabilityItems,
+    resourceType: "ITEM" | "MODIFIER",
+    targets: typeof connections,
+    restoreDuration: AvailabilityDuration,
+  ) {
+    const connectionIds = targets.map((connection) => connection.id);
+    const attempt = manualAttempt(
+      pendingAvailability.current,
+      [scope, selectedConnectionId, connectionIds, resourceType, items, restoreDuration, timeZone],
+      items.length,
+    );
+    let restoreAt: string | undefined;
     try {
-      for (const internalItemId of itemIds) {
-        if (currentScope.current !== scope) break;
-        const response = await fetch("/api/seramet/integrations/marketplace/availability", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            branchId,
-            internalItemId,
-            resourceType,
-            available,
-            ...(!allMarketplaces ? { connectionIds: [selectedConnectionId] } : {}),
-            ...(restore ? { restoreAt: restore } : {}),
-          }),
-        });
-        const payload = (await response.json()) as {
-          ok?: boolean;
-          message?: string;
-          queued?: unknown[];
-        };
-        if (!response.ok || payload.ok === false)
-          errors.push(`${internalItemId}: ${payload.message ?? "Update failed"}`);
-        else if (!payload.queued?.length)
-          errors.push(`${internalItemId}: no eligible marketplace mapping`);
-        else queued++;
+      restoreAt = restorationTime(restoreDuration, attempt.now, timeZone);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Invalid duration");
+      return;
+    }
+    pendingAvailability.current = attempt;
+    setAvailabilityReport(undefined);
+    setWorking(true);
+    const details: string[] = [];
+    let retry = false;
+    let acknowledged = 0;
+    try {
+      for (const [index, item] of items.entries()) {
+        if (currentScope.current !== scope || currentConnection.current !== selectedConnectionId)
+          return;
+        let outcomes: AvailabilityOutcome[] | undefined;
+        try {
+          const response = await fetch("/api/seramet/integrations/marketplace/availability", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              branchId,
+              ...item,
+              resourceType,
+              connectionIds,
+              restoreAt,
+              idempotencyKey: attempt.keys[index],
+            }),
+          });
+          const payload = (await response.json()) as {
+            outcomes?: AvailabilityOutcome[];
+            message?: string;
+          };
+          if (Array.isArray(payload.outcomes)) outcomes = payload.outcomes;
+          else if (response.status >= 400 && response.status < 500)
+            outcomes = connectionIds.map((connectionId) => ({
+              connectionId,
+              status: "REJECTED",
+              message: payload.message,
+            }));
+        } catch {
+          // A lost response is ambiguous, even if earlier stores or items acknowledged work.
+        }
+        const result = describeAvailability(targets, outcomes);
+        acknowledged += result.acknowledged;
+        details.push(item.internalItemId + " - " + result.details);
+        retry ||= result.retry;
       }
-      if (currentScope.current === scope) {
-        setNotice(`${queued} item updates queued.${errors.length ? ` ${errors.join("; ")}` : ""}`);
+      if (!retry && pendingAvailability.current === attempt)
+        pendingAvailability.current = undefined;
+      if (currentScope.current === scope && currentConnection.current === selectedConnectionId) {
+        setAvailabilityReport({
+          scope,
+          store: selectedConnectionId,
+          details,
+          acknowledged,
+          retry,
+          items,
+          resourceType,
+          targets,
+          restoreDuration,
+          timeZone,
+        });
         await loadDiagnostics();
       }
-    } catch (error) {
-      if (currentScope.current === scope)
-        setNotice(
-          `${queued} updates queued. ${error instanceof Error ? error.message : "Connection interrupted"}`,
-        );
     } finally {
       if (currentScope.current === scope) setWorking(false);
     }
@@ -517,6 +709,45 @@ function MarketplaceControlCentre() {
         </>
       }
     >
+      {availabilityReport &&
+        availabilityReport.scope === scope &&
+        availabilityReport.store === selectedConnectionId && (
+          <div
+            role="status"
+            className="mb-4 space-y-2 rounded-md border border-border bg-card px-4 py-3 text-sm"
+          >
+            <p>
+              {availabilityReport.acknowledged} of{" "}
+              {availabilityReport.items.length * availabilityReport.targets.length} store-item
+              requests queued or processed.
+            </p>
+            <ul className="max-h-40 overflow-auto break-words">
+              {availabilityReport.details.map((detail, index) => (
+                <li key={index}>{detail}</li>
+              ))}
+            </ul>
+            {availabilityReport.retry &&
+              availabilityReport.timeZone === timeZone &&
+              hasPermission(permissions.integrationsMenuSync) && (
+                <Btn
+                  disabled={working}
+                  onClick={() => {
+                    const { items, resourceType, targets, restoreDuration } = availabilityReport;
+                    if (
+                      targets.length > 1 &&
+                      !window.confirm(
+                        `Retry the same ${items.length} item(s) in ${branchLabel}:\n${targets.map((row) => row.displayName).join("\n")}`,
+                      )
+                    )
+                      return;
+                    void submitAvailability(items, resourceType, targets, restoreDuration);
+                  }}
+                >
+                  <RefreshCw className="h-4 w-4" /> Retry same requests
+                </Btn>
+              )}
+          </div>
+        )}
       {notice && (
         <div className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[12px] font-medium">
           {notice}
@@ -1069,21 +1300,12 @@ function MarketplaceControlCentre() {
                           />
                           All marketplaces in this branch
                         </label>
-                        <label className="text-sm">
-                          Unavailable for
-                          <select
-                            value={duration}
-                            onChange={(event) =>
-                              setDuration(event.target.value as AvailabilityDuration)
-                            }
-                            className="block h-10 max-w-full rounded-md border border-border bg-card px-2"
-                          >
-                            <option value="30">30 minutes</option>
-                            <option value="60">1 hour</option>
-                            <option value="TODAY">Until midnight ({timeZone})</option>
-                            <option value="MANUAL">Until restored</option>
-                          </select>
-                        </label>
+                        <MarketplaceDuration
+                          label="Unavailable for"
+                          value={duration}
+                          onChange={setDuration}
+                          timeZone={timeZone}
+                        />
                       </div>
                       <div className="flex flex-wrap gap-2 items-center">
                         <label className="flex gap-2 items-center text-sm">
@@ -1476,32 +1698,35 @@ function MarketplaceControlCentre() {
                 })()}
               </div>
               <label className="block text-sm">
-                Pause starts
-                <select
-                  aria-label="Pause starts"
+                Pause delay (minutes)
+                <input
+                  aria-label="Pause delay minutes"
+                  type="number"
+                  min={0}
+                  max={10080}
+                  step={1}
                   value={pauseDelay}
                   onChange={(event) => setPauseDelay(event.target.value)}
                   className="mt-1 h-10 w-full rounded-md border border-border bg-card px-2"
-                >
-                  <option value="0">Now</option>
-                  <option value="15">In 15 minutes</option>
-                  <option value="30">In 30 minutes</option>
-                  <option value="60">In 1 hour</option>
-                </select>
+                />
               </label>
-              <label className="block text-sm">
-                Pause duration
-                <select
-                  value={pauseDuration}
-                  onChange={(event) => setPauseDuration(event.target.value as AvailabilityDuration)}
-                  className="mt-1 h-10 w-full rounded-md border border-border bg-card px-2"
-                >
-                  <option value="30">30 minutes</option>
-                  <option value="60">1 hour</option>
-                  <option value="TODAY">Until midnight ({timeZone})</option>
-                  <option value="MANUAL">Until reopened</option>
-                </select>
-              </label>
+              <MarketplaceDuration
+                label="Pause duration"
+                value={pauseDuration}
+                onChange={setPauseDuration}
+                timeZone={timeZone}
+              />
+              {selectedConnection && hasPermission(permissions.settingsIntegrationManage) && (
+                <MarketplacePolicyEditor
+                  key={`${scope}:${selectedConnectionId}`}
+                  connectionId={selectedConnectionId}
+                  headers={headers}
+                  timeZone={timeZone}
+                  onSaved={async () => {
+                    if (currentScope.current === scope) await refreshConfiguration();
+                  }}
+                />
+              )}
               <details className="rounded-md border border-border p-3">
                 <summary className="cursor-pointer text-sm font-medium">
                   Store update details
@@ -1541,7 +1766,7 @@ function MarketplaceControlCentre() {
                   disabled={
                     !selectedConnectionId ||
                     working ||
-                    !supports("UPDATE_STORE_STATUS") ||
+                    !canUpdateStore ||
                     !hasPermission(permissions.integrationsStoreManage)
                   }
                 >
@@ -1552,7 +1777,7 @@ function MarketplaceControlCentre() {
                   disabled={
                     !selectedConnectionId ||
                     working ||
-                    !supports("UPDATE_STORE_STATUS") ||
+                    !canUpdateStore ||
                     !hasPermission(permissions.integrationsStoreManage)
                   }
                 >
@@ -1563,27 +1788,28 @@ function MarketplaceControlCentre() {
                   disabled={
                     !selectedConnectionId ||
                     working ||
-                    !supports("UPDATE_STORE_STATUS") ||
+                    !canUpdateStore ||
                     !hasPermission(permissions.integrationsStoreManage)
                   }
                 >
                   Close
                 </Btn>
               </div>
-              {!supports("UPDATE_STORE_STATUS") && (
+              {!canUpdateStore && (
                 <p className="text-sm text-muted-foreground">
-                  This marketplace does not support store availability updates.
+                  Store availability updates are disabled or unsupported on this connection.
                 </p>
               )}
-              {supports("RECOVER_ACTIVE_ORDERS") && (
-                <Btn
-                  className="w-full"
-                  onClick={() => void recoverOrders()}
-                  disabled={!selectedConnectionId || working}
-                >
-                  <RefreshCw className="h-4 w-4" /> Check for missing orders
-                </Btn>
-              )}
+              {supports("RECOVER_ACTIVE_ORDERS") &&
+                hasPermission(permissions.integrationsOrdersManage) && (
+                  <Btn
+                    className="w-full"
+                    onClick={() => void recoverOrders()}
+                    disabled={!selectedConnectionId || working}
+                  >
+                    <RefreshCw className="h-4 w-4" /> Check for missing orders
+                  </Btn>
+                )}
               <a
                 href="/integrations?section=delivery"
                 className="block rounded-md border border-border px-3 py-2 text-center text-[12px] font-semibold text-primary hover:bg-secondary"

@@ -37,6 +37,7 @@ const allowed = new Set([
   "tests/e2e/pos-stability.spec.ts",
   "tests/e2e/pos-startup.spec.ts",
   "tests/e2e/channel-rider-delivery.spec.ts",
+  "tests/e2e/marketplace-policy.spec.ts",
 ]);
 if (
   focused.some(
