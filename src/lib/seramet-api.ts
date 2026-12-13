@@ -4,6 +4,10 @@ import {
   StoreMenuError,
 } from "@/integrations/marketplace/store-menu";
 import {
+  readMarketplacePolicy,
+  saveMarketplacePolicy,
+} from "@/integrations/marketplace/policy-service";
+import {
   exchangeUberAuthorizationCode,
   listUberStores,
   sealUberLinkTicket,
@@ -74,6 +78,7 @@ import { OrderChannelValidationError } from "@/orders/order-channel-service";
 import { handleOperationsApi } from "@/server/operations-api";
 import { handleOfflineSyncApi } from "@/server/offline-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
+import { requireFullAuthentication } from "@/server/pos-auth-service";
 import { handleInventoryApi } from "@/server/inventory-api";
 import { handleCookbookApi } from "@/server/cookbook-api";
 import { handleKitchenAnalyticsApi } from "@/server/kitchen-analytics-api";
@@ -644,6 +649,31 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       });
     }
 
+    if (url.pathname === "/api/seramet/integrations/marketplace/policy") {
+      const actor = await requirePermission(request, env, permissions.settingsIntegrationManage);
+      requireFullAuthentication(actor);
+      if (!env.SERAMET_DB) throw new SerametHttpError(503, "Database unavailable");
+      if (request.method === "GET") {
+        const connectionId = url.searchParams.get("connectionId");
+        if (!connectionId) throw new SerametHttpError(400, "connectionId is required");
+        return json({
+          ok: true,
+          ...(await readMarketplacePolicy(env.SERAMET_DB, actor, connectionId)),
+        });
+      }
+      if (request.method === "POST") {
+        await new DatabaseRateLimiter(env.SERAMET_DB).consume(
+          `${actor.tenantId}:${actor.id}:settings:marketplace-policy`,
+          sensitiveRateLimits.configuration,
+        );
+        return json({
+          ok: true,
+          ...(await saveMarketplacePolicy(env.SERAMET_DB, actor, await readJson(request))),
+        });
+      }
+      throw new SerametHttpError(405, "Method not allowed");
+    }
+
     if (url.pathname === "/api/seramet/integrations/marketplace/store-menu") {
       if (request.method === "GET") {
         const actor = await requirePermission(request, env, permissions.integrationsMenuSync);
@@ -732,10 +762,9 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       )
         throw new SerametHttpError(400, "Invalid restoration time or reason");
       if (
-        input.connectionIds !== undefined &&
-        (!Array.isArray(input.connectionIds) ||
-          !input.connectionIds.length ||
-          input.connectionIds.some((id) => typeof id !== "string" || !id))
+        !Array.isArray(input.connectionIds) ||
+        !input.connectionIds.length ||
+        input.connectionIds.some((id) => typeof id !== "string" || !id)
       )
         throw new SerametHttpError(400, "Select at least one valid marketplace connection");
       const queued = await createIntegrationRuntime(env).queueAvailabilitySync({

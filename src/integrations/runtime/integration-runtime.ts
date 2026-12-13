@@ -2,6 +2,7 @@ import { storeMenuCatalog } from "@/integrations/marketplace/store-menu";
 import type { ProviderRegistry } from "@/integrations/provider-registry";
 import type { CredentialResolver } from "@/integrations/runtime/credential-resolver";
 import { IntegrationEventStore } from "@/integrations/runtime/event-store";
+import { MAX_MARKETPLACE_DURATION_MINUTES } from "@/integrations/marketplace/policies";
 import {
   CircuitOpenError,
   IntegrationError,
@@ -995,6 +996,7 @@ export class IntegrationRuntime {
       input.restoreAt &&
       (!Number.isFinite(Date.parse(input.restoreAt)) ||
         Date.parse(input.restoreAt) <= Date.now() ||
+        Date.parse(input.restoreAt) > Date.now() + MAX_MARKETPLACE_DURATION_MINUTES * 60_000 ||
         input.available)
     )
       throw new IntegrationValidationError(
@@ -1333,6 +1335,7 @@ export class IntegrationRuntime {
     const startsAt = options.startsAt ? Date.parse(options.startsAt) : Date.now();
     if (
       !Number.isFinite(startsAt) ||
+      startsAt > Date.now() + MAX_MARKETPLACE_DURATION_MINUTES * 60_000 ||
       (options.startsAt && (status === "OPEN" || startsAt <= Date.now()))
     )
       throw new IntegrationValidationError("Choose a future start time for a scheduled pause");
@@ -1340,6 +1343,7 @@ export class IntegrationRuntime {
       options.resumeAt &&
       (status === "OPEN" ||
         !Number.isFinite(Date.parse(options.resumeAt)) ||
+        Date.parse(options.resumeAt) > startsAt + MAX_MARKETPLACE_DURATION_MINUTES * 60_000 ||
         Date.parse(options.resumeAt) <= startsAt)
     )
       throw new IntegrationValidationError("Choose a future reopening time for a paused store");

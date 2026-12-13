@@ -973,6 +973,53 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(controls.availabilitySyncs).toHaveLength(1);
   });
 
+  it("HC-003/004 rejects schedules outside the bounded horizon before queuing provider work", async () => {
+    const f = fixture();
+    await f.ready;
+    const tooLate = new Date(Date.now() + 8 * 24 * 60 * 60_000).toISOString();
+    await expect(
+      f.runtime.queueStoreStatus(DEMO_TENANT_ID, connectionId, "PAUSED", { startsAt: tooLate }),
+    ).rejects.toThrow("start time");
+    await expect(
+      f.runtime.queueStoreStatus(DEMO_TENANT_ID, connectionId, "PAUSED", { resumeAt: tooLate }),
+    ).rejects.toThrow("reopening time");
+    await expect(
+      f.runtime.queueAvailabilitySync({
+        tenantId: DEMO_TENANT_ID,
+        branchId: DEMO_WESTLANDS_BRANCH_ID,
+        internalItemId,
+        available: false,
+        manual: true,
+        connectionIds: [connectionId],
+        restoreAt: tooLate,
+      }),
+    ).rejects.toThrow("restoration time");
+  });
+
+  it("HC-007 rejects fractional, zero and over-maximum preparation minutes server-side", async () => {
+    const f = fixture({}, { acceptancePolicy: "MANUAL" });
+    await f.ready;
+    const connection = f.configuration
+      .listConnections(DEMO_TENANT_ID)
+      .find((row) => row.id === connectionId)!;
+    f.configuration.upsertConnection(DEMO_TENANT_ID, {
+      ...connection,
+      configuration: { ...connection.configuration, maximumPrepMinutes: 17 },
+    });
+    await f.runtime.handleWebhook(webhook());
+    for (const prepMinutes of [0, 1.5, 18, NaN])
+      await expect(
+        f.runtime.decideMarketplaceOrder({
+          tenantId: DEMO_TENANT_ID,
+          branchId: DEMO_WESTLANDS_BRANCH_ID,
+          orderId: f.transactions.state.orders[0]!.id,
+          actorId: "manager",
+          decision: "ACCEPT",
+          prepMinutes,
+        }),
+      ).rejects.toThrow("between 1 and 17");
+  });
+
   it("persists timed store pauses, skips superseded writes and restores only the current pause", async () => {
     const controls: TestDeliveryControls = { storeStatuses: [] };
     const f = fixture(controls);

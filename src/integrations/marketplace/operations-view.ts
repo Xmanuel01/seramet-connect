@@ -2,6 +2,24 @@ import type { TransactionState } from "@/lib/transaction-engine";
 import type { ExternalResourceMapping, IntegrationOutbox } from "@/integrations/runtime/models";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { marketplaceProgress } from "./order-progress";
+import { durationSchema, type AvailabilityDuration } from "./policies";
+export type { AvailabilityDuration } from "./policies";
+
+// Operational lists retain closed orders received on this branch-local calendar day.
+// History is unbounded; active orders are never hidden by a day rollover.
+export function visibleInOperationalDay(
+  closed: boolean,
+  receivedAt: string,
+  now: Date,
+  timeZone: string,
+  history: boolean,
+) {
+  return (
+    history ||
+    !closed ||
+    businessDateForTimestamp(receivedAt, timeZone) === businessDateForTimestamp(now, timeZone)
+  );
+}
 
 export const orderStages = [
   "All active",
@@ -37,12 +55,13 @@ export function prepCountdown(order: TransactionState["orders"][number], now: Da
   return minutes >= 0 ? `${minutes} min remaining` : `${Math.abs(minutes)} min overdue`;
 }
 
-export type AvailabilityDuration = "MANUAL" | "30" | "60" | "TODAY";
 export function restorationTime(
   duration: AvailabilityDuration,
   now: Date,
   timeZone: string,
 ): string | undefined {
+  if (!durationSchema.safeParse(duration).success)
+    throw new Error("Duration must be 1 to 10080 whole minutes, midnight, or manual");
   if (duration === "MANUAL") return undefined;
   if (duration !== "TODAY")
     return new Date(now.getTime() + Number(duration) * 60_000).toISOString();
