@@ -1,5 +1,8 @@
+import { activeTableOrders } from "@/lib/service-timing";
+import { ServiceTimer } from "@/components/app/ServiceTimer";
+import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { BellRing, CalendarDays, Clock3, DoorOpen, RefreshCcw, Users, Table2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
 import { DataTable } from "@/components/app/Tabs";
@@ -35,6 +38,8 @@ type TableRow = {
   area: string | null;
   status: string;
   table_session_id: string | null;
+  opened_at?: string | null;
+  booked_at?: string | null;
 };
 type RequestRow = {
   id: string;
@@ -74,6 +79,7 @@ const views = [
 export function HostStation({ view: pathname }: { view: (typeof views)[number]["to"] }) {
   const { branchId, branchLabel, hasPermission } = useAppContext();
   const { command } = useCrmApi();
+  const { state } = useTransactionEngine();
   const [businessDate, setBusinessDate] = useState("");
   const path = `/api/seramet/guest-admin/host?branchId=${encodeURIComponent(branchId)}${businessDate ? `&businessDate=${encodeURIComponent(businessDate)}` : ""}`;
   const query = useCrmQuery<HostResponse>(path);
@@ -81,7 +87,19 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
   const [busy, setBusy] = useState("");
   const [walkIn, setWalkIn] = useState({ guestName: "", partySize: 2, tableId: "" });
   const [waitlistTables, setWaitlistTables] = useState<Record<string, string>>({});
-  const data = query.data;
+  const data = query.data
+    ? {
+        ...query.data,
+        tables: query.data.tables.map((table) => {
+          const orders = activeTableOrders(state.orders, branchId, table.code);
+          return {
+            ...table,
+            status: orders.length ? "OCCUPIED" : table.status,
+            opened_at: table.opened_at ?? orders[0]?.createdAt,
+          };
+        }),
+      }
+    : undefined;
   const canViewReservations = hasPermission(permissions.reservationView);
   const canViewWaitlist = hasPermission(permissions.waitlistView);
   const canManageWaitlist = hasPermission(permissions.waitlistManage);
@@ -93,10 +111,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
     view.to === "/host" ? canSeeSeating : hasPermission(view.permission),
   );
   const currentView = visibleViews.find((view) => view.to === pathname) ?? visibleViews[0];
-  const covers = useMemo(
-    () => data?.reservations.reduce((sum, row) => sum + row.party_size, 0) ?? 0,
-    [data],
-  );
+  const covers = data?.reservations.reduce((sum, row) => sum + row.party_size, 0) ?? 0;
   const availableTables = data?.tables.filter((table) => table.status === "AVAILABLE") ?? [];
   const pendingRequests = data?.serviceRequests.filter((row) => row.status !== "COMPLETED") ?? [];
 
@@ -359,6 +374,13 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     {table.area ?? "Dining"} · {table.seats} seats
                   </p>
+                  <ServiceTimer
+                    openedAt={table.opened_at}
+                    bookedAt={table.status === "RESERVED" ? table.booked_at : null}
+                    orders={state.orders.filter(
+                      (order) => order.branchId === branchId && order.table === table.code,
+                    )}
+                  />
                   {table.table_session_id && canManageTables && (
                     <Btn
                       className="mt-3 w-full"

@@ -73,7 +73,7 @@ function PendingInvoices() {
   };
   const rows = state.bills
     .filter((bill) => matchesBranch(bill.branchId ?? bill.branch))
-    .filter((bill) => bill.status !== "MERGED" && bill.status !== "SPLIT")
+    .filter((bill) => !["VOID", "MERGED", "SPLIT"].includes(bill.status))
     .filter((bill) => !periodDate || billBusinessDate(bill) === periodDate)
     .filter((bill) => {
       if (statusFilter === "Paid") return bill.paymentStatus === "PAID";

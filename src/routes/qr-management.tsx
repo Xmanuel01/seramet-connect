@@ -224,7 +224,13 @@ function QrWorkspace() {
           <div className="flex min-h-[360px] items-center justify-center p-6">
             {issued?.dataUrl ? (
               <div className="text-center print:fixed print:inset-0 print:flex print:items-center print:justify-center">
-                <p className="text-2xl font-bold">Scan to view the menu</p>
+                <p className="text-2xl font-bold">
+                  {issued.mode === "ORDERING_ENABLED" || issued.mode === "ORDER_AND_PAY"
+                    ? "Scan to order"
+                    : issued.mode === "CALL_WAITER_ONLY"
+                      ? "Scan to call your waiter"
+                      : "Scan to view the menu"}
+                </p>
                 <img
                   src={issued.dataUrl}
                   alt={`Table ${issued.tableCode} QR code`}

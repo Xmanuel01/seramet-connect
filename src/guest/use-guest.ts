@@ -61,6 +61,7 @@ export function readGuestSessionContext(key: string) {
     return JSON.parse(window.sessionStorage.getItem(`seramet.guest.context.${key}`) ?? "null") as {
       qrMode?: string;
       tableCode?: string;
+      qrToken?: string;
     } | null;
   } catch {
     return null;
@@ -69,7 +70,7 @@ export function readGuestSessionContext(key: string) {
 
 export function writeGuestSessionContext(
   key: string,
-  context: { qrMode?: string; tableCode?: string },
+  context: { qrMode?: string; tableCode?: string; qrToken?: string },
 ) {
   if (typeof window !== "undefined") {
     window.sessionStorage.setItem(`seramet.guest.context.${key}`, JSON.stringify(context));
