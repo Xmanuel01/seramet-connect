@@ -33,6 +33,7 @@ describe("native Cloudflare production configuration", () => {
       { tag: "v1-realtime-hub", new_sqlite_classes: ["SerametRealtimeHub"] },
     ]);
     expect(config.keep_vars).toBe(true);
+    expect(config.version_metadata).toEqual({ binding: "SERAMET_VERSION_METADATA" });
     expect(JSON.stringify(config)).not.toMatch(/password|service_role|postgresql:\/\//);
   });
   it.each([

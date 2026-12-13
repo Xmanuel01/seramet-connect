@@ -698,6 +698,7 @@ describe.sequential("commercial launch foundation", () => {
       SERAMET_ENABLE_DEV_AUTH: "false",
       SERAMET_ENABLE_LOCAL_DATABASE: "false",
       SERAMET_ALLOW_TEST_PROVIDERS: "false",
+      SERAMET_VERSION_METADATA: { id: "9f6c1d2e-version", tag: "", timestamp: "2026-12-13T10:00:00Z" },
     } as SerametEnv;
 
     const operational = await handleSerametApiRequest(
@@ -708,6 +709,7 @@ describe.sequential("commercial launch foundation", () => {
     await expect(operational.json()).resolves.toMatchObject({
       ok: true,
       database: "authoritative",
+      workerVersion: { id: "9f6c1d2e-version", tag: null, timestamp: "2026-12-13T10:00:00Z" },
     });
 
     const fullReadiness = await handleSerametApiRequest(
@@ -715,7 +717,10 @@ describe.sequential("commercial launch foundation", () => {
       env,
     );
     expect(fullReadiness.status).toBe(200);
-    await expect(fullReadiness.json()).resolves.toMatchObject({ ok: true });
+    await expect(fullReadiness.json()).resolves.toMatchObject({
+      ok: true,
+      workerVersion: { id: "9f6c1d2e-version" },
+    });
   });
 
   it("fails production readiness without real Hyperdrive, R2 and queue bindings", () => {
