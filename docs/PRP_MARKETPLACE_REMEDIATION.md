@@ -61,3 +61,14 @@ Review follow-up for [#295](https://github.com/Xmanuel01/seramet-connect/pull/29
 - The authenticated HTTP route already invalidates tenant configuration. All three setup-centre request tests passed, including real SQL in disposable embedded PostgreSQL: tenant revision advanced once, subsequent GET saw the change, stale POST returned 409, one audit attributed to the manager, and a deliberately rejected audit rolled back the change. This is not a managed-database or hardware test.
 - The worker selection probe missed modifier-only restoration, store reopening and unconfirmed price/ready-time edits without other activity. Updated src/server/workers.ts; sweep-work and pass-2 integration suites passed (85 tests, including the embedded PostgreSQL sweep). Schedule rejection now compares both mapping and outbox state. Counts overlap other suites; do not sum them.
 - Remaining release blockers: fresh CI against the revised base, protected release approval, two-store browser acceptance and sandbox provider evidence as above. Confirm an isolated retry produces only one provider operation before enabling live provider activity.
+
+### PRR-289-marketplace-ui update | 2026-12-13
+
+Local Playwright on f93b43b2 plus tests/e2e/marketplace-policy.spec.ts: one passed (57.0 s)
+with the repository-pinned Chromium headless shell and disposable local database. Verified
+two stores on one branch, invalid preparation input disabling save, separate values,
+save and reload, only the local policy POST among integration writes, and HTTP 403
+for restricted GET and POST. Included in the pilot runner. The initial launch failed
+before app execution because the pinned shell was absent; installed it and reran.
+This covers policy editing, not live marketplace delivery, lost-response browser
+recovery, cross-branch UI selection, closing at rollover or physical device acceptance.
