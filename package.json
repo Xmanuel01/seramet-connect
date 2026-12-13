@@ -105,7 +105,11 @@
     "zod": "4.6.7"
   },
   "overrides": {
-    "seroval": "1.6.11"
+    "seroval": "1.6.11",
+    "cross-spawn": "7.1.2",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.12"
+    }
   },
   "devDependencies": {
     "@cloudflare/containers": "^0.3.7",

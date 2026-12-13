@@ -36,7 +36,9 @@ export type ProviderHttpResponse<T> = {
 export class ProviderHttpClient {
   constructor(
     private logger: IntegrationLogger,
-    private fetcher: typeof fetch = fetch,
+    // Called through a wrapper: Workers throws "Illegal invocation" when the global fetch is
+    // called as a method of another object (`this.fetcher(...)`).
+    private fetcher: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
   async request<T>(input: ProviderHttpRequest): Promise<ProviderHttpResponse<T>> {

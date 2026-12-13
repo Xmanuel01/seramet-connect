@@ -4,6 +4,7 @@ import type { SerametEnv, ServerActor } from "@/lib/seramet-auth";
 import { OnboardingService } from "@/onboarding/onboarding-service";
 import { InventoryIntelligenceService } from "@/inventory/inventory-intelligence-service";
 import { createManualMenuCsv } from "@/onboarding/manual-menu-item";
+import { menuItemUpdateRequestSchema } from "@/onboarding/schemas";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import {
   createMigratedTestDatabase,
@@ -710,6 +711,79 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
     );
     const otherTenant = new OnboardingService(db, { ...actor(), tenantId: secondTenantId }, env);
     await expect(otherTenant.updateMenuItem(id, edit)).rejects.toThrow("Menu item not found");
+  });
+
+  it("updates online prices without changing or rejecting legacy imported categories", async () => {
+    const created = await service.createManualMenuItem({
+      branchId,
+      requestKey: "manual-item-legacy-category",
+      code: "LEGACY-001",
+      name: "Flat bread",
+      categoryCode: "MAIN",
+      basePrice: "850",
+      currency: "KES",
+      stationCode: "MAIN",
+    });
+    const id = String((created as { id: string }).id);
+    const legacyCategory = "Wraps & Sandwiches";
+    await db
+      .prepare("UPDATE menu_catalog_items SET category_code=? WHERE tenant_id=? AND id=?")
+      .bind(legacyCategory, tenantId, id)
+      .run();
+    const edit = {
+      name: "Flat bread",
+      basePrice: "850",
+      onlinePrice: "1000",
+      serviceChargeApplicable: false,
+      sellable: true,
+    };
+    await service.updateMenuItem(id, menuItemUpdateRequestSchema.parse(edit));
+    let row = (await service.listMenuCatalog(branchId)).find((item) => item.id === id);
+    expect(row).toMatchObject({
+      category_code: legacyCategory,
+      selling_price_minor: 85_000,
+      online_price_minor: 100_000,
+    });
+    // Older clients still submit the complete item, including its original category.
+    await service.updateMenuItem(
+      id,
+      menuItemUpdateRequestSchema.parse({ ...edit, categoryCode: legacyCategory, onlinePrice: "" }),
+    );
+    row = (await service.listMenuCatalog(branchId)).find((item) => item.id === id);
+    expect(row).toMatchObject({ category_code: legacyCategory, online_price_minor: null });
+
+    // Interleave a category change after updateMenuItem reads the row, but before its batch writes.
+    const originalBatch = db.batch.bind(db);
+    db.batch = async <T = unknown>(statements: Parameters<typeof originalBatch>[0]) => {
+      await db
+        .prepare("UPDATE menu_catalog_items SET category_code=? WHERE tenant_id=? AND id=?")
+        .bind("CONCURRENT-CATEGORY", tenantId, id)
+        .run();
+      return originalBatch<T>(statements);
+    };
+    try {
+      await service.updateMenuItem(id, menuItemUpdateRequestSchema.parse(edit));
+    } finally {
+      db.batch = originalBatch;
+    }
+    row = (await service.listMenuCatalog(branchId)).find((item) => item.id === id);
+    expect(row).toMatchObject({
+      category_code: "CONCURRENT-CATEGORY",
+      online_price_minor: 100_000,
+    });
+
+    await expect(
+      service.updateMenuItem(
+        id,
+        menuItemUpdateRequestSchema.parse({ ...edit, categoryCode: "invalid category!" }),
+      ),
+    ).rejects.toThrow("Category code must");
+    await service.updateMenuItem(
+      id,
+      menuItemUpdateRequestSchema.parse({ ...edit, categoryCode: "new-category" }),
+    );
+    row = (await service.listMenuCatalog(branchId)).find((item) => item.id === id);
+    expect(row).toMatchObject({ category_code: "NEW-CATEGORY", online_price_minor: 100_000 });
   });
 
   it("imports an actual Excel workbook into the authoritative branch catalogue", async () => {
@@ -1578,6 +1652,109 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
         reviewConfirmed: true,
       }),
     ).toMatchObject({ status: "MAPPED" });
+  });
+
+  it("queues readiness for several stores on the same branch without job ID collisions", async () => {
+    const prefix = "connection-provider-delivery-uber-eats-546bed1f-a40f-483b-ab4a-0fc5b51f36c4";
+    const stores = ["32324577-4289-4", "0279fa12-719b-4", "a9c6f1f6-f606-4"];
+    for (const externalId of stores) {
+      const connectionId = `${prefix}-${externalId}`;
+      await service.configureProviderConnection({
+        id: connectionId,
+        branchId,
+        providerId: "provider-delivery-uber-eats",
+        environment: "SANDBOX",
+        secretReference: "managed://configured/uber",
+        configuration: { externalStoreId: externalId },
+      });
+      expect(
+        await service.configureExternalMapping({
+          connectionId,
+          branchId,
+          resourceType: "STORE",
+          internalId: branchId,
+          externalId,
+          status: "MAPPED",
+          reviewConfirmed: true,
+        }),
+      ).toMatchObject({ status: "MAPPED" });
+    }
+    const jobs = await db
+      .prepare(
+        "SELECT id,idempotency_key FROM worker_jobs WHERE tenant_id=? AND idempotency_key LIKE 'setup-mapping-readiness:%'",
+      )
+      .bind(tenantId)
+      .all<{ id: string; idempotency_key: string }>();
+    expect(jobs.results).toHaveLength(stores.length);
+    expect(new Set(jobs.results?.map((job) => job.id)).size).toBe(stores.length);
+    expect(new Set(jobs.results?.map((job) => job.idempotency_key)).size).toBe(stores.length);
+    const mappings = await service.listExternalMappings();
+    expect(mappings.filter((mapping) => mapping.resourceType === "STORE")).toHaveLength(
+      stores.length,
+    );
+  });
+
+  it("keeps store mappings apart when long connection ids differ only past 80 characters", async () => {
+    // The mapping id input is `${connectionId}:STORE:${externalId}`; with this prefix the old
+    // 80-character cut left every store with the same mapping id, and each link overwrote the last.
+    const prefix =
+      "connection-provider-delivery-uber-eats-546bed1f-a40f-483b-ab4a-0fc5b51f36c4-store";
+    const stores = ["32324577-4289-4b84-b874-535a538e79e7", "0279fa12-719b-417e-96fd-52cc81f307c6"];
+    const ids: string[] = [];
+    for (const externalId of stores) {
+      const connectionId = `${prefix}-${externalId}`;
+      await service.configureProviderConnection({
+        id: connectionId,
+        branchId,
+        providerId: "provider-delivery-uber-eats",
+        environment: "SANDBOX",
+        secretReference: "managed://configured/uber",
+        configuration: { externalStoreId: externalId },
+      });
+      const mapping = {
+        connectionId,
+        branchId,
+        resourceType: "STORE" as const,
+        internalId: branchId,
+        externalId,
+        status: "MAPPED" as const,
+        reviewConfirmed: true,
+      };
+      const first = await service.configureExternalMapping(mapping);
+      // Saving the same store again keeps its mapping instead of adding another.
+      expect((await service.configureExternalMapping(mapping)).id).toBe(first.id);
+      ids.push(first.id);
+    }
+    expect(new Set(ids).size).toBe(stores.length);
+    const mappings = (await service.listExternalMappings()).filter(
+      (mapping) => mapping.resourceType === "STORE" && mapping.connectionId.startsWith(prefix),
+    );
+    expect(mappings.map((mapping) => mapping.externalId).sort()).toEqual([...stores].sort());
+  });
+
+  it("does not let an older readiness calculation overwrite a newer one", async () => {
+    const scopeKey = `BRANCH:${branchId}`;
+    await service.recalculateReadiness(branchId, true);
+    // A newer calculation has already saved (its stamp is later than any about to start).
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await db
+      .prepare(
+        "UPDATE setup_stage_snapshots SET calculated_at=?,progress_bps=1234 WHERE tenant_id=? AND scope_key=?",
+      )
+      .bind(later, tenantId, scopeKey)
+      .run();
+    await service.recalculateReadiness(branchId, true);
+    const rows = await db
+      .prepare(
+        "SELECT calculated_at,progress_bps FROM setup_stage_snapshots WHERE tenant_id=? AND scope_key=?",
+      )
+      .bind(tenantId, scopeKey)
+      .all<{ calculated_at: string; progress_bps: number }>();
+    expect(rows.results?.length).toBeGreaterThan(0);
+    for (const row of rows.results ?? []) {
+      expect(row.calculated_at).toBe(later);
+      expect(Number(row.progress_bps)).toBe(1234);
+    }
   });
 
   it("keeps device health unknown until observed and marks test documents", async () => {

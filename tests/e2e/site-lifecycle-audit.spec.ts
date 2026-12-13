@@ -553,7 +553,7 @@ test("Sales subviews and authoritative table setup", async ({ browser }) => {
         evidence.push({ path, subview: label });
       }
     if (path === "/delivery")
-      for (const label of ["Own dispatch (0)", "Platform delivery (0)", "All (0)"]) {
+      for (const label of ["Active Deliveries", "Our riders", "Delivery apps", "All deliveries"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
         evidence.push({ path, subview: label });
       }

@@ -455,14 +455,29 @@ function normalizeUberOrder(
   );
   const discount =
     promotionalSubtotal === undefined ? 0 : Math.max(0, subtotal - promotionalSubtotal);
-  const deliveryFee = moneyAt(order, factor, "payment", "charges", "delivery_fee", "amount") ?? 0;
+  const charge = (field: string) => moneyAt(order, factor, "payment", "charges", field);
+  const promoted = discount > 0;
+  // Uber's `total` is what the merchant is paid: the subtotal, its tax, merchant fees and the tax on
+  // those fees. With a merchant-funded promotion, `total_promo_applied` and `tax_promo_applied`
+  // are the amounts after the discount, which is what the discounted subtotal adds up to.
+  // `total_fee` is the sum of every fee (delivery, small order, ...) and `total_fee_tax` the sum of
+  // their taxes; the per-fee charges are a breakdown of those sums, so they are never added on top.
+  const totalFee = charge("total_fee");
+  const deliveryFeeCharge = charge("delivery_fee") ?? 0;
+  const deliveryFee =
+    totalFee === undefined ? deliveryFeeCharge : Math.min(deliveryFeeCharge, totalFee);
+  const serviceFee =
+    totalFee === undefined ? (charge("small_order_fee") ?? 0) : Math.max(0, totalFee - deliveryFee);
+  const totalFeeTax = charge("total_fee_tax");
+  const feeTaxes =
+    totalFeeTax ?? (charge("delivery_fee_tax") ?? 0) + (charge("small_order_fee_tax") ?? 0);
   const taxes =
-    (moneyAt(order, factor, "payment", "charges", "tax", "amount") ?? 0) +
-    (moneyAt(order, factor, "payment", "charges", "delivery_fee_tax", "amount") ?? 0);
-  const serviceFee = moneyAt(order, factor, "payment", "charges", "total_fee", "amount") ?? 0;
+    ((promoted ? charge("tax_promo_applied") : undefined) ?? charge("tax") ?? 0) + feeTaxes;
+  const tip = charge("tip") ?? 0;
   const total =
-    moneyAt(order, factor, "payment", "charges", "total", "amount") ??
-    subtotal - discount + taxes + serviceFee + deliveryFee;
+    (promoted ? charge("total_promo_applied") : undefined) ??
+    charge("total") ??
+    subtotal - discount + taxes + serviceFee + deliveryFee + tip;
   const cashAmountDue =
     moneyAt(order, factor, "payment", "charges", "cash_amount_due", "amount") ?? 0;
   const marketplaceFeeDueToProvider =
@@ -535,6 +550,7 @@ function normalizeUberOrder(
         taxes,
         ...(serviceFee ? { serviceFee } : {}),
         ...(deliveryFee ? { deliveryFee } : {}),
+        ...(tip ? { tip } : {}),
         total,
       },
       payment: {
@@ -551,6 +567,8 @@ function normalizeUberOrder(
         cashDueSource: hasCashDue ? "payment.charges.cash_amount_due" : null,
         marketplaceFeeSource:
           marketplaceFeeDueToProvider > 0 ? "payment.charges.marketplace_fee_due_to_uber" : null,
+        // Uber's own charge amounts, so an order whose totals do not reconcile can be diagnosed.
+        providerCharges: uberChargeAmounts(order, factor),
       },
       ...(discount
         ? {
@@ -850,8 +868,19 @@ function numberAt(value: unknown, ...path: string[]): number | undefined {
   }
   return typeof current === "number" ? current : undefined;
 }
+/** Every amount under `payment.charges`, in major units (amounts only, nothing personal). */
+function uberChargeAmounts(order: unknown, factor: number) {
+  const charges = recordValue(recordValue(recordValue(order)["payment"])["charges"]);
+  const amounts: Record<string, number> = {};
+  for (const field of Object.keys(charges)) {
+    const amount = moneyAt(charges, factor, field);
+    if (amount !== undefined) amounts[field] = amount;
+  }
+  return amounts;
+}
+/** Uber sends money as `{ amount, currency_code }`; a bare number is accepted as well. */
 function moneyAt(value: unknown, factor: number, ...path: string[]) {
-  const amount = numberAt(value, ...path);
+  const amount = numberAt(value, ...path) ?? numberAt(value, ...path, "amount");
   return amount === undefined ? undefined : amount / factor;
 }
 function arrayAt(value: unknown, ...path: string[]): unknown[] | undefined {
