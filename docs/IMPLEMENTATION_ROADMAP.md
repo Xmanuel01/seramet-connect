@@ -10,15 +10,17 @@ This is a proposed work queue, not blanket implementation or release approval.
 
 ## Coverage matrix (initial, not exhaustive)
 
+Sampled source baseline: `88223c7a549339a43bdb9efb39f16d35da77596b`. Initial samples were targeted scans for fixed values and UI defaults, not full module audits. Evidence:
+
 | Module | Current coverage | Next inspection |
 | --- | --- | --- |
-| Marketplace / integrations | Scoped UI and config review | Provider adapters, webhook, outbox, settings, settlement |
-| POS | Initial route sample | Order lifecycle, price/tax, discount, offline/print |
-| Inventory / procurement | Initial inventory route sample | Units, valuation, stock rules, suppliers, purchasing |
-| Delivery / riders | Initial route sample | Fees, custody, dispatch, settlements |
-| Finance | Initial period-close route sample | Journals, tax, currency, reconciliation, closing |
-| CRM | Initial route sample | Customer identity, credits, loyalty |
-| Settings / access | Initial route sample | Role enforcement, preferences, configuration persistence |
+| Marketplace / integrations | src/routes/marketplace.tsx, src/components/app/MarketplaceConnections.tsx, src/routes/integrations.tsx, src/integrations/marketplace/types.ts and operations-view.ts; HC-001–011 | Provider adapters, webhook, outbox, settings, settlement |
+| POS | src/routes/pos.tsx; guest-count display parsing TD-006 | Order lifecycle, price/tax, discount, offline/print |
+| Inventory / procurement | src/routes/inventory.tsx; no new verified defect recorded | Units, valuation, stock rules, suppliers, purchasing |
+| Delivery / riders | src/routes/delivery.tsx and src/routes/riders.tsx; no new verified defect recorded | Fees, custody, dispatch, settlements |
+| Finance | src/routes/period-close.tsx; no new verified defect recorded | Journals, tax, currency, reconciliation, closing |
+| CRM | src/routes/crm.tsx; no new verified defect recorded | Customer identity, credits, loyalty |
+| Settings / access | src/routes/settings.tsx; no new verified defect recorded | Role enforcement, preferences, configuration persistence |
 | HR / payroll | Not audited | Discover actual module paths and capabilities |
 | Reporting / dashboard | Not audited | Discover actual paths, filters, data authority |
 | Guest, reservations, KDS, printing | Not audited | Workflow, device access, reliability |

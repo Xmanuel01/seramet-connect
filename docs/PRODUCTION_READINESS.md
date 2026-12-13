@@ -14,7 +14,23 @@ Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/
 - [ ] Identify all candidate changes; obtain exact-candidate approval through existing release mechanism and fresh required CI; exclude unrelated PRs.
 - [ ] Verify schema/migration parity, binding health, backup/restore evidence and previous compatible immutable artifact.
 - [ ] Deploy through existing authorized Cloudflare workflow; do not modify infrastructure or migrations for a UI-only change.
-- [ ] Verify exact build and schema using scripts/verify-production-health.mjs, then read-only authenticated marketplace smoke: navigation, orders/history, store menu, integrations, closing permissions, no errors.
+- [ ] Verify exact build and schema using the invocation below, then read-only authenticated marketplace smoke: navigation, orders/history, store menu, integrations, closing permissions, no errors.
 - [ ] Record deployment ID, build SHA, timestamps, checks and rollback decision in #289. If failed, follow existing rollback runbook; no synthetic live financial mutations.
 
 Do not issue an approval token, bypass checks or promote an unrelated branch merely to publish this document.
+
+## Health check invocation
+
+From the exact approved candidate checkout, set the verified HTTPS production origin and full 40-character commit SHA associated with the approved Cloudflare deployment (obtain it independently from the release record and Cloudflare deployment metadata; do not copy the health response as the expected identity). Example PowerShell:
+
+```powershell
+$env:SERAMET_PUBLIC_ORIGIN = 'https://pos.seramet.co.ke'
+$env:SERAMET_EXPECTED_BUILD_ID = '<approved full 40-character Git SHA>'
+npm run verify:production
+```
+
+Replace the placeholder before running. The script reads the expected schema from the candidate source and checks operational and ready endpoints. A pass does not certify physical devices or live provider transactions.
+
+## PRR-289-marketplace-release — blocked (2026-12-13, high)
+
+Owner requested merge of documentation PR #291 and marketplace deployment. Inspected head 735690b5b654266fbc8c7aa8f043656900b1df00: [Seramet CI run 49084874208](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208) failed dependency audit, with cross-spawn critical/high and minimatch moderate findings; downstream validation skipped. CRM and recovery fixture jobs passed. The documentation diff is limited to eight Markdown files; the base dependency problem is tracked by KI-001 and separate PR #290. Cloudflare bot [reported success for the PR branch build](https://github.com/Xmanuel01/seramet-connect/pull/291#issuecomment-7668581993) at 08:03 UTC, but current production routing/build, schema and rollback remain unverified. Attempted read-only requests to live/operational/ready endpoints via available web access; retrieval unavailable, not evidence of site downtime. No Cloudflare deployment or workflow dispatch capability available. Impact: cannot certify or intentionally promote the current candidate. Next: review and authorize #290 independently, rerun required checks on the actual release candidate, verify live identity and compatible rollback, then use authorized Cloudflare release path and record deployment evidence. Do not bypass CI or promote the docs branch as a release workaround.
