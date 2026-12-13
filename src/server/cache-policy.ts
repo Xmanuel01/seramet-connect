@@ -2,7 +2,8 @@
  * Default HTTP cache policy for every Worker response (production audit 2026-12-13, data classes):
  *
  * 1. Immutable, content-hashed assets (`/assets/*`) are served by Cloudflare static assets with
- *    the long-lived headers in `public/_headers`; they never reach this function.
+ *    the long-lived immutable headers Nitro writes to `.output/public/_headers` at build time;
+ *    they never reach this function.
  * 2. Configuration that may be shared publicly (for example a guest menu) is cached only where a
  *    handler opts in with its own explicit `cache-control`, which is kept unchanged.
  * 3. Operational live state and 4. financial authority are API responses: unless the handler
