@@ -60,4 +60,17 @@ Fresh workflow IDs (links, not pass claims):
 [operational demo](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869515).
 Reconfirm actual conclusions and head before relying on any run.
 
+**2026-12-13 10:11 UTC gate recheck (#289, #290, #291, #295).** All six
+workflows passed for #290 at a78e3b10a7c134e7380a6fbfc0ccc1fa0cf00eef,
+including [the POS aggregate](https://github.com/Xmanuel01/seramet-connect/actions/runs/49094487274).
+All three threads resolved. GitHub still reports BLOCKED: no exact owner comment
+or required owner-approved-production-candidate status. Follow
+[the protected procedure](SOLO_RELEASE_POLICY.md); main can publish automatically.
+Refresh #291 after that merge (validate still failing), then retarget #295 and
+validate the resulting head. On #295 at 07d47a31 the seven threads are resolved;
+five workflows passed while browser and POS remained in progress at inspection.
+Both live health endpoints returned ok=true, schema 39, build
+88223c7a549339a43bdb9efb39f16d35da77596b, matching current main, not #295.
+No production acceptance of the corrections is possible on this build.
+
 Owner requested merge of documentation PR #291 and marketplace deployment. Inspected head 735690b5b654266fbc8c7aa8f043656900b1df00: [Seramet CI run 49084874208](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208) failed dependency audit, with cross-spawn critical/high and minimatch moderate findings; downstream validation skipped. CRM and recovery fixture jobs passed. The documentation diff is limited to eight Markdown files; the base dependency problem is tracked by KI-001 and separate PR #290. Cloudflare bot [reported success for the PR branch build](https://github.com/Xmanuel01/seramet-connect/pull/291#issuecomment-7668581993) at 08:03 UTC, but current production routing/build, schema and rollback remain unverified. Attempted read-only requests to live/operational/ready endpoints via available web access; retrieval unavailable, not evidence of site downtime. No Cloudflare deployment or workflow dispatch capability available. Impact: cannot certify or intentionally promote the current candidate. Next: review and authorize #290 independently, rerun required checks on the actual release candidate, verify live identity and compatible rollback, then use authorized Cloudflare release path and record deployment evidence. Do not bypass CI or promote the docs branch as a release workaround.
