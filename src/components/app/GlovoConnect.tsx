@@ -13,7 +13,9 @@ export function GlovoConnect({ centre }: { centre: ReturnType<typeof useSetupCen
   const branches = centre.structure.branches;
   const channels = platformState.orderChannels.filter(
     (channel) =>
-      channel.tenantId === activeTenantId && channel.enabled && channel.channelType === "MARKETPLACE",
+      channel.tenantId === activeTenantId &&
+      channel.enabled &&
+      channel.channelType === "MARKETPLACE",
   );
   const connections = centre.integrations.filter(
     (row) => row.providerId === "provider-delivery-glovo",
