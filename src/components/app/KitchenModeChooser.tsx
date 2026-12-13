@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useAppContext } from "@/lib/app-context";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { permissions } from "@/platform/permissions";
 import { kitchenModeLabels } from "@/lib/printer-labels";
 import type { KitchenOperatingMode } from "@/lib/seramet-print-service";
+import { Btn } from "@/components/app/ui";
+import { readConfiguredKitchenMode } from "@/kitchen/kds-availability";
 
 const modes: KitchenOperatingMode[] = [
   "KDS_ONLY",
@@ -13,16 +15,39 @@ const modes: KitchenOperatingMode[] = [
   "NO_DEDICATED_KITCHEN_SYSTEM",
 ];
 
-/** Lets a manager choose how kitchen orders reach the kitchen for the active branch. */
-export function KitchenModeChooser({ current }: { current?: KitchenOperatingMode }) {
-  const { activeTenantId, branchId, hasPermission, refreshConfiguration } = useAppContext();
+/** Save the explicit selected branch, not the active session's fallback branch. */
+export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: string }) {
+  const {
+    activeTenantId,
+    branchId,
+    isAllBranches,
+    switchableBranchRecords,
+    platformState,
+    hasPermission,
+    refreshConfiguration,
+  } = useAppContext();
+  const selectedBranch = platformState.branches.find(
+    (item) => item.tenantId === activeTenantId && item.id === selectedBranchId && item.active,
+  );
+  const current = readConfiguredKitchenMode(selectedBranch?.metadata["kitchenMode"]);
+  const [draft, setDraft] = useState<KitchenOperatingMode | "">("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const mayManage = hasPermission(permissions.settingsHardwareManage);
+  const lock = useRef(false);
+  const authorizedBranch = Boolean(
+    selectedBranch &&
+    ((!isAllBranches && selectedBranchId === branchId) ||
+      switchableBranchRecords.some((item) => item.id === selectedBranchId)),
+  );
+  const mayManage = authorizedBranch && hasPermission(permissions.settingsHardwareManage);
+  const selected = draft || current || "";
 
-  const choose = async (kitchenMode: KitchenOperatingMode) => {
+  const save = async () => {
+    if (!mayManage || !selected || selected === current || lock.current) return;
+    lock.current = true;
     setBusy(true);
     setNotice("");
+    let saved = false;
     try {
       const token = getSerametAccessToken();
       const response = await authenticatedFetch("/api/seramet/printing/kitchen-mode", {
@@ -33,42 +58,73 @@ export function KitchenModeChooser({ current }: { current?: KitchenOperatingMode
           "x-seramet-tenant-id": activeTenantId,
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ kitchenMode }),
+        body: JSON.stringify({ branchId: selectedBranchId, kitchenMode: selected }),
         signal: AbortSignal.timeout(15000),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { message?: string };
         throw new Error(body.message || "Couldn't save. Try again.");
       }
+      saved = true;
       await refreshConfiguration();
       window.dispatchEvent(
-        new CustomEvent("seramet:hardware-profile-change", { detail: { branchId } }),
+        new CustomEvent("seramet:hardware-profile-change", {
+          detail: { branchId: selectedBranchId },
+        }),
       );
+      setDraft("");
       setNotice("Saved.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Couldn't save. Try again.");
+      setNotice(
+        saved
+          ? "Saved on the server. Refresh the page to load the confirmed configuration."
+          : error instanceof Error
+            ? error.message
+            : "Couldn't save. Try again.",
+      );
     } finally {
+      lock.current = false;
       setBusy(false);
     }
   };
 
   return (
-    <label className="flex flex-wrap items-center gap-2 text-[12px] font-semibold">
-      Kitchen orders go to
-      <select
-        className="h-9 rounded-md border border-border bg-card px-2 text-[12px]"
-        value={current ?? ""}
-        disabled={!mayManage || busy}
-        onChange={(event) => void choose(event.target.value as KitchenOperatingMode)}
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="grid gap-1 text-[12px] font-semibold">
+        Kitchen orders go to
+        <select
+          aria-label="Kitchen orders go to"
+          className="h-9 max-w-full rounded-md border border-border bg-card px-2 text-[12px]"
+          value={selected}
+          disabled={!mayManage || busy}
+          onChange={(event) => {
+            setDraft(event.target.value as KitchenOperatingMode);
+            setNotice("");
+          }}
+        >
+          {!current && <option value="">Choose…</option>}
+          {modes.map((mode) => (
+            <option key={mode} value={mode}>
+              {kitchenModeLabels[mode]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Btn
+        variant="primary"
+        disabled={!mayManage || busy || !selected || selected === current}
+        onClick={() => void save()}
       >
-        {!current && <option value="">Choose…</option>}
-        {modes.map((mode) => (
-          <option key={mode} value={mode}>
-            {kitchenModeLabels[mode]}
-          </option>
-        ))}
-      </select>
-      {notice && <span className="font-normal text-muted-foreground">{notice}</span>}
-    </label>
+        {busy ? "Saving..." : "Save configuration"}
+      </Btn>
+      {notice && (
+        <span role="status" className="text-[12px] text-muted-foreground">
+          {notice}
+        </span>
+      )}
+      {!authorizedBranch && (
+        <span className="text-[12px] text-muted-foreground">Select a branch first.</span>
+      )}
+    </div>
   );
 }
