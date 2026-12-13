@@ -262,10 +262,7 @@ function PeriodReview({
   return (
     <div className="space-y-4">
       <Panel>
-        <PanelHead
-          title={`${label} review`}
-          sub="Read-only review of saved daily closing evidence"
-        />
+        <PanelHead title={`${label} review`} sub="View only. Built from saved daily closings." />
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-end gap-3">
             <label className="grid gap-1 text-sm">
@@ -377,9 +374,9 @@ function PeriodReview({
         </div>
       </Panel>
       <Panel>
-        <PanelHead title="Daily closing evidence" sub="Latest status of recorded business dates" />
+        <PanelHead title="Daily closings" sub="Latest status of recorded business dates" />
         <div className="overflow-x-auto">
-          <table aria-label="Period daily closing evidence" className="w-full">
+          <table aria-label="Daily closings in this period" className="w-full">
             <thead>
               <tr>
                 <TH>Business date</TH>
