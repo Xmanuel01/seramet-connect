@@ -3250,12 +3250,12 @@ export const TransactionEngine = {
     input: { received: number; cashier: string; terminal: string },
   ) {
     const bill = state.bills.find((item) => item.id === invoiceId);
-    if (!bill) return state;
+    if (!bill) throw new Error("Cash collection requires an existing invoice");
     const tenantId = bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
     const branchId =
       bill.branchId ?? configurationRepository.resolveBranch(tenantId, bill.branch).id;
     const method = configuredPaymentMethod(tenantId, "CASH");
-    if (!method) return state;
+    if (!method) throw new Error("An enabled cash payment method is required");
     const due = Math.max(0, (bill?.total ?? 0) - (bill?.paid ?? 0));
     const amount = Math.min(input.received, due);
     return this.applyPayment(state, invoiceId, {

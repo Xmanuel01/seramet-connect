@@ -9,6 +9,7 @@ import { offlineAllowedCommands, type OfflineCommand } from "@/offline/types";
 import { ServerOperationError } from "@/server/errors";
 
 type StoredCommandRow = {
+  payload_json: string;
   sync_status: OfflineCommand["syncStatus"];
   server_result_json: string | null;
   conflict_code: string | null;
@@ -142,11 +143,20 @@ async function processCommand(
     .run();
   const stored = await db
     .prepare(
-      `SELECT sync_status, server_result_json, conflict_code FROM offline_commands
+      `SELECT payload_json, sync_status, server_result_json, conflict_code FROM offline_commands
        WHERE tenant_id = ? AND idempotency_key = ?`,
     )
     .bind(actor.tenantId, command.idempotencyKey)
     .first<StoredCommandRow>();
+  // Check before cached responses or failure updates: a reused key must not
+  // acknowledge a different sale or overwrite the original command's evidence.
+  if (stored && commandIdentity(JSON.parse(stored.payload_json)) !== commandIdentity(command)) {
+    throw new ServerOperationError(
+      "DUPLICATE",
+      409,
+      "Idempotency key was already used for a different offline command",
+    );
+  }
   if (stored?.sync_status === "SYNCED") {
     const result = stored.server_result_json ? JSON.parse(stored.server_result_json) : null;
     return {
@@ -219,6 +229,20 @@ async function processCommand(
     }
     throw error;
   }
+}
+
+function commandIdentity(command: OfflineCommand) {
+  // Retry status, correlation and local print completion may change after send.
+  return JSON.stringify({
+    id: command.id,
+    tenantId: command.tenantId,
+    branchId: command.branchId,
+    deviceId: command.deviceId,
+    actorId: command.actorId,
+    clientSequence: command.clientSequence,
+    commandType: command.commandType,
+    payload: command.payload,
+  });
 }
 
 function assertCommandScope(
