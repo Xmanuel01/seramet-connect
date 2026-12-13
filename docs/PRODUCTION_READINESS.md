@@ -3,9 +3,9 @@
 Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.
 
 - Marketplace redesign [#280](https://github.com/Xmanuel01/seramet-connect/pull/280) merged 2026-11-30 at 7d21ab11108975296760f91c0e1a3e4afc9344ed. Historical Cloudflare success on 9e51cc40 is not current live identity. Main baseline 88223c7a549339a43bdb9efb39f16d35da77596b is 21 commits ahead of merge. Do not redeploy the old commit as a rollback or assume main is marketplace-only.
-- Stabilisation [#290](https://github.com/Xmanuel01/seramet-connect/pull/290) separate draft; all six candidate workflow conclusions observed successful for c72947e767ad89f80851e12f50cf5d96321a64a8. No merge/deploy implied.
-- Source schema version 39; live parity, backup and rollback artifact still need verification. Staging waived/deferred by owner for pilot, not passed.
-- Owner requested marketplace production deployment; exact candidate and release controls must still be satisfied. No Cloudflare deployment/dispatch action available in current session.
+- Stabilisation [#290](https://github.com/Xmanuel01/seramet-connect/pull/290) retargeted to main and marked ready. Six passing workflows for c72947e767ad89f80851e12f50cf5d96321a64a8 do not address subsequent review findings (KI-001). Revalidate every revised SHA.
+- Live build matches baseline; [Cloudflare evidence](PRP_CLOUDFLARE_EVIDENCE.md) and [database evidence](PRP_DATABASE_EVIDENCE.md) confirm deployment and schema 39. [Encrypted recovery](PRP_RECOVERY_EVIDENCE.md) verified public data only. Staging waived/deferred by owner for pilot, not passed.
+- Owner authorized marketplace corrections and protected merge; this does not waive exact-commit promotion approval. [Pilot matrix](PRP_PILOT_MATRIX.md) records the NO-GO decision.
 
 ## Release checklist
 
@@ -32,5 +32,12 @@ npm run verify:production
 Replace the placeholder before running. The script reads the expected schema from the candidate source and checks operational and ready endpoints. A pass does not certify physical devices or live provider transactions.
 
 ## PRR-289-marketplace-release — blocked (2026-12-13, high)
+
+Update: after owner sign-in, Cloudflare and both live health probes match main at
+`88223c7a549339a43bdb9efb39f16d35da77596b`. This includes #280, not the new HC
+corrections. The following earlier observations are superseded for infrastructure
+access and identity. Required: green isolated correction PR, review resolution,
+exact owner approval, current rollback compatibility, post-merge Worker identity
+and authenticated read-only marketplace smoke. No synthetic live orders.
 
 Owner requested merge of documentation PR #291 and marketplace deployment. Inspected head 735690b5b654266fbc8c7aa8f043656900b1df00: [Seramet CI run 49084874208](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208) failed dependency audit, with cross-spawn critical/high and minimatch moderate findings; downstream validation skipped. CRM and recovery fixture jobs passed. The documentation diff is limited to eight Markdown files; the base dependency problem is tracked by KI-001 and separate PR #290. Cloudflare bot [reported success for the PR branch build](https://github.com/Xmanuel01/seramet-connect/pull/291#issuecomment-7668581993) at 08:03 UTC, but current production routing/build, schema and rollback remain unverified. Attempted read-only requests to live/operational/ready endpoints via available web access; retrieval unavailable, not evidence of site downtime. No Cloudflare deployment or workflow dispatch capability available. Impact: cannot certify or intentionally promote the current candidate. Next: review and authorize #290 independently, rerun required checks on the actual release candidate, verify live identity and compatible rollback, then use authorized Cloudflare release path and record deployment evidence. Do not bypass CI or promote the docs branch as a release workaround.

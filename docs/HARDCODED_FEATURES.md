@@ -20,4 +20,8 @@ Provider and store lists, tenant/branch, currency/timezone, max prep, capabiliti
 
 ## New entry template
 
+2026-12-13 status for HC-001 through HC-011: owner authorized the dedicated
+`fix/prp-marketplace-policies` workstream under #289. No deployment or completion
+is inferred from that authorization. Verify against the [release gate](PRODUCTION_READINESS.md).
+
 ID; module; priority; status; inspected SHA; exact path/lines; current value; classification (business policy, technical constant, mock, safety invariant); impact; proposed remediation; acceptance tests; issue/PR; owner; validation/deployment evidence.
