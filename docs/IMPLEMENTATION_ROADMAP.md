@@ -27,3 +27,7 @@ Sampled source baseline: `88223c7a549339a43bdb9efb39f16d35da77596b`. Initial sam
 | Security / infrastructure | Existing docs and schema marker only | Auth, secrets, isolation, queue, backup, deployment |
 
 Workflow: Backlog → Approved → In progress → Review → Validated → Deployed. GitHub issues track execution; documents retain durable evidence. Create a scoped issue/PR for approved batches rather than one sweeping refactor.
+
+2026-12-13: #290, #291 and the dedicated HC-001 through HC-011 corrections are
+authorized for protected integration, not exemption from exact-candidate approval.
+Use the [readiness matrix](PRP_PILOT_MATRIX.md) for evidence, blockers and pilot sign-off.

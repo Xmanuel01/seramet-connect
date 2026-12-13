@@ -18,6 +18,21 @@ Baseline inspected: `88223c7a549339a43bdb9efb39f16d35da77596b` (2026-12-13). Sco
 
 Provider and store lists, tenant/branch, currency/timezone, max prep, capabilities, permissions and diagnostic/order values are data-driven in the reviewed UI. Unsupported rejection requires external-app confirmation. No dummy orders were identified in inspected UI. No code fix is implied by this register. All entries are unassigned pending approved implementation; tracking: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). When closing, append issue/PR, test evidence, commit and deployed build where applicable.
 
+## Candidate update | 2026-12-13
+
+HC-001 through HC-011: marketplace engineering, under review on [#295](https://github.com/Xmanuel01/seramet-connect/pull/295),
+issues #289 and #292. Supersedes initial unassigned status. See
+[per-ID decisions and test evidence](https://github.com/Xmanuel01/seramet-connect/blob/f93b43b27f733db632f0b65887419d813b8d48f6/docs/PRP_MARKETPLACE_REMEDIATION.md).
+Preparation, pause, restoration and SLA settings are persisted per connection;
+canonical states and bounded technical refresh remain separate from business policy.
+Incorrect store or provider targeting and lost updates can disrupt service. Seven
+review findings addressed at 825c161a and 260cad37, including same-store relink,
+modifier-only timers, retry identity, provider guards and partial outcomes.
+The authenticated embedded PostgreSQL regression verified persisted tenant revision,
+conflict rejection and rollback on audit failure. No live provider operation tested.
+Require current browser, provider and [release gates](PRODUCTION_READINESS.md)
+before closing the entries.
+
 ## New entry template
 
 ID; module; priority; status; inspected SHA; exact path/lines; current value; classification (business policy, technical constant, mock, safety invariant); impact; proposed remediation; acceptance tests; issue/PR; owner; validation/deployment evidence.
