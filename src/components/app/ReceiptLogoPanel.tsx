@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
-import { ImageIcon, Save, Trash2, Upload } from "lucide-react";
+import { Contrast, ImageIcon, Save, Trash2, Upload } from "lucide-react";
 import { useAppContext } from "@/lib/app-context";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getSerametAccessToken } from "@/lib/access-token";
@@ -7,10 +7,10 @@ import { permissions } from "@/platform/permissions";
 import { latestPrintBridgeVersion } from "@/lib/print-bridge-client-config";
 import {
   printableLogoToDataUrl,
+  invertPrintableLogo,
   processReceiptLogoFile,
   toPrintableLogo,
   type PrintableReceiptLogo,
-  type ReceiptLogoAsset,
 } from "@/lib/receipt-logo";
 import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
 
@@ -28,7 +28,7 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
   const mayManageCompany = mayManage && hasPermission(permissions.settingsOrganisationManage);
   const [saved, setSaved] = useState<SavedLogos>({});
   const [loaded, setLoaded] = useState(false);
-  const [draft, setDraft] = useState<{ scope: Scope; asset: ReceiptLogoAsset } | null>(null);
+  const [draft, setDraft] = useState<{ scope: Scope; logo: PrintableReceiptLogo } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -73,6 +73,7 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
   const inUse = saved.branch ?? saved.company;
   const inUseLabel = saved.branch ? `${branch} logo` : saved.company ? "Company logo" : "No logo";
   const inUseImage = useMemo(() => (inUse ? printableLogoToDataUrl(inUse) : ""), [inUse]);
+  const draftImage = useMemo(() => (draft ? printableLogoToDataUrl(draft.logo) : ""), [draft]);
 
   const choose = async (event: ChangeEvent<HTMLInputElement>, scope: Scope) => {
     const file = event.target.files?.[0];
@@ -86,7 +87,7 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
         150,
         businessName,
       );
-      setDraft({ scope, asset });
+      setDraft({ scope, logo: toPrintableLogo(asset) });
       setNotice("");
     } catch {
       setNotice("Couldn't read this image. Try a PNG or JPG.");
@@ -96,7 +97,7 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
     if (!draft) return;
     setBusy(true);
     try {
-      setSaved(await call("PUT", { scope: draft.scope, logo: toPrintableLogo(draft.asset) }));
+      setSaved(await call("PUT", { scope: draft.scope, logo: draft.logo }));
       setNotice(
         draft.scope === "BRANCH"
           ? `Saved. ${branch} now prints this logo. Print a test receipt to check it.`
@@ -139,7 +140,7 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
     <Panel className="mb-4">
       <PanelHead
         title="Receipt logo"
-        sub="Prints at the top of bills, receipts and invoices. A branch logo replaces the company logo in that branch."
+        sub="Prints on bills, receipts and invoices"
         right={<ImageIcon className="h-4 w-4 text-primary" />}
       />
       <div className="grid gap-4 p-4 text-[13px] lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -161,6 +162,21 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
           )}
           {mayManage && (
             <div className="flex flex-wrap gap-2">
+              {inUse && (saved.branch || mayManageCompany) && (
+                <Btn
+                  disabled={busy || !loaded}
+                  onClick={() => {
+                    setDraft({
+                      scope: saved.branch ? "BRANCH" : "COMPANY",
+                      logo: invertPrintableLogo(inUse),
+                    });
+                    setNotice("");
+                  }}
+                >
+                  <Contrast className="h-4 w-4" />
+                  Invert colours
+                </Btn>
+              )}
               {saved.branch && (
                 <Btn disabled={busy} onClick={() => void remove("BRANCH")}>
                   <Trash2 className="h-4 w-4" />
@@ -194,14 +210,21 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
                   will print
                 </div>
                 <img
-                  src={draft.asset.monochromeDataUrl}
+                  src={draftImage}
                   alt="New logo in black and white"
                   className="h-32 w-full rounded-md border border-border bg-white object-contain p-3 [image-rendering:pixelated]"
                 />
                 <p className="text-[12px] text-muted-foreground">
                   Thermal printers print black only. Simple, high-contrast logos print best.
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <Btn
+                    disabled={busy}
+                    onClick={() => setDraft({ ...draft, logo: invertPrintableLogo(draft.logo) })}
+                  >
+                    <Contrast className="h-4 w-4" />
+                    Invert colours
+                  </Btn>
                   <Btn variant="primary" disabled={busy} onClick={() => void save()}>
                     <Save className="h-4 w-4" />
                     {busy ? "Saving..." : "Save logo"}

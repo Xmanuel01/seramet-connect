@@ -1012,6 +1012,25 @@ describe("Pass 11 digital guest experience", () => {
       (candidate) => candidate.guestContext?.trackingReference === order.orderReference,
     );
     expect(reservationOrder).toBeTruthy();
+    // Table QR orders must be reviewed before any deposit is applied to the invoice.
+    const review = await service.guestOrderReviewDetails(manager(), branchId, reservationOrder!.id);
+    const reviewInput = {
+      branchId,
+      orderId: reservationOrder!.id,
+      orderHash: review.orderHash,
+      items: review.items,
+      reason: "Reservation order accepted at till",
+      idempotencyKey: "reservation-review-before-deposit",
+    };
+    const preview = await service.reviewGuestOrder(manager(), {
+      ...reviewInput,
+      decision: "PREVIEW",
+    });
+    await service.reviewGuestOrder(manager(), {
+      ...reviewInput,
+      decision: "ACCEPT",
+      priceHash: (preview as { priceHash: string }).priceHash,
+    });
     await hydrateSeededTenantsForTests(db, {});
     const applied = await service.applyReservationDeposit(manager(), {
       branchId,

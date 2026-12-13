@@ -1,3 +1,4 @@
+import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { createFileRoute } from "@tanstack/react-router";
 import { recordBusinessDate, resolvePosTimeZone } from "@/lib/pos-workflow";
 import { useBusinessToday } from "@/hooks/use-business-today";
@@ -150,6 +151,7 @@ function InvoiceDeliveryActions({
 function Invoices() {
   const [deliveryLog, setDeliveryLog] = useState<DeliveryLogEntry[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [voidInvoice, setVoidInvoice] = useState<BillingRecord | null>(null);
   const [splitInvoice, setSplitInvoice] = useState<BillingRecord | null>(null);
   const [settleInvoice, setSettleInvoice] = useState<BillingRecord | null>(null);
   const [settlementMethod, setSettlementMethod] = useState("");
@@ -305,7 +307,8 @@ function Invoices() {
     .filter((row) => !periodDate || invoiceDay(row) === periodDate)
     .filter((row) => {
       if (statusFilter === "Paid") return row.paymentStatus === "PAID";
-      if (statusFilter === "Unpaid") return row.paid < row.total && row.status !== "PENDING";
+      if (statusFilter === "Unpaid")
+        return row.paid < row.total && !["PENDING", "VOID"].includes(row.status);
       if (statusFilter === "Pending") return row.status === "PENDING";
       return true;
     });
@@ -315,12 +318,13 @@ function Invoices() {
     const balance = appOrderBalance(state, row.id);
     return balance ? balance.toCollect + balance.appOwes : row.total - row.paid;
   };
-  const outstanding = activeRows.reduce((sum, row) => sum + rowOutstanding(row), 0);
-  const paid = activeRows.reduce((sum, row) => sum + row.paid, 0);
-  const overdue = activeRows
+  const financialRows = activeRows.filter((row) => row.status !== "VOID");
+  const outstanding = financialRows.reduce((sum, row) => sum + rowOutstanding(row), 0);
+  const paid = financialRows.reduce((sum, row) => sum + row.paid, 0);
+  const overdue = financialRows
     .filter((row) => row.paymentStatus !== "PAID")
     .reduce((sum, row) => sum + row.total - row.paid, 0);
-  const showSettleColumn = activeRows.some(
+  const showSettleColumn = financialRows.some(
     (row) =>
       ["UNPAID", "PARTIAL"].includes(row.paymentStatus) ||
       (appOrderBalance(state, row.id)?.toCollect ?? 0) > 0,
@@ -727,9 +731,9 @@ function Invoices() {
       setChangeGiven(change > 0 ? formatMoney(change) : "");
       setReceiptPrompt(settleInvoice);
     } else if (disposition === "AWAITING_VERIFICATION") {
-      setWarning("Payment reference recorded for verification. No paid receipt was generated.");
+      setWarning("Reference saved. It's marked paid once checked.");
     } else if (disposition === "ON_ACCOUNT") {
-      setWarning("Invoice posted to the configured customer receivable account.");
+      setWarning("Added to the customer's account.");
     }
     setSettleInvoice(null);
   };
@@ -737,7 +741,7 @@ function Invoices() {
   return (
     <AppShell
       title="Invoices"
-      subtitle={`Customer invoices and settlement - ${branchLabel}`}
+      subtitle={branchLabel}
       actions={
         <>
           <Btn onClick={mergeFirstOpenBills}>Merge selected</Btn>
@@ -745,20 +749,29 @@ function Invoices() {
             Split selected
           </Btn>
           <Btn onClick={printSelectedInvoice}>Print invoice</Btn>
+          {hasPermission(permissions.ordersCancel) && (
+            <Btn
+              variant="danger"
+              disabled={selectedBills.length !== 1}
+              onClick={() => setVoidInvoice(selectedBills[0]!)}
+            >
+              Void selected invoice / items
+            </Btn>
+          )}
         </>
       }
     >
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric
           label="Invoiced"
-          value={activeRows.reduce((sum, row) => sum + row.total, 0)}
+          value={financialRows.reduce((sum, row) => sum + row.total, 0)}
           money
         />
         <Metric label="Outstanding" value={outstanding} money invert />
         <Metric label="Paid" value={paid} money />
         <Metric
           label="Open / partial"
-          value={activeRows.filter((row) => row.paymentStatus !== "PAID").length}
+          value={financialRows.filter((row) => row.paymentStatus !== "PAID").length}
         />
       </div>
       {notice && (
@@ -866,7 +879,7 @@ function Invoices() {
                 </TD>
                 {showSettleColumn && (
                   <TD>
-                    {["UNPAID", "PARTIAL"].includes(row.paymentStatus) && (
+                    {row.status !== "VOID" && ["UNPAID", "PARTIAL"].includes(row.paymentStatus) && (
                       <Btn onClick={() => openSettle(row)}>Settle</Btn>
                     )}
                     {collectAction(row)}
@@ -929,9 +942,11 @@ function Invoices() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Status>{row.status}</Status>
                 <div className="flex items-center gap-1.5">
-                  {showSettleColumn && ["UNPAID", "PARTIAL"].includes(row.paymentStatus) && (
-                    <Btn onClick={() => openSettle(row)}>Settle</Btn>
-                  )}
+                  {showSettleColumn &&
+                    row.status !== "VOID" &&
+                    ["UNPAID", "PARTIAL"].includes(row.paymentStatus) && (
+                      <Btn onClick={() => openSettle(row)}>Settle</Btn>
+                    )}
                   {collectAction(row)}
                   <InvoiceDeliveryActions
                     row={row}
@@ -952,10 +967,7 @@ function Invoices() {
         </div>
       </Panel>
       <Panel className="mt-4">
-        <PanelHead
-          title="Delivery log"
-          sub="PDF, email and WhatsApp delivery actions are recorded in-session"
-        />
+        <PanelHead title="Delivery log" />
         <div className="hidden md:block">
           <DataTable cols={["Invoice", "Channel", "Destination", "Created", "Status"]}>
             {deliveryLog.map((entry) => (
@@ -999,6 +1011,16 @@ function Invoices() {
           )}
         </div>
       </Panel>
+      <VoidOrderDialog
+        key={voidInvoice?.id ?? "closed"}
+        target={voidInvoice ? { ...voidInvoice, label: "invoice" } : null}
+        onClose={() => setVoidInvoice(null)}
+        onVoid={async (lineIds, reason) => {
+          await mutate("voidOrder", { invoiceId: voidInvoice!.id, lineIds, reason });
+          setSelectedIds([]);
+          setNotice("Void recorded. Invoice and kitchen records updated.");
+        }}
+      />
       <Dialog open={!!settleInvoice} onOpenChange={(open) => !open && setSettleInvoice(null)}>
         <DialogContent className="max-w-[560px] border-border bg-card">
           <DialogHeader>
@@ -1255,13 +1277,12 @@ function Invoices() {
                 )}
               {selectedSettlementMethod?.category === "CREDIT" && (
                 <div className="rounded-md bg-info-soft px-3 py-2 text-[12px] font-semibold text-info">
-                  Credit settlement posts to the customer or partner receivable account for later
-                  reconciliation.
+                  Added to the customer's account to collect later.
                 </div>
               )}
               {settlementMethod === "PENDING" && (
                 <div className="rounded-md bg-warning-soft px-3 py-2 text-[12px] font-semibold text-warning">
-                  Pending keeps the invoice open for later settlement after restaurant close.
+                  The invoice stays open to settle later.
                 </div>
               )}
               <div className="flex justify-end gap-2 border-t border-border pt-4">

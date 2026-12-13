@@ -1,9 +1,13 @@
+import { activeTableOrders } from "@/lib/service-timing";
+import { ServiceTimer } from "@/components/app/ServiceTimer";
+import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { AddTableDialog } from "@/components/app/AddTableDialog";
 import { DiningAreaDialog } from "@/components/app/DiningAreaDialog";
 import { EditTableDialog } from "@/components/app/EditTableDialog";
 import { Chips, Panel, Status } from "@/components/app/ui";
+import { permissions } from "@/platform/permissions";
 import { cn } from "@/lib/utils";
 import { useAppContext } from "@/lib/app-context";
 
@@ -20,10 +24,18 @@ export function TableManagement({
   statuses,
   onChanged,
 }: {
-  statuses: readonly { id: string; status: string }[] | undefined;
+  statuses:
+    | readonly {
+        id: string;
+        status: string;
+        opened_at?: string | null;
+        booked_at?: string | null;
+      }[]
+    | undefined;
   onChanged: () => void;
 }) {
-  const { branchId, branchLabel, platformState } = useAppContext();
+  const { branchId, branchLabel, platformState, hasPermission } = useAppContext();
+  const { state } = useTransactionEngine();
   const serviceAreas = platformState.serviceAreas.filter(
     (serviceArea) => serviceArea.branchId === branchId && serviceArea.active,
   );
@@ -38,8 +50,16 @@ export function TableManagement({
       const configuredArea = serviceAreas.find(
         (serviceArea) => serviceArea.id === configuredTable.serviceAreaId,
       );
-      const liveStatus = statuses?.find((table) => table.id === configuredTable.id)?.status;
+      const orders = activeTableOrders(state.orders, branchId, configuredTable.code);
+      const liveStatus = orders.length
+        ? "OCCUPIED"
+        : statuses?.find((table) => table.id === configuredTable.id)?.status;
       return {
+        bookedAt: statuses?.find((table) => table.id === configuredTable.id)?.booked_at,
+        openedAt:
+          statuses?.find((table) => table.id === configuredTable.id)?.opened_at ??
+          orders[0]?.createdAt,
+        orders,
         id: configuredTable.id,
         serviceAreaId: configuredTable.serviceAreaId ?? null,
         no: configuredTable.code,
@@ -89,6 +109,14 @@ export function TableManagement({
         >
           Reservations
         </Link>
+        {hasPermission(permissions.qrManage) && (
+          <Link
+            to="/qr-management"
+            className="inline-flex min-h-10 items-center rounded-md border border-border px-3 text-sm font-semibold"
+          >
+            Scan to order · Table QR codes
+          </Link>
+        )}
       </div>
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
         <Panel className="p-4">
@@ -143,6 +171,11 @@ export function TableManagement({
                 </div>
                 <div className="mt-2">
                   <Status>{table.state}</Status>
+                  <ServiceTimer
+                    openedAt={table.openedAt}
+                    bookedAt={table.state === "Reserved" ? table.bookedAt : null}
+                    orders={table.orders}
+                  />
                 </div>
               </button>
             ))}
@@ -194,6 +227,11 @@ export function TableManagement({
                   <div className="text-[11px] text-muted-foreground">{table.seats} seats</div>
                 </div>
                 <Status>{table.state}</Status>
+                <ServiceTimer
+                  openedAt={table.openedAt}
+                  bookedAt={table.state === "Reserved" ? table.bookedAt : null}
+                  orders={table.orders}
+                />
               </li>
             ))}
           </ul>

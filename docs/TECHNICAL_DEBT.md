@@ -12,3 +12,16 @@ Verified/open or evidence-pending items as of 2026-12-13. Do not infer defects f
 | TD-006 | Medium | Review | POS guest count derives from customer display text in [pos.tsx L534](../src/routes/pos.tsx#L534). | Trace authoritative guest-count data; if display parsing is relied on, replace with structured value and migration/compatibility tests. |
 
 No production fixes or schema changes are authorized by this document. Use the hardcoding register for fixed settings and known-issues register for observed behavior.
+
+2026-12-13 update (#289/#292): TD-002 reopened following the [KI-001 review](KNOWN_ISSUES.md).
+TD-003/004: [database diagnostics and TD-289-database-advisors](PRP_DATABASE_EVIDENCE.md),
+[active version and resource evidence](PRP_CLOUDFLARE_EVIDENCE.md) and
+[recovery coverage](PRP_RECOVERY_EVIDENCE.md) supersede historical environment claims.
+Do not remove database indexes based only on cumulative usage counters.
+
+TD-001: see [HC-001 through HC-011](HARDCODED_FEATURES.md), candidate #295.
+The two-store Playwright regression passed locally (57 s); the new runner and
+test are included at 07d47a31cefdd5f583d217546d03c1e0169311ad. No operational
+sign-off inferred. Retry identity survives a dropped response on the mounted
+route but not a full browser restart. Before provider acceptance verify a lost
+acknowledgement against sandbox state and reconcile before issuing a new action.

@@ -1293,6 +1293,162 @@ describe.sequential("Pass 5 production foundation", () => {
     expect((await repository.loadState(tenantA)).orders).toHaveLength(1);
   });
 
+  it.each(["SYNCED", "SYNCING", "FAILED", "CONFLICT"])(
+    "rejects an altered offline payload before replaying a %s command",
+    async (syncStatus) => {
+      const repository = new D1AuthoritativeTransactionRepository(database);
+      const token = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });
+      const command = {
+        id: "offline-bound-command",
+        tenantId: tenantA,
+        branchId: branchA,
+        deviceId: deviceA,
+        actorId: userA,
+        commandType: "upsertOrderDraft",
+        payload: { draft: orderDraft("Original offline sale"), targetStatus: "OPEN" },
+        createdAt: new Date().toISOString(),
+        clientSequence: 1,
+        idempotencyKey: "offline-bound-key",
+        syncStatus: "PENDING",
+        correlationId: "offline-bound-correlation",
+      };
+      const sync = (input: typeof command) =>
+        handleOfflineSyncApi(
+          new Request("https://seramet.test/api/seramet/offline/sync", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ commands: [input] }),
+          }),
+          testEnv(),
+          new D1AuthoritativeTransactionRepository(database),
+        );
+      await sync(command);
+      await database
+        .prepare("UPDATE offline_commands SET sync_status=? WHERE tenant_id=?")
+        .bind(syncStatus, tenantA)
+        .run();
+      const before = await repository.loadState(tenantA);
+      const stored = await database
+        .prepare("SELECT * FROM offline_commands WHERE tenant_id=?")
+        .bind(tenantA)
+        .first();
+      await expect(
+        sync({
+          ...command,
+          payload: { ...command.payload, draft: orderDraft("Altered offline sale") },
+        }),
+      ).rejects.toMatchObject({ status: 409, code: "DUPLICATE" });
+      expect(await repository.loadState(tenantA)).toEqual(before);
+      expect(
+        await database
+          .prepare("SELECT * FROM offline_commands WHERE tenant_id=?")
+          .bind(tenantA)
+          .first(),
+      ).toEqual(stored);
+      expect(await count("mutation_commits", tenantA)).toBe(1);
+    },
+  );
+
+  it.each(["id", "branchId", "deviceId", "actorId", "commandType", "clientSequence"])(
+    "binds offline replay to the original %s without disclosing its stored result",
+    async (field) => {
+      const token = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });
+      const command = {
+        id: "offline-owner-command",
+        tenantId: tenantA,
+        branchId: branchA,
+        deviceId: deviceA,
+        actorId: userA,
+        commandType: "upsertOrderDraft",
+        payload: { draft: orderDraft("Offline owner"), targetStatus: "OPEN" },
+        createdAt: new Date().toISOString(),
+        clientSequence: 1,
+        idempotencyKey: "offline-owner-key",
+        syncStatus: "PENDING",
+        correlationId: "offline-owner-correlation",
+      };
+      const sync = () =>
+        handleOfflineSyncApi(
+          new Request("https://seramet.test/api/seramet/offline/sync", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ commands: [command] }),
+          }),
+          testEnv(),
+          new D1AuthoritativeTransactionRepository(database),
+        );
+      await sync();
+      // Model an existing key owned by a different immutable command identity.
+      const original = { ...command, [field]: field === "clientSequence" ? 2 : "other" };
+      await database
+        .prepare("UPDATE offline_commands SET payload_json=? WHERE tenant_id=?")
+        .bind(JSON.stringify(original), tenantA)
+        .run();
+      await expect(sync()).rejects.toMatchObject({ status: 409, code: "DUPLICATE" });
+      expect(await count("mutation_commits", tenantA)).toBe(1);
+    },
+  );
+
+  it.each(["missing invoice", "missing cash method"])(
+    "never acknowledges an offline cash collection with %s as synchronized",
+    async (missing) => {
+      await database
+        .prepare(
+          "INSERT INTO permissions (code,description) VALUES ('payments.record','Cash recording') ON CONFLICT DO NOTHING",
+        )
+        .run();
+      await database
+        .prepare("INSERT INTO role_permissions VALUES (?,?,'payments.record')")
+        .bind(tenantA, `role-${tenantA}`)
+        .run();
+      const invoiceId =
+        missing === "missing invoice" ? "missing" : (await seedLiveOrderWithBill()).bill.id;
+      const repository = new D1AuthoritativeTransactionRepository(database);
+      const before = await repository.loadState(tenantA);
+      const revision = await repository.revision(tenantA);
+      const token = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });
+      await expect(
+        handleOfflineSyncApi(
+          new Request("https://seramet.test/api/seramet/offline/sync", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              commands: [
+                {
+                  id: "offline-cash-missing",
+                  tenantId: tenantA,
+                  branchId: branchA,
+                  deviceId: deviceA,
+                  actorId: userA,
+                  commandType: "recordCashPayment",
+                  payload: {
+                    invoiceId,
+                    input: { received: 1000, cashier: userA, terminal: deviceA },
+                  },
+                  createdAt: new Date().toISOString(),
+                  clientSequence: 1,
+                  idempotencyKey: "offline-cash-missing-key",
+                  syncStatus: "PENDING",
+                  correlationId: "offline-cash-missing-correlation",
+                },
+              ],
+            }),
+          }),
+          testEnv(),
+          repository,
+        ),
+      ).rejects.toThrow(/invoice|cash payment method/i);
+      expect(await repository.loadState(tenantA)).toEqual(before);
+      expect(await repository.revision(tenantA)).toBe(revision);
+      expect(
+        await database
+          .prepare("SELECT sync_status FROM offline_commands WHERE tenant_id=?")
+          .bind(tenantA)
+          .first("sync_status"),
+      ).toBe("FAILED");
+    },
+  );
+
   it("syncs sequential offline commands from one cached revision without losing either command", async () => {
     const repository = new D1AuthoritativeTransactionRepository(database);
     const token = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });

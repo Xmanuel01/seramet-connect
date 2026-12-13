@@ -315,13 +315,11 @@ function DeliveryWorkspace() {
       selectedRiders[row.orderId] ??
       availableRiders.find((item) => item.branch === row.branch)?.name;
     if (!rider) {
-      setNotice(
-        "No eligible rider is available for this branch. Check Riders or Attendance first.",
-      );
+      setNotice("No rider is free. Check Riders or Attendance.");
       return;
     }
     if (!availableRiders.some((item) => item.name === rider && item.branch === row.branch)) {
-      setNotice("Select an eligible rider for this branch.");
+      setNotice("Choose a rider.");
       return;
     }
     try {
@@ -389,12 +387,12 @@ function DeliveryWorkspace() {
 
   const recordCollection = async (row: DeliveryTask) => {
     if (!canDispatch || !canCollect) {
-      setNotice("Your role does not have permission to record customer collections.");
+      setNotice("You can't record customer payments.");
       return;
     }
     const obligation = custodyObligationForOrder(state, row.orderRecord);
     if (!obligation) {
-      setNotice("This order has no cash-due custody obligation.");
+      setNotice("Nothing is due on this order.");
       return;
     }
     const draft = draftFor(row);
@@ -420,15 +418,15 @@ function DeliveryWorkspace() {
     const reference = draft.reference.trim().toUpperCase();
     const cashAtCounter = draft.method === "COMPANY_TILL" && paidInCash(draft.paymentMethodId);
     if (draft.method !== "RIDER_CASH" && !cashAtCounter && !reference) {
-      setNotice("Enter the transaction reference, unless the customer paid cash.");
+      setNotice("Enter the payment reference (not needed for cash).");
       return;
     }
     if (draft.method === "COMPANY_TILL" && !draft.paymentMethodId) {
-      setNotice("Configure and choose the company Till or bank payment method first.");
+      setNotice("Choose the till or bank the customer paid into.");
       return;
     }
     if (draft.method !== "COMPANY_TILL" && row.rider === "Unassigned") {
-      setNotice("Assign a restaurant rider before recording rider-held funds.");
+      setNotice("Assign a rider first.");
       return;
     }
 
@@ -747,8 +745,8 @@ function DeliveryWorkspace() {
 
         <p className="text-muted-foreground">
           {row.ridersCarryCash
-            ? "Money collected by a rider appears in Cash Due until handed in. Payments made directly to the restaurant do not increase rider cash due."
-            : "Riders only deliver on this channel. Record what the customer paid and how; it clears the invoice directly."}
+            ? "Cash a rider collects shows in Cash Due until handed in."
+            : "Record what the customer paid and how."}
         </p>
       </div>
     );
@@ -757,7 +755,7 @@ function DeliveryWorkspace() {
   return (
     <AppShell
       title="Delivery Management"
-      subtitle={`${branchLabel} · Manage dispatch, riders and collections`}
+      subtitle={branchLabel}
       actions={
         <>
           {canDispatch && (
@@ -833,7 +831,6 @@ function DeliveryWorkspace() {
           <Panel>
             <PanelHead
               title="Dispatch queue"
-              sub="Orders awaiting or out for delivery"
               right={<Btn onClick={() => setTab("Active Deliveries")}>View all</Btn>}
             />
             <div className="divide-y divide-border">
@@ -905,7 +902,6 @@ function DeliveryWorkspace() {
         <Panel className="mt-4">
           <PanelHead
             title={currentTab === "History" ? "Delivery history" : "Active deliveries"}
-            sub="Manage restaurant riders and track delivery app couriers"
             right={<Status>{availableRiders.length} rider(s) eligible</Status>}
           />
 

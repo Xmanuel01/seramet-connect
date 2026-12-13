@@ -3,7 +3,10 @@ import type { ManualMenuItemCreateInput, MenuItemUpdateInput } from "@/onboardin
 import { isCurrentFlow, onboardingStepNumber } from "@/onboarding/onboarding-steps";
 import { parseCsvRows, parseXlsxRows } from "@/lib/menu-import-export";
 import { getProviderRegistry } from "@/integrations/provider-registry";
+import { marketplacePolicySchema } from "@/integrations/marketplace/policies";
 import { uberEatsDefinition } from "@/integrations/delivery/uber-eats/adapter";
+import { glovoDefinition } from "@/integrations/delivery/glovo/adapter";
+import type { IntegrationConnection } from "@/platform/types";
 import {
   configureUberStoreIntegration,
   deprovisionUberStore,
@@ -55,6 +58,7 @@ import {
   type DeviceSetupInput,
   type DocumentTemplateSetupInput,
   type ExternalMappingInput,
+  type GlovoStoreLinkInput,
   type GoLiveDecision,
   type GoLiveState,
   type ImportIssue,
@@ -3617,17 +3621,52 @@ export class OnboardingService {
       input.id ?? stableId("connection", `${input.providerId}:${input.branchId ?? "tenant"}`);
     const existing = await this.db
       .prepare(
-        `SELECT provider_id,branch_id,secret_reference
+        `SELECT provider_id,branch_id,secret_reference,environment,payload_json
          FROM provider_connections WHERE tenant_id=? AND id=?`,
       )
       .bind(this.actor.tenantId, id)
-      .first<{ provider_id: string; branch_id: string | null; secret_reference: string | null }>();
+      .first<{
+        provider_id: string;
+        branch_id: string | null;
+        secret_reference: string | null;
+        environment: string;
+        payload_json: string;
+      }>();
     const requestedBranchId = input.branchId ?? null;
     if (
       existing &&
       (existing.provider_id !== input.providerId || existing.branch_id !== requestedBranchId)
     ) {
       throw validation("Provider connection identity cannot be reassigned");
+    }
+    // Relinking supplies fresh channel and store metadata, not an instruction to
+    // discard that store's policy. Never inherit unrelated provider configuration.
+    const delivery = provider.definition.category === "DELIVERY";
+    const storeId = input.configuration?.["externalStoreId"];
+    if (delivery && existing?.environment === input.environment) {
+      const previous = parseJson<{ configuration?: Record<string, unknown> }>(
+        existing.payload_json,
+        {},
+      ).configuration;
+      const priorId = previous?.["externalStoreId"];
+      if (
+        previous &&
+        typeof priorId === "string" &&
+        priorId.trim() &&
+        (storeId === undefined || storeId === priorId)
+      ) {
+        const routing = Object.fromEntries(
+          ["externalStoreId", "externalStoreName", "orderChannelId"]
+            .filter((key) => Object.hasOwn(previous, key))
+            .map((key) => [key, previous[key]]),
+        );
+        const retained = Object.fromEntries(
+          Object.keys(marketplacePolicySchema.shape)
+            .filter((key) => Object.hasOwn(previous, key))
+            .map((key) => [key, previous[key]]),
+        );
+        input = { ...input, configuration: { ...routing, ...input.configuration, ...retained } };
+      }
     }
     let secretReference = input.secretReference ?? existing?.secret_reference ?? undefined;
     let secretVersion: string | undefined;
@@ -3670,7 +3709,9 @@ export class OnboardingService {
            VALUES (?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(tenant_id,id) DO UPDATE SET branch_id=excluded.branch_id,
              provider_id=excluded.provider_id,environment=excluded.environment,status=excluded.status,
-             secret_reference=excluded.secret_reference,payload_json=excluded.payload_json,updated_at=excluded.updated_at`,
+             secret_reference=excluded.secret_reference,
+             payload_json=CASE WHEN ?=0 OR provider_connections.payload_json=?
+               THEN excluded.payload_json ELSE NULL END,updated_at=excluded.updated_at`,
         )
         .bind(
           this.actor.tenantId,
@@ -3688,6 +3729,10 @@ export class OnboardingService {
           }),
           stamp,
           stamp,
+          // A concurrent policy write must roll back the whole relink batch,
+          // including its audit, via the NOT NULL payload constraint.
+          delivery ? 1 : 0,
+          existing?.payload_json ?? null,
         ),
       ...(secretReference && (credentials || input.secretReference)
         ? [
@@ -3731,6 +3776,103 @@ export class OnboardingService {
       secretConfigured: Boolean(secretReference),
       ...(callback ? { callbackUrl: callback } : {}),
     };
+  }
+
+  /** Each Glovo vendor is verified with its own Partner API credentials before saving the link. */
+  async linkGlovoStore(input: GlovoStoreLinkInput) {
+    this.require(permissions.settingsIntegrationManage);
+    this.require(permissions.integrationsMappingManage);
+    await this.assertBranch(input.branchId);
+    await this.assertEntitledWhenManaged("integrations.delivery");
+    await this.requireMarketplaceChannel(input.orderChannelId);
+
+    const adapter = getProviderRegistry().get(glovoDefinition.id);
+    if (!adapter) throw validation("Glovo is not available on this server");
+    const digest = await sha256Text(
+      JSON.stringify([input.environment, input.chainId, input.storeId]),
+    );
+    const id = `connection-glovo-${digest}`;
+    const existing = await this.db
+      .prepare(
+        `SELECT tenant_id,branch_id,payload_json FROM provider_connections
+         WHERE provider_id=? AND id=?`,
+      )
+      .bind(glovoDefinition.id, id)
+      .all<{ tenant_id: string; branch_id: string | null; payload_json: string }>();
+    if (
+      (existing.results ?? []).some(
+        (row) => row.tenant_id !== this.actor.tenantId || row.branch_id !== input.branchId,
+      )
+    ) {
+      throw validation("This Glovo store is already configured for another Seramet location");
+    }
+    const previous = parseJson<Record<string, unknown>>(
+      existing.results?.[0]?.payload_json ?? "{}",
+      {},
+    );
+    const previousConfiguration =
+      previous["configuration"] && typeof previous["configuration"] === "object"
+        ? (previous["configuration"] as Record<string, unknown>)
+        : {};
+    const configuration = {
+      ...previousConfiguration,
+      chainId: input.chainId,
+      externalStoreId: input.storeId,
+      externalStoreName: input.storeName,
+      orderChannelId: input.orderChannelId,
+      webhookHeaderName: input.webhookHeaderName,
+    };
+    const displayName = `Glovo · ${input.storeName}`;
+    const stamp = now();
+    // A fresh probe ID prevents a cached access token from validating replacement credentials.
+    const probe: IntegrationConnection = {
+      id: crypto.randomUUID(),
+      tenantId: this.actor.tenantId,
+      branchId: input.branchId,
+      providerId: glovoDefinition.id,
+      environment: input.environment,
+      status: "TESTING",
+      displayName,
+      configuration,
+      metadata: {},
+      consecutiveFailures: 0,
+      createdAt: stamp,
+      updatedAt: stamp,
+    };
+    const health = await adapter.healthCheck(probe, {
+      connection: probe,
+      credentials: input.credentials,
+      correlationId: crypto.randomUUID(),
+    });
+    if (health.status !== "HEALTHY") {
+      throw new ServerOperationError(
+        "EXTERNAL_SERVICE_UNAVAILABLE",
+        502,
+        "Glovo could not verify access to this vendor. Check the Partner API credentials, chain and store ID.",
+      );
+    }
+    const connection = await this.configureProviderConnection({
+      id,
+      branchId: input.branchId,
+      providerId: glovoDefinition.id,
+      environment: input.environment,
+      displayName,
+      configuration,
+      credentials: input.credentials,
+      secretReference: `managed://seramet/${this.actor.tenantId}/${id}`,
+    });
+    await this.configureExternalMapping({
+      connectionId: id,
+      branchId: input.branchId,
+      resourceType: "STORE",
+      internalId: input.branchId,
+      externalId: input.storeId,
+      status: "MAPPED",
+      reviewConfirmed: true,
+      metadata: { displayName: input.storeName },
+    });
+    await this.attachChannelConnection(input.orderChannelId, id);
+    return { connection, store: { storeId: input.storeId, name: input.storeName } };
   }
 
   /** Step 1 of linking Uber Eats: the Uber sign-in URL for this branch. */
@@ -4094,12 +4236,12 @@ export class OnboardingService {
     // characters); a new one gets an id that stays unique however long the connection id is.
     const existing = await this.db
       .prepare(
-        `SELECT id FROM provider_mappings
+        `SELECT id,created_at FROM provider_mappings
          WHERE tenant_id=? AND connection_id=? AND resource_type=? AND LOWER(external_id)=LOWER(?)
          ORDER BY created_at LIMIT 1`,
       )
       .bind(this.actor.tenantId, input.connectionId, input.resourceType, input.externalId)
-      .first<{ id: string }>();
+      .first<{ id: string; created_at: string }>();
     const id =
       existing?.id ??
       uniqueStableId("mapping", `${input.connectionId}:${input.resourceType}:${input.externalId}`);
@@ -4121,7 +4263,7 @@ export class OnboardingService {
         confidenceBps: input.confidenceBps ?? null,
         availabilitySyncSupported: provider.definition.capabilities.includes("SYNC_AVAILABILITY"),
       },
-      createdAt: stamp,
+      createdAt: existing?.created_at ?? stamp,
       updatedAt: stamp,
     });
     await this.db.batch([

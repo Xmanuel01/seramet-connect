@@ -360,6 +360,37 @@ export function closeCompatibleDrawer(
   return finalizeDrawer(state, actor, count, policy);
 }
 
+/** Reopen only the active, assigned branch's day; preserve all prior snapshots. */
+export function reopenBusinessDay(
+  state: TransactionState,
+  actor: ServerActor,
+  input: { dayCloseId: unknown; reason: unknown },
+) {
+  scope(actor, actor.tenantId, actor.branchId, permissions.dayCloseReopen);
+  if (state.tenantId !== actor.tenantId)
+    throw new DailyClosingError("Closing requires the authorized active tenant and branch", 403);
+  if (
+    typeof input.dayCloseId !== "string" ||
+    typeof input.reason !== "string" ||
+    !input.reason.trim()
+  )
+    throw new DailyClosingError("Day-close identifier and reopen reason are required");
+  const day = state.paymentOperations?.dayCloses.find(
+    (candidate) =>
+      candidate.id === input.dayCloseId &&
+      candidate.tenantId === actor.tenantId &&
+      candidate.branchId === actor.branchId,
+  );
+  if (!day || day.status !== "CLOSED")
+    throw new DailyClosingError("Closed business day was not found in the active branch");
+  return new ReconciliationEngine().reopenDay(state, {
+    tenantId: actor.tenantId,
+    dayCloseId: day.id,
+    actor: actor.name,
+    reason: input.reason,
+  });
+}
+
 export function closeBusinessDay(
   state: TransactionState,
   actor: ServerActor,
