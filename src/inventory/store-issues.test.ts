@@ -59,7 +59,12 @@ for (const provider of ["sqlite", "postgres"] as const) {
     let counter = 0;
     const key = () => `key-${provider}-${++counter}`;
     const number = () => `SIV-${provider}-${++counter}`;
-    const today = "2026-11-11";
+    // Forecasting uses a rolling UTC business-date window. Keep fixture movements
+    // inside that window irrespective of the date on which CI runs.
+    const today = new Date().toISOString().slice(0, 10);
+    const openingDate = new Date(`${today}T00:00:00.000Z`);
+    openingDate.setUTCDate(openingDate.getUTCDate() - 10);
+    const openingBusinessDate = openingDate.toISOString().slice(0, 10);
 
     const balance = async (itemId = "item-rice") =>
       db
@@ -239,7 +244,7 @@ for (const provider of ["sqlite", "postgres"] as const) {
           sourceType: "OPENING",
           sourceId: `opening-${itemId}`,
           idempotencyKey: `opening-${provider}-${itemId}`,
-          businessDate: "2026-11-01",
+          businessDate: openingBusinessDate,
         });
       }
     }, 120_000);
