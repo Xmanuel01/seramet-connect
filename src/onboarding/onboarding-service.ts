@@ -4236,12 +4236,12 @@ export class OnboardingService {
     // characters); a new one gets an id that stays unique however long the connection id is.
     const existing = await this.db
       .prepare(
-        `SELECT id FROM provider_mappings
+        `SELECT id,created_at FROM provider_mappings
          WHERE tenant_id=? AND connection_id=? AND resource_type=? AND LOWER(external_id)=LOWER(?)
          ORDER BY created_at LIMIT 1`,
       )
       .bind(this.actor.tenantId, input.connectionId, input.resourceType, input.externalId)
-      .first<{ id: string }>();
+      .first<{ id: string; created_at: string }>();
     const id =
       existing?.id ??
       uniqueStableId("mapping", `${input.connectionId}:${input.resourceType}:${input.externalId}`);
@@ -4263,7 +4263,7 @@ export class OnboardingService {
         confidenceBps: input.confidenceBps ?? null,
         availabilitySyncSupported: provider.definition.capabilities.includes("SYNC_AVAILABILITY"),
       },
-      createdAt: existingMapping?.created_at ?? stamp,
+      createdAt: existing?.created_at ?? stamp,
       updatedAt: stamp,
     });
     await this.db.batch([
