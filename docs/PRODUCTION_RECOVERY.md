@@ -1,17 +1,16 @@
 # Production Recovery Gate
 
-Status: **IMPLEMENTED, NOT YET EXECUTED AGAINST PRODUCTION**. No production
-restore, migration, role creation or secret provisioning is performed by this change.
+Status as of 2026-12-13: **PUBLIC APPLICATION SCHEMA RESTORE VERIFIED; FULL
+OPERATIONAL RECOVERY NOT CERTIFIED**. Production was read only; restoration ran
+in an isolated PostgreSQL 17 container. No production restore, migration, role
+creation or secret provisioning was performed.
 
-> Update 2026-12-13 (read-only check): the paragraph below is out of date. The
-> production project now holds the full application schema (39 migrations, 328
-> tables, about 134 MB). Its backup recovery points and point-in-time recovery
-> were not readable over SQL and remain unverified; see
-> [PRODUCTION_BACKUP_RESTORE_RUNBOOK.md](PRODUCTION_BACKUP_RESTORE_RUNBOOK.md).
-
-~~The dedicated production project currently has no application tables, no native
-backup recovery points and no enabled point-in-time recovery.~~ An empty project
-and successful PostgreSQL tests are not evidence of production recoverability.
+[Run 49088142973](https://github.com/Xmanuel01/seramet-connect/actions/runs/49088142973)
+passed for approved main revision `88223c7a549339a43bdb9efb39f16d35da77596b`,
+project `qnhqylslyhxjcksuhgyq`, with 328 public tables. The previous empty-project
+description is historical and incorrect for this observation. Current managed
+backups and PITR remain unverified, not absent or disabled. See
+[current recovery evidence](PRP_RECOVERY_EVIDENCE.md) for coverage and blockers.
 
 ## Manual Verification
 

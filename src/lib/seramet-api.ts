@@ -4,6 +4,10 @@ import {
   StoreMenuError,
 } from "@/integrations/marketplace/store-menu";
 import {
+  readMarketplacePolicy,
+  saveMarketplacePolicy,
+} from "@/integrations/marketplace/policy-service";
+import {
   exchangeUberAuthorizationCode,
   listUberStores,
   sealUberLinkTicket,
@@ -74,6 +78,8 @@ import { OrderChannelValidationError } from "@/orders/order-channel-service";
 import { handleOperationsApi } from "@/server/operations-api";
 import { handleOfflineSyncApi } from "@/server/offline-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
+import { requireFullAuthentication } from "@/server/pos-auth-service";
+import { validActionKey } from "@/integrations/marketplace/manual-actions";
 import { handleInventoryApi } from "@/server/inventory-api";
 import { handleCookbookApi } from "@/server/cookbook-api";
 import { handleKitchenAnalyticsApi } from "@/server/kitchen-analytics-api";
@@ -114,6 +120,13 @@ type MutationRequest = {
   idempotencyKey?: string;
   expectedRevision?: number;
 };
+
+function marketplaceActionKey(request: Request, bodyKey: unknown) {
+  const key = bodyKey ?? request.headers.get("idempotency-key");
+  if (!validActionKey(key))
+    throw new SerametHttpError(400, "A valid marketplace idempotencyKey is required");
+  return key;
+}
 
 function authorizeMarketplaceConnection(actor: ServerActor, connectionId: string) {
   const connection = getConfigurationRepository()
@@ -647,6 +660,31 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       });
     }
 
+    if (url.pathname === "/api/seramet/integrations/marketplace/policy") {
+      const actor = await requirePermission(request, env, permissions.settingsIntegrationManage);
+      requireFullAuthentication(actor);
+      if (!env.SERAMET_DB) throw new SerametHttpError(503, "Database unavailable");
+      if (request.method === "GET") {
+        const connectionId = url.searchParams.get("connectionId");
+        if (!connectionId) throw new SerametHttpError(400, "connectionId is required");
+        return json({
+          ok: true,
+          ...(await readMarketplacePolicy(env.SERAMET_DB, actor, connectionId)),
+        });
+      }
+      if (request.method === "POST") {
+        await new DatabaseRateLimiter(env.SERAMET_DB).consume(
+          `${actor.tenantId}:${actor.id}:settings:marketplace-policy`,
+          sensitiveRateLimits.configuration,
+        );
+        return json({
+          ok: true,
+          ...(await saveMarketplacePolicy(env.SERAMET_DB, actor, await readJson(request))),
+        });
+      }
+      throw new SerametHttpError(405, "Method not allowed");
+    }
+
     if (url.pathname === "/api/seramet/integrations/marketplace/store-menu") {
       if (request.method === "GET") {
         const actor = await requirePermission(request, env, permissions.integrationsMenuSync);
@@ -719,6 +757,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         available?: boolean;
         quantityAvailable?: number;
         connectionIds?: string[];
+        idempotencyKey?: string;
         restoreAt?: string;
         reason?: string;
         resourceType?: "ITEM" | "MODIFIER";
@@ -735,28 +774,39 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       )
         throw new SerametHttpError(400, "Invalid restoration time or reason");
       if (
-        input.connectionIds !== undefined &&
-        (!Array.isArray(input.connectionIds) ||
-          !input.connectionIds.length ||
-          input.connectionIds.some((id) => typeof id !== "string" || !id))
+        !Array.isArray(input.connectionIds) ||
+        !input.connectionIds.length ||
+        input.connectionIds.some((id) => typeof id !== "string" || !id)
       )
         throw new SerametHttpError(400, "Select at least one valid marketplace connection");
-      const queued = await createIntegrationRuntime(env).queueAvailabilitySync({
+      const result = await createIntegrationRuntime(env).queueManualAvailability({
         tenantId: actor.tenantId,
         branchId: input.branchId,
         internalItemId: input.internalItemId,
         available: input.available,
-        manual: true,
+        idempotencyKey: marketplaceActionKey(request, input.idempotencyKey),
         resourceType: input.resourceType,
         actorId: actor.id,
         ...(input.restoreAt ? { restoreAt: input.restoreAt } : {}),
         ...(input.reason ? { reason: input.reason } : {}),
-        ...(input.connectionIds ? { connectionIds: input.connectionIds } : {}),
+        connectionIds: input.connectionIds,
         ...(input.quantityAvailable === undefined
           ? {}
           : { quantityAvailable: input.quantityAvailable }),
       });
-      return json({ ok: true, queued }, 202);
+      const complete = result.outcomes.every(
+        ({ status }) => !["REJECTED", "UNKNOWN", "DEAD_LETTER"].includes(status),
+      );
+      return json(
+        { ok: complete, ...result },
+        complete
+          ? 202
+          : result.queued.length
+            ? 207
+            : result.outcomes.some(({ status }) => status === "UNKNOWN")
+              ? 503
+              : 400,
+      );
     }
 
     if (
@@ -802,6 +852,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         status?: string;
         startsAt?: string;
         resumeAt?: string;
+        idempotencyKey?: string;
       }>(request);
       if (
         !input.connectionId ||
@@ -818,7 +869,12 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         actor.tenantId,
         input.connectionId,
         input.status as import("@/integrations/marketplace/types").MarketplaceStoreStatus,
-        { startsAt: input.startsAt, resumeAt: input.resumeAt, actorId: actor.id },
+        {
+          startsAt: input.startsAt,
+          resumeAt: input.resumeAt,
+          actorId: actor.id,
+          idempotencyKey: marketplaceActionKey(request, input.idempotencyKey),
+        },
       );
       return json({ ok: true, queued }, 202);
     }

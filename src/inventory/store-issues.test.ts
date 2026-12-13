@@ -111,6 +111,9 @@ for (const provider of ["sqlite", "postgres"] as const) {
       });
 
     beforeAll(async () => {
+      // Keep the fixed issue dates inside the forecast/consumption lookback window.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(`${today}T12:00:00Z`));
       if (provider === "sqlite") {
         const sqlite = createMigratedTestDatabase();
         db = sqlite;
@@ -249,7 +252,11 @@ for (const provider of ["sqlite", "postgres"] as const) {
       }
     }, 120_000);
     afterAll(async () => {
-      await close?.();
+      try {
+        await close?.();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("a request moves no stock until it is approved and issued at average cost", async () => {

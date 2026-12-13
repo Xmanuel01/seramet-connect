@@ -252,37 +252,64 @@ describe("frequent sweeps write a job only when there is work", () => {
     expect((await sweepTenants(db)).GUEST_NOTIFICATION_DISPATCH).toEqual([busy]);
   });
 
-  it("schedules availability restoration without a held order and recovers pending publication", async () => {
-    await db
-      .prepare(
-        `INSERT INTO provider_mappings (tenant_id,id,branch_id,connection_id,provider_id,resource_type,internal_id,external_id,status,sync_status,metadata_json,created_at,updated_at)
-      VALUES (?,'timer',?,'connection','provider','ITEM','item','external','MAPPED','SYNCED',?,?,?)`,
-      )
-      .bind(
-        busy,
-        branch,
-        JSON.stringify({
-          metadata: {
-            availabilityOverride: { version: "v1", available: false, restoreAt: minutesFrom(-1) },
-          },
-        }),
-        minutesFrom(-5),
-        minutesFrom(-5),
-      )
-      .run();
-    expect((await sweepTenants(db)).SCHEDULED_ORDER_RELEASE).toEqual([busy]);
-    await db
-      .prepare(
-        "UPDATE provider_mappings SET metadata_json = ?, sync_status = 'PENDING' WHERE id = 'timer'",
-      )
-      .bind(
-        JSON.stringify({ metadata: { availabilityOverride: { version: "v2", available: true } } }),
-      )
-      .run();
-    expect((await sweepTenants(db)).SCHEDULED_ORDER_RELEASE).toEqual([busy]);
-    await db.exec("UPDATE provider_mappings SET sync_status = 'SYNCED' WHERE id = 'timer'");
-    expect((await sweepTenants(db)).SCHEDULED_ORDER_RELEASE).toEqual([]);
-  });
+  it.each(["ITEM", "MODIFIER", "STORE"])(
+    "schedules %s restoration without a held order and recovers pending publication",
+    async (resource) => {
+      const key = resource === "STORE" ? "storeOverride" : "availabilityOverride";
+      const deadline = resource === "STORE" ? "resumeAt" : "restoreAt";
+      await db
+        .prepare(
+          `INSERT INTO provider_mappings (tenant_id,id,branch_id,connection_id,provider_id,resource_type,internal_id,external_id,status,sync_status,metadata_json,created_at,updated_at)
+      VALUES (?,'timer',?,'connection','provider',?,'item','external','MAPPED','SYNCED',?,?,?)`,
+        )
+        .bind(
+          busy,
+          branch,
+          resource,
+          JSON.stringify({
+            metadata: {
+              [key]: { version: "v1", [deadline]: minutesFrom(-1) },
+            },
+          }),
+          minutesFrom(-5),
+          minutesFrom(-5),
+        )
+        .run();
+      expect((await sweepTenants(db)).SCHEDULED_ORDER_RELEASE).toEqual([busy]);
+      await db
+        .prepare(
+          "UPDATE provider_mappings SET metadata_json = ?, sync_status = 'PENDING' WHERE id = 'timer'",
+        )
+        .bind(JSON.stringify({ metadata: { [key]: { version: "v2" } } }))
+        .run();
+      expect((await sweepTenants(db)).SCHEDULED_ORDER_RELEASE).toEqual([busy]);
+      await db.exec("UPDATE provider_mappings SET sync_status = 'SYNCED' WHERE id = 'timer'");
+      expect((await sweepTenants(db)).SCHEDULED_ORDER_RELEASE).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["ITEM", "priceOverride", "confirmedPriceVersion"],
+    ["ORDER", "readyTimeOverride", "confirmedReadyVersion"],
+  ] as const)(
+    "recovers unconfirmed %s edits even without an outbox row",
+    async (type, key, confirmed) => {
+      const metadata = { [key]: { version: "v2" }, [confirmed]: "v1" };
+      await db
+        .prepare(
+          `INSERT INTO provider_mappings (tenant_id,id,branch_id,connection_id,provider_id,resource_type,internal_id,external_id,status,sync_status,metadata_json,created_at,updated_at)
+       VALUES (?,'edit',?,'connection','provider',?,'item','external','MAPPED','SYNCED',?,?,?)`,
+        )
+        .bind(busy, branch, type, JSON.stringify({ metadata }), minutesFrom(-5), minutesFrom(-5))
+        .run();
+      expect((await sweepTenants(db)).SCHEDULED_ORDER_RELEASE).toEqual([busy]);
+      await db
+        .prepare("UPDATE provider_mappings SET metadata_json=? WHERE id='edit'")
+        .bind(JSON.stringify({ metadata: { ...metadata, [confirmed]: "v2" } }))
+        .run();
+      expect((await sweepTenants(db)).SCHEDULED_ORDER_RELEASE).toEqual([]);
+    },
+  );
 
   it("checks the end-of-day summary only for restaurants with recipients", async () => {
     await record(db, "payments:closingPolicies", "empty", "", { recipientUserIds: [] });

@@ -1,3 +1,4 @@
+import { GuestOrderReview } from "@/components/app/GuestOrderReview";
 import { clearInteractiveSignIn, revokeAllBrowserSessions } from "@/lib/auth-client";
 import { emptyRecords } from "@/lib/empty-records";
 import { useAttendanceDelays } from "@/hooks/use-attendance-delays";
@@ -45,6 +46,7 @@ import { Logo } from "./Logo";
 import { CommandPalette } from "./CommandPalette";
 import { cn } from "@/lib/utils";
 import { useAppContext } from "@/lib/app-context";
+import { kitchenDisplayAvailability } from "@/kitchen/kds-availability";
 import { permissions as permissionCodes } from "@/platform/permissions";
 import type { PermissionCode } from "@/platform/types";
 import { Btn } from "@/components/app/ui";
@@ -206,6 +208,7 @@ export function AppShell({
     currentUser,
     canSwitchBranch,
     canUseAllBranchScope,
+    isAllBranches,
     switchableBranchRecords,
     platformState,
   } = useAppContext();
@@ -246,6 +249,9 @@ export function AppShell({
       search: { store: connection.id },
       child: true,
     }));
+  const showKitchenDisplay =
+    kitchenDisplayAvailability(platformState.branches, activeTenantId, branchId, isAllBranches) ===
+    "ENABLED";
   const visibleNavGroups = getVisibleNavGroups(
     role,
     branch,
@@ -257,6 +263,7 @@ export function AppShell({
       ...group,
       items: group.items
         .filter((item) => item.to !== "/enterprise" || tenantBranchCount > 1)
+        .filter((item) => item.to !== "/kitchen" || showKitchenDisplay)
         // Each linked marketplace store gets its own entry under Marketplace.
         .flatMap((item) =>
           item.to === "/marketplace" ? [item, ...marketplaceStoreItems] : [item],
@@ -1129,6 +1136,7 @@ export function AppShell({
           </DialogContent>
         </Dialog>
 
+        <GuestOrderReview />
         {bare ? (
           <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>
         ) : (
