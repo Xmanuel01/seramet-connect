@@ -400,7 +400,7 @@ function MarketplaceControlCentre() {
   );
 
   const previewSync = async () => {
-    if (!selectedConnectionId) return setNotice("Select a store first.");
+    if (!selectedConnectionId) return setNotice("Choose a store first.");
     setWorking(true);
     try {
       const response = await fetch(
@@ -419,7 +419,7 @@ function MarketplaceControlCentre() {
         return;
       setPreview(payload.preview);
       setPreviewMenu(payload.menu);
-      setNotice("Preview generated from the current Seramet menu and mappings.");
+      setNotice("Preview ready.");
     } catch (error) {
       if (currentScope.current === scope && currentConnection.current === selectedConnectionId)
         setNotice(error instanceof Error ? error.message : "Menu preview failed");
@@ -429,7 +429,7 @@ function MarketplaceControlCentre() {
   };
 
   const syncMenu = async () => {
-    if (!preview) return setNotice("Preview the menu before synchronizing.");
+    if (!preview) return setNotice("Preview the menu first.");
     await postAction(
       "/api/seramet/integrations/marketplace/menu-sync",
       {
@@ -443,7 +443,7 @@ function MarketplaceControlCentre() {
 
   const syncIncremental = async (kind: "availability" | "price") => {
     if (!previewMenu?.items.length || !selectedConnectionId)
-      return setNotice("Preview the current menu before queuing an incremental sync.");
+      return setNotice("Preview the menu first.");
     if (kind === "availability") {
       if (!selectedConnection) return;
       return submitAvailability(
@@ -538,7 +538,7 @@ function MarketplaceControlCentre() {
     postAction(
       "/api/seramet/integrations/workers/recover-marketplace-orders",
       { connectionId: selectedConnectionId },
-      "Recovery check completed. Review orders and exceptions for results.",
+      "Open orders brought in from the app.",
     );
 
   async function postAction(path: string, body: unknown, success: string, attempt?: ManualAttempt) {
@@ -693,7 +693,7 @@ function MarketplaceControlCentre() {
   return (
     <AppShell
       title={store ? store.displayName : "Marketplace"}
-      subtitle={`${branchLabel} · Manage online orders and stores`}
+      subtitle={branchLabel}
       actions={
         <>
           {hasPermission(permissions.financeView) && canOpenClosing && (
@@ -757,7 +757,7 @@ function MarketplaceControlCentre() {
       )}
       {connections.some((connection) => connection.metadata["localSimulation"]) && (
         <div className="mb-4 border-l-4 border-warning bg-warning-soft px-4 py-2 text-sm">
-          Local simulation · sample orders · no marketplace requests
+          Test mode · sample orders
         </div>
       )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -1062,7 +1062,7 @@ function MarketplaceControlCentre() {
                         void postAction(
                           "/api/seramet/integrations/marketplace/decision/recover",
                           { branchId, recordId: decision.id },
-                          "Provider decision verified and POS updated.",
+                          "Done. The order is updated.",
                         )
                       }
                     >
@@ -1568,7 +1568,7 @@ function MarketplaceControlCentre() {
                         <div className="min-w-0">
                           <div className="truncate text-[12px] font-semibold">{operation.name}</div>
                           <div className="truncate text-[10px] text-muted-foreground">
-                            {operation.externalId ?? "No external ID"}
+                            {operation.externalId ?? "—"}
                           </div>
                         </div>
                         <Status>{operation.operation.replaceAll("_", " ")}</Status>
@@ -1747,7 +1747,7 @@ function MarketplaceControlCentre() {
                     )}
                   />
                   <Mini
-                    label="Unmapped"
+                    label="Unlinked products"
                     value={String(
                       selectedMappings.filter((mapping) =>
                         ["UNMAPPED", "CONFLICT"].includes(mapping.status),
@@ -1836,7 +1836,7 @@ function MarketplaceControlCentre() {
 
       {tab === "EXCEPTIONS" && (
         <Panel className="mt-4">
-          <PanelHead title="Needs attention" sub="Orders and store updates that require a review" />
+          <PanelHead title="Needs attention" />
           <div className="divide-y divide-border">
             {branchOrders
               .filter((order) => order.slaWarning)
@@ -1872,7 +1872,7 @@ function MarketplaceControlCentre() {
               />
             ))}
             {!openExceptions.length && !branchOrders.some((order) => order.slaWarning) && (
-              <Empty text="No current marketplace exceptions." />
+              <Empty text="No problems." />
             )}
           </div>
         </Panel>
