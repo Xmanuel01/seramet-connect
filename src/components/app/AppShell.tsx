@@ -402,10 +402,18 @@ export function AppShell({
       }
     };
     void refreshIntegrationAlerts();
-    const timer = window.setInterval(() => void refreshIntegrationAlerts(), 60_000);
+    // A hidden tab does not poll; it catches up as soon as it is shown again.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void refreshIntegrationAlerts();
+    }, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshIntegrationAlerts();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [activeTenantId, currentUser.id, watchesIntegrations]);
 
