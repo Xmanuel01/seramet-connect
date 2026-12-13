@@ -20,3 +20,11 @@ and require fresh review on expiry/catalogue changes. Existing green CI missed
 these cases. Blocker: revised browser regressions, fresh CI, review resolution
 and exact-candidate approval on [#290](https://github.com/Xmanuel01/seramet-connect/pull/290).
 Track via #289/#292; verify all three cases and reject duplicate publication.
+
+Update: #290 at a78e3b10a7c134e7380a6fbfc0ccc1fa0cf00eef addresses all three
+findings. Eight local menu-import browser cases passed, including stale confirmation,
+transient retry and newer-state preservation. Three review threads resolved.
+[Browser](https://github.com/Xmanuel01/seramet-connect/actions/runs/49094487288),
+[menu PostgreSQL](https://github.com/Xmanuel01/seramet-connect/actions/runs/49094487286)
+and [CI](https://github.com/Xmanuel01/seramet-connect/actions/runs/49094487381) passed.
+Still open until remaining release gates and live verification.

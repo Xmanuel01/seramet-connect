@@ -18,3 +18,10 @@ TD-003/004: [database diagnostics and TD-289-database-advisors](PRP_DATABASE_EVI
 [active version and resource evidence](PRP_CLOUDFLARE_EVIDENCE.md) and
 [recovery coverage](PRP_RECOVERY_EVIDENCE.md) supersede historical environment claims.
 Do not remove database indexes based only on cumulative usage counters.
+
+TD-001: see [HC-001 through HC-011](HARDCODED_FEATURES.md), candidate #295.
+The two-store Playwright regression passed locally (57 s); the new runner and
+test are included at 07d47a31cefdd5f583d217546d03c1e0169311ad. No operational
+sign-off inferred. Retry identity survives a dropped response on the mounted
+route but not a full browser restart. Before provider acceptance verify a lost
+acknowledgement against sandbox state and reconcile before issuing a new action.

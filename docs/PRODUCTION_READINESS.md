@@ -40,4 +40,24 @@ access and identity. Required: green isolated correction PR, review resolution,
 exact owner approval, current rollback compatibility, post-merge Worker identity
 and authenticated read-only marketplace smoke. No synthetic live orders.
 
+The [read-only runtime check](https://github.com/Xmanuel01/seramet-connect/actions/runs/49093881979)
+passed on 88223c7a. [#295](https://github.com/Xmanuel01/seramet-connect/pull/295) revision
+f93b43b27f733db632f0b65887419d813b8d48f6 incorporates the current #290 candidate,
+not a production release SHA. [Finance 16/17](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095287177)
+and [menu PostgreSQL](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095287257)
+passed. Revalidate on main after #290 and #291, including changes to API clients
+requiring marketplace action keys. Do not use a preview build as proof of promotion.
+
+Latest #295 review head at this checkpoint: 07d47a31cefdd5f583d217546d03c1e0169311ad.
+All seven earlier threads answered and resolved. [Browser regression and scope](https://github.com/Xmanuel01/seramet-connect/blob/07d47a31cefdd5f583d217546d03c1e0169311ad/docs/PRP_MARKETPLACE_REMEDIATION.md).
+Fresh workflow IDs (links, not pass claims):
+[CI](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869480),
+[contract](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869439),
+[finance](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869436),
+[browser](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869444),
+[POS](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869432),
+[menu](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869513),
+[operational demo](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869515).
+Reconfirm actual conclusions and head before relying on any run.
+
 Owner requested merge of documentation PR #291 and marketplace deployment. Inspected head 735690b5b654266fbc8c7aa8f043656900b1df00: [Seramet CI run 49084874208](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208) failed dependency audit, with cross-spawn critical/high and minimatch moderate findings; downstream validation skipped. CRM and recovery fixture jobs passed. The documentation diff is limited to eight Markdown files; the base dependency problem is tracked by KI-001 and separate PR #290. Cloudflare bot [reported success for the PR branch build](https://github.com/Xmanuel01/seramet-connect/pull/291#issuecomment-7668581993) at 08:03 UTC, but current production routing/build, schema and rollback remain unverified. Attempted read-only requests to live/operational/ready endpoints via available web access; retrieval unavailable, not evidence of site downtime. No Cloudflare deployment or workflow dispatch capability available. Impact: cannot certify or intentionally promote the current candidate. Next: review and authorize #290 independently, rerun required checks on the actual release candidate, verify live identity and compatible rollback, then use authorized Cloudflare release path and record deployment evidence. Do not bypass CI or promote the docs branch as a release workaround.

@@ -7,14 +7,14 @@ and [#292](https://github.com/Xmanuel01/seramet-connect/issues/292).
 
 | Phase | Status | Evidence or outstanding acceptance |
 | --- | --- | --- |
-| 0A-C | Reopened | [KI-001](KNOWN_ISSUES.md); #290 requires review and protected merge; update #291 afterwards |
+| 0A-C | Candidate only | [KI-001](KNOWN_ISSUES.md); #290 a78e3b10 review threads resolved, protected merge pending; update #291 afterwards |
 | 0D | Waived | No staging activation or pass claimed |
 | 0E | Partial | [Recovery](PRP_RECOVERY_EVIDENCE.md) passed for public schema only |
 | 0F / 1 | Partial | [Worker](PRP_CLOUDFLARE_EVIDENCE.md) and [DB](PRP_DATABASE_EVIDENCE.md) identity confirmed; rollback and sustained metrics pending |
-| 2 / 3 | Blocked | Reject missing cash prerequisites; verify no silent acceptance, duplicate references, missing journals or stock movements on disposable native PostgreSQL |
+| 2 / 3 | Blocked | [#293](https://github.com/Xmanuel01/seramet-connect/pull/293) 8adb109d rejects missing cash prerequisites. Local regression and reported checks passed, not integrated. Verify complete journal, duplicate and stock reconciliation. |
 | 4 | Pending | Existing Release 5B: verify scoped close/reopen, cutoff, reports, drawer and journal reconciliation; separate fiscal branches not integrated |
-| 5 | Blocked | Validate original command identity and offline replay across terminals and reconnects |
-| 6 | Pending | Marketplace baseline present; corrections, authorized UI, provider acknowledgements and physical device acceptance pending |
+| 5 | Blocked | #293 guards altered offline retry commands, not on main. Verify complete replay across terminals and reconnects. |
+| 6 | Pending | Marketplace baseline present; [#295](https://github.com/Xmanuel01/seramet-connect/pull/295) candidate only. Authorized UI, provider acknowledgements and physical device acceptance pending. |
 | 7 | Partial | [Advisors](PRP_DATABASE_EVIDENCE.md); fresh audit, permission and bundle gates required |
 | 8 | Partial | Point queue checks are not end-to-end alerts or failover |
 | 9 | Not certified | No completed 14-hour continuous run with closing reconciliation |
