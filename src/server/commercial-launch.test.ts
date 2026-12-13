@@ -698,7 +698,11 @@ describe.sequential("commercial launch foundation", () => {
       SERAMET_ENABLE_DEV_AUTH: "false",
       SERAMET_ENABLE_LOCAL_DATABASE: "false",
       SERAMET_ALLOW_TEST_PROVIDERS: "false",
-      SERAMET_VERSION_METADATA: { id: "9f6c1d2e-version", tag: "", timestamp: "2026-12-13T10:00:00Z" },
+      SERAMET_VERSION_METADATA: {
+        id: "9f6c1d2e-version",
+        tag: "",
+        timestamp: "2026-12-13T10:00:00Z",
+      },
     } as SerametEnv;
 
     const operational = await handleSerametApiRequest(

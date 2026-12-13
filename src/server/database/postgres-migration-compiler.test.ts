@@ -7,7 +7,9 @@ import {
 describe("SQLite-to-PostgreSQL trigger compilation", () => {
   it("provides a TEXT JSON-array iterator for CRM branch scope queries", () => {
     expect(postgresCompatibilityPrelude).toContain("FUNCTION json_each(document TEXT)");
-    expect(postgresCompatibilityPrelude).toContain("pg_catalog.jsonb_array_elements_text(document::pg_catalog.jsonb)");
+    expect(postgresCompatibilityPrelude).toContain(
+      "pg_catalog.jsonb_array_elements_text(document::pg_catalog.jsonb)",
+    );
     expect(postgresCompatibilityPrelude).toContain("RETURNS TABLE(key TEXT, value TEXT)");
   });
 
