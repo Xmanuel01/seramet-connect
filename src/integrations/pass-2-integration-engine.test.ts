@@ -977,12 +977,20 @@ describe("Pass 3 marketplace acceptance", () => {
     const f = fixture();
     await f.ready;
     const tooLate = new Date(Date.now() + 8 * 24 * 60 * 60_000).toISOString();
+    const snapshot = async () =>
+      structuredClone({
+        outbox: await f.repository.listOutbox(DEMO_TENANT_ID),
+        mappings: await f.repository.listMappings(DEMO_TENANT_ID),
+      });
+    const before = await snapshot();
     await expect(
       f.runtime.queueStoreStatus(DEMO_TENANT_ID, connectionId, "PAUSED", { startsAt: tooLate }),
     ).rejects.toThrow("start time");
+    expect(await snapshot()).toEqual(before);
     await expect(
       f.runtime.queueStoreStatus(DEMO_TENANT_ID, connectionId, "PAUSED", { resumeAt: tooLate }),
     ).rejects.toThrow("reopening time");
+    expect(await snapshot()).toEqual(before);
     await expect(
       f.runtime.queueAvailabilitySync({
         tenantId: DEMO_TENANT_ID,
@@ -994,6 +1002,7 @@ describe("Pass 3 marketplace acceptance", () => {
         restoreAt: tooLate,
       }),
     ).rejects.toThrow("restoration time");
+    expect(await snapshot()).toEqual(before);
   });
 
   it("HC-007 rejects fractional, zero and over-maximum preparation minutes server-side", async () => {

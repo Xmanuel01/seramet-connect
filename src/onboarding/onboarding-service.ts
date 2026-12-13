@@ -3,6 +3,7 @@ import type { ManualMenuItemCreateInput, MenuItemUpdateInput } from "@/onboardin
 import { isCurrentFlow, onboardingStepNumber } from "@/onboarding/onboarding-steps";
 import { parseCsvRows, parseXlsxRows } from "@/lib/menu-import-export";
 import { getProviderRegistry } from "@/integrations/provider-registry";
+import { marketplacePolicySchema } from "@/integrations/marketplace/policies";
 import { uberEatsDefinition } from "@/integrations/delivery/uber-eats/adapter";
 import {
   configureUberStoreIntegration,
@@ -3617,17 +3618,52 @@ export class OnboardingService {
       input.id ?? stableId("connection", `${input.providerId}:${input.branchId ?? "tenant"}`);
     const existing = await this.db
       .prepare(
-        `SELECT provider_id,branch_id,secret_reference
+        `SELECT provider_id,branch_id,secret_reference,environment,payload_json
          FROM provider_connections WHERE tenant_id=? AND id=?`,
       )
       .bind(this.actor.tenantId, id)
-      .first<{ provider_id: string; branch_id: string | null; secret_reference: string | null }>();
+      .first<{
+        provider_id: string;
+        branch_id: string | null;
+        secret_reference: string | null;
+        environment: string;
+        payload_json: string;
+      }>();
     const requestedBranchId = input.branchId ?? null;
     if (
       existing &&
       (existing.provider_id !== input.providerId || existing.branch_id !== requestedBranchId)
     ) {
       throw validation("Provider connection identity cannot be reassigned");
+    }
+    // Relinking supplies fresh channel and store metadata, not an instruction to
+    // discard that store's policy. Never inherit unrelated provider configuration.
+    const delivery = provider.definition.category === "DELIVERY";
+    const storeId = input.configuration?.["externalStoreId"];
+    if (delivery && existing?.environment === input.environment) {
+      const previous = parseJson<{ configuration?: Record<string, unknown> }>(
+        existing.payload_json,
+        {},
+      ).configuration;
+      const priorId = previous?.["externalStoreId"];
+      if (
+        previous &&
+        typeof priorId === "string" &&
+        priorId.trim() &&
+        (storeId === undefined || storeId === priorId)
+      ) {
+        const routing = Object.fromEntries(
+          ["externalStoreId", "externalStoreName", "orderChannelId"]
+            .filter((key) => Object.hasOwn(previous, key))
+            .map((key) => [key, previous[key]]),
+        );
+        const retained = Object.fromEntries(
+          Object.keys(marketplacePolicySchema.shape)
+            .filter((key) => Object.hasOwn(previous, key))
+            .map((key) => [key, previous[key]]),
+        );
+        input = { ...input, configuration: { ...routing, ...input.configuration, ...retained } };
+      }
     }
     let secretReference = input.secretReference ?? existing?.secret_reference ?? undefined;
     let secretVersion: string | undefined;
@@ -3670,7 +3706,9 @@ export class OnboardingService {
            VALUES (?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(tenant_id,id) DO UPDATE SET branch_id=excluded.branch_id,
              provider_id=excluded.provider_id,environment=excluded.environment,status=excluded.status,
-             secret_reference=excluded.secret_reference,payload_json=excluded.payload_json,updated_at=excluded.updated_at`,
+             secret_reference=excluded.secret_reference,
+             payload_json=CASE WHEN ?=0 OR provider_connections.payload_json=?
+               THEN excluded.payload_json ELSE NULL END,updated_at=excluded.updated_at`,
         )
         .bind(
           this.actor.tenantId,
@@ -3688,6 +3726,10 @@ export class OnboardingService {
           }),
           stamp,
           stamp,
+          // A concurrent policy write must roll back the whole relink batch,
+          // including its audit, via the NOT NULL payload constraint.
+          delivery ? 1 : 0,
+          existing?.payload_json ?? null,
         ),
       ...(secretReference && (credentials || input.secretReference)
         ? [

@@ -379,9 +379,18 @@ export async function findTenantsWithSweepWork(
          WHERE ${activeTenantFilter} AND entity_type = 'state:orders' AND status = 'HELD'
            AND payload_json LIKE '%scheduledReleaseAt%'
          UNION SELECT DISTINCT tenant_id FROM provider_mappings
-         WHERE ${activeTenantFilter} AND resource_type = 'ITEM' AND status IN ('MAPPED','AUTO_MATCHED')
-           AND metadata_json LIKE '%availabilityOverride%'
-           AND (sync_status = 'PENDING' OR metadata_json LIKE '%restoreAt%')`,
+         WHERE ${activeTenantFilter} AND status IN ('MAPPED','AUTO_MATCHED') AND (
+           (resource_type IN ('ITEM','MODIFIER') AND metadata_json LIKE '%availabilityOverride%'
+             AND (sync_status = 'PENDING' OR metadata_json LIKE '%restoreAt%'))
+           OR (resource_type = 'STORE' AND status = 'MAPPED' AND metadata_json LIKE '%storeOverride%'
+             AND (sync_status = 'PENDING' OR metadata_json LIKE '%resumeAt%'))
+           OR (resource_type = 'ITEM' AND metadata_json LIKE '%priceOverride%'
+             AND json_extract(metadata_json,'$.metadata.priceOverride.version') <>
+               COALESCE(json_extract(metadata_json,'$.metadata.confirmedPriceVersion'),''))
+           OR (resource_type = 'ORDER' AND metadata_json LIKE '%readyTimeOverride%'
+             AND json_extract(metadata_json,'$.metadata.readyTimeOverride.version') <>
+               COALESCE(json_extract(metadata_json,'$.metadata.confirmedReadyVersion'),''))
+         )`,
       ),
     INTEGRATION_OUTBOX_RECOVERY: () =>
       tenants(
