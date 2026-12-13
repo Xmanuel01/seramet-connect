@@ -3,8 +3,14 @@
 Status: **IMPLEMENTED, NOT YET EXECUTED AGAINST PRODUCTION**. No production
 restore, migration, role creation or secret provisioning is performed by this change.
 
-The dedicated production project currently has no application tables, no native
-backup recovery points and no enabled point-in-time recovery. An empty project
+> Update 2026-12-13 (read-only check): the paragraph below is out of date. The
+> production project now holds the full application schema (39 migrations, 328
+> tables, about 134 MB). Its backup recovery points and point-in-time recovery
+> were not readable over SQL and remain unverified; see
+> [PRODUCTION_BACKUP_RESTORE_RUNBOOK.md](PRODUCTION_BACKUP_RESTORE_RUNBOOK.md).
+
+~~The dedicated production project currently has no application tables, no native
+backup recovery points and no enabled point-in-time recovery.~~ An empty project
 and successful PostgreSQL tests are not evidence of production recoverability.
 
 ## Manual Verification
