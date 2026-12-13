@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
 import { FileUp, RefreshCcw, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -26,6 +26,7 @@ import { MpesaPrompts, MpesaToMatch } from "@/components/app/MpesaToMatch";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { closingPolicy } from "@/payments/daily-closing";
+import { canUseUnifiedDailyClose } from "@/finance/period-close-review";
 import { RequestError, reportError } from "@/lib/user-facing-error";
 import { humanize } from "@/finance/finance-labels";
 import { RefundsWorkspace } from "@/components/app/RefundsWorkspace";
@@ -53,6 +54,15 @@ export const Route = createFileRoute("/payment-control")({
 });
 
 function PaymentControlCentre() {
+  const { moduleAccess, permissions: granted } = useAppContext();
+  const { tab } = Route.useSearch();
+  if (tab === "daily-closing" && canUseUnifiedDailyClose(moduleAccess, granted)) {
+    return <Navigate to="/period-close" search={{ tab: "daily" }} replace />;
+  }
+  return <PaymentControlWorkspace />;
+}
+
+function PaymentControlWorkspace() {
   const engine = useTransactionEngine();
   const { state, mutate: mutateTransaction, syncFromBackend } = engine;
   const {
@@ -62,13 +72,22 @@ function PaymentControlCentre() {
     branchRecords,
     currentUser,
     hasPermission,
+    moduleAccess,
+    permissions: granted,
     isAllBranches,
     platformState,
     timeZone,
   } = useAppContext();
   const { tab } = Route.useSearch();
   const navigate = useNavigate();
-  const setTab = (next: Tab) => void navigate({ to: "/payment-control", search: { tab: next } });
+  const unifiedClosing = canUseUnifiedDailyClose(moduleAccess, granted);
+  const setTab = (next: Tab) => {
+    if (next === "daily-closing" && unifiedClosing) {
+      void navigate({ to: "/period-close", search: { tab: "daily" } });
+    } else {
+      void navigate({ to: "/payment-control", search: { tab: next } });
+    }
+  };
   const [paymentView, setPaymentView] = useState<PaymentView>("All");
   const staffName = (id: string) =>
     platformState.users.find((user) => user.id === id)?.name ??
@@ -485,21 +504,23 @@ function PaymentControlCentre() {
       <Panel className="mt-4 overflow-hidden">
         <div className="border-b border-border p-3">
           <div className="flex gap-1 overflow-x-auto">
-            {tabs.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.id}
-                onClick={() => setTab(item.id)}
-                className={cn(
-                  "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
-                  tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
+            {tabs
+              .filter((item) => !unifiedClosing || item.id !== "daily-closing")
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  onClick={() => setTab(item.id)}
+                  className={cn(
+                    "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
+                    tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
@@ -926,7 +947,7 @@ function PaymentControlCentre() {
           </div>
         )}
 
-        {tab === "daily-closing" && (
+        {tab === "daily-closing" && !unifiedClosing && (
           <DailyClosingPanel key={`${activeTenantId}:${branchId}`} engine={engine} />
         )}
       </Panel>
