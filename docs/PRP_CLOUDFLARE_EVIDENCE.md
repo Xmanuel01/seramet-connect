@@ -3,6 +3,35 @@
 Observation date: 2026-12-13 UTC. Scope: production `seramet-connect`,
 `pos.seramet.co.ke`, and the requested Supabase backup-status addendum.
 
+## PRR-289-infrastructure-verification: production R2 blocker
+
+2026-12-13, critical, open. Supersedes the earlier inconclusive R2 read.
+Tracking #289/#292, release #290, evidence #294, dependent #291/#295.
+Expected: native main build can bind the existing private bucket and publish.
+Observed: [build 8230a1c0](https://dash.cloudflare.com/8ee23e839ee7d7c26ae144aeac841c88/workers/services/view/seramet-connect/production/builds/8230a1c0-59f1-4b5a-a673-e177393b44fb)
+compiled main 268fb9e431ee99d4f23b14361e03bd3728ea2eb1 but Wrangler failed
+at Worker version creation (10:16 UTC, code 10136, seramet-production-objects).
+OAuth refresh restored deployment reads; builds API 12004 prevented CLI log access.
+The authenticated dashboard showed the deployment error and confirmed that the R2
+subscription was removed. The account requires explicit subscription restoration,
+with automatic renewal and usage billing. No purchase, new bucket, binding change
+or rollback performed. Code at this SHA: src/server/cloudflare-build-config.ts:57,
+src/server/environment.ts:243 (OBJECT_STORAGE_REQUIRED). Do not drop this binding.
+
+Active deployment 16e9c8ed-5c1e-41b9-9133-3fa34c8f862c still routes 100% to
+df74f490-1837-4036-a966-b9bf586eec73, build 88223c7a549339a43bdb9efb39f16d35da77596b.
+Both health probes returned ok, schema 39. This does not prove existing objects
+are accessible. Object-dependent operations including file imports are at risk.
+No schema or deployment configuration change in #290. Retain the active version
+as the pre-release reference; rolling back code cannot restore the subscription.
+
+Dependency: owner billing decision and restoration of the existing subscription.
+Verify original private bucket identity, accessibility, retention and recovery
+before retrying. Confirm main has not moved and matches the approved tree; if it
+has moved, re-evaluate the exact candidate instead of retrying an obsolete build.
+Acceptance: native deployment succeeds, traffic and both runtime probes match
+expected SHA/schema, authorized read-only smoke and object coverage verified.
+
 ## Updated Result After Owner Sign-In
 
 At approximately 08:58 UTC the owner requested a fresh Wrangler login and

@@ -7,7 +7,7 @@ and [#292](https://github.com/Xmanuel01/seramet-connect/issues/292).
 
 | Phase | Status | Evidence or outstanding acceptance |
 | --- | --- | --- |
-| 0A-C | Candidate only | [KI-001](KNOWN_ISSUES.md); #290 a78e3b10 review threads resolved, protected merge pending; update #291 afterwards |
+| 0A-C | Merged, not live | [KI-001](KNOWN_ISSUES.md); #290 merged at 268fb9e4, post-merge CI passed. #291 refreshed, approval pending. [R2 blocks deployment](PRP_CLOUDFLARE_EVIDENCE.md). |
 | 0D | Waived | No staging activation or pass claimed |
 | 0E | Partial | [Recovery](PRP_RECOVERY_EVIDENCE.md) passed for public schema only |
 | 0F / 1 | Partial | [Worker](PRP_CLOUDFLARE_EVIDENCE.md) and [DB](PRP_DATABASE_EVIDENCE.md) identity confirmed; rollback and sustained metrics pending |

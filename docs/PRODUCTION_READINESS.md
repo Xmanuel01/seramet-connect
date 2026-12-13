@@ -1,5 +1,27 @@
 # Current release evidence — 2026-12-13
 
+## Current disposition: promotion blocked
+
+This checkpoint supersedes the pre-merge notes below. [Owner approval](https://github.com/Xmanuel01/seramet-connect/pull/290#issuecomment-7670373955)
+for a78e3b10 was verified and [#290](https://github.com/Xmanuel01/seramet-connect/pull/290)
+merged through protection at 10:14:57 UTC. Main 268fb9e431ee99d4f23b14361e03bd3728ea2eb1
+and the approved head have identical tree f37f373c1a9094754dc1219c900a10f20cbb306f.
+[Post-merge CI](https://github.com/Xmanuel01/seramet-connect/actions/runs/49097141266)
+passed. **Not deployed**: [PRR-289-infrastructure-verification](PRP_CLOUDFLARE_EVIDENCE.md)
+records the R2 subscription blocker and exact retry gates. No staging or new resources.
+
+[#291](https://github.com/Xmanuel01/seramet-connect/pull/291) synced to main:
+1c48ad02966581ff989099a1b2616a7b7c645ec4, eight Markdown files only,
+[CI passed](https://github.com/Xmanuel01/seramet-connect/actions/runs/49097201259).
+Separate exact owner approval outstanding. All seven workflow IDs below passed
+on #295 at 07d47a31. After retargeting to main and synchronizing, head
+bf52bd505430200269253e7956f449e53242cb0f has identical tree
+def98e01d7b526faac391d52358c35b04f57a829. Check that head independently;
+refresh again if main advances. Require separate approval and successful
+deployment before authenticated marketplace smoke. No live acceptance claimed.
+
+## Earlier checkpoints
+
 Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.
 
 - Marketplace redesign [#280](https://github.com/Xmanuel01/seramet-connect/pull/280) merged 2026-11-30 at 7d21ab11108975296760f91c0e1a3e4afc9344ed. Historical Cloudflare success on 9e51cc40 is not current live identity. Main baseline 88223c7a549339a43bdb9efb39f16d35da77596b is 21 commits ahead of merge. Do not redeploy the old commit as a rollback or assume main is marketplace-only.

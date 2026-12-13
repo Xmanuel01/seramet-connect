@@ -28,3 +28,7 @@ transient retry and newer-state preservation. Three review threads resolved.
 [menu PostgreSQL](https://github.com/Xmanuel01/seramet-connect/actions/runs/49094487286)
 and [CI](https://github.com/Xmanuel01/seramet-connect/actions/runs/49094487381) passed.
 Still open until remaining release gates and live verification.
+
+10:14 UTC: #290 merged to 268fb9e4. Post-merge CI passed, native release failed
+before promotion with R2 error 10136. See [infrastructure blocker and acceptance](PRP_CLOUDFLARE_EVIDENCE.md).
+KI-001 is not verified on production. #291 validation now passes on 1c48ad02.
