@@ -85,9 +85,11 @@ try {
   await page.screenshot({ path: output + "/connections-desktop.png", fullPage: true });
   await page.goto(origin + "/marketplace");
   await page.getByText("Local simulation · sample orders · no marketplace requests").waitFor();
-  const financeLink = page.getByRole("link", { name: "Financial closing", exact: true });
-  if (await financeLink.count()) await financeLink.click();
-  else await page.getByRole("button", { name: "Financial closing", exact: true }).click();
+  assert.equal(await page.getByRole("link", { name: "Financial closing", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Financial closing", exact: true }).count(), 0);
+  await page.getByLabel("Received from", { exact: true }).waitFor();
+  await page.getByLabel("Received to", { exact: true }).waitFor();
+  await page.goto(origin + "/period-close?tab=daily");
   await page.getByRole("heading", { name: "Marketplace closing", exact: true }).waitFor();
   await page.screenshot({ path: output + "/closing-desktop.png", fullPage: true });
   await page.goto(origin + "/marketplace");
