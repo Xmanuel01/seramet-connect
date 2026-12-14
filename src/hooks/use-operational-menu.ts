@@ -214,7 +214,10 @@ export function useOperationalMenu(input: {
     if (!shown.fresh) refresh(false);
     // An open POS keeps prices current: every two minutes, and on returning to the tab once the
     // menu is more than 12 seconds old.
-    const timer = window.setInterval(() => refresh(true), BACKGROUND_REFRESH_MS);
+    // A hidden tab skips the timer; the visibility handler below catches it up on return.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") refresh(true);
+    }, BACKGROUND_REFRESH_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible" && menuCache.get(key)?.revalidate !== false)
         refresh(true);

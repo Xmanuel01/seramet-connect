@@ -29,4 +29,4 @@ CREATE INDEX idx_menu_image_library_active ON menu_image_library(active,created_
 -- Byte telemetry can exceed 2 GB per day; SQLite INTEGER is already 64-bit.
 -- POSTGRES_ONLY: ALTER TABLE menu_image_provider_usage ALTER COLUMN request_count TYPE BIGINT;
 INSERT INTO schema_migrations(version,name,checksum,applied_at)
-VALUES(41,'shared_menu_images','shared-menu-images-0041-v1',CURRENT_TIMESTAMP);
+VALUES(43,'shared_menu_images','shared-menu-images-0043-v1',CURRENT_TIMESTAMP);

@@ -313,10 +313,7 @@ function SupplierList() {
                 <Metric label="Purchase orders" value={Number(selected.order_count)} />
               </div>
 
-              <PanelHead
-                title="Supplier items"
-                sub="Supplier SKU, purchase unit, contract price and minimum order terms"
-              />
+              <PanelHead title="Supplier items" />
               {!selectedItems.length ? (
                 <div className="p-8 text-center text-[12px] text-muted-foreground">
                   No inventory items are linked to this supplier yet.
@@ -372,9 +369,8 @@ function SupplierList() {
               )}
             </>
           ) : (
-            <div className="p-8 text-center text-[13px] text-muted-foreground">
-              Create the supplier master first, then link the inventory items and commercial terms
-              used when purchasing from that supplier.
+            <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
+              Select or add a supplier.
             </div>
           )}
         </Panel>

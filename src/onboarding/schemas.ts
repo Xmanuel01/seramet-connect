@@ -184,12 +184,9 @@ const optionalMoney = z
 export const menuItemUpdateRequestSchema = z
   .object({
     name: z.string().trim().min(1).max(160),
-    categoryCode: z
-      .string()
-      .trim()
-      .min(1)
-      .max(40)
-      .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+    // The service validates changed codes after loading the existing tenant-owned item.
+    // Older clients may still submit an unchanged imported category verbatim.
+    categoryCode: z.string().optional(),
     description: z.string().trim().max(1000).optional(),
     basePrice: z
       .string()
@@ -377,6 +374,30 @@ export const providerSetupSchema = z
     credentials: z.record(z.string(), z.string().min(1)).optional(),
     secretReference: z.string().trim().min(1).max(240).optional(),
     enabled: z.boolean().optional(),
+  })
+  .strict();
+
+export const glovoStoreLinkSchema = z
+  .object({
+    branchId: z.string().trim().min(1).max(120),
+    environment: z.enum(["SANDBOX", "PRODUCTION"]),
+    chainId: z.string().trim().min(1).max(200),
+    storeId: z.string().trim().min(1).max(200),
+    storeName: z.string().trim().min(1).max(160),
+    orderChannelId: z.string().trim().min(1).max(120),
+    webhookHeaderName: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    credentials: z
+      .object({
+        clientId: z.string().trim().min(1).max(4096),
+        clientSecret: z.string().trim().min(1).max(4096),
+        webhookToken: z.string().trim().min(1).max(4096),
+      })
+      .strict(),
   })
   .strict();
 

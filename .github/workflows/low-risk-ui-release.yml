@@ -1,0 +1,45 @@
+name: Authorize allowlisted presentation releases
+
+on:
+  workflow_run:
+    workflows:
+      - Seramet CI
+      - Verify Pilot Browser Workflows
+      - Seramet Certification Contract (cheap PR guard)
+      - Verify menu import PostgreSQL
+    # requested: a rerun starts, so a standing approval is withdrawn until it
+    # completes. completed: any conclusion is re-evaluated, never skipped.
+    types: [requested, completed]
+
+# This workflow executes only trusted default-branch code, never the PR.
+# Dependencies come from the default branch lockfile with install scripts off.
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: write
+
+concurrency:
+  group: low-risk-ui-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  authorize-presentation:
+    # No conclusion filter: failed, cancelled and rerun events must reach the
+    # script so it can withdraw a previously issued standing authorization.
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test scripts/low-risk-ui-release.test.mjs
+      - run: node scripts/low-risk-ui-release.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

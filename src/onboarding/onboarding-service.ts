@@ -4,7 +4,10 @@ import type { ManualMenuItemCreateInput, MenuItemUpdateInput } from "@/onboardin
 import { isCurrentFlow, onboardingStepNumber } from "@/onboarding/onboarding-steps";
 import { parseCsvRows, parseXlsxRows } from "@/lib/menu-import-export";
 import { getProviderRegistry } from "@/integrations/provider-registry";
+import { marketplacePolicySchema } from "@/integrations/marketplace/policies";
 import { uberEatsDefinition } from "@/integrations/delivery/uber-eats/adapter";
+import { glovoDefinition } from "@/integrations/delivery/glovo/adapter";
+import type { IntegrationConnection } from "@/platform/types";
 import {
   configureUberStoreIntegration,
   deprovisionUberStore,
@@ -56,6 +59,7 @@ import {
   type DeviceSetupInput,
   type DocumentTemplateSetupInput,
   type ExternalMappingInput,
+  type GlovoStoreLinkInput,
   type GoLiveDecision,
   type GoLiveState,
   type ImportIssue,
@@ -1509,12 +1513,29 @@ export class OnboardingService {
     this.require(permissions.setupImport);
     const item = await this.db
       .prepare(
-        `SELECT id,code,currency,payload_json FROM menu_catalog_items
+        `SELECT id,code,currency,category_code,payload_json FROM menu_catalog_items
          WHERE tenant_id=? AND id=? AND active=1`,
       )
       .bind(this.actor.tenantId, itemId)
-      .first<{ id: string; code: string; currency: string; payload_json: string | null }>();
+      .first<{
+        id: string;
+        code: string;
+        currency: string;
+        category_code: string;
+        payload_json: string | null;
+      }>();
     if (!item) throw notFound("Menu item not found");
+    // Null means keep the current database value, even if another edit changes it before our write.
+    let categoryCode: string | null = null;
+    if (input.categoryCode !== undefined && input.categoryCode !== item.category_code) {
+      const next = input.categoryCode.trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(next)) {
+        throw validation(
+          "Category code must be 1–40 letters, numbers, hyphens or underscores and start with a letter or number",
+        );
+      }
+      categoryCode = next.toUpperCase();
+    }
     const money = (label: string, value: string) => {
       const minor = parseMenuMoney(value.trim(), item.currency);
       if (!Number.isSafeInteger(minor) || minor < 0) {
@@ -1609,13 +1630,13 @@ export class OnboardingService {
       this.db
         .prepare(
           `UPDATE menu_catalog_items SET
-             name=?,category_code=?,description=?,selling_price_minor=?,sku=?,tax_rule_id=?,
+             name=?,category_code=COALESCE(?,category_code),description=?,selling_price_minor=?,sku=?,tax_rule_id=?,
              service_charge_applicable=?,recipe_reference=?,sellable=?,payload_json=?,updated_at=?
            WHERE tenant_id=? AND id=?`,
         )
         .bind(
           input.name.trim(),
-          input.categoryCode.trim().toUpperCase(),
+          categoryCode,
           input.description?.trim() || null,
           sellingPriceMinor,
           sku,
@@ -3629,17 +3650,52 @@ export class OnboardingService {
       input.id ?? stableId("connection", `${input.providerId}:${input.branchId ?? "tenant"}`);
     const existing = await this.db
       .prepare(
-        `SELECT provider_id,branch_id,secret_reference
+        `SELECT provider_id,branch_id,secret_reference,environment,payload_json
          FROM provider_connections WHERE tenant_id=? AND id=?`,
       )
       .bind(this.actor.tenantId, id)
-      .first<{ provider_id: string; branch_id: string | null; secret_reference: string | null }>();
+      .first<{
+        provider_id: string;
+        branch_id: string | null;
+        secret_reference: string | null;
+        environment: string;
+        payload_json: string;
+      }>();
     const requestedBranchId = input.branchId ?? null;
     if (
       existing &&
       (existing.provider_id !== input.providerId || existing.branch_id !== requestedBranchId)
     ) {
       throw validation("Provider connection identity cannot be reassigned");
+    }
+    // Relinking supplies fresh channel and store metadata, not an instruction to
+    // discard that store's policy. Never inherit unrelated provider configuration.
+    const delivery = provider.definition.category === "DELIVERY";
+    const storeId = input.configuration?.["externalStoreId"];
+    if (delivery && existing?.environment === input.environment) {
+      const previous = parseJson<{ configuration?: Record<string, unknown> }>(
+        existing.payload_json,
+        {},
+      ).configuration;
+      const priorId = previous?.["externalStoreId"];
+      if (
+        previous &&
+        typeof priorId === "string" &&
+        priorId.trim() &&
+        (storeId === undefined || storeId === priorId)
+      ) {
+        const routing = Object.fromEntries(
+          ["externalStoreId", "externalStoreName", "orderChannelId"]
+            .filter((key) => Object.hasOwn(previous, key))
+            .map((key) => [key, previous[key]]),
+        );
+        const retained = Object.fromEntries(
+          Object.keys(marketplacePolicySchema.shape)
+            .filter((key) => Object.hasOwn(previous, key))
+            .map((key) => [key, previous[key]]),
+        );
+        input = { ...input, configuration: { ...routing, ...input.configuration, ...retained } };
+      }
     }
     let secretReference = input.secretReference ?? existing?.secret_reference ?? undefined;
     let secretVersion: string | undefined;
@@ -3682,7 +3738,9 @@ export class OnboardingService {
            VALUES (?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(tenant_id,id) DO UPDATE SET branch_id=excluded.branch_id,
              provider_id=excluded.provider_id,environment=excluded.environment,status=excluded.status,
-             secret_reference=excluded.secret_reference,payload_json=excluded.payload_json,updated_at=excluded.updated_at`,
+             secret_reference=excluded.secret_reference,
+             payload_json=CASE WHEN ?=0 OR provider_connections.payload_json=?
+               THEN excluded.payload_json ELSE NULL END,updated_at=excluded.updated_at`,
         )
         .bind(
           this.actor.tenantId,
@@ -3700,6 +3758,10 @@ export class OnboardingService {
           }),
           stamp,
           stamp,
+          // A concurrent policy write must roll back the whole relink batch,
+          // including its audit, via the NOT NULL payload constraint.
+          delivery ? 1 : 0,
+          existing?.payload_json ?? null,
         ),
       ...(secretReference && (credentials || input.secretReference)
         ? [
@@ -3743,6 +3805,103 @@ export class OnboardingService {
       secretConfigured: Boolean(secretReference),
       ...(callback ? { callbackUrl: callback } : {}),
     };
+  }
+
+  /** Each Glovo vendor is verified with its own Partner API credentials before saving the link. */
+  async linkGlovoStore(input: GlovoStoreLinkInput) {
+    this.require(permissions.settingsIntegrationManage);
+    this.require(permissions.integrationsMappingManage);
+    await this.assertBranch(input.branchId);
+    await this.assertEntitledWhenManaged("integrations.delivery");
+    await this.requireMarketplaceChannel(input.orderChannelId);
+
+    const adapter = getProviderRegistry().get(glovoDefinition.id);
+    if (!adapter) throw validation("Glovo is not available on this server");
+    const digest = await sha256Text(
+      JSON.stringify([input.environment, input.chainId, input.storeId]),
+    );
+    const id = `connection-glovo-${digest}`;
+    const existing = await this.db
+      .prepare(
+        `SELECT tenant_id,branch_id,payload_json FROM provider_connections
+         WHERE provider_id=? AND id=?`,
+      )
+      .bind(glovoDefinition.id, id)
+      .all<{ tenant_id: string; branch_id: string | null; payload_json: string }>();
+    if (
+      (existing.results ?? []).some(
+        (row) => row.tenant_id !== this.actor.tenantId || row.branch_id !== input.branchId,
+      )
+    ) {
+      throw validation("This Glovo store is already configured for another Seramet location");
+    }
+    const previous = parseJson<Record<string, unknown>>(
+      existing.results?.[0]?.payload_json ?? "{}",
+      {},
+    );
+    const previousConfiguration =
+      previous["configuration"] && typeof previous["configuration"] === "object"
+        ? (previous["configuration"] as Record<string, unknown>)
+        : {};
+    const configuration = {
+      ...previousConfiguration,
+      chainId: input.chainId,
+      externalStoreId: input.storeId,
+      externalStoreName: input.storeName,
+      orderChannelId: input.orderChannelId,
+      webhookHeaderName: input.webhookHeaderName,
+    };
+    const displayName = `Glovo · ${input.storeName}`;
+    const stamp = now();
+    // A fresh probe ID prevents a cached access token from validating replacement credentials.
+    const probe: IntegrationConnection = {
+      id: crypto.randomUUID(),
+      tenantId: this.actor.tenantId,
+      branchId: input.branchId,
+      providerId: glovoDefinition.id,
+      environment: input.environment,
+      status: "TESTING",
+      displayName,
+      configuration,
+      metadata: {},
+      consecutiveFailures: 0,
+      createdAt: stamp,
+      updatedAt: stamp,
+    };
+    const health = await adapter.healthCheck(probe, {
+      connection: probe,
+      credentials: input.credentials,
+      correlationId: crypto.randomUUID(),
+    });
+    if (health.status !== "HEALTHY") {
+      throw new ServerOperationError(
+        "EXTERNAL_SERVICE_UNAVAILABLE",
+        502,
+        "Glovo could not verify access to this vendor. Check the Partner API credentials, chain and store ID.",
+      );
+    }
+    const connection = await this.configureProviderConnection({
+      id,
+      branchId: input.branchId,
+      providerId: glovoDefinition.id,
+      environment: input.environment,
+      displayName,
+      configuration,
+      credentials: input.credentials,
+      secretReference: `managed://seramet/${this.actor.tenantId}/${id}`,
+    });
+    await this.configureExternalMapping({
+      connectionId: id,
+      branchId: input.branchId,
+      resourceType: "STORE",
+      internalId: input.branchId,
+      externalId: input.storeId,
+      status: "MAPPED",
+      reviewConfirmed: true,
+      metadata: { displayName: input.storeName },
+    });
+    await this.attachChannelConnection(input.orderChannelId, id);
+    return { connection, store: { storeId: input.storeId, name: input.storeName } };
   }
 
   /** Step 1 of linking Uber Eats: the Uber sign-in URL for this branch. */
@@ -3823,10 +3982,30 @@ export class OnboardingService {
     await this.requireMarketplaceChannel(orderChannelId);
     // One connection per Uber store: a branch can sell through several Uber storefronts (for
     // example two brands cooked in one kitchen), and each keeps its own link and health.
-    const connectionId = stableId(
-      "connection",
-      `${uberEatsDefinition.id}:${ticket.branchId}:${store.storeId.toLowerCase()}`,
-    );
+    // Linking a store again reuses its connection (older ids were cut to 80 characters, which
+    // could make two stores on one branch share an id).
+    const previous = await this.db
+      .prepare(
+        `SELECT c.id FROM provider_connections c
+         JOIN provider_mappings m ON m.tenant_id=c.tenant_id AND m.connection_id=c.id
+         WHERE c.tenant_id=? AND c.branch_id=? AND c.provider_id=? AND c.environment=?
+           AND m.resource_type='STORE' AND LOWER(m.external_id)=LOWER(?)
+         ORDER BY m.created_at LIMIT 1`,
+      )
+      .bind(
+        this.actor.tenantId,
+        ticket.branchId,
+        uberEatsDefinition.id,
+        ticket.environment,
+        store.storeId,
+      )
+      .first<{ id: string }>();
+    const connectionId =
+      previous?.id ??
+      uniqueStableId(
+        "connection",
+        `${uberEatsDefinition.id}:${ticket.branchId}:${store.storeId.toLowerCase()}`,
+      );
     const owner = await this.uberStoreOwner(store.storeId, ticket.environment);
     if (owner && (owner.tenant_id !== this.actor.tenantId || owner.connection_id !== connectionId))
       throw validation("This Uber store is already linked to another Seramet location");
@@ -3874,21 +4053,51 @@ export class OnboardingService {
         metadata: { displayName: store.name, linkedThrough: "UBER_SIGN_IN" },
       });
     } catch (error) {
-      await deprovisionUberStore({
-        fetch: (url, init) => fetch(url, init),
-        environment: ticket.environment,
-        accessToken: ticket.merchantAccessToken,
-        storeId: store.storeId,
-      }).catch((undo: unknown) =>
-        console.warn(
+      // A failure after the link is saved (for example its follow-up readiness job) must not
+      // switch the store off at Uber: Uber would then send its orders to the tablet instead of
+      // Seramet while Seramet still shows the store as linked.
+      const saved = await this.db
+        .prepare(
+          `SELECT 1 AS ok FROM provider_mappings
+           WHERE tenant_id=? AND connection_id=? AND resource_type='STORE' AND status='MAPPED'
+             AND LOWER(external_id)=LOWER(?) LIMIT 1`,
+        )
+        .bind(this.actor.tenantId, connectionId, store.storeId)
+        .first<{ ok: number }>()
+        .catch(() => null);
+      if (saved) {
+        console.error(
           JSON.stringify({
-            event: "uber_store_activation_undo_failed",
+            event: "uber_store_link_follow_up_failed",
             environment: ticket.environment,
-            message: undo instanceof Error ? undo.message : "unknown",
+            connectionId,
+            message: error instanceof Error ? error.message : "unknown",
           }),
-        ),
-      );
-      throw error;
+        );
+        connection = {
+          id: connectionId,
+          status: "CONFIGURED",
+          providerId: uberEatsDefinition.id,
+          capabilities: uberEatsDefinition.capabilities,
+          secretConfigured: true,
+        };
+      } else {
+        await deprovisionUberStore({
+          fetch: (url, init) => fetch(url, init),
+          environment: ticket.environment,
+          accessToken: ticket.merchantAccessToken,
+          storeId: store.storeId,
+        }).catch((undo: unknown) =>
+          console.warn(
+            JSON.stringify({
+              event: "uber_store_activation_undo_failed",
+              environment: ticket.environment,
+              message: undo instanceof Error ? undo.message : "unknown",
+            }),
+          ),
+        );
+        throw error;
+      }
     }
     // Two restaurants linking the same store at once: the earlier link keeps it.
     const winner = await this.uberStoreOwner(store.storeId, ticket.environment);
@@ -4052,10 +4261,19 @@ export class OnboardingService {
       if (!item) throw validation("Mapped menu item is not active in this tenant");
     }
     const provider = getProviderRegistry().get(connection.provider_id);
-    const id = stableId(
-      "mapping",
-      `${input.connectionId}:${input.resourceType}:${input.externalId}`,
-    );
+    // An existing mapping of the same external record keeps its id (older ids were cut to 80
+    // characters); a new one gets an id that stays unique however long the connection id is.
+    const existing = await this.db
+      .prepare(
+        `SELECT id,created_at FROM provider_mappings
+         WHERE tenant_id=? AND connection_id=? AND resource_type=? AND LOWER(external_id)=LOWER(?)
+         ORDER BY created_at LIMIT 1`,
+      )
+      .bind(this.actor.tenantId, input.connectionId, input.resourceType, input.externalId)
+      .first<{ id: string; created_at: string }>();
+    const id =
+      existing?.id ??
+      uniqueStableId("mapping", `${input.connectionId}:${input.resourceType}:${input.externalId}`);
     const stamp = now();
     await createIntegrationRepository(this.db).upsertMapping({
       id,
@@ -4074,7 +4292,7 @@ export class OnboardingService {
         confidenceBps: input.confidenceBps ?? null,
         availabilitySyncSupported: provider.definition.capabilities.includes("SYNC_AVAILABILITY"),
       },
-      createdAt: stamp,
+      createdAt: existing?.created_at ?? stamp,
       updatedAt: stamp,
     });
     await this.db.batch([
@@ -4970,11 +5188,29 @@ export class OnboardingService {
       : results.some((row) => row.status === "WARNING")
         ? "WARNING"
         : "READY";
-    if (persist) {
+    // Two recalculations of one scope can overlap (one job per mapping change). A calculation
+    // that started earlier must not replace one that started later and already saved: it read
+    // older facts. The check below skips that case; the guarded delete covers the race where
+    // the newer one saves between the check and this write (its rows then block the inserts,
+    // and this older batch rolls back as a whole).
+    const newer =
+      persist &&
+      (await this.db
+        .prepare(
+          `SELECT 1 AS newer FROM setup_stage_snapshots
+           WHERE tenant_id=? AND scope_key=? AND calculated_at>? LIMIT 1`,
+        )
+        .bind(this.actor.tenantId, scopeKey, stamp)
+        .first<{ newer: number }>());
+    if (persist && !newer) {
       const statements: D1PreparedStatement[] = [
         this.db
-          .prepare("DELETE FROM setup_readiness_results WHERE tenant_id=? AND scope_key=?")
-          .bind(this.actor.tenantId, scopeKey),
+          .prepare(
+            `DELETE FROM setup_readiness_results WHERE tenant_id=? AND scope_key=?
+             AND NOT EXISTS (SELECT 1 FROM setup_stage_snapshots s
+               WHERE s.tenant_id=? AND s.scope_key=? AND s.calculated_at>?)`,
+          )
+          .bind(this.actor.tenantId, scopeKey, this.actor.tenantId, scopeKey, stamp),
       ];
       for (const row of results) statements.push(this.readinessStatement(row, scopeKey, stamp));
       for (const stage of stages) {
@@ -4986,7 +5222,8 @@ export class OnboardingService {
                VALUES (?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(tenant_id,scope_key,section_key) DO UPDATE SET status=excluded.status,
                  readiness_status=excluded.readiness_status,progress_bps=excluded.progress_bps,
-                 evidence_json=excluded.evidence_json,calculated_at=excluded.calculated_at`,
+                 evidence_json=excluded.evidence_json,calculated_at=excluded.calculated_at
+               WHERE setup_stage_snapshots.calculated_at<=excluded.calculated_at`,
             )
             .bind(
               this.actor.tenantId,
@@ -7098,7 +7335,11 @@ export class OnboardingService {
       )
       .bind(
         this.actor.tenantId,
-        stableId("worker", idempotencyKey),
+        // Readiness jobs are found by their full idempotency key, not by a dispatched job ID.
+        // Long mapping IDs share a prefix; truncating them used to collide on the primary key.
+        jobType === "SETUP_READINESS_RECALCULATION"
+          ? crypto.randomUUID()
+          : stableId("worker", idempotencyKey),
         jobType,
         json(payload),
         idempotencyKey,
@@ -7791,6 +8032,31 @@ export function stableId(prefix: string, value: string) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 80)}`;
+}
+
+/**
+ * Like `stableId`, but a value too long for 80 characters keeps a hash of the whole value, so
+ * two long values that share a prefix (connection ids of several stores on one branch) no longer
+ * get the same id. Values that fit are unchanged, so existing short ids stay the same.
+ */
+export function uniqueStableId(prefix: string, value: string) {
+  const slug = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (slug.length <= 80) return `${prefix}-${slug}`;
+  return `${prefix}-${slug.slice(0, 63).replace(/-$/, "")}-${fnv64(value.trim().toLowerCase())}`;
+}
+
+/** 64-bit FNV-1a as 16 hex characters: a short, deterministic fingerprint (not a secret). */
+function fnv64(value: string) {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(value)) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, "0");
 }
 function clean(value: string) {
   return value.trim().replace(/\s+/g, " ");

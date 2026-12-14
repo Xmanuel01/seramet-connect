@@ -72,11 +72,14 @@ export async function downloadPhoto(
   fetcher: typeof fetch = fetch,
 ) {
   // Redirects are rejected, never followed to a user-controlled or private destination.
+  // Workers rejects redirect "error" before sending, so "manual" returns any 3xx unfollowed and
+  // the status check below refuses it.
   const response = await fetcher(assertPhotoUrl(url, provider), {
     headers: { "User-Agent": "SerametMenuImages/1.0 (https://pos.seramet.co.ke)" },
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(15_000),
   });
+  if (!response.ok) throw new Error(`Photo download failed (${response.status})`);
   const bytes = await boundedResponse(response, 5 * 1024 * 1024);
   const contentType = response.headers.get("content-type")?.split(";")[0] ?? "";
   validatePhoto(bytes, contentType);

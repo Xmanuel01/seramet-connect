@@ -103,7 +103,7 @@ describe("photo provider parsing and deterministic matching", () => {
     const [url, init] = fetcher.mock.calls[0]!;
     expect(new URL(String(url)).searchParams.get("license_type")).toBe("commercial,modification");
     expect(init?.headers).not.toHaveProperty("Authorization");
-    expect(init?.redirect).toBe("error");
+    expect(init?.redirect).toBe("manual");
     expect(result.photos[0]?.attribution).toContain("Openverse");
     await searchPhotoProvider("openverse", "coffee", { fetcher, accessToken: "test-only-token" });
     expect(fetcher.mock.calls[1]![1]?.headers).toHaveProperty(

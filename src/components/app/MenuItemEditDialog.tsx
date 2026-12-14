@@ -123,7 +123,7 @@ export function MenuItemEditDialog({
         photo instanceof File ? await uploadImage(photo) : photo === null ? null : undefined;
       await saveItem(item.id, {
         name: draft.name,
-        categoryCode: draft.categoryCode,
+        ...(draft.categoryCode !== item.category_code ? { categoryCode: draft.categoryCode } : {}),
         description: draft.description,
         basePrice: draft.basePrice,
         onlinePrice: draft.onlinePrice,
@@ -205,8 +205,8 @@ export function MenuItemEditDialog({
                     </Btn>
                   )}
                 </div>
-                <span className="text-muted-foreground">
-                  Shown on the POS and the online menu. JPG, PNG or WebP.
+                <span className="flex items-center gap-1 text-muted-foreground">
+                  JPG, PNG or WebP
                 </span>
               </div>
             </div>

@@ -216,7 +216,8 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
     ),
     supportedScopes: branchScopes,
     policyCode: "MODULE_ACCESS.PAYMENTS",
-    routes: ["/payment-control", "/reconciliation", "/refunds", "/returns"],
+    // Period Close is the only daily-closing page; payment staff close the day there.
+    routes: ["/payment-control", "/reconciliation", "/refunds", "/returns", "/period-close"],
   },
   {
     key: "guest-operations",
@@ -591,6 +592,8 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
       "/payables",
       "/receivables",
       "/assets",
+      // The only daily-closing page (also reachable from Payments and Accounting).
+      "/period-close",
     ],
   },
   {

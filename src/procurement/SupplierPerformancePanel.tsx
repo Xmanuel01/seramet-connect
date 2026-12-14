@@ -86,10 +86,7 @@ export function SupplierPerformancePanel() {
 
           {mixedCurrencies && (
             <Panel className="mt-4">
-              <PanelHead
-                title="Totals by currency"
-                sub="Amounts in different currencies are not added together without conversion"
-              />
+              <PanelHead title="Totals by currency" sub="Each currency is shown separately" />
               <div className="overflow-x-auto">
                 <table className="w-full">
                   <thead>
@@ -122,7 +119,25 @@ export function SupplierPerformancePanel() {
           )}
 
           <Panel className="mt-4 overflow-x-auto">
-            <PanelHead title="How suppliers are doing" />
+            <PanelHead
+              title="How suppliers are doing"
+              info={
+                <div className="grid gap-2">
+                  <ScopeNote
+                    title="Daily operational metrics"
+                    text="Purchase value, order count, rejected quantity, price variance and returns use the selected management business date."
+                  />
+                  <ScopeNote
+                    title="Deliveries"
+                    text="Lead time and on-time delivery come from when orders were placed and received."
+                  />
+                  <ScopeNote
+                    title="Payables and matching"
+                    text="Outstanding payables and invoice-match exceptions are derived from posted supplier invoices and procurement match records."
+                  />
+                </div>
+              }
+            />
             <table className="w-full min-w-[1220px]">
               <thead>
                 <tr>
@@ -183,24 +198,6 @@ export function SupplierPerformancePanel() {
               </tbody>
             </table>
           </Panel>
-
-          <Panel className="mt-4">
-            <PanelHead title="Metric scope" sub="What these numbers mean" />
-            <div className="grid gap-3 p-4 md:grid-cols-3">
-              <ScopeNote
-                title="Daily operational metrics"
-                text="Purchase value, order count, rejected quantity, price variance and returns use the selected management business date."
-              />
-              <ScopeNote
-                title="Deliveries"
-                text="Lead time and on-time delivery come from when orders were placed and received."
-              />
-              <ScopeNote
-                title="Payables and matching"
-                text="Outstanding payables and invoice-match exceptions are derived from posted supplier invoices and procurement match records."
-              />
-            </div>
-          </Panel>
         </>
       )}
     </>
@@ -209,9 +206,9 @@ export function SupplierPerformancePanel() {
 
 function ScopeNote({ title, text }: { title: string; text: string }) {
   return (
-    <div className="rounded-lg border border-border bg-secondary/20 p-3">
+    <div>
       <div className="text-[12px] font-semibold">{title}</div>
-      <div className="mt-1 text-[11px] leading-5 text-muted-foreground">{text}</div>
+      <div className="mt-0.5 text-[12px] leading-5 text-muted-foreground">{text}</div>
     </div>
   );
 }

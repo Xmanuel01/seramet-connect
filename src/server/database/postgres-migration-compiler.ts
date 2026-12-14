@@ -4,15 +4,20 @@ export type CompiledPostgresMigration = {
 };
 
 export const postgresCompatibilityPrelude = `
+-- These two SQL functions deliberately carry no SET search_path: that clause stops
+-- PostgreSQL from inlining them into the queries that call them. Instead every built-in
+-- they call, operators included, is schema-qualified with pg_catalog, so a role's search_path cannot redirect
+-- them (Supabase advisor "function_search_path_mutable": accepted with this mitigation,
+-- audit 2026-12-13). They are not SECURITY DEFINER and anon/authenticated cannot run them.
 CREATE OR REPLACE FUNCTION json_extract(document TEXT, path TEXT)
 RETURNS TEXT
 LANGUAGE SQL
 IMMUTABLE
 STRICT
 AS $$
-  SELECT jsonb_extract_path_text(
-    document::jsonb,
-    VARIADIC string_to_array(trim(leading '$.' from path), '.')
+  SELECT pg_catalog.jsonb_extract_path_text(
+    document::pg_catalog.jsonb,
+    VARIADIC pg_catalog.string_to_array(pg_catalog.ltrim(path, '$.'), '.')
   )
 $$;
 
@@ -25,8 +30,8 @@ LANGUAGE SQL
 IMMUTABLE
 STRICT
 AS $$
-  SELECT (ordinality - 1)::TEXT, element
-  FROM jsonb_array_elements_text(document::jsonb)
+  SELECT (ordinality OPERATOR(pg_catalog.-) 1)::pg_catalog.text, element
+  FROM pg_catalog.jsonb_array_elements_text(document::pg_catalog.jsonb)
        WITH ORDINALITY AS members(element, ordinality)
 $$;
 `;

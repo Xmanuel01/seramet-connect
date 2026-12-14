@@ -55,16 +55,16 @@ probe passed. No claim of live Pexels certification is made.
 
 Validation results:
 
-| Check | Result |
-| --- | --- |
-| `npm run typecheck` | Passed |
-| `npm run lint` | Passed; 0 errors, 25 existing React refresh warnings |
-| `npm run build` | Passed |
-| `npm run audit:bundle` | Passed; client bundle secret/demo identifier audit |
-| `npm audit --omit=dev --audit-level=high` | Passed; 0 vulnerabilities |
-| Real Commons browser workflow | Passed; 3 viewports plus approved photo on POS |
-| Focused provider/security and PostgreSQL tests | Passed; 33 tests |
-| Complete Vitest suite, two workers | Passed; 1,969 tests in 195 files (759.53 seconds) |
+| Check                                          | Result                                               |
+| ---------------------------------------------- | ---------------------------------------------------- |
+| `npm run typecheck`                            | Passed                                               |
+| `npm run lint`                                 | Passed; 0 errors, 25 existing React refresh warnings |
+| `npm run build`                                | Passed                                               |
+| `npm run audit:bundle`                         | Passed; client bundle secret/demo identifier audit   |
+| `npm audit --omit=dev --audit-level=high`      | Passed; 0 vulnerabilities                            |
+| Real Commons browser workflow                  | Passed; 3 viewports plus approved photo on POS       |
+| Focused provider/security and PostgreSQL tests | Passed; 33 tests                                     |
+| Complete Vitest suite, two workers             | Passed; 1,969 tests in 195 files (759.53 seconds)    |
 
 The initial unbounded suite hit existing 5-second test deadlines while this PC was
 running concurrent checks. Investigation confirmed npm swallowed the requested
@@ -80,7 +80,7 @@ Created:
 ```text
 docs/smart-menu-image-manager.md
 docs/smart-menu-image-manager-verification.md
-migrations/0040_menu_image_manager.sql
+migrations/0042_menu_image_manager.sql
 scripts/check-menu-photo-providers.ts
 src/components/app/PhotoCredit.tsx
 src/menu-images/types.ts
@@ -130,7 +130,7 @@ src/server/workers.ts
 
 See [setup and operating instructions](smart-menu-image-manager.md) for variables,
 API setup, migration, rights review, limits and rollback. Production still requires
-the normal protected review/release, backup verification, migration 0040, target
+the normal protected review/release, backup verification, Migration 0042, target
 runtime-role verification and configuration. No direct main push is appropriate.
 
 Provider-derived dimensions/formats are preserved when needed; Commons can return

@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { CheckCircle2, Factory, Play, Plus, Printer, RefreshCw, XCircle } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { DataTable } from "@/components/app/Tabs";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
+import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { QUANTITY_SCALE } from "@/inventory/quantity";
 import {
@@ -157,7 +157,7 @@ function Production() {
       <Panel className="mt-4">
         <PanelHead
           title="Production runs"
-          sub="Raw materials post only when a batch is completed; planned and started runs do not move stock."
+          sub="Stock moves only when a batch is completed"
           right={<Factory className="h-4 w-4 text-primary" />}
         />
         <DataTable
@@ -438,9 +438,12 @@ function PlanProductionDialog({
               ))}
             </select>
           </Field>
-          <div className="rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
-            Planning does not deduct stock. Ingredient consumption and finished output are posted
-            atomically only when the run is completed.
+          <div className="flex items-center gap-1 rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
+            Planning doesn&apos;t change stock.
+            <InfoTip label="When does stock change?">
+              Planning does not deduct stock. Ingredient consumption and finished output are posted
+              atomically only when the run is completed.
+            </InfoTip>
           </div>
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={() => onOpenChange(false)}>

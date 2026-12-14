@@ -7,6 +7,7 @@ import type { SerametEnv } from "./lib/seramet-auth";
 import type { DurableQueueBatch } from "./server/environment";
 import { isPublicDevelopmentRequest, resolveRuntimeConfiguration } from "./server/environment";
 import { cloudflareBindings } from "./server/cloudflare-bindings";
+import { applyDefaultCachePolicy } from "./server/cache-policy";
 import { resolveEnvironmentFromBindings } from "./server/runtime-env-resolver";
 import {
   handleWorkerQueue,
@@ -119,6 +120,8 @@ export default {
         status: 500,
         headers: {
           "content-type": "text/html; charset=utf-8",
+          // Error pages skip secureResponse, so they carry the no-store policy themselves.
+          "cache-control": "private, no-store",
         },
       });
     }
@@ -171,6 +174,9 @@ async function secureResponse(response: Response, env: SerametEnv, api: boolean)
   // SPA navigation retains the entry document's policy. Attendance needs same-origin,
   // user-consented foreground location even when entry was through another page.
   headers.set("permissions-policy", "camera=(), microphone=(), geolocation=(self), payment=()");
+
+  // Authenticated and financial reads are never cached unless a handler explicitly opts in.
+  applyDefaultCachePolicy(headers, api);
 
   // connect-src allows only the Seramet Print Bridge port (48777), so pages can reach the
   // bridge but not other local services. Other manual ports work only in development.

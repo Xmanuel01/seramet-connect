@@ -1,3 +1,7 @@
+import { commandTargetIds } from "@/lib/command-rebase";
+import { pendingGuestReview } from "@/guest/pending-review";
+import { commitGuestOrderReview } from "@/guest/order-review";
+import { voidOrder } from "@/lib/void-order";
 import { directPaymentByReceipt, openBalanceMinor } from "@/payments/mpesa-matching";
 import { channelPayoutAccounts } from "@/payments/payout-accounts";
 import { scheduledOrderTimes } from "@/orders/scheduled-orders";
@@ -22,8 +26,10 @@ import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import { custodyLedger } from "@/payments/custody-ledger";
 import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { SettlementService } from "@/payments/settlement-service";
+import { drawerForCashSale, prepareDrawerCashMovement } from "@/payments/cash-drawer-selection";
 import {
   closeBusinessDay,
+  reopenBusinessDay,
   closeCashierShift,
   closeCompatibleDrawer,
   configureClosing,
@@ -116,7 +122,10 @@ export function loadStateRecords(
     : repository.loadState(tenantId);
 }
 
+/** Trusted service-only predicates, never accepted from the public mutation request. */
+export type TransactionGuard = { predicate: string; bindings: unknown[] };
 export type TransactionMutationCommit = {
+  guards?: TransactionGuard[];
   actor: ServerActor;
   action: string;
   payload: unknown;
@@ -207,6 +216,8 @@ export class MemoryTransactionRepository implements TransactionRepository {
         duplicate: true,
       };
     }
+    if (input.guards?.length)
+      throw new Error("Guarded commands require an authoritative database repository");
     const currentRevision = memoryRevisions.get(input.actor.tenantId) ?? 0;
     if (input.expectedRevision !== undefined && input.expectedRevision !== currentRevision) {
       throw new TransactionConflictError(
@@ -254,6 +265,24 @@ export function applyServerMutation(
   actor: ServerActor,
 ) {
   const input = payload as Record<string, unknown>;
+  if (!["commitGuestOrderReview", "cancelOrder"].includes(action)) {
+    const targets = commandTargetIds(payload);
+    for (const intent of state.paymentIntents)
+      if (targets.has(intent.id)) targets.add(intent.invoiceId);
+    for (const intent of state.paymentOperations?.intents ?? [])
+      if (targets.has(intent.id)) intent.invoiceIds.forEach((id) => targets.add(id));
+    if (
+      state.orders.some(
+        (order) =>
+          pendingGuestReview(order) &&
+          (targets.has(order.id) ||
+            state.bills.some((bill) => targets.has(bill.id) && bill.orderIds.includes(order.id))),
+      )
+    )
+      throw new Error(
+        "Accept or modify this guest order in cashier review before billing or dispatch",
+      );
+  }
   if (input["draft"] && typeof input["draft"] === "object") {
     const draft = input["draft"] as Parameters<typeof TransactionEngine.createOrder>[1];
     const channel = getConfigurationRepository()
@@ -443,6 +472,13 @@ export function applyServerMutation(
       const draft = input["draft"] as Parameters<typeof TransactionEngine.amendKitchenOrder>[2];
       return TransactionEngine.amendKitchenOrder(state, orderId, draft, actor.name);
     }
+    // No public mutationPermission entry: only the authenticated, server-priced review route may call this.
+    case "commitGuestOrderReview":
+      return commitGuestOrderReview(
+        state,
+        input as Parameters<typeof commitGuestOrderReview>[1],
+        actor,
+      );
     case "createGuestOrder": {
       const draft = input["draft"] as Parameters<typeof TransactionEngine.createOrder>[1];
       const customerValueInput = input["customerValueInput"] as
@@ -690,10 +726,18 @@ export function applyServerMutation(
         input["splits"] as Parameters<typeof TransactionEngine.splitBill>[2],
         actor.name,
       );
+    case "voidOrder":
+      return voidOrder(state, input as Parameters<typeof voidOrder>[1], actor);
     case "cancelOrder": {
       const orderId = String(input["orderId"]);
       const order = state.orders.find((candidate) => candidate.id === orderId);
       if (!order) throw new Error(`Order ${orderId} was not found`);
+      if (
+        pendingGuestReview(order) &&
+        !actor.permissions.includes(permissions.guestOrderAccept) &&
+        actor.id !== `guest:${order.guestContext!.guestSessionId}`
+      )
+        throw new Error("Cashier review permission is required to reject this guest order");
       const cancellation = input["input"] as { reason?: unknown } | undefined;
       const reason = typeof cancellation?.reason === "string" ? cancellation.reason.trim() : "";
       if (!reason) throw new Error("Order cancellation requires a reason");
@@ -704,6 +748,12 @@ export function applyServerMutation(
           .filter((line) => line.productionStatus !== "CANCELLED")
           .map((line) => line.name),
       });
+      if (pendingGuestReview(order))
+        cancelled.bills
+          .filter((bill) => bill.orderIds.includes(orderId) && bill.paid === 0)
+          .forEach((bill) => {
+            bill.status = "VOID";
+          });
       return custodyLedger.cancelObligation(cancelled, {
         tenantId: actor.tenantId,
         orderId,
@@ -794,10 +844,13 @@ export function applyServerMutation(
       };
     }
     case "settleInvoice":
-      return settlementService.settle(
-        state,
-        input["input"] as Parameters<SettlementService["settle"]>[1],
-      );
+      return settlementService.settle(state, {
+        ...(input["input"] as Parameters<SettlementService["settle"]>[1]),
+        // Cash goes to the signed-in cashier's own drawer and is recorded under their name,
+        // never a drawer or name supplied by the browser.
+        cashier: actor.name,
+        cashierId: actor.id,
+      });
     case "applyConfiguredPayment": {
       const invoiceId = String(input["invoiceId"]);
       const paymentMethodId = String(input["paymentMethodId"]);
@@ -839,13 +892,11 @@ export function applyServerMutation(
         throw new Error("Provider-initiated payments must use the integration runtime");
       }
       if (method.category === "CASH") {
-        const drawer = state.paymentOperations?.drawerSessions.find(
-          (candidate) =>
-            candidate.tenantId === actor.tenantId &&
-            candidate.branchId === actor.branchId &&
-            candidate.status === "OPEN",
-        );
-        if (!drawer) throw new Error("Open a cash drawer before collecting cash");
+        const drawer = drawerForCashSale(state, {
+          tenantId: actor.tenantId,
+          branchId: actor.branchId,
+          cashierId: actor.id,
+        });
         return paymentOrchestrator.recordCash(state, {
           tenantId: actor.tenantId,
           branchId: actor.branchId,
@@ -1410,6 +1461,21 @@ export function applyServerMutation(
         throw new Error("Cannot open another cashier's drawer");
       return paymentOrchestrator.openDrawer(state, { ...requested, actor: actor.id });
     }
+    case "recordDrawerCashMovement": {
+      const movement = prepareDrawerCashMovement(state, actor, input);
+      return paymentOrchestrator.addCashMovement(state, {
+        tenantId: actor.tenantId,
+        branchId: actor.branchId,
+        drawerSessionId: movement.drawer.id,
+        type: movement.type,
+        amountMinor: movement.amountMinor,
+        currency: movement.drawer.baseCurrency,
+        reason: movement.reason,
+        actor: actor.name,
+        // Recording cash in or out needs cash.adjust, so the recorder is the approver.
+        ...(movement.outflow ? { approvedBy: actor.name } : {}),
+      });
+    }
     case "closePaymentDrawer": {
       const requested = input["input"] as Parameters<typeof paymentOrchestrator.closeDrawer>[1] & {
         confirmed?: boolean;
@@ -1508,11 +1574,9 @@ export function applyServerMutation(
       });
     }
     case "reopenDay":
-      return reconciliationEngine.reopenDay(state, {
-        tenantId: actor.tenantId,
-        dayCloseId: String(input["dayCloseId"]),
-        actor: actor.name,
-        reason: String(input["reason"] ?? ""),
+      return reopenBusinessDay(state, actor, {
+        dayCloseId: input["dayCloseId"],
+        reason: input["reason"],
       });
     case "recordPeriodClose": {
       return closeBusinessDay(state, actor, {

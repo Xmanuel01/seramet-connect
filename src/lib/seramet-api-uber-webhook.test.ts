@@ -37,6 +37,29 @@ const env = {
   SERAMET_UBER_SANDBOX_CLIENT_SECRET: "test-secret",
 };
 
+/** A database whose store-mapping lookup returns `owners`, recording what was looked up. */
+function mappingDatabase(owners: Array<{ connection_id: string }>) {
+  const lookups: unknown[][] = [];
+  const statement = (query: string, values: unknown[] = []): D1PreparedStatement => ({
+    bind: (...next) => statement(query, next),
+    first: async () => null,
+    all: async <T>() => {
+      if (query.includes("FROM provider_mappings")) {
+        lookups.push(values);
+        return { results: owners as T[] };
+      }
+      return { results: [] as T[] };
+    },
+    run: async () => ({ success: true }),
+  });
+  const db: D1Database = {
+    prepare: (query) => statement(query),
+    batch: async <T>(statements: D1PreparedStatement[]) =>
+      Promise.all(statements.map((item) => item.run<T>())),
+  };
+  return { db, lookups };
+}
+
 describe("Uber Eats platform webhook", () => {
   it("refuses a delivery whose signature is not from Seramet's Uber app", async () => {
     const response = await handleSerametApiRequest(
@@ -46,12 +69,62 @@ describe("Uber Eats platform webhook", () => {
     expect(response.status).toBe(401);
   });
 
-  it("does not accept live deliveries with only testing credentials configured", async () => {
+  it("answers 503 when no Uber app is configured on the server", async () => {
     const response = await handleSerametApiRequest(
       post({ "x-environment": "production", "x-uber-signature": await sign("test-secret", body) }),
-      env,
+      {},
     );
     expect(response.status).toBe(503);
+  });
+
+  it("routes a sandbox-signed order to the sandbox stores even without X-Environment", async () => {
+    const { db, lookups } = mappingDatabase([]);
+    const response = await receiveUberPlatformWebhook(
+      post({ "x-uber-signature": await sign("test-secret", body) }),
+      { ...env, SERAMET_DB: db },
+    );
+    expect(response.status).toBe(200);
+    expect(lookups).toEqual([["provider-delivery-uber-eats", "store-nobody-linked", "SANDBOX"]]);
+  });
+
+  it("trusts the signature over a wrong X-Environment header", async () => {
+    const { db, lookups } = mappingDatabase([]);
+    await receiveUberPlatformWebhook(
+      post({ "x-environment": "production", "x-uber-signature": await sign("test-secret", body) }),
+      { ...env, SERAMET_DB: db },
+    );
+    expect(lookups[0]?.[2]).toBe("SANDBOX");
+  });
+
+  it("uses only the dedicated signing key once one is saved", async () => {
+    const { db, lookups } = mappingDatabase([]);
+    const withKey = {
+      ...env,
+      SERAMET_UBER_SANDBOX_WEBHOOK_SIGNING_SECRET: "dashboard-key",
+      SERAMET_DB: db,
+    };
+    await expect(
+      receiveUberPlatformWebhook(
+        post({ "x-environment": "sandbox", "x-uber-signature": await sign("test-secret", body) }),
+        withKey,
+      ),
+    ).rejects.toMatchObject({ status: 401 });
+    const response = await receiveUberPlatformWebhook(
+      post({ "x-environment": "sandbox", "x-uber-signature": await sign("dashboard-key", body) }),
+      withKey,
+    );
+    expect(response.status).toBe(200);
+    expect(lookups).toHaveLength(1);
+  });
+
+  it("asks Uber to retry when a store is linked to two connections instead of dropping it", async () => {
+    const { db } = mappingDatabase([{ connection_id: "a" }, { connection_id: "b" }]);
+    await expect(
+      receiveUberPlatformWebhook(
+        post({ "x-environment": "sandbox", "x-uber-signature": await sign("test-secret", body) }),
+        { ...env, SERAMET_DB: db },
+      ),
+    ).rejects.toMatchObject({ status: 503 });
   });
 
   it("acknowledges a signed event for a store no restaurant has linked", async () => {

@@ -69,20 +69,20 @@ Redirects, credentials in URLs and other hosts are rejected.
 
 ## Configuration
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `OPENVERSE_ACCESS_TOKEN` | absent | Optional server-only OAuth bearer token; anonymous requests are the default |
-| `SERAMET_OPENVERSE_MINUTE_LIMIT` | 5 | Conservative global Openverse requests/minute; configurable up to 100 |
-| `SERAMET_OPENVERSE_DAILY_LIMIT` | 100 | Global Openverse daily ceiling; configurable up to 1000 |
-| `PEXELS_API_KEY` | absent | Optional legacy credential; Pexels remains disabled until explicitly enabled |
-| `SERAMET_MENU_IMAGES_ENABLED` | false | Enable sourcing after terms review |
-| `SERAMET_WIKIMEDIA_CONTACT` | POS website URL | Identifiable API User-Agent contact |
-| `SERAMET_PEXELS_HOURLY_LIMIT` | 200 | Shared-key hourly ceiling |
-| `SERAMET_PEXELS_MONTHLY_LIMIT` | 20000 | Shared-key monthly ceiling |
-| `SERAMET_MENU_IMAGE_BUSINESS_DAILY_LIMIT` | 250 | Per-business uncached searches/day |
-| `SERAMET_MENU_IMAGE_BULK_LIMIT` | 200 | Items per queue request; maximum 500 |
-| `SERAMET_MENU_IMAGE_STORAGE_MB` | 100 | Business image-storage allowance; maximum 1000 |
-| `SERAMET_MENU_IMAGE_DICTIONARY` | built-in dictionary | JSON phrase-to-query overrides |
+| Variable                                  | Default             | Purpose                                                                      |
+| ----------------------------------------- | ------------------- | ---------------------------------------------------------------------------- |
+| `OPENVERSE_ACCESS_TOKEN`                  | absent              | Optional server-only OAuth bearer token; anonymous requests are the default  |
+| `SERAMET_OPENVERSE_MINUTE_LIMIT`          | 5                   | Conservative global Openverse requests/minute; configurable up to 100        |
+| `SERAMET_OPENVERSE_DAILY_LIMIT`           | 100                 | Global Openverse daily ceiling; configurable up to 1000                      |
+| `PEXELS_API_KEY`                          | absent              | Optional legacy credential; Pexels remains disabled until explicitly enabled |
+| `SERAMET_MENU_IMAGES_ENABLED`             | false               | Enable sourcing after terms review                                           |
+| `SERAMET_WIKIMEDIA_CONTACT`               | POS website URL     | Identifiable API User-Agent contact                                          |
+| `SERAMET_PEXELS_HOURLY_LIMIT`             | 200                 | Shared-key hourly ceiling                                                    |
+| `SERAMET_PEXELS_MONTHLY_LIMIT`            | 20000               | Shared-key monthly ceiling                                                   |
+| `SERAMET_MENU_IMAGE_BUSINESS_DAILY_LIMIT` | 250                 | Per-business uncached searches/day                                           |
+| `SERAMET_MENU_IMAGE_BULK_LIMIT`           | 200                 | Items per queue request; maximum 500                                         |
+| `SERAMET_MENU_IMAGE_STORAGE_MB`           | 100                 | Business image-storage allowance; maximum 1000                               |
+| `SERAMET_MENU_IMAGE_DICTIONARY`           | built-in dictionary | JSON phrase-to-query overrides                                               |
 
 Quotas are stored in PostgreSQL, shared by all Workers/businesses (and by credential
 fingerprint for the optional Pexels adapter). Provider request leases limit concurrency; 429 responses trigger a
@@ -126,13 +126,13 @@ photo response. These counters are operational estimates, not billing records.
 
 ## Database and permissions
 
-Migration `0040_menu_image_manager.sql` adds search, history, metadata cache and
+Migration `0042_menu_image_manager.sql` adds search, history, metadata cache and
 provider-usage tables, tenant/item/object foreign keys, history/search indexes and
 an in-flight uniqueness constraint. It enables PostgreSQL RLS with no anonymous or
 authenticated Supabase Data API policies, matching this repository's Worker-only
 access architecture. Do not add public table policies or expose service-role keys.
 
-Additive migration `0041_shared_menu_images.sql` adds provider configuration and the
+Additive migration `0043_shared_menu_images.sql` adds provider configuration and the
 verified shared catalogue, with source uniqueness, object foreign keys and Worker-only
 RLS on both tables. Schema version becomes 41. The shared asset endpoint returns image
 bytes only; it does not expose the catalogue's internal tenant/object ownership columns.
@@ -204,7 +204,7 @@ disabled or increased.
 
 1. Review this feature branch and run required CI; do not push directly to main.
 2. Verify a current backup and restore evidence before the additive migration.
-3. Apply pending migrations 0040 and 0041 through the existing protected PostgreSQL migration process.
+3. Apply pending migrations 0042 and 0043 through the existing protected PostgreSQL migration process.
    Verify runtime-role access and denied Supabase Data API access in the target
    environment. SQLite tests alone are not evidence of production PostgreSQL grants.
 4. Deploy through existing release gates. Reuse current R2 and queue bindings;

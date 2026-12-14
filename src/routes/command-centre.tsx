@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -14,6 +14,7 @@ import {
   severityLabel,
 } from "@/management/ui";
 import { useManagementIntelligence } from "@/management/use-management-intelligence";
+import { canAccessPath } from "@/platform/module-access-registry";
 
 export const Route = createFileRoute("/command-centre")({
   head: () => ({ meta: [{ title: "Command Centre - Seramet" }] }),
@@ -21,7 +22,8 @@ export const Route = createFileRoute("/command-centre")({
 });
 
 function CommandCentre() {
-  const { activeTenantId, branchLabel, isAllBranches, platformState } = useAppContext();
+  const { activeTenantId, branchLabel, isAllBranches, platformState, moduleAccess } =
+    useAppContext();
   const management = useManagementIntelligence();
   const control = management.control;
   const latest = control?.latest;
@@ -222,6 +224,15 @@ function CommandCentre() {
                         {control.closeReadiness.warningCount} to check before closing.
                       </p>
                     ) : null}
+                    {canAccessPath(moduleAccess, "/period-close") && (
+                      <Link
+                        to="/period-close"
+                        search={{ tab: "daily" }}
+                        className="mt-3 inline-block text-[12px] font-semibold text-primary"
+                      >
+                        Close the day in Period Close
+                      </Link>
+                    )}
                   </div>
                 </Panel>
               )}

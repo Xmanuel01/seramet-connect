@@ -352,7 +352,7 @@ test("staff account creation through sale and supervisor business-day close", as
       await expect(cashier.getByPlaceholder("Item note")).toHaveValue(note);
     }
     await cashier.getByRole("button", { name: "Hold", exact: true }).click();
-    await expect(cashier.getByText("Order held in active orders.")).toBeVisible();
+    await expect(cashier.getByText("Order held.")).toBeVisible();
     let current = await snapshot();
     const held = current.state.orders.find((order) =>
       order.lines.some((line) => line.itemNote === note),
@@ -553,7 +553,7 @@ test("Sales subviews and authoritative table setup", async ({ browser }) => {
         evidence.push({ path, subview: label });
       }
     if (path === "/delivery")
-      for (const label of ["Own dispatch (0)", "Platform delivery (0)", "All (0)"]) {
+      for (const label of ["Active Deliveries", "Our riders", "Delivery apps", "All deliveries"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
         evidence.push({ path, subview: label });
       }

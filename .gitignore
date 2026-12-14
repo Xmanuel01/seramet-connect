@@ -36,6 +36,11 @@ scripts/diagnose-*.mjs
 scripts/check-schema-migrations.mjs
 scripts/fix-schema-migrations-rls.mjs
 scripts/test-postgres-connection.mjs
+# Browser-automation inspection output (audit 2026-12-13): never runtime or certification evidence.
+/browser-*.json
+/browser-marker.txt
+/tab-props.json
+/pos-current.png
 
 # Editor directories and files
 .vscode/*

@@ -287,7 +287,9 @@ export async function searchPhotoProvider(
   }
   const response = await fetcher(url, {
     headers,
-    redirect: "error",
+    // Workers rejects redirect "error" before sending; "manual" returns any 3xx, which is not
+    // ok and is refused below, so redirects are still never followed.
+    redirect: "manual",
     signal: AbortSignal.timeout(12_000),
   });
   if (!response.ok)

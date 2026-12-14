@@ -217,10 +217,9 @@ function TrackOrder() {
                 {order.status.replaceAll("_", " ")}
               </span>
             </div>
-            <h1 className="mt-3 text-3xl font-extrabold">{statusTitle(order.status)}</h1>
-            <p className="mt-2 text-sm text-white/65">
-              Updates come from the restaurant's authoritative order and kitchen workflow.
-            </p>
+            <h1 className="mt-3 flex items-center gap-2 text-3xl font-extrabold">
+              {statusTitle(order.status)}
+            </h1>
           </div>
           <div className="p-5 sm:p-7">
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
@@ -262,41 +261,47 @@ function TrackOrder() {
                 {notice}
               </p>
             )}
-            {order.paymentStatus !== "PAID" && (methods.data?.methods.length ?? 0) > 0 && (
-              <div className="mt-5 grid gap-3">
-                {methods.data!.methods.map((method) =>
-                  method.flow === "GIFT_CARD" ? (
-                    <div key={method.id} className="rounded-md border border-black/10 p-3">
-                      <label className="text-sm font-bold" htmlFor={`gift-${method.id}`}>
-                        Gift-card code
-                      </label>
-                      <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
-                        <input
-                          id={`gift-${method.id}`}
-                          type="password"
-                          autoComplete="off"
-                          value={giftCardToken}
-                          onChange={(event) => setGiftCardToken(event.target.value)}
-                          className="h-11 min-w-0 rounded-md border border-black/15 px-3"
-                        />
-                        <GuestButton onClick={() => redeemGiftCard(method)} disabled={busy !== ""}>
-                          <Gift className="h-4 w-4" />
-                          {busy === method.id ? "Applying" : `Use ${method.displayName}`}
-                        </GuestButton>
+            {order.paymentStatus !== "PAID" &&
+              order.paymentStatus !== "AWAITING_REVIEW" &&
+              order.paymentStatus !== "CANCELLED" &&
+              (methods.data?.methods.length ?? 0) > 0 && (
+                <div className="mt-5 grid gap-3">
+                  {methods.data!.methods.map((method) =>
+                    method.flow === "GIFT_CARD" ? (
+                      <div key={method.id} className="rounded-md border border-black/10 p-3">
+                        <label className="text-sm font-bold" htmlFor={`gift-${method.id}`}>
+                          Gift-card code
+                        </label>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
+                          <input
+                            id={`gift-${method.id}`}
+                            type="password"
+                            autoComplete="off"
+                            value={giftCardToken}
+                            onChange={(event) => setGiftCardToken(event.target.value)}
+                            className="h-11 min-w-0 rounded-md border border-black/15 px-3"
+                          />
+                          <GuestButton
+                            onClick={() => redeemGiftCard(method)}
+                            disabled={busy !== ""}
+                          >
+                            <Gift className="h-4 w-4" />
+                            {busy === method.id ? "Applying" : `Use ${method.displayName}`}
+                          </GuestButton>
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <GuestButton
-                      key={method.id}
-                      onClick={() => initiatePayment(method)}
-                      disabled={busy !== ""}
-                    >
-                      {busy === method.id ? "Starting payment" : `Pay with ${method.displayName}`}
-                    </GuestButton>
-                  ),
-                )}
-              </div>
-            )}
+                    ) : (
+                      <GuestButton
+                        key={method.id}
+                        onClick={() => initiatePayment(method)}
+                        disabled={busy !== ""}
+                      >
+                        {busy === method.id ? "Starting payment" : `Pay with ${method.displayName}`}
+                      </GuestButton>
+                    ),
+                  )}
+                </div>
+              )}
             {order.canCancel && (
               <GuestButton
                 className="mt-4 w-full"

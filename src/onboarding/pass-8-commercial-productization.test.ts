@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getProviderRegistry } from "@/integrations/provider-registry";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import type { SerametEnv, ServerActor } from "@/lib/seramet-auth";
 import { OnboardingService } from "@/onboarding/onboarding-service";
 import { InventoryIntelligenceService } from "@/inventory/inventory-intelligence-service";
 import { createManualMenuCsv } from "@/onboarding/manual-menu-item";
+import { menuItemUpdateRequestSchema } from "@/onboarding/schemas";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import {
   createMigratedTestDatabase,
@@ -710,6 +712,79 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
     );
     const otherTenant = new OnboardingService(db, { ...actor(), tenantId: secondTenantId }, env);
     await expect(otherTenant.updateMenuItem(id, edit)).rejects.toThrow("Menu item not found");
+  });
+
+  it("updates online prices without changing or rejecting legacy imported categories", async () => {
+    const created = await service.createManualMenuItem({
+      branchId,
+      requestKey: "manual-item-legacy-category",
+      code: "LEGACY-001",
+      name: "Flat bread",
+      categoryCode: "MAIN",
+      basePrice: "850",
+      currency: "KES",
+      stationCode: "MAIN",
+    });
+    const id = String((created as { id: string }).id);
+    const legacyCategory = "Wraps & Sandwiches";
+    await db
+      .prepare("UPDATE menu_catalog_items SET category_code=? WHERE tenant_id=? AND id=?")
+      .bind(legacyCategory, tenantId, id)
+      .run();
+    const edit = {
+      name: "Flat bread",
+      basePrice: "850",
+      onlinePrice: "1000",
+      serviceChargeApplicable: false,
+      sellable: true,
+    };
+    await service.updateMenuItem(id, menuItemUpdateRequestSchema.parse(edit));
+    let row = (await service.listMenuCatalog(branchId)).find((item) => item.id === id);
+    expect(row).toMatchObject({
+      category_code: legacyCategory,
+      selling_price_minor: 85_000,
+      online_price_minor: 100_000,
+    });
+    // Older clients still submit the complete item, including its original category.
+    await service.updateMenuItem(
+      id,
+      menuItemUpdateRequestSchema.parse({ ...edit, categoryCode: legacyCategory, onlinePrice: "" }),
+    );
+    row = (await service.listMenuCatalog(branchId)).find((item) => item.id === id);
+    expect(row).toMatchObject({ category_code: legacyCategory, online_price_minor: null });
+
+    // Interleave a category change after updateMenuItem reads the row, but before its batch writes.
+    const originalBatch = db.batch.bind(db);
+    db.batch = async <T = unknown>(statements: Parameters<typeof originalBatch>[0]) => {
+      await db
+        .prepare("UPDATE menu_catalog_items SET category_code=? WHERE tenant_id=? AND id=?")
+        .bind("CONCURRENT-CATEGORY", tenantId, id)
+        .run();
+      return originalBatch<T>(statements);
+    };
+    try {
+      await service.updateMenuItem(id, menuItemUpdateRequestSchema.parse(edit));
+    } finally {
+      db.batch = originalBatch;
+    }
+    row = (await service.listMenuCatalog(branchId)).find((item) => item.id === id);
+    expect(row).toMatchObject({
+      category_code: "CONCURRENT-CATEGORY",
+      online_price_minor: 100_000,
+    });
+
+    await expect(
+      service.updateMenuItem(
+        id,
+        menuItemUpdateRequestSchema.parse({ ...edit, categoryCode: "invalid category!" }),
+      ),
+    ).rejects.toThrow("Category code must");
+    await service.updateMenuItem(
+      id,
+      menuItemUpdateRequestSchema.parse({ ...edit, categoryCode: "new-category" }),
+    );
+    row = (await service.listMenuCatalog(branchId)).find((item) => item.id === id);
+    expect(row).toMatchObject({ category_code: "NEW-CATEGORY", online_price_minor: 100_000 });
   });
 
   it("imports an actual Excel workbook into the authoritative branch catalogue", async () => {
@@ -1511,6 +1586,58 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
     expect(preserved?.payload_json).not.toContain("sensitive");
   });
 
+  it("retains operational defaults only when relinking the same marketplace store and environment", async () => {
+    const setup = {
+      id: "connection-relink",
+      branchId,
+      providerId: "provider-delivery-uber-eats",
+      environment: "SANDBOX" as const,
+      secretReference: "env://SERAMET_UBER_CREDENTIALS",
+    };
+    const policy = {
+      defaultPrepMinutes: 16,
+      maximumPrepMinutes: 60,
+      slaWarningMinutes: 9,
+      defaultPauseDelayMinutes: 12,
+      defaultPauseDuration: "35",
+      defaultUnavailableDuration: "TODAY",
+    };
+    async function readConfig() {
+      const row = await db
+        .prepare("SELECT payload_json FROM provider_connections WHERE tenant_id=? AND id=?")
+        .bind(tenantId, setup.id)
+        .first<{ payload_json: string }>();
+      return JSON.parse(row!.payload_json).configuration;
+    }
+    for (const change of ["store", "environment"]) {
+      await service.configureProviderConnection({
+        ...setup,
+        configuration: { externalStoreId: "a", orderChannelId: "old", ...policy },
+      });
+      await service.configureProviderConnection({ ...setup, configuration: {} });
+      expect(await readConfig()).toEqual({
+        externalStoreId: "a",
+        orderChannelId: "old",
+        ...policy,
+      });
+      await service.configureProviderConnection({
+        ...setup,
+        configuration: { externalStoreId: "a", orderChannelId: "new" },
+      });
+      expect(await readConfig()).toEqual({
+        externalStoreId: "a",
+        orderChannelId: "new",
+        ...policy,
+      });
+      await service.configureProviderConnection({
+        ...setup,
+        environment: change === "environment" ? "PRODUCTION" : "SANDBOX",
+        configuration: { externalStoreId: change === "store" ? "b" : "a" },
+      });
+      expect(await readConfig()).toEqual({ externalStoreId: change === "store" ? "b" : "a" });
+    }
+  });
+
   it("generates provider callbacks with the public provider code", async () => {
     const result = await service.configureProviderConnection({
       id: "connection-uber-sandbox",
@@ -1578,6 +1705,178 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
         reviewConfirmed: true,
       }),
     ).toMatchObject({ status: "MAPPED" });
+  });
+
+  it("queues readiness for several stores on the same branch without job ID collisions", async () => {
+    const prefix = "connection-provider-delivery-uber-eats-546bed1f-a40f-483b-ab4a-0fc5b51f36c4";
+    const stores = ["32324577-4289-4", "0279fa12-719b-4", "a9c6f1f6-f606-4"];
+    for (const externalId of stores) {
+      const connectionId = `${prefix}-${externalId}`;
+      await service.configureProviderConnection({
+        id: connectionId,
+        branchId,
+        providerId: "provider-delivery-uber-eats",
+        environment: "SANDBOX",
+        secretReference: "managed://configured/uber",
+        configuration: { externalStoreId: externalId },
+      });
+      expect(
+        await service.configureExternalMapping({
+          connectionId,
+          branchId,
+          resourceType: "STORE",
+          internalId: branchId,
+          externalId,
+          status: "MAPPED",
+          reviewConfirmed: true,
+        }),
+      ).toMatchObject({ status: "MAPPED" });
+    }
+    const jobs = await db
+      .prepare(
+        "SELECT id,idempotency_key FROM worker_jobs WHERE tenant_id=? AND idempotency_key LIKE 'setup-mapping-readiness:%'",
+      )
+      .bind(tenantId)
+      .all<{ id: string; idempotency_key: string }>();
+    expect(jobs.results).toHaveLength(stores.length);
+    expect(new Set(jobs.results?.map((job) => job.id)).size).toBe(stores.length);
+    expect(new Set(jobs.results?.map((job) => job.idempotency_key)).size).toBe(stores.length);
+    const mappings = await service.listExternalMappings();
+    expect(mappings.filter((mapping) => mapping.resourceType === "STORE")).toHaveLength(
+      stores.length,
+    );
+  });
+
+  it("keeps store mappings apart when long connection ids differ only past 80 characters", async () => {
+    // The mapping id input is `${connectionId}:STORE:${externalId}`; with this prefix the old
+    // 80-character cut left every store with the same mapping id, and each link overwrote the last.
+    const prefix =
+      "connection-provider-delivery-uber-eats-546bed1f-a40f-483b-ab4a-0fc5b51f36c4-store";
+    const stores = ["32324577-4289-4b84-b874-535a538e79e7", "0279fa12-719b-417e-96fd-52cc81f307c6"];
+    const ids: string[] = [];
+    for (const externalId of stores) {
+      const connectionId = `${prefix}-${externalId}`;
+      await service.configureProviderConnection({
+        id: connectionId,
+        branchId,
+        providerId: "provider-delivery-uber-eats",
+        environment: "SANDBOX",
+        secretReference: "managed://configured/uber",
+        configuration: { externalStoreId: externalId },
+      });
+      const mapping = {
+        connectionId,
+        branchId,
+        resourceType: "STORE" as const,
+        internalId: branchId,
+        externalId,
+        status: "MAPPED" as const,
+        reviewConfirmed: true,
+      };
+      const first = await service.configureExternalMapping(mapping);
+      // Saving the same store again keeps its mapping instead of adding another.
+      expect((await service.configureExternalMapping(mapping)).id).toBe(first.id);
+      ids.push(first.id);
+    }
+    expect(new Set(ids).size).toBe(stores.length);
+    const mappings = (await service.listExternalMappings()).filter(
+      (mapping) => mapping.resourceType === "STORE" && mapping.connectionId.startsWith(prefix),
+    );
+    expect(mappings.map((mapping) => mapping.externalId).sort()).toEqual([...stores].sort());
+  });
+
+  it("does not let an older readiness calculation overwrite a newer one", async () => {
+    const scopeKey = `BRANCH:${branchId}`;
+    await service.recalculateReadiness(branchId, true);
+    // A newer calculation has already saved (its stamp is later than any about to start).
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await db
+      .prepare(
+        "UPDATE setup_stage_snapshots SET calculated_at=?,progress_bps=1234 WHERE tenant_id=? AND scope_key=?",
+      )
+      .bind(later, tenantId, scopeKey)
+      .run();
+    await service.recalculateReadiness(branchId, true);
+    const rows = await db
+      .prepare(
+        "SELECT calculated_at,progress_bps FROM setup_stage_snapshots WHERE tenant_id=? AND scope_key=?",
+      )
+      .bind(tenantId, scopeKey)
+      .all<{ calculated_at: string; progress_bps: number }>();
+    expect(rows.results?.length).toBeGreaterThan(0);
+    for (const row of rows.results ?? []) {
+      expect(row.calculated_at).toBe(later);
+      expect(Number(row.progress_bps)).toBe(1234);
+    }
+  });
+
+  it("configures separate verified Glovo storefronts on the same branch", async () => {
+    await db
+      .prepare(
+        `INSERT INTO order_channels (tenant_id,id,code,channel_type,active,payload_json)
+         VALUES (?,'glovo-channel','GLOVO','MARKETPLACE',1,'{}')`,
+      )
+      .bind(tenantId)
+      .run();
+    const adapter = getProviderRegistry().get("provider-delivery-glovo");
+    if (!adapter) throw new Error("Glovo adapter missing");
+    const probe = vi.spyOn(adapter, "healthCheck").mockResolvedValue({
+      status: "HEALTHY",
+      checkedAt: stamp,
+      message: "Verified test vendor",
+    });
+    try {
+      const input = {
+        branchId,
+        environment: "SANDBOX" as const,
+        chainId: "chain-one",
+        storeId: "vendor-one",
+        storeName: "Glovo one",
+        orderChannelId: "glovo-channel",
+        webhookHeaderName: "X-Partner-Token",
+        credentials: {
+          clientId: "test-client",
+          clientSecret: "test-secret",
+          webhookToken: "test-webhook-token",
+        },
+      };
+      const first = await service.linkGlovoStore(input);
+      const second = await service.linkGlovoStore({
+        ...input,
+        storeId: "vendor-two",
+        storeName: "Glovo two",
+      });
+      expect(first.connection.id).not.toBe(second.connection.id);
+      expect(first.connection.callbackUrl).not.toBe(second.connection.callbackUrl);
+      expect(await rowCount(db, "provider_connections")).toBe(2);
+      expect(await service.listExternalMappings(first.connection.id)).toContainEqual(
+        expect.objectContaining({ resourceType: "STORE", externalId: "vendor-one" }),
+      );
+      expect(await service.listExternalMappings(second.connection.id)).toContainEqual(
+        expect.objectContaining({ resourceType: "STORE", externalId: "vendor-two" }),
+      );
+      expect(JSON.stringify([first, second])).not.toContain("test-secret");
+      const saved = await db
+        .prepare("SELECT payload_json FROM provider_connections WHERE tenant_id=? AND id=?")
+        .bind(tenantId, first.connection.id)
+        .first<string>("payload_json");
+      expect(saved).not.toContain("test-secret");
+      expect(await service.linkGlovoStore(input)).toMatchObject({
+        connection: { id: first.connection.id },
+      });
+      expect(await rowCount(db, "provider_connections")).toBe(2);
+      probe.mockResolvedValue({
+        status: "AUTH_ERROR",
+        checkedAt: stamp,
+        message: "Access denied",
+      });
+      await expect(
+        service.linkGlovoStore({ ...input, storeId: "unverified-vendor" }),
+      ).rejects.toThrow("could not verify access");
+      expect(await rowCount(db, "provider_connections")).toBe(2);
+    } finally {
+      probe.mockRestore();
+    }
   });
 
   it("keeps device health unknown until observed and marks test documents", async () => {

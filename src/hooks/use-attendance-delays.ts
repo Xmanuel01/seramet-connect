@@ -103,7 +103,9 @@ function createStore(tenantId: string, branchId: string) {
     })();
     return flight;
   };
+  // Hidden tabs neither poll nor refresh on being hidden; returning to the tab catches up.
   const changed = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     void refresh();
   };
   return {

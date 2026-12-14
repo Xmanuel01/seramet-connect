@@ -4,16 +4,19 @@ import {
   StoreMenuError,
 } from "@/integrations/marketplace/store-menu";
 import {
+  readMarketplacePolicy,
+  saveMarketplacePolicy,
+} from "@/integrations/marketplace/policy-service";
+import {
   exchangeUberAuthorizationCode,
   listUberStores,
   sealUberLinkTicket,
+  resolveUberWebhookEnvironment,
   uberCallbackPath,
-  uberDeliveryEnvironment,
   uberLinkReturnPath,
   uberPlatformCredentials,
   uberWebhookPath,
   verifyUberLinkState,
-  verifyUberSignature,
 } from "@/integrations/delivery/uber-eats/store-link";
 import { uberEatsDefinition } from "@/integrations/delivery/uber-eats/adapter";
 import { unmatchedDirectPayments } from "@/payments/mpesa-matching";
@@ -75,9 +78,12 @@ import { OrderChannelValidationError } from "@/orders/order-channel-service";
 import { handleOperationsApi } from "@/server/operations-api";
 import { handleOfflineSyncApi } from "@/server/offline-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
+import { requireFullAuthentication } from "@/server/pos-auth-service";
+import { validActionKey } from "@/integrations/marketplace/manual-actions";
 import { handleInventoryApi } from "@/server/inventory-api";
 import { handleCookbookApi } from "@/server/cookbook-api";
 import { handleKitchenAnalyticsApi } from "@/server/kitchen-analytics-api";
+import { readWorkerVersion } from "@/server/deployment-identity";
 import { handlePrepApi } from "@/server/prep-api";
 import { handleManagementApi } from "@/server/management-api";
 import { handleFinanceApi } from "@/server/finance-api";
@@ -116,6 +122,13 @@ type MutationRequest = {
   idempotencyKey?: string;
   expectedRevision?: number;
 };
+
+function marketplaceActionKey(request: Request, bodyKey: unknown) {
+  const key = bodyKey ?? request.headers.get("idempotency-key");
+  if (!validActionKey(key))
+    throw new SerametHttpError(400, "A valid marketplace idempotencyKey is required");
+  return key;
+}
 
 function authorizeMarketplaceConnection(actor: ServerActor, connectionId: string) {
   const connection = getConfigurationRepository()
@@ -212,6 +225,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
           ok: issues.length === 0,
           environment: runtime.environment,
           buildId: runtime.buildId,
+          workerVersion: readWorkerVersion(env.SERAMET_VERSION_METADATA),
           database: env.SERAMET_DB ? "authoritative" : "unavailable",
           queue: runtime.durableQueue ? "available" : "unavailable",
           // Binding availability is not consumer execution. Prove a sentinel separately.
@@ -251,6 +265,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
           ok: issues.length === 0,
           environment: runtime.environment,
           buildId: runtime.buildId,
+          workerVersion: readWorkerVersion(env.SERAMET_VERSION_METADATA),
           database: env.SERAMET_DB ? "authoritative" : "unavailable",
           queue: runtime.durableQueue ? "available" : "unavailable",
           // Binding availability is not consumer execution. Prove a sentinel separately.
@@ -649,6 +664,31 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       });
     }
 
+    if (url.pathname === "/api/seramet/integrations/marketplace/policy") {
+      const actor = await requirePermission(request, env, permissions.settingsIntegrationManage);
+      requireFullAuthentication(actor);
+      if (!env.SERAMET_DB) throw new SerametHttpError(503, "Database unavailable");
+      if (request.method === "GET") {
+        const connectionId = url.searchParams.get("connectionId");
+        if (!connectionId) throw new SerametHttpError(400, "connectionId is required");
+        return json({
+          ok: true,
+          ...(await readMarketplacePolicy(env.SERAMET_DB, actor, connectionId)),
+        });
+      }
+      if (request.method === "POST") {
+        await new DatabaseRateLimiter(env.SERAMET_DB).consume(
+          `${actor.tenantId}:${actor.id}:settings:marketplace-policy`,
+          sensitiveRateLimits.configuration,
+        );
+        return json({
+          ok: true,
+          ...(await saveMarketplacePolicy(env.SERAMET_DB, actor, await readJson(request))),
+        });
+      }
+      throw new SerametHttpError(405, "Method not allowed");
+    }
+
     if (url.pathname === "/api/seramet/integrations/marketplace/store-menu") {
       if (request.method === "GET") {
         const actor = await requirePermission(request, env, permissions.integrationsMenuSync);
@@ -721,6 +761,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         available?: boolean;
         quantityAvailable?: number;
         connectionIds?: string[];
+        idempotencyKey?: string;
         restoreAt?: string;
         reason?: string;
         resourceType?: "ITEM" | "MODIFIER";
@@ -737,28 +778,39 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       )
         throw new SerametHttpError(400, "Invalid restoration time or reason");
       if (
-        input.connectionIds !== undefined &&
-        (!Array.isArray(input.connectionIds) ||
-          !input.connectionIds.length ||
-          input.connectionIds.some((id) => typeof id !== "string" || !id))
+        !Array.isArray(input.connectionIds) ||
+        !input.connectionIds.length ||
+        input.connectionIds.some((id) => typeof id !== "string" || !id)
       )
         throw new SerametHttpError(400, "Select at least one valid marketplace connection");
-      const queued = await createIntegrationRuntime(env).queueAvailabilitySync({
+      const result = await createIntegrationRuntime(env).queueManualAvailability({
         tenantId: actor.tenantId,
         branchId: input.branchId,
         internalItemId: input.internalItemId,
         available: input.available,
-        manual: true,
+        idempotencyKey: marketplaceActionKey(request, input.idempotencyKey),
         resourceType: input.resourceType,
         actorId: actor.id,
         ...(input.restoreAt ? { restoreAt: input.restoreAt } : {}),
         ...(input.reason ? { reason: input.reason } : {}),
-        ...(input.connectionIds ? { connectionIds: input.connectionIds } : {}),
+        connectionIds: input.connectionIds,
         ...(input.quantityAvailable === undefined
           ? {}
           : { quantityAvailable: input.quantityAvailable }),
       });
-      return json({ ok: true, queued }, 202);
+      const complete = result.outcomes.every(
+        ({ status }) => !["REJECTED", "UNKNOWN", "DEAD_LETTER"].includes(status),
+      );
+      return json(
+        { ok: complete, ...result },
+        complete
+          ? 202
+          : result.queued.length
+            ? 207
+            : result.outcomes.some(({ status }) => status === "UNKNOWN")
+              ? 503
+              : 400,
+      );
     }
 
     if (
@@ -804,6 +856,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         status?: string;
         startsAt?: string;
         resumeAt?: string;
+        idempotencyKey?: string;
       }>(request);
       if (
         !input.connectionId ||
@@ -820,7 +873,12 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         actor.tenantId,
         input.connectionId,
         input.status as import("@/integrations/marketplace/types").MarketplaceStoreStatus,
-        { startsAt: input.startsAt, resumeAt: input.resumeAt, actorId: actor.id },
+        {
+          startsAt: input.startsAt,
+          resumeAt: input.resumeAt,
+          actorId: actor.id,
+          idempotencyKey: marketplaceActionKey(request, input.idempotencyKey),
+        },
       );
       return json({ ok: true, queued }, 202);
     }
@@ -1041,12 +1099,26 @@ async function receiveIntegrationWebhook(
  */
 export async function receiveUberPlatformWebhook(request: Request, env: SerametEnv) {
   const rawBody = await readBoundedBody(request, 1_048_576);
-  const environment = uberDeliveryEnvironment(request.headers.get("x-environment"));
-  const credentials = uberPlatformCredentials(env, environment);
-  if (!credentials) throw new SerametHttpError(503, "Uber Eats is not configured on this server");
   const signature = request.headers.get("x-uber-signature") ?? "";
-  if (!(await verifyUberSignature(rawBody, signature, credentials.webhookSigningSecret)))
+  const verified = await resolveUberWebhookEnvironment(
+    env,
+    rawBody,
+    signature,
+    request.headers.get("x-environment"),
+  );
+  if ("error" in verified) {
+    console.warn(
+      JSON.stringify({
+        event: "uber_webhook_rejected",
+        reason: verified.error,
+        environmentHeader: request.headers.get("x-environment") ?? null,
+      }),
+    );
+    if (verified.error === "unconfigured")
+      throw new SerametHttpError(503, "Uber Eats is not configured on this server");
     throw new SerametHttpError(401, "Webhook signature is invalid");
+  }
+  const { environment } = verified;
   let storeId: string | undefined;
   try {
     const parsed = JSON.parse(new TextDecoder().decode(rawBody)) as {
@@ -1072,17 +1144,25 @@ export async function receiveUberPlatformWebhook(request: Request, env: SerametE
         .all<{ connection_id: string }>()
     ).results ?? [];
   if (owners.length !== 1) {
-    console.warn(
+    console.error(
       JSON.stringify({
         event: "uber_webhook_unrouted",
         environment,
+        storeId,
         reason: owners.length ? "store linked to more than one connection" : "store not linked",
       }),
     );
+    // Two live links for one store is a Seramet fault: answer with an error so Uber retries the
+    // order once the links are repaired, instead of acknowledging and losing it.
+    if (owners.length) throw new SerametHttpError(503, "Uber store link is ambiguous");
     return new Response(null, { status: 200 });
   }
+  // The signature has proven which Uber app sent this, so the connection sees that environment
+  // even when Uber left the header out.
+  const headers = new Headers(request.headers);
+  headers.set("x-environment", environment.toLowerCase());
   return receiveIntegrationWebhook(
-    new Request(request.url, { method: "POST", headers: request.headers, body: rawBody }),
+    new Request(request.url, { method: "POST", headers, body: rawBody }),
     env,
     uberEatsDefinition.code,
     owners[0]!.connection_id,

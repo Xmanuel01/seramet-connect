@@ -17,6 +17,7 @@ import type { ServerActor } from "@/lib/seramet-auth";
 import { emptyPaymentOperationsState } from "@/payments/payment-state";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
+import { isTillPayout, tillPayoutJournalStatements } from "@/server/database/till-payout-ledger";
 import type { RealtimeEvent } from "@/server/realtime";
 import { notifyRealtimeHub, type RealtimeHubNamespace } from "@/server/realtime-hub";
 import { authoritativeBusinessDate } from "@/server/business-date";
@@ -436,6 +437,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         reason: `Mutation ${input.action}`,
         requiredBaseRevision: baseRevision,
         currentRows,
+        guards: input.guards,
         ...(input.deviceId ? { deviceId: input.deviceId } : {}),
       });
       return { state: next, revision, duplicate: false };
@@ -451,6 +453,17 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         }
         return { ...(await this.replayState(input.actor.tenantId, duplicate)), duplicate: true };
       }
+      if (
+        input.guards?.length &&
+        error instanceof Error &&
+        /base_revision/i.test(error.message) &&
+        /null/i.test(error.message)
+      )
+        throw new ServerOperationError(
+          "CONFLICT",
+          409,
+          "Guarded menu or QR capability changed; refresh and retry.",
+        );
       if (isConstraintError(error)) {
         throw new ServerOperationError(
           "CONFLICT",
@@ -525,6 +538,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     requestHash: string;
     correlationId: string;
     requiredBaseRevision?: number;
+    guards?: import("@/lib/seramet-repository").TransactionGuard[];
     // Rows already read at requiredBaseRevision; the revision check below proves they are
     // still current, and the batch's unique base revision rejects a commit that lands after it.
     currentRows?: AuthoritativeRow[];
@@ -605,7 +619,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           `INSERT INTO mutation_commits
             (tenant_id, id, idempotency_key, action, actor_id, device_id, correlation_id,
              base_revision, new_revision, request_hash, response_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${input.guards?.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) THEN CAST(? AS INTEGER) ELSE NULL END, ?, ?, ?, ?)`,
         )
         .bind(
           tenantId,
@@ -615,6 +629,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           input.actor.id,
           input.deviceId ?? null,
           input.correlationId,
+          ...(input.guards?.flatMap((guard) => guard.bindings) ?? []),
           baseRevision,
           newRevision,
           input.requestHash,
@@ -1330,6 +1345,40 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         throw new Error(`Unsupported authoritative journal status: ${desiredStatus}`);
       }
     }
+    // Cash paid out of a till or spent as petty cash is booked as an expense once, when the
+    // drawer movement is first recorded.
+    const newPayouts = changed
+      .filter(
+        (entity) =>
+          entity.entityType === "payments:cashMovements" &&
+          !currentByKey.has(`${entity.entityType}:${entity.entityId}`),
+      )
+      .map((entity) => parseObject(entity.payloadJson))
+      .filter(isTillPayout)
+      .map((payload) => ({
+        id: stringValue(payload["id"]) ?? "",
+        ...(stringValue(payload["paymentTransactionId"])
+          ? { paymentTransactionId: stringValue(payload["paymentTransactionId"]) }
+          : {}),
+        branchId: stringValue(payload["branchId"]) ?? "",
+        type: stringValue(payload["type"]) ?? "",
+        amountMinor: numberValue(payload["amountMinor"]) ?? 0,
+        currency: stringValue(payload["currency"]) ?? tenant.default_currency,
+        reason: stringValue(payload["reason"]) ?? "",
+        actor: stringValue(payload["actor"]) ?? input.actor.name,
+        timestamp: stringValue(payload["timestamp"]) ?? stamp,
+      }));
+    statements.push(
+      ...(await tillPayoutJournalStatements(this.db, {
+        tenantId,
+        currency: tenant.default_currency,
+        movements: newPayouts,
+        branches: branchByReference,
+        actorId: input.actor.id,
+        correlationId: input.correlationId,
+        stamp,
+      })),
+    );
     return statements;
   }
 
@@ -2860,6 +2909,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         "upsertOrderDraft",
         "upsertAndSendKitchen",
         "amendKitchenOrder",
+        "commitGuestOrderReview",
       ].includes(input.action)
     ) {
       const sourceDate =
@@ -4114,7 +4164,10 @@ function dataQualityStatement(
 }
 
 const financiallyLockedActions = new Set([
+  "commitGuestOrderReview",
+  "voidOrder",
   "openPaymentDrawer",
+  "recordDrawerCashMovement",
   "applyUnallocatedPayment",
   "collectCashPayment",
   "holdOrder",
@@ -4125,6 +4178,7 @@ const financiallyLockedActions = new Set([
   "amendKitchenOrder",
   "prepareInvoiceForPayment",
   "applyConfiguredPayment",
+  "settleInvoice",
   "applyVoucherRedemption",
   "applyGiftCardRedemption",
   "applyLoyaltyReward",

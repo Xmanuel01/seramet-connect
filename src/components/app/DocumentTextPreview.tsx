@@ -35,8 +35,8 @@ export function RichDocumentPreview({ document }: { document: RichDocument }) {
         className="mx-auto block h-auto w-full max-w-[400px] border border-neutral-300 bg-white"
         aria-label="Print preview"
       />
-      <p className="mt-2 text-center text-[11px] text-muted-foreground">
-        As printed by printers set to Image. Printers set to Text print a plain-text version.
+      <p className="mt-2 flex items-center justify-center gap-1 text-[11px] text-muted-foreground">
+        Print preview
       </p>
     </div>
   );

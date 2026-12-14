@@ -69,4 +69,4 @@ SELECT DISTINCT r.tenant_id,r.role_id,p.code FROM role_permissions r CROSS JOIN 
 WHERE r.permission_code='setup.import' AND p.code LIKE 'menu.images.%'
 ON CONFLICT DO NOTHING;
 INSERT INTO schema_migrations(version,name,checksum,applied_at)
-VALUES(40,'menu_image_manager','menu-image-manager-0040-v1',CURRENT_TIMESTAMP);
+VALUES(42,'menu_image_manager','menu-image-manager-0042-v1',CURRENT_TIMESTAMP);

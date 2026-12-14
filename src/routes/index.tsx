@@ -16,7 +16,17 @@ import {
   YAxis,
 } from "recharts";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Segmented, Status, TD, TH } from "@/components/app/ui";
+import {
+  Btn,
+  InfoTip,
+  Metric,
+  Panel,
+  PanelHead,
+  Segmented,
+  Status,
+  TD,
+  TH,
+} from "@/components/app/ui";
 import { formatMoney } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -31,12 +41,12 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "Live sales, business health, alerts and branch performance for the active tenant.",
+          "Live sales, products, payments, alerts and branch performance for the active tenant.",
       },
       { property: "og:title", content: "Seramet - Home Dashboard" },
       {
         property: "og:description",
-        content: "Sales, health signals, alerts and branch performance in one view.",
+        content: "Sales, product performance, payments and alerts in one view.",
       },
     ],
   }),
@@ -58,6 +68,7 @@ function greeting() {
 
 function Home() {
   const [period, setPeriod] = useState("Today");
+  const [productRank, setProductRank] = useState("Quantity");
   const {
     branch,
     branchLabel,
@@ -117,19 +128,27 @@ function Home() {
   const scopedSalesByChannel = report.channels;
   const scopedBranches = report.branches;
   const scopedAlerts = operations.actions;
+  const topProducts = [...report.topProducts]
+    .sort(
+      (a, b) =>
+        (productRank === "Quantity" ? b.quantity - a.quantity : b.value - a.value) ||
+        a.name.localeCompare(b.name) ||
+        a.id.localeCompare(b.id),
+    )
+    .slice(0, 5);
   if (!canViewDashboard) {
     return (
       <AppShell title="Dashboard restricted" subtitle={`${role} - ${branchLabel}`}>
         <Panel className="p-5">
           <div className="max-w-xl">
-            <div className="text-[15px] font-bold">
-              This dashboard contains management-only business data.
+            <div className="flex items-center gap-1.5 text-[15px] font-bold">
+              Managers only
+              <InfoTip label="Why can't I see this?">
+                This dashboard contains management-only business data. Your account opens only the
+                modules assigned to your role and branch. A manager can change page privileges from
+                Settings when the restaurant wants this role to see more areas.
+              </InfoTip>
             </div>
-            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              Your account opens only the modules assigned to your role and branch. A manager can
-              change page privileges from Settings when the restaurant wants this role to see more
-              areas.
-            </p>
           </div>
         </Panel>
       </AppShell>
@@ -390,31 +409,81 @@ function Home() {
         </div>
 
         <div className="grid content-start gap-4">
-          <Panel className="p-4">
-            <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
-              <div className="relative grid h-16 w-16 place-items-center rounded-full bg-accent">
-                <span className="num text-[19px] font-extrabold text-accent-foreground">
-                  {operations.score}
+          <Panel>
+            <PanelHead
+              title="Top-selling products"
+              sub={period}
+              right={
+                <Segmented
+                  options={["Quantity", "Value"]}
+                  value={productRank}
+                  onChange={setProductRank}
+                />
+              }
+            />
+            {topProducts.length ? (
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr>
+                      <TH>Product</TH>
+                      <TH className="text-right">Qty</TH>
+                      <TH className="text-right">Item value</TH>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {topProducts.map((product) => (
+                      <tr key={product.id} className="hover:bg-secondary/50">
+                        <TD className="font-medium">{product.name}</TD>
+                        <TD className="num text-right">{product.quantity}</TD>
+                        <TD className="num whitespace-nowrap text-right font-semibold">
+                          {formatMoney(product.value)}
+                        </TD>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="px-4 py-5 text-[13px] text-muted-foreground">
+                No settled product sales in this period.
+              </p>
+            )}
+          </Panel>
+
+          <Panel>
+            <PanelHead title="Payment breakdown" sub={`${period} - recorded collections`} />
+            {report.paymentBreakdown.length ? (
+              <ul className="divide-y divide-border">
+                {report.paymentBreakdown.map((payment) => (
+                  <li
+                    key={payment.method}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]"
+                  >
+                    <span className="min-w-0 break-words text-muted-foreground">
+                      {payment.method === "MPESA" ? "M-Pesa" : payment.method.replace(/_/g, " ")}
+                    </span>
+                    <span className="num shrink-0 font-semibold">{formatMoney(payment.value)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-4 py-5 text-[13px] text-muted-foreground">
+                No payments recorded in this period.
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3 text-[13px]">
+              <span className="font-semibold">Total collected</span>
+              <span className="num shrink-0 font-semibold">{formatMoney(report.collected)}</span>
+            </div>
+            <div className="border-t border-border px-4 py-3">
+              <div className="flex items-center justify-between gap-3 text-[13px]">
+                <span className="flex items-center gap-1 font-medium">Outstanding app payouts</span>
+                <span className="num shrink-0 font-semibold text-primary">
+                  {formatMoney(report.marketplaceOutstanding)}
                 </span>
               </div>
-              <div className="min-w-0">
-                <div className="text-[13px] font-semibold">Business Health</div>
-                <div className="text-[12px] text-muted-foreground">
-                  {operations.label} - {operations.readiness.score}% branch readiness
-                </div>
-              </div>
             </div>
-            <ul className="mt-3 grid grid-cols-2 gap-1.5">
-              {operations.signals.map((s) => (
-                <li
-                  key={s.name}
-                  className="flex items-center justify-between rounded-md bg-secondary/50 px-2 py-1.5"
-                >
-                  <span className="text-[12px] font-medium">{s.name}</span>
-                  <Status>{s.state}</Status>
-                </li>
-              ))}
-            </ul>
           </Panel>
 
           <Panel>

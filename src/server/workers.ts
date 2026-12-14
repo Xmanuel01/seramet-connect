@@ -73,7 +73,25 @@ export async function handleWorkerQueue(
         tenantId: message.body.tenantId,
         metadata: { error: error instanceof Error ? error.message : String(error) },
       });
-      const retry = await recordWorkerFailure(env, message.body, error);
+      let retry = true;
+      try {
+        retry = await recordWorkerFailure(env, message.body, error);
+      } catch (recordError) {
+        // The database rejected the failure record too (for example during a brief outage).
+        // Retry this one message with backoff instead of failing the whole batch, so the
+        // messages after it are still processed and are not redelivered with it. The job row
+        // keeps its leased state; the lease expiry and the scheduled sweep recover it.
+        structuredServerLog({
+          environment: env.SERAMET_ENVIRONMENT ?? "production",
+          operation: `worker:${message.body.kind}:record-failure`,
+          result: "failed",
+          correlationId: message.body.correlationId,
+          tenantId: message.body.tenantId,
+          metadata: {
+            error: recordError instanceof Error ? recordError.message : String(recordError),
+          },
+        });
+      }
       if (retry) message.retry({ delaySeconds: retryDelay(message.attempts) });
       else message.ack();
     }
@@ -379,9 +397,18 @@ export async function findTenantsWithSweepWork(
          WHERE ${activeTenantFilter} AND entity_type = 'state:orders' AND status = 'HELD'
            AND payload_json LIKE '%scheduledReleaseAt%'
          UNION SELECT DISTINCT tenant_id FROM provider_mappings
-         WHERE ${activeTenantFilter} AND resource_type = 'ITEM' AND status IN ('MAPPED','AUTO_MATCHED')
-           AND metadata_json LIKE '%availabilityOverride%'
-           AND (sync_status = 'PENDING' OR metadata_json LIKE '%restoreAt%')`,
+         WHERE ${activeTenantFilter} AND status IN ('MAPPED','AUTO_MATCHED') AND (
+           (resource_type IN ('ITEM','MODIFIER') AND metadata_json LIKE '%availabilityOverride%'
+             AND (sync_status = 'PENDING' OR metadata_json LIKE '%restoreAt%'))
+           OR (resource_type = 'STORE' AND status = 'MAPPED' AND metadata_json LIKE '%storeOverride%'
+             AND (sync_status = 'PENDING' OR metadata_json LIKE '%resumeAt%'))
+           OR (resource_type = 'ITEM' AND metadata_json LIKE '%priceOverride%'
+             AND json_extract(metadata_json,'$.metadata.priceOverride.version') <>
+               COALESCE(json_extract(metadata_json,'$.metadata.confirmedPriceVersion'),''))
+           OR (resource_type = 'ORDER' AND metadata_json LIKE '%readyTimeOverride%'
+             AND json_extract(metadata_json,'$.metadata.readyTimeOverride.version') <>
+               COALESCE(json_extract(metadata_json,'$.metadata.confirmedReadyVersion'),''))
+         )`,
       ),
     INTEGRATION_OUTBOX_RECOVERY: () =>
       tenants(

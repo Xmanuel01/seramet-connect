@@ -4,6 +4,7 @@ import { createScopedReadGuard } from "@/lib/scoped-read-guard";
 import { invalidateOperationalMenu } from "@/hooks/operational-menu-cache";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import { RequestError } from "@/lib/user-facing-error";
 import { useAppContext } from "@/lib/app-context";
 import type {
   DuplicateStrategy,
@@ -24,6 +25,20 @@ import type { HistoricalSalesPreview } from "@/onboarding/historical-sales-migra
 import type { ManualMenuItemCreateInput, MenuItemUpdateInput } from "@/onboarding/manual-menu-item";
 import { menuImageUploadFile } from "@/lib/menu-image-mapping";
 import { onboardingStep } from "@/onboarding/onboarding-steps";
+
+export class ImportCommitError extends RequestError {
+  constructor(
+    httpStatus: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(httpStatus, message);
+  }
+
+  get requiresFreshPreview() {
+    return this.httpStatus === 409 && this.code === "INVALID_STATE_TRANSITION";
+  }
+}
 
 export type RecentMenuImport = {
   id: string;
@@ -752,11 +767,14 @@ export function useSetupCentre() {
           jobId?: string;
           verification?: ImportPreview["verification"];
         };
+        code?: string;
         message?: string;
         error?: string;
       };
       if (!response.ok) {
-        throw new Error(
+        throw new ImportCommitError(
+          response.status,
+          payload.code,
           payload.message ?? payload.error ?? `Import commit failed (${response.status})`,
         );
       }

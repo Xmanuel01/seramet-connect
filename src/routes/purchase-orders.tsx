@@ -311,9 +311,8 @@ function PurchaseOrders() {
               </div>
             </>
           ) : (
-            <div className="p-8 text-center text-[13px] text-muted-foreground">
-              Approved requisitions can be converted into supplier purchase orders here, or a direct
-              purchase order can be created when no requisition is required.
+            <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
+              Select or create a purchase order.
             </div>
           )}
         </Panel>

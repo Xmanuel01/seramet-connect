@@ -88,7 +88,7 @@ function CrmOverview() {
   return (
     <AppShell
       title="CRM overview"
-      subtitle={"Customer growth and service activity - " + branchLabel}
+      subtitle={branchLabel}
       actions={
         <button
           type="button"
@@ -133,7 +133,7 @@ function CrmOverview() {
           </div>
           <div className="mt-4 grid gap-4 xl:grid-cols-2">
             <Panel>
-              <PanelHead title="Customer engagement" sub="Server-calculated CRM activity" />
+              <PanelHead title="Customer engagement" />
               <div className="space-y-3 p-4 text-[13px]">
                 <div className="flex items-center justify-between">
                   <span>Linked completed orders</span>
@@ -146,17 +146,13 @@ function CrmOverview() {
                   <span className="font-semibold">{dashboard.orderCount.toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>Customer evidence quality</span>
+                  <span className="flex items-center gap-1">Customer evidence quality</span>
                   <Status>{readableStatus(dashboard.quality)}</Status>
                 </div>
-                <p className="text-[12px] text-muted-foreground">
-                  When transaction evidence is incomplete, CRM trends and segments may not be
-                  representative.
-                </p>
               </div>
             </Panel>
             <Panel>
-              <PanelHead title="Loyalty and service" sub="Recent customer activity" />
+              <PanelHead title="Loyalty and service" />
               <div className="space-y-3 p-4 text-[13px]">
                 <div className="flex items-center justify-between">
                   <span>Points issued</span>
@@ -182,10 +178,7 @@ function CrmOverview() {
             </Panel>
           </div>
           <Panel className="mt-4">
-            <PanelHead
-              title="Customer workflows"
-              sub="Open the existing customer directory or related CRM modules"
-            />
+            <PanelHead title="Customer workflows" />
             <div className="flex flex-wrap gap-2 p-4 text-[13px]">
               <Link
                 className="rounded-md border border-border px-3 py-2 font-semibold hover:bg-secondary"
@@ -210,10 +203,7 @@ function CrmOverview() {
         </>
       ) : (
         <Panel className="p-5">
-          <CrmEmpty
-            title="CRM metrics unavailable"
-            body="No authoritative dashboard data was returned."
-          />
+          <CrmEmpty title="CRM metrics unavailable" body="No data yet." />
         </Panel>
       )}
     </AppShell>

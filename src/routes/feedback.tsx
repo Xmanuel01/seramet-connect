@@ -113,7 +113,7 @@ function Feedback() {
   return (
     <AppShell
       title="Customer feedback"
-      subtitle={`NPS, CSAT and service recovery queue - ${branchLabel}`}
+      subtitle={branchLabel}
       actions={
         <Btn variant="primary" onClick={() => setCreateOpen(true)}>
           Record feedback
@@ -147,10 +147,7 @@ function Feedback() {
             />
           </div>
           <Panel className="mt-4">
-            <PanelHead
-              title="Feedback queue"
-              sub="To compensate a guest, issue a reward or voucher"
-            />
+            <PanelHead title="Feedback queue" />
             {!rows.length ? (
               <CrmEmpty
                 title="No feedback"
@@ -237,9 +234,8 @@ function Feedback() {
         <DialogContent className="max-w-[560px] border-border bg-card">
           <DialogHeader>
             <DialogTitle>Record customer feedback</DialogTitle>
-            <DialogDescription>
-              Link a customer only when known. General ratings do not become NPS or CSAT unless that
-              survey type is selected.
+            <DialogDescription className="flex items-center gap-1">
+              Link a customer only when known.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">

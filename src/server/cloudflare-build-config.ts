@@ -49,6 +49,8 @@ export function cloudflareBuildConfig(env: BuildEnvironment) {
     // one crossed to Europe and back.
     ...(production ? { placement: { region: "aws:eu-west-1" } } : {}),
     vars,
+    // Health checks report the serving Worker version next to the commit (audit 2026-12-13).
+    version_metadata: { binding: "SERAMET_VERSION_METADATA" },
     ...(production ? realtimeHubDurableObjects : {}),
     hyperdrive: production
       ? [{ binding: "SERAMET_HYPERDRIVE", id: "4538af733065451c94d47beb2028390e" }]

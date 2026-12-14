@@ -123,6 +123,8 @@ export type ProductionRuntimeEnv = {
   SERAMET_ALLOW_TEST_PROVIDERS?: string;
   SERAMET_BUILD_ID?: string;
   SERAMET_APP_VERSION?: string;
+  // Cloudflare version_metadata binding: the uploaded Worker version that is serving.
+  SERAMET_VERSION_METADATA?: unknown;
 };
 
 export type RuntimeConfiguration = {

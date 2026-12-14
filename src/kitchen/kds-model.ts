@@ -1,3 +1,4 @@
+import { pendingGuestReview } from "@/guest/pending-review";
 import type { Product } from "@/lib/menu-product";
 import type { ProductionStatus, TransactionLine, TransactionOrder } from "@/lib/transaction-engine";
 import type { Station } from "@/platform/types";
@@ -27,7 +28,8 @@ export type KitchenTicket = {
 };
 
 export function shouldShowKitchenOrder(order: TransactionOrder) {
-  if (order.status === "CANCELLED" || order.status === "REFUNDED") return false;
+  if (pendingGuestReview(order) || order.status === "CANCELLED" || order.status === "REFUNDED")
+    return false;
   return !isProductionComplete(order);
 }
 
@@ -45,6 +47,7 @@ export function buildKitchenTickets(
   menuItems: readonly Product[],
   nowMs = Date.now(),
 ): KitchenTicket[] {
+  if (pendingGuestReview(order)) return [];
   const grouped = new Map<string, TransactionLine[]>();
   for (const line of order.lines) {
     if (!isProductionLine(line) || line.productionStatus === "CANCELLED") continue;

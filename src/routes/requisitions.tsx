@@ -253,8 +253,8 @@ function Requisitions() {
               </div>
             </>
           ) : (
-            <div className="p-8 text-center text-[13px] text-muted-foreground">
-              No stock requests yet. A manager approves each request before it is ordered.
+            <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
+              No stock requests yet.
             </div>
           )}
         </Panel>

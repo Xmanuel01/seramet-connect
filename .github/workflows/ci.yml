@@ -23,6 +23,8 @@ jobs:
       - name: Verify required release-input policy
         run: node --test scripts/main-branch-protection.test.mjs scripts/solo-release-approval.test.mjs
       - run: npm ci
+      - name: Verify presentation release policy (needs the TypeScript parser)
+        run: node --test scripts/low-risk-ui-release.test.mjs
       - run: npm ls --all
       # Covers production and development dependencies at moderate and above; the only
       # exceptions are dated ones in scripts/audit-exceptions.json.

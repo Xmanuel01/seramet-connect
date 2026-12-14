@@ -1,3 +1,6 @@
+import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
+import { permissions } from "@/platform/permissions";
+import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -44,8 +47,16 @@ function OrderEntry() {
 }
 
 function Orders() {
-  const { branchId, branchLabel, branchRecords, matchesBranch, currentUser, timeZone, currency } =
-    useAppContext();
+  const {
+    branchId,
+    branchLabel,
+    branchRecords,
+    matchesBranch,
+    currentUser,
+    timeZone,
+    currency,
+    hasPermission,
+  } = useAppContext();
   const configuredBranch = branchRecords.find((record) => record.id === branchId);
   const branchTimeZone = configuredBranch?.timezone ?? timeZone;
   const cutoffMinutes = Number(configuredBranch?.metadata["businessDayCutoffMinutes"] ?? 0);
@@ -53,6 +64,7 @@ function Orders() {
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
   const [periodDate, setPeriodDate] = useState(currentBusinessDate);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [voidOpen, setVoidOpen] = useState(false);
   const [detailsOrderId, setDetailsOrderId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [operationNotice, setOperationNotice] = useState("");
@@ -166,12 +178,21 @@ function Orders() {
   return (
     <AppShell
       title="Orders"
-      subtitle={`${rows.length} orders in selected period - ${branchLabel}`}
+      subtitle={`${rows.length} orders · ${branchLabel}`}
       actions={
         <>
           <Btn onClick={printSelectedBill} disabled={operationBusy || !selectedOrder}>
             Print selected bill
           </Btn>
+          {hasPermission(permissions.ordersCancel) && (
+            <Btn
+              variant="danger"
+              disabled={!selectedOrder || operationBusy}
+              onClick={() => setVoidOpen(true)}
+            >
+              Void order / items
+            </Btn>
+          )}
           <Btn onClick={openCancellation} disabled={operationBusy}>
             Cancel with reason
           </Btn>
@@ -181,6 +202,16 @@ function Orders() {
         </>
       }
     >
+      <VoidOrderDialog
+        key={voidOpen ? selectedOrder?.id : "closed"}
+        target={voidOpen && selectedOrder ? { ...selectedOrder, label: "order" } : null}
+        onClose={() => setVoidOpen(false)}
+        onVoid={async (lineIds, reason) => {
+          await mutate("voidOrder", { orderId: selectedOrder!.id, lineIds, reason });
+          setSelectedOrders([]);
+          setOperationNotice("Void recorded. Order, invoice and kitchen records updated.");
+        }}
+      />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
         <Metric label="Orders created" value={rows.length} />
         <Metric label="Open order value" value={financials.activeOrderValue} money />
@@ -190,17 +221,14 @@ function Orders() {
         <Metric label="Completed refunds" value={financials.completedRefunds} money invert />
         <Metric label="Cancelled orders" value={cancelled} invert />
       </div>
-      <p className="mt-2 text-[12px] text-muted-foreground">
-        Open order value counts held and kitchen orders that are not yet paid. Paid sales are before
-        refunds. For revenue in your books, see Finance.
-      </p>
+
       {operationNotice && (
         <div className="mt-3 rounded-md border border-border bg-card px-3 py-2 text-[13px]">
           {operationNotice}
         </div>
       )}
       <Panel className="mt-4">
-        <PanelHead title="All orders" sub="Permanent order history - no hard deletion" />
+        <PanelHead title="All orders" />
         <div className="border-b border-border px-4 py-3">
           <Chips
             items={[
@@ -260,6 +288,7 @@ function Orders() {
               </div>
               <div className="mt-3 flex items-center justify-between">
                 <Status>{order.status}</Status>
+                <ServiceTimer orders={[order]} />
                 <Btn onClick={() => setDetailsOrderId(order.id)}>Open</Btn>
               </div>
             </article>
@@ -320,9 +349,10 @@ function Orders() {
                   </TD>
                   <TD>
                     <Status>{order.status}</Status>
+                    <ServiceTimer orders={[order]} />
                   </TD>
                   <TD className="text-right text-muted-foreground">
-                    {order.cancellation ? "reason captured" : "immutable"}
+                    {order.cancellation ? "Reason given" : ""}
                   </TD>
                 </tr>
               ))}
@@ -339,9 +369,7 @@ function Orders() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{detailsOrder?.id ?? "Order details"}</DialogTitle>
-            <DialogDescription>
-              Read-only order details. Use the existing authorized actions for changes.
-            </DialogDescription>
+            <DialogDescription className="flex items-center gap-1">Read only</DialogDescription>
           </DialogHeader>
           {detailsOrder && (
             <div className="max-h-[60vh] space-y-3 overflow-y-auto text-[13px]">

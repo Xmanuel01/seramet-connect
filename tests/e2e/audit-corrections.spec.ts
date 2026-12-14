@@ -238,7 +238,7 @@ test("actual POS Hold carries known components through invoice, payment, immutab
   const note = randomUUID();
   await page.getByPlaceholder("Item note").fill(note);
   await page.getByRole("button", { name: "Hold", exact: true }).click();
-  await expect(page.getByText("Order held in active orders.")).toBeVisible();
+  await expect(page.getByText("Order held.")).toBeVisible();
   const order = (await snapshot()).state.orders.find((row) =>
     row.lines.some((line) => line.itemNote === note),
   )!;
@@ -304,11 +304,19 @@ test("delivery links stay client-side and never-built registers lead to the real
     document.documentElement.dataset.auditDocument = id;
     return id;
   });
-  await page.getByRole("button", { name: "Rider accountability", exact: true }).click();
-  await expect(page).toHaveURL(/\/riders$/);
-  await page.getByRole("button", { name: "View delivery queue", exact: true }).click();
-  await expect(page).toHaveURL(/\/delivery$/);
+  await page.getByRole("button", { name: "Riders", exact: true }).click();
+  await expect(page).toHaveURL(/\/delivery\?tab=riders$/);
+  await expect(page.getByRole("heading", { name: "Riders", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Active Deliveries", exact: true }).click();
+  await expect(page).toHaveURL(/\/delivery\?tab=active$/);
+  await page.getByRole("button", { name: "Cash Due", exact: true }).click();
+  await expect(page.getByText("Outstanding collections", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByText("Delivery history", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.dataset.auditDocument)).toBe(marker);
+  await page.goto("/riders");
+  await expect(page).toHaveURL(/\/delivery\?tab=riders$/);
+  await expect(page.getByRole("button", { name: "Add rider", exact: true })).toBeVisible();
   // Registers that were never built are gone; their old addresses open the real page.
   for (const [path, target] of [
     ["/decisions", /\/approvals$/],

@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
 import { FileUp, RefreshCcw, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -21,11 +21,15 @@ import { getConfigurationRepository } from "@/platform/repositories/configuratio
 import { cn } from "@/lib/utils";
 import { projectFinancialLifecycle } from "@/lib/financial-lifecycle";
 import { recordBusinessDate } from "@/lib/pos-workflow";
-import { DailyClosingPanel } from "@/components/app/DailyClosingPanel";
 import { MpesaPrompts, MpesaToMatch } from "@/components/app/MpesaToMatch";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { closingPolicy } from "@/payments/daily-closing";
+import {
+  drawerCashMovementTypes,
+  type DrawerCashMovementType,
+} from "@/payments/cash-drawer-selection";
+import { canUseUnifiedDailyClose } from "@/finance/period-close-review";
 import { RequestError, reportError } from "@/lib/user-facing-error";
 import { humanize } from "@/finance/finance-labels";
 import { RefundsWorkspace } from "@/components/app/RefundsWorkspace";
@@ -38,21 +42,41 @@ const tabs = [
   { id: "cash-drawers", label: "Cash drawers" },
   { id: "bank", label: "Bank & reconciliation" },
   { id: "refunds", label: "Refunds" },
-  { id: "daily-closing", label: "Daily closing" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
+const cashMoveLabels: Record<DrawerCashMovementType, string> = {
+  PAID_IN: "Cash in",
+  PAID_OUT: "Cash paid out",
+  CASH_DROP: "Safe drop",
+  PETTY_CASH: "Petty cash",
+};
 const paymentViews = ["All", "M-Pesa", "Unmatched"] as const;
 type PaymentView = (typeof paymentViews)[number];
 
 export const Route = createFileRoute("/payment-control")({
-  validateSearch: (search: Record<string, unknown>): { tab: Tab } => ({
-    tab: tabs.some((tab) => tab.id === search["tab"]) ? (search["tab"] as Tab) : "payments",
+  // Daily closing lives only on Period Close; old ?tab=daily-closing links are sent there.
+  validateSearch: (search: Record<string, unknown>): { tab: Tab | "daily-closing" } => ({
+    tab:
+      search["tab"] === "daily-closing"
+        ? "daily-closing"
+        : tabs.some((tab) => tab.id === search["tab"])
+          ? (search["tab"] as Tab)
+          : "payments",
   }),
   head: () => ({ meta: [{ title: "Payments - Seramet" }] }),
   component: PaymentControlCentre,
 });
 
 function PaymentControlCentre() {
+  const { moduleAccess, permissions: granted } = useAppContext();
+  const { tab } = Route.useSearch();
+  if (tab === "daily-closing") {
+    return <Navigate to="/period-close" search={{ tab: "daily" }} replace />;
+  }
+  return <PaymentControlWorkspace />;
+}
+
+function PaymentControlWorkspace() {
   const engine = useTransactionEngine();
   const { state, mutate: mutateTransaction, syncFromBackend } = engine;
   const {
@@ -62,13 +86,17 @@ function PaymentControlCentre() {
     branchRecords,
     currentUser,
     hasPermission,
+    moduleAccess,
+    permissions: granted,
     isAllBranches,
     platformState,
     timeZone,
   } = useAppContext();
   const { tab } = Route.useSearch();
   const navigate = useNavigate();
+  const canClose = canUseUnifiedDailyClose(moduleAccess, granted);
   const setTab = (next: Tab) => void navigate({ to: "/payment-control", search: { tab: next } });
+  const openDailyClosing = () => void navigate({ to: "/period-close", search: { tab: "daily" } });
   const [paymentView, setPaymentView] = useState<PaymentView>("All");
   const staffName = (id: string) =>
     platformState.users.find((user) => user.id === id)?.name ??
@@ -91,6 +119,10 @@ function PaymentControlCentre() {
   const [manualPaymentId, setManualPaymentId] = useState("");
   const [manualBankId, setManualBankId] = useState("");
   const [manualReason, setManualReason] = useState("");
+  const [cashMoveDrawerId, setCashMoveDrawerId] = useState("");
+  const [cashMoveType, setCashMoveType] = useState<DrawerCashMovementType>("CASH_DROP");
+  const [cashMoveAmount, setCashMoveAmount] = useState("");
+  const [cashMoveReason, setCashMoveReason] = useState("");
   const [bankPreview, setBankPreview] =
     useState<StatementPreview<NormalizedBankStatementRow> | null>(null);
   const [settlementPreview, setSettlementPreview] = useState<
@@ -299,6 +331,43 @@ function PaymentControlCentre() {
     });
   };
 
+  const openDrawers = drawers.filter((drawer) => drawer.status === "OPEN");
+  const cashMoveDrawer =
+    openDrawers.find((drawer) => drawer.id === cashMoveDrawerId) ??
+    openDrawers.find((drawer) => drawer.employeeId === currentUser.id) ??
+    openDrawers[0];
+  const cashMoveAmountMinor = (() => {
+    if (!cashMoveDrawer) return null;
+    try {
+      const minor = parseMajorAmount(cashMoveAmount, cashMoveDrawer.baseCurrency);
+      return minor > 0 ? minor : null;
+    } catch {
+      return null;
+    }
+  })();
+  const recordCashMove = () => {
+    if (!cashMoveDrawer || cashMoveAmountMinor === null) {
+      setNotice("Enter the amount of cash.");
+      return;
+    }
+    if (cashMoveReason.trim().length < 3) {
+      setNotice("Say what the cash was for.");
+      return;
+    }
+    void mutateTransaction("recordDrawerCashMovement", {
+      drawerSessionId: cashMoveDrawer.id,
+      type: cashMoveType,
+      amountMinor: cashMoveAmountMinor,
+      reason: cashMoveReason.trim(),
+    })
+      .then(() => {
+        setNotice(`${cashMoveLabels[cashMoveType]} recorded.`);
+        setCashMoveAmount("");
+        setCashMoveReason("");
+      })
+      .catch((error) => setNotice(reportError(error, "That didn't save. Try again.")));
+  };
+
   const approveDrawer = (drawerId: string) =>
     runMutation("Cash difference approved.", "approveDrawerVariance", {
       input: {
@@ -456,8 +525,8 @@ function PaymentControlCentre() {
           </Btn>
           <Btn
             variant="primary"
-            onClick={() => setTab("daily-closing")}
-            disabled={!hasPermission(permissions.reconciliationView)}
+            onClick={openDailyClosing}
+            disabled={!canClose || !hasPermission(permissions.reconciliationView)}
           >
             <ShieldCheck className="h-4 w-4" /> Daily closing
           </Btn>
@@ -601,10 +670,9 @@ function PaymentControlCentre() {
         {tab === "payments" && paymentView === "Unmatched" && (
           <div className="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
             <div>
-              <h2 className="text-[14px] font-semibold">Payments to match</h2>
-              <p className="mb-3 text-[12px] text-muted-foreground">
-                These couldn&apos;t be matched automatically. Match each one to its bank entry.
-              </p>
+              <h2 className="mb-3 flex items-center gap-1 text-[14px] font-semibold">
+                Payments to match
+              </h2>
               <TransactionCards rows={unmatchedTransactions} />
             </div>
             <div className="space-y-3 rounded-lg border border-border p-3">
@@ -775,6 +843,56 @@ function PaymentControlCentre() {
               >
                 Open drawer
               </Btn>
+              {hasPermission(permissions.cashAdjust) && openDrawers.length > 0 && (
+                <div className="space-y-2 border-t border-border pt-3">
+                  <div className="flex items-center gap-1 text-[13px] font-semibold">
+                    Cash in or out
+                  </div>
+                  {openDrawers.length > 1 && (
+                    <select
+                      aria-label="Drawer"
+                      value={cashMoveDrawer?.id ?? ""}
+                      onChange={(event) => setCashMoveDrawerId(event.target.value)}
+                      className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
+                    >
+                      {openDrawers.map((drawer) => (
+                        <option key={drawer.id} value={drawer.id}>
+                          {staffName(drawer.employeeId)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    aria-label="Type of cash movement"
+                    value={cashMoveType}
+                    onChange={(event) =>
+                      setCashMoveType(event.target.value as DrawerCashMovementType)
+                    }
+                    className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
+                  >
+                    {drawerCashMovementTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {cashMoveLabels[type]}
+                      </option>
+                    ))}
+                  </select>
+                  <MoneyInput label="Amount" value={cashMoveAmount} onChange={setCashMoveAmount} />
+                  <input
+                    aria-label="What the cash was for"
+                    value={cashMoveReason}
+                    onChange={(event) => setCashMoveReason(event.target.value)}
+                    className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
+                    placeholder="What it was for (required)"
+                  />
+                  <Btn
+                    className="w-full"
+                    onClick={recordCashMove}
+                    disabled={cashMoveAmountMinor === null || cashMoveReason.trim().length < 3}
+                  >
+                    Record
+                  </Btn>
+                </div>
+              )}
             </div>
             <div className="grid gap-3">
               {drawers.map((drawer) => (
@@ -792,8 +910,8 @@ function PaymentControlCentre() {
                         closingPolicy(state, activeTenantId, branchId).mode ===
                           "MULTI_CASHIER_SHIFTS" && (
                           <Btn
-                            onClick={() => setTab("daily-closing")}
-                            disabled={!hasPermission(permissions.cashClose)}
+                            onClick={openDailyClosing}
+                            disabled={!canClose || !hasPermission(permissions.cashClose)}
                           >
                             Shift review
                           </Btn>
@@ -925,10 +1043,6 @@ function PaymentControlCentre() {
             </div>
           </div>
         )}
-
-        {tab === "daily-closing" && (
-          <DailyClosingPanel key={`${activeTenantId}:${branchId}`} engine={engine} />
-        )}
       </Panel>
     </AppShell>
   );
@@ -1042,7 +1156,7 @@ function PaymentDetails({
 }) {
   return (
     <aside className="border-t border-border p-4 xl:border-l xl:border-t-0">
-      <PanelHead title="Payment details" sub="Where it was applied, and its history" />
+      <PanelHead title="Payment details" />
       {transaction ? (
         <div className="space-y-4 pt-4">
           <div className="grid grid-cols-2 gap-2 text-[12px]">

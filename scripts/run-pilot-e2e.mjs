@@ -17,6 +17,7 @@ const focused = process.argv.slice(2);
 const operational = "tests/e2e/printing-operational.spec.ts";
 const audit = "tests/e2e/site-lifecycle-audit.spec.ts";
 const auditCorrections = "tests/e2e/audit-corrections.spec.ts";
+const guestReview = "tests/e2e/guest-order-review.spec.ts";
 const categoryAcceptance = "tests/e2e/category-workflows.spec.ts";
 const activatedStaff = ["tests/e2e/cashier-channels.spec.ts", "tests/e2e/chef-kds.spec.ts"];
 const allowed = new Set([
@@ -38,6 +39,7 @@ const allowed = new Set([
   "tests/e2e/pos-stability.spec.ts",
   "tests/e2e/pos-startup.spec.ts",
   "tests/e2e/channel-rider-delivery.spec.ts",
+  "tests/e2e/marketplace-policy.spec.ts",
 ]);
 if (
   focused.some(
@@ -46,6 +48,7 @@ if (
       suite !== audit &&
       suite !== auditCorrections &&
       suite !== categoryAcceptance &&
+      suite !== guestReview &&
       !activatedStaff.includes(suite) &&
       suite !== operational &&
       suite !== "tests/e2e/pos-session-soak.spec.ts",
@@ -56,12 +59,13 @@ if (
   focused.includes(operational) ||
   focused.includes(audit) ||
   focused.includes(auditCorrections) ||
-  focused.includes(categoryAcceptance)
+  focused.includes(categoryAcceptance) ||
+  focused.includes(guestReview)
 ) {
   env.SERAMET_BRIDGE_MODE = "local-test";
   run(["exec", "vite-node", "scripts/seed-printing-operational.ts"], env);
 }
-if (focused.includes(categoryAcceptance))
+if (focused.includes(categoryAcceptance) || focused.includes(guestReview))
   run(["exec", "vite-node", "scripts/seed-category-acceptance.ts"], env);
 if (focused.length) run(["exec", "playwright", "test", ...focused], env);
 else {

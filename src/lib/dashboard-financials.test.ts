@@ -137,6 +137,102 @@ describe("dashboard canonical financial periods", () => {
     expect(month.collected).toBe(348);
   });
 
+  it("scopes product rankings and payment summaries without counting app balances as cash", () => {
+    const state = createEmptyTransactionState(tenantId);
+    const timestamp = "2026-09-30T08:00:00Z";
+    addSale(state, { id: "cash", timestamp, subtotal: 200, tax: 32 });
+    addSale(state, { id: "card", timestamp, subtotal: 100, tax: 16 });
+    addSale(state, {
+      id: "previous",
+      timestamp: "2026-09-29T08:00:00Z",
+      subtotal: 300,
+      tax: 48,
+    });
+    state.payments[1]!.method = "CARD";
+    state.orders[0]!.lines = [
+      {
+        id: "line-1",
+        productId: "tea",
+        name: "Tea",
+        category: "Drinks",
+        quantity: 2,
+        unitPrice: 100,
+      },
+    ];
+    state.orders[1]!.lines = [
+      {
+        id: "line-2",
+        productId: "tea",
+        name: "Tea",
+        category: "Drinks",
+        quantity: 1,
+        unitPrice: 100,
+      },
+    ];
+    state.orders[2]!.lines = [
+      {
+        id: "line-3",
+        productId: "tea",
+        name: "Tea",
+        category: "Drinks",
+        quantity: 3,
+        unitPrice: 100,
+      },
+    ];
+    state.orders.push({
+      ...state.orders[0]!,
+      id: "unpaid",
+      status: "SERVED",
+      paymentStatus: "UNPAID",
+    });
+    state.orders.push({
+      ...state.orders[0]!,
+      id: "other-branch",
+      branchId: "other-branch",
+    });
+    state.marketplaceReceivables.push({
+      id: "app-balance",
+      tenantId,
+      branchId: branch.id,
+      branch: branch.name,
+      orderId: "order-card",
+      invoiceId: "invoice-card",
+      connectionId: "app",
+      providerId: "delivery-app",
+      externalOrderId: "external-1",
+      currency: "KES",
+      grossAmount: 116,
+      externallyCollectedAmount: 100,
+      platformExpectedAmount: 80,
+      settledAmount: 20,
+      outstandingAmount: 60,
+      status: "PARTIALLY_SETTLED",
+      receivableAccount: "app-receivable",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      metadata: {},
+    });
+    const report = buildDashboardFinancials({
+      state,
+      tenantId,
+      branches: [branch],
+      period: "Today",
+      now: new Date(timestamp),
+      currency: "KES",
+      fallbackTimeZone: "UTC",
+      locale: "en-KE",
+    });
+    expect(report.topProducts).toEqual([
+      { id: "product:tea", name: "Tea", quantity: 3, value: 300 },
+    ]);
+    expect(report.paymentBreakdown).toEqual([
+      { method: "CASH", value: 232 },
+      { method: "CARD", value: 116 },
+    ]);
+    expect(report.collected).toBe(348);
+    expect(report.marketplaceOutstanding).toBe(60);
+  });
+
   it("uses each branch's own accounting calendar", () => {
     const state = createEmptyTransactionState(tenantId);
     addSale(state, { id: "cutoff", timestamp: "2026-09-30T00:30:00Z", subtotal: 100, tax: 16 });
