@@ -76,7 +76,33 @@ export default {
     try {
       const resolvedEnvironment = await resolveServerEnvironment(request, fallbackBindings);
 
-      if (new URL(request.url).pathname.startsWith("/api/seramet")) {
+      const pathname = new URL(request.url).pathname;
+      if (pathname === "/__seramet/build" && request.method === "GET") {
+        const buildId = resolvedEnvironment.SERAMET_BUILD_ID ?? "";
+        return secureResponse(
+          Response.json(
+            { buildId: /^[a-f0-9]{40}$/.test(buildId) ? buildId : null },
+            { headers: { "cache-control": "private, no-store" } },
+          ),
+          resolvedEnvironment,
+          false,
+        );
+      }
+
+      // Static assets are served before the Worker. A production asset miss must not
+      // fall through to SSR and return HTML for a JavaScript or CSS request.
+      if (
+        resolveRuntimeConfiguration(resolvedEnvironment).productionLike &&
+        pathname.startsWith("/assets/") &&
+        ["GET", "HEAD"].includes(request.method)
+      ) {
+        return new Response(null, {
+          status: 404,
+          headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
+        });
+      }
+
+      if (pathname.startsWith("/api/seramet")) {
         if (
           !isPublicDevelopmentRequest(request, resolvedEnvironment) &&
           !isAllowedBrowserOrigin(request, resolvedEnvironment)
@@ -189,7 +215,12 @@ async function secureResponse(response: Response, env: SerametEnv, api: boolean)
       if (contentType.includes("text/html")) {
         const nonce = crypto.randomUUID().replace(/-/g, "");
 
-        const html = await response.text();
+        const buildId = env.SERAMET_BUILD_ID ?? "";
+        const html = (await response.text()).replace(/<head(?:\s[^>]*)?>/i, (head) =>
+          /^[a-f0-9]{40}$/.test(buildId)
+            ? `${head}<meta name="seramet-build-id" content="${buildId}">`
+            : head,
+        );
 
         const securedHtml = html.replace(
           /<script(?![^>]*\bnonce=)([^>]*)>/gi,
