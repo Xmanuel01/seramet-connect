@@ -17,32 +17,37 @@ export function FinanceDates({
   setFrom,
   setTo,
   refresh,
+  asOf = false,
 }: {
   from: string;
   to: string;
   setFrom: (value: string) => void;
   setTo: (value: string) => void;
   refresh: () => void;
+  /** Balance reports (what is owed on a day) take one date, not a range. */
+  asOf?: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-3">
+      {!asOf && (
+        <label className="grid gap-1 text-[12px] font-medium">
+          From
+          <input
+            className="h-9 rounded border border-border bg-background px-3"
+            type="date"
+            value={from}
+            max={to}
+            onChange={(event) => setFrom(event.target.value)}
+          />
+        </label>
+      )}
       <label className="grid gap-1 text-[12px] font-medium">
-        From
-        <input
-          className="h-9 rounded border border-border bg-background px-3"
-          type="date"
-          value={from}
-          max={to}
-          onChange={(event) => setFrom(event.target.value)}
-        />
-      </label>
-      <label className="grid gap-1 text-[12px] font-medium">
-        Through
+        {asOf ? "As of" : "Through"}
         <input
           className="h-9 rounded border border-border bg-background px-3"
           type="date"
           value={to}
-          min={from}
+          min={asOf ? undefined : from}
           onChange={(event) => setTo(event.target.value)}
         />
       </label>

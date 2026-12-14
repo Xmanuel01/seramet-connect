@@ -37,7 +37,7 @@ KI-001 is not verified on production. #291 validation now passes on 1c48ad02.
 
 Baseline `1f326aa`; tracking [#306](https://github.com/Xmanuel01/seramet-connect/issues/306). Verified in code, not yet fixed.
 
-- **HC-306-receivables-from** (Medium, Open): Receivables and Payables reports ignore the "From" date; the server builds them as of the "To" date only (`src/finance/FinancialReports.tsx`, financial ledger service). Decide whether these are as-of reports (then hide "From") or period reports (then filter). Acceptance: a bill dated before "From" is excluded or the field is gone.
+- **HC-306-receivables-from** (Medium, Fixed in candidate): Receivables and Payables ignored the "From" date. Owner decision (2026-12-14): these are balance reports on one date. The "From" box is gone and the date reads "As of"; the server already reports as of that date.
 - **HC-306-notification-state** (Medium, Open): Notification read and mute state in `AppShell` is component state and is lost on navigation. Needs a per-user persisted table or setting. Acceptance: muted category stays muted after reload.
 - **HC-306-approvals** (Medium, Open): The approvals page lists items with no approve or reject action, and its Inventory tile also counts procurement approvals.
 - **HC-306-settings-links** (Medium, Open): Setup tiles in `settings-navigation.ts` (Taxes redirect, Chart of accounts, Approval limits and routing, Payroll, WhatsApp, Complaint SLAs) lead to features that do not exist yet. Hide them or build the features.
