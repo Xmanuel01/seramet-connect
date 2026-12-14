@@ -31,3 +31,11 @@ Workflow: Backlog → Approved → In progress → Review → Validated → Depl
 2026-12-13: #290, #291 and the dedicated HC-001 through HC-011 corrections are
 authorized for protected integration, not exemption from exact-candidate approval.
 Use the [readiness matrix](PRP_PILOT_MATRIX.md) for evidence, blockers and pilot sign-off.
+
+## Resource budget follow-ups (#312, 2026-12-14)
+
+Deferred from the Hyperdrive query budget work ([RESOURCE_USAGE.md](RESOURCE_USAGE.md)):
+gate hourly recalculations on change events where the owner approves
+(TD-312-hourly-recalculations); decide summary sends inside the sweep (TD-312-summary-dispatch);
+slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after deploy
+(PRR-312-hyperdrive-budget).
