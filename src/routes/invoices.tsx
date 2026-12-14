@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { createFileRoute } from "@tanstack/react-router";
 import { recordBusinessDate, resolvePosTimeZone } from "@/lib/pos-workflow";
@@ -284,7 +285,7 @@ function Invoices() {
       invoice.businessDate,
       invoice.issuedAt,
       record?.timezone ?? invoiceTimeZone,
-      Number(record?.metadata["businessDayCutoffMinutes"] ?? 0),
+      branchCutoffMinutes(record),
     );
   };
   // Actions need the till's own copy (payments, orders); a row that so far has

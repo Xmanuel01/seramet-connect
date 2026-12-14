@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import {
   authenticateSerametRequest,
   authorizeBranchRead,
@@ -173,7 +174,7 @@ export async function handleDailyClosingApi(
     const configuration = getConfigurationRepository();
     const branch = configuration.getBranch(actor.tenantId, actor.branchId);
     const timezone = branch.timezone ?? configuration.getTenant(actor.tenantId).timezone;
-    const cutoffMinutes = Number(branch.metadata["businessDayCutoffMinutes"] ?? 0);
+    const cutoffMinutes = branchCutoffMinutes(branch);
     return Response.json(
       {
         branchId: branch.id,

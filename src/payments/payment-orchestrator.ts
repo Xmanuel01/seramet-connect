@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import {
   TransactionEngine,
   normalizeTransactionState,
@@ -79,7 +80,7 @@ export class PaymentOrchestrator {
     return businessDateForTimestamp(
       timestamp,
       branch.timezone ?? this.configuration.getTenant(tenantId).timezone,
-      Number(branch.metadata["businessDayCutoffMinutes"] ?? 0),
+      branchCutoffMinutes(branch),
     );
   }
 
@@ -591,7 +592,7 @@ export class PaymentOrchestrator {
     const businessDate = businessDateForTimestamp(
       stamp,
       branch.timezone ?? this.configuration.getTenant(input.tenantId).timezone,
-      Number(branch.metadata["businessDayCutoffMinutes"] ?? 0),
+      branchCutoffMinutes(branch),
     );
     const session = {
       id: nextId("DRAWER", operations.drawerSessions),

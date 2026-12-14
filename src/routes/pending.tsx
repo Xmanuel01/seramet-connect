@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute } from "@tanstack/react-router";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useState } from "react";
@@ -72,7 +73,7 @@ function PendingInvoices() {
       bill.businessDate,
       bill.issuedAt,
       record?.timezone ?? timeZone,
-      Number(record?.metadata["businessDayCutoffMinutes"] ?? 0),
+      branchCutoffMinutes(record),
     );
   };
   const rows = state.bills

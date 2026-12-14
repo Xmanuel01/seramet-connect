@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { canAccessPath } from "@/platform/module-access-registry";
@@ -25,7 +26,7 @@ export function MarketplaceClosing({
   const { activeTenantId, branchId, timeZone, hasPermission, currency, moduleAccess } =
     useAppContext();
   const branch = getConfigurationRepository().getBranch(activeTenantId, branchId);
-  const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoff = branchCutoffMinutes(branch);
   const [selectedDate, setDate] = useState("");
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {

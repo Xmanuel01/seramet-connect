@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import {
@@ -137,7 +138,7 @@ describe("automatic end-of-day summary", () => {
   });
 
   it("waits for the chosen send time", async () => {
-    // Demo branch: Africa/Nairobi (UTC+3), business day ends at midnight.
+    // Demo branch: Africa/Nairobi (UTC+3), no cutoff set, so the 4:00 AM default applies.
     state.paymentOperations!.closingPolicies![0]!.summarySendMinutes = 23 * 60;
     const at22 = new Date("2026-11-10T19:00:00Z"); // 22:00 on 10 Nov in Nairobi
     const at2330 = new Date("2026-11-10T20:30:00Z"); // 23:30
@@ -146,16 +147,18 @@ describe("automatic end-of-day summary", () => {
     expect(await queueDailySummaryEmails(env(), tenantId, at22)).toEqual({ queued: 0 });
     expect(await queueDailySummaryEmails(env(), tenantId, at2330)).toEqual({ queued: 1 });
     // Without a chosen time it goes as soon as the day ends.
-    expect(dueSummaryDate(tenantId, branchId, undefined, new Date("2026-11-09T21:05:00Z"))).toBe(
+    // 01:05 UTC on 10 Nov is 04:05 in Nairobi, just after the 9 Nov business day ended.
+    expect(dueSummaryDate(tenantId, branchId, undefined, new Date("2026-11-10T01:05:00Z"))).toBe(
       "2026-11-09",
     );
+    expect(
+      dueSummaryDate(tenantId, branchId, undefined, new Date("2026-11-10T00:55:00Z")),
+    ).not.toBe("2026-11-09");
   });
 
   it("only accepts a send time after the business day ends", () => {
-    const cutoff = Number(
-      createDefaultDemoPlatformState().branches.find((b) => b.id === branchId)!.metadata[
-        "businessDayCutoffMinutes"
-      ] ?? 0,
+    const cutoff = branchCutoffMinutes(
+      createDefaultDemoPlatformState().branches.find((b) => b.id === branchId),
     );
     const actor = {
       id: "owner",

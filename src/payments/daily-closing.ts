@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { mpesaDaySummary, type MpesaDaySummary } from "@/payments/mpesa-day-summary";
 import { deliveryDaySummary, type DeliveryDaySummary } from "@/delivery/delivery-day-summary";
 import type { ServerActor } from "@/lib/seramet-auth";
@@ -226,7 +227,7 @@ function context(tenantId: string, branchId: string) {
     tenant,
     branch,
     timeZone: branch.timezone ?? tenant.timezone,
-    businessDayCutoffMinutes: Number(branch.metadata["businessDayCutoffMinutes"] ?? 0),
+    businessDayCutoffMinutes: branchCutoffMinutes(branch),
   };
 }
 

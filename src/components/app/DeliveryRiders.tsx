@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useMemo, useRef, useState } from "react";
 import { EnterpriseTable, type EnterpriseColumn } from "@/components/app/EnterpriseTable";
 import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
@@ -109,7 +110,7 @@ export function DeliveryRiders({
         legacyBranch: employee.branch,
         rider: employee.name,
         timezone: employeeBranch?.timezone ?? timeZone,
-        cutoffMinutes: Number(employeeBranch?.metadata["businessDayCutoffMinutes"] ?? 0),
+        cutoffMinutes: branchCutoffMinutes(employeeBranch),
       });
       const attendance = state.attendanceRecords.find(
         (record) => record.employeeId === employee.id && record.date === today,
@@ -123,7 +124,7 @@ export function DeliveryRiders({
             branchId: scopedBranch,
             businessDate: today,
             timeZone: employeeBranch?.timezone ?? timeZone,
-            cutoffMinutes: Number(employeeBranch?.metadata["businessDayCutoffMinutes"] ?? 0),
+            cutoffMinutes: branchCutoffMinutes(employeeBranch),
             currency,
           }),
         );

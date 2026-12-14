@@ -1,3 +1,4 @@
+import { DEFAULT_BUSINESS_DAY_CUTOFF_MINUTES } from "@/lib/branch-cutoff";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import type {
   TransactionOrder,
@@ -153,6 +154,3 @@ export function branchBusinessToday(
       : DEFAULT_BUSINESS_DAY_CUTOFF_MINUTES,
   );
 }
-
-/** branches.business_day_cutoff_minutes defaults to 240 in the schema. */
-const DEFAULT_BUSINESS_DAY_CUTOFF_MINUTES = 240;

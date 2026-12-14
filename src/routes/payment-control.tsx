@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
 import { FileUp, RefreshCcw, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -104,7 +105,7 @@ function PaymentControlWorkspace() {
     "Staff member";
   const activeBranch = branchRecords.find((candidate) => candidate.id === branchId);
   const activeTimeZone = activeBranch?.timezone ?? timeZone;
-  const activeCutoffMinutes = Number(activeBranch?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const activeCutoffMinutes = branchCutoffMinutes(activeBranch);
   const currentBusinessDate = businessDateForTimestamp(
     new Date(),
     activeTimeZone,
@@ -155,7 +156,7 @@ function PaymentControlWorkspace() {
         undefined,
         timestamp,
         record?.timezone ?? timeZone,
-        Number(record?.metadata["businessDayCutoffMinutes"] ?? 0),
+        branchCutoffMinutes(record),
       );
     },
     [branchRecords, timeZone],
@@ -221,7 +222,7 @@ function PaymentControlWorkspace() {
           businessDate: periodDate,
           currency,
           timeZone: record.timezone ?? timeZone,
-          businessDayCutoffMinutes: Number(record.metadata["businessDayCutoffMinutes"] ?? 0),
+          businessDayCutoffMinutes: branchCutoffMinutes(record),
         }),
       )
       .reduce((total, projection) => total + projection.settledMinor, 0),

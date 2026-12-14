@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { pendingGuestReview } from "@/guest/pending-review";
 import {
   TransactionEngine,
@@ -71,7 +72,7 @@ export function voidOrder(
     businessDateForTimestamp(
       date,
       branch.timezone ?? getConfigurationRepository().getTenant(actor.tenantId).timezone,
-      Number(branch.metadata["businessDayCutoffMinutes"] ?? 0),
+      branchCutoffMinutes(branch),
     );
   if (state.payments.some((payment) => billIds.includes(payment.invoiceId)))
     throw new Error("Received payments require a refund");

@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -84,7 +85,7 @@ function PeriodCloseWorkspace() {
   const currentDate = businessDateForTimestamp(
     new Date(),
     branch?.timezone ?? timeZone,
-    Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0),
+    branchCutoffMinutes(branch),
   );
   const deliveryProviders = new Set(
     platformState.providers

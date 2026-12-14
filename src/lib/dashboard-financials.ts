@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import {
   businessDateForTimestamp,
   businessDatePeriod,
@@ -24,7 +25,7 @@ type DashboardFinancialsInput = {
 function branchContext(branch: Branch, fallbackTimeZone: string) {
   return {
     timeZone: branch.timezone ?? fallbackTimeZone,
-    cutoffMinutes: Number(branch.metadata["businessDayCutoffMinutes"] ?? 0),
+    cutoffMinutes: branchCutoffMinutes(branch),
   };
 }
 

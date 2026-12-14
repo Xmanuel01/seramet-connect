@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useRef, useState } from "react";
 import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
@@ -60,11 +61,7 @@ export function RefundsWorkspace() {
   const [statusFilter, setStatusFilter] = useState("All");
   const branch = branchRecords.find((item) => item.id === branchId);
   const [periodDate, setPeriodDate] = useState(() =>
-    businessDateForTimestamp(
-      new Date(),
-      branch?.timezone ?? timeZone,
-      Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0),
-    ),
+    businessDateForTimestamp(new Date(), branch?.timezone ?? timeZone, branchCutoffMinutes(branch)),
   );
   const canRequest = hasPermission(permissions.paymentsRefundRequest) && !isAllBranches;
   const canApprove = hasPermission(permissions.paymentsRefundApprove) && !isAllBranches;
@@ -74,7 +71,7 @@ export function RefundsWorkspace() {
       row.businessDate,
       row.createdAt,
       source?.timezone ?? timeZone,
-      Number(source?.metadata["businessDayCutoffMinutes"] ?? 0),
+      branchCutoffMinutes(source),
     );
   };
   const rows = state.refunds

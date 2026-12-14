@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { DocumentEmailDialog } from "@/components/app/DocumentEmailDialog";
@@ -92,7 +93,7 @@ function Receipts() {
       receipt.businessDate,
       receipt.issuedAt,
       record?.timezone ?? timeZone,
-      Number(record?.metadata["businessDayCutoffMinutes"] ?? 0),
+      branchCutoffMinutes(record),
     );
   };
   // The chosen day comes straight from the server, so the list shows before the

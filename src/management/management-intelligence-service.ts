@@ -33,6 +33,7 @@ import type {
   SupplierMetric,
   ThresholdPolicyInput,
 } from "@/management/types";
+import { minorDigits } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
 import { authoritativeBusinessDate } from "@/server/business-date";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
@@ -811,7 +812,7 @@ export class ManagementIntelligenceService {
     const paymentVarianceMinor =
       (drawers.results ?? []).reduce((total, row) => total + integer(row.variance_minor), 0) +
       (reconciliation.results ?? []).reduce((total, row) => total + integer(row.amount_minor), 0);
-    const labor = await this.labourCost(branch.id, businessDate);
+    const labor = await this.labourCost(branch, businessDate);
     const stationPrep = await this.branchPrepTime(branch.id, businessDate);
     const qualityReasons: string[] = [];
     if (!mapping) qualityReasons.push("MISSING_ACCOUNT_MAPPING");
@@ -948,27 +949,49 @@ export class ManagementIntelligenceService {
     };
   }
 
-  private async labourCost(branchId: string, businessDate: string) {
-    const result = await this.db
-      .prepare(
-        `SELECT a.clock_in_at,a.clock_out_at,a.payload_json,e.payload_json AS employee_payload
-         FROM attendance a JOIN employees e ON e.tenant_id=a.tenant_id AND e.id=a.employee_id
-         WHERE a.tenant_id=? AND a.branch_id=? AND a.business_date=?`,
-      )
-      .bind(this.actor.tenantId, branchId, businessDate)
-      .all<JsonRow>();
+  private async labourCost(branch: BranchRow, businessDate: string) {
+    const shifts = await this.attendanceFacts(branch, businessDate);
     let value = 0;
     let priced = 0;
-    for (const row of result.results ?? []) {
-      if (!row.clock_out_at) continue;
-      const minutes = durationMinutes(String(row.clock_in_at), String(row.clock_out_at));
-      const employee = parseJson(String(row.employee_payload ?? "{}"));
-      const hourlyRate = pickInteger(employee, ["hourlyRateMinor", "labourHourlyRateMinor"], -1);
-      if (hourlyRate < 0) continue;
-      value += multiplyRatio(hourlyRate, minutes, 60);
+    for (const shift of shifts) {
+      if (!shift.clockOutAt) continue;
+      const minutes = durationMinutes(shift.clockInAt, shift.clockOutAt);
+      if (shift.hourlyRateMinor < 0) continue;
+      value += multiplyRatio(shift.hourlyRateMinor, minutes, 60);
       priced += 1;
     }
-    return { value, hasData: (result.results ?? []).length > 0 && priced > 0 };
+    return { value, hasData: shifts.length > 0 && priced > 0 };
+  }
+
+  /**
+   * Clock-ins for a branch's business day, with each person's hourly cost taken from the
+   * monthly pay set on the Payroll page (pay / (work days x daily hours)). -1 means no pay set.
+   */
+  private async attendanceFacts(branch: BranchRow, businessDate: string) {
+    const result = await this.db
+      .prepare(
+        `SELECT s.user_id AS employee_id,s.clock_in_at,s.clock_out_at,s.minutes_late,
+                u.name AS employee_name,u.employee_code,r.payload_json AS pay_payload
+         FROM employee_attendance_sessions s
+         LEFT JOIN users u ON u.tenant_id=s.tenant_id AND u.id=s.user_id
+         LEFT JOIN authoritative_records r
+           ON r.tenant_id=s.tenant_id AND r.entity_type='state:employees' AND r.entity_id=s.user_id
+         WHERE s.tenant_id=? AND s.branch_id=? AND s.business_date=?
+         ORDER BY s.user_id,s.clock_in_at`,
+      )
+      .bind(this.actor.tenantId, branch.id, businessDate)
+      .all<JsonRow>();
+    return (result.results ?? []).map((row) => {
+      const pay = parseJson(String(row.pay_payload ?? "{}"));
+      return {
+        employeeId: String(row.employee_id),
+        employeeName: String(row.employee_name ?? row.employee_code ?? row.employee_id),
+        clockInAt: String(row.clock_in_at),
+        clockOutAt: row.clock_out_at ? String(row.clock_out_at) : null,
+        lateMinutes: Math.max(0, Number(row.minutes_late ?? 0)),
+        hourlyRateMinor: payrollHourlyRateMinor(pay, branch.currency),
+      };
+    });
   }
 
   private async branchPrepTime(branchId: string, businessDate: string) {
@@ -2969,6 +2992,17 @@ function durationMs(start: string, end: string) {
 
 function durationMinutes(start: string, end: string) {
   return Math.trunc(durationMs(start, end) / 60_000);
+}
+
+/** Hourly cost in minor units from payroll's monthly pay; -1 when no pay is set. */
+export function payrollHourlyRateMinor(pay: Record<string, unknown>, currency: string) {
+  const explicit = pickInteger(pay, ["hourlyRateMinor", "labourHourlyRateMinor"], -1);
+  if (explicit >= 0) return explicit;
+  const monthly = Number(pay["netMonthlyPay"]);
+  if (!Number.isFinite(monthly) || monthly <= 0) return -1;
+  const days = Number(pay["monthlyWorkDays"]) > 0 ? Number(pay["monthlyWorkDays"]) : 26;
+  const hours = Number(pay["standardDailyHours"]) > 0 ? Number(pay["standardDailyHours"]) : 8;
+  return Math.round((monthly * 10 ** minorDigits(currency)) / (days * hours));
 }
 
 function pickInteger(payload: Record<string, unknown>, keys: string[], fallback = 0) {
