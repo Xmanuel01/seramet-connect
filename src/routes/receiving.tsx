@@ -281,9 +281,8 @@ function Receiving() {
         />
 
         {!po ? (
-          <div className="p-8 text-center text-[13px] text-muted-foreground">
-            Approve a purchase order first. Approved and partially received orders will appear here
-            automatically.
+          <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
+            Approve a purchase order first.
           </div>
         ) : (
           <>

@@ -16,7 +16,17 @@ import {
   YAxis,
 } from "recharts";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Segmented, Status, TD, TH } from "@/components/app/ui";
+import {
+  Btn,
+  InfoTip,
+  Metric,
+  Panel,
+  PanelHead,
+  Segmented,
+  Status,
+  TD,
+  TH,
+} from "@/components/app/ui";
 import { formatMoney } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -131,14 +141,14 @@ function Home() {
       <AppShell title="Dashboard restricted" subtitle={`${role} - ${branchLabel}`}>
         <Panel className="p-5">
           <div className="max-w-xl">
-            <div className="text-[15px] font-bold">
-              This dashboard contains management-only business data.
+            <div className="flex items-center gap-1.5 text-[15px] font-bold">
+              Managers only
+              <InfoTip label="Why can't I see this?">
+                This dashboard contains management-only business data. Your account opens only the
+                modules assigned to your role and branch. A manager can change page privileges from
+                Settings when the restaurant wants this role to see more areas.
+              </InfoTip>
             </div>
-            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              Your account opens only the modules assigned to your role and branch. A manager can
-              change page privileges from Settings when the restaurant wants this role to see more
-              areas.
-            </p>
           </div>
         </Panel>
       </AppShell>
@@ -439,9 +449,6 @@ function Home() {
                 No settled product sales in this period.
               </p>
             )}
-            <p className="px-4 py-2 text-[11px] text-muted-foreground">
-              Paid and marketplace orders; item value before invoice adjustments.
-            </p>
           </Panel>
 
           <Panel>
@@ -471,14 +478,11 @@ function Home() {
             </div>
             <div className="border-t border-border px-4 py-3">
               <div className="flex items-center justify-between gap-3 text-[13px]">
-                <span className="font-medium">Outstanding app payouts</span>
+                <span className="flex items-center gap-1 font-medium">Outstanding app payouts</span>
                 <span className="num shrink-0 font-semibold text-primary">
                   {formatMoney(report.marketplaceOutstanding)}
                 </span>
               </div>
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Current balance for invoices issued in this period; not included in collections.
-              </p>
             </div>
           </Panel>
 

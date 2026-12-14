@@ -108,15 +108,10 @@ export function FinanceQuality({
   return (
     <Panel className="mt-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">Data checks</h3>
+        <h3 className="flex items-center gap-1 font-semibold">Data checks</h3>
         <Status>{quality === "RECONCILED" ? "All checks passed" : "Needs attention"}</Status>
       </div>
-      {issues.length === 0 ? (
-        <p className="mt-2 text-[12px] text-muted-foreground">
-          Posted figures passed every automatic check. Bank and supplier statements still need your
-          own review.
-        </p>
-      ) : (
+      {issues.length > 0 && (
         <ul className="mt-3 divide-y divide-border rounded-md border border-warning/40">
           {issues.map((issue) => {
             const guidance = financeIssueGuidance(issue.code);

@@ -670,10 +670,9 @@ function PaymentControlWorkspace() {
         {tab === "payments" && paymentView === "Unmatched" && (
           <div className="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
             <div>
-              <h2 className="text-[14px] font-semibold">Payments to match</h2>
-              <p className="mb-3 text-[12px] text-muted-foreground">
-                These couldn&apos;t be matched automatically. Match each one to its bank entry.
-              </p>
+              <h2 className="mb-3 flex items-center gap-1 text-[14px] font-semibold">
+                Payments to match
+              </h2>
               <TransactionCards rows={unmatchedTransactions} />
             </div>
             <div className="space-y-3 rounded-lg border border-border p-3">
@@ -846,12 +845,9 @@ function PaymentControlWorkspace() {
               </Btn>
               {hasPermission(permissions.cashAdjust) && openDrawers.length > 0 && (
                 <div className="space-y-2 border-t border-border pt-3">
-                  <div className="text-[13px] font-semibold">Cash in or out</div>
-                  <p className="text-[11px] text-muted-foreground">
-                    Record cash added, paid out, taken to the safe or spent from petty cash, so the
-                    drawer still balances at closing. Cash paid out and petty cash are booked as
-                    expenses under Till payouts and petty cash.
-                  </p>
+                  <div className="flex items-center gap-1 text-[13px] font-semibold">
+                    Cash in or out
+                  </div>
                   {openDrawers.length > 1 && (
                     <select
                       aria-label="Drawer"

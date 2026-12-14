@@ -146,13 +146,9 @@ function CrmOverview() {
                   <span className="font-semibold">{dashboard.orderCount.toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>Customer evidence quality</span>
+                  <span className="flex items-center gap-1">Customer evidence quality</span>
                   <Status>{readableStatus(dashboard.quality)}</Status>
                 </div>
-                <p className="text-[12px] text-muted-foreground">
-                  When transaction evidence is incomplete, CRM trends and segments may not be
-                  representative.
-                </p>
               </div>
             </Panel>
             <Panel>
