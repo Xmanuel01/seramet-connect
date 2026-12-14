@@ -46,14 +46,16 @@ describe("stale build recovery", () => {
   it("does not reload or cancel a preload failure and removes its listener", () => {
     const target = new EventTarget();
     const reload = vi.fn();
+    const replace = vi.fn();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.stubGlobal("window", Object.assign(target, { location: { reload } }));
+    vi.stubGlobal("window", Object.assign(target, { location: { reload, replace } }));
     try {
       const cleanup = installStaleBuildRecovery();
       const event = new Event("vite:preloadError", { cancelable: true });
       target.dispatchEvent(event);
       expect(event.defaultPrevented).toBe(false);
       expect(reload).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledTimes(1);
       cleanup();
       target.dispatchEvent(new Event("vite:preloadError"));
