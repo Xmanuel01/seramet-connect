@@ -299,8 +299,12 @@ function MarketplaceControlCentre() {
     setPreviewMenu(null);
   }, [connectionScopeKey, connections, selectedConnectionId]);
 
-  const orderTimeZone = (order: { branchId?: string; branch?: string }) =>
+  const orderTimeZone = (order: { branchId?: string }) =>
     branchRecords.find((branch) => branch.id === order.branchId)?.timezone ?? timeZone;
+  const receivedLabel = (order: { branchId?: string; externalSource?: { receivedAt: string } }) =>
+    order.externalSource?.receivedAt
+      ? formatDateTime(order.externalSource.receivedAt, undefined, undefined, orderTimeZone(order))
+      : "Receipt time unavailable";
   const branchOrders = state.orders
     .filter((order) => matchesBranch(order.branchId ?? order.branch))
     .filter((order) => Boolean(order.externalSource))
@@ -324,6 +328,7 @@ function MarketplaceControlCentre() {
         progress: marketplaceProgress(order, diagnostics.outbox),
         source,
         provider,
+        storeName: connection?.displayName ?? "Unlinked store",
         receivable,
         health,
         ageMinutes,
@@ -865,7 +870,7 @@ function MarketplaceControlCentre() {
               <div className="grid gap-2 sm:grid-cols-3">
                 <Mini label="Customer" value={selectedOrder.customer} />
                 <Mini label="Order total" value={formatMoney(selectedOrder.total)} />
-                <Mini label="Received" value={formatDateTime(selectedOrder.externalSource.receivedAt, undefined, undefined, orderTimeZone(selectedOrder))} />
+                <Mini label="Received" value={receivedLabel(selectedOrder)} />
                 <Mini
                   label="Payment"
                   value={
@@ -1104,48 +1109,65 @@ function MarketplaceControlCentre() {
                 options={[
                   { value: "ALL", label: "All payments" },
                   ...Array.from(
-                    new Set(branchOrders.map((order) => order.receivable?.status ?? order.paymentStatus)),
-                  ).sort().map((value) => ({ value, label: value.replaceAll("_", " ") })),
+                    new Set(
+                      branchOrders.map((order) => order.receivable?.status ?? order.paymentStatus),
+                    ),
+                  )
+                    .sort()
+                    .map((value) => ({ value, label: value.replaceAll("_", " ") })),
                 ]}
               />
             </label>
-            <Select
-              value={providerFilter}
-              onChange={setProviderFilter}
-              options={[
-                { value: "ALL", label: "All stores" },
-                ...connections.map((connection) => ({
-                  value: connection.id,
-                  label: connection.displayName,
-                })),
-              ]}
-            />
-            <Select
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={[
-                "ALL",
-                "Review",
-                "Accepted",
-                "Scheduled",
-                "Kitchen queued",
-                "Preparing",
-                "Ready",
-                "Collected",
-                "Fulfilled",
-                "Cancelled",
-              ].map((value) => ({ value, label: value === "ALL" ? "All statuses" : value }))}
-            />
-            <input
-              aria-label="Search marketplace orders"
-              placeholder="Order reference or customer"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-sm"
-            />
+            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+              Store
+              <Select
+                value={providerFilter}
+                onChange={setProviderFilter}
+                options={[
+                  { value: "ALL", label: "All stores" },
+                  ...connections.map((connection) => ({
+                    value: connection.id,
+                    label: connection.displayName,
+                  })),
+                ]}
+              />
+            </label>
+            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+              Order status
+              <Select
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={[
+                  "ALL",
+                  "Review",
+                  "Accepted",
+                  "Scheduled",
+                  "Kitchen queued",
+                  "Preparing",
+                  "Ready",
+                  "Collected",
+                  "Fulfilled",
+                  "Cancelled",
+                ].map((value) => ({ value, label: value === "ALL" ? "All statuses" : value }))}
+              />
+            </label>
+            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+              Search orders
+              <input
+                aria-label="Search marketplace orders"
+                type="search"
+                placeholder="Order reference or customer"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-sm"
+              />
+            </label>
           </div>
           <div className="mb-3 flex flex-wrap items-center gap-3 text-[12px] text-muted-foreground">
-            <span>{marketplaceOrders.length} orders · {receivedFrom || receivedTo ? "Selected receipt dates" : "All receipt dates"}</span>
+            <span>
+              {marketplaceOrders.length} orders ·{" "}
+              {receivedFrom || receivedTo ? "Selected receipt dates" : "All receipt dates"}
+            </span>
             <button
               type="button"
               className="font-semibold text-primary"
@@ -1189,8 +1211,8 @@ function MarketplaceControlCentre() {
                   "Received date / time",
                   "Preparation",
                   "Status",
-                  "App confirmation",
-                  "Payment",
+                  "Delivery app",
+                  "Settlement",
                   "",
                 ]}
               >
@@ -1202,17 +1224,21 @@ function MarketplaceControlCentre() {
                       </div>
                       <div className="text-[11px] text-muted-foreground">
                         {order.provider?.displayName ?? "Delivery app"} ·{" "}
-                        {connections.find((item) => item.id === order.source.connectionId)
-                          ?.displayName ?? "Store"}
+                        {order.storeName}
                       </div>
                     </TD>
                     <TD>{order.customer}</TD>
                     <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
                     <TD className="num text-muted-foreground">
-                      {formatDateTime(order.source.receivedAt, undefined, undefined, orderTimeZone(order))}
+                      {receivedLabel(order)}
                     </TD>
                     <TD className={order.slaWarning ? "font-semibold text-warning" : ""}>
-                      {marketplacePreparationLabel(order, now, orderTimeZone(order), order.progress.closed)}
+                      {marketplacePreparationLabel(
+                        order,
+                        now,
+                        orderTimeZone(order),
+                        order.progress.closed,
+                      )}
                     </TD>
                     <TD>
                       <Status>{order.progress.progress}</Status>
@@ -1259,12 +1285,17 @@ function MarketplaceControlCentre() {
                     <Status>{order.progress.progress}</Status>
                   </div>
                   <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
-                    <Mini label="Received" value={formatDateTime(order.source.receivedAt, undefined, undefined, orderTimeZone(order))} />
-                    <Mini label="App confirmation" value={order.progress.provider} />
+                    <Mini label="Received" value={receivedLabel(order)} />
+                    <Mini label="Delivery app" value={order.progress.provider} />
                     <Mini label="Amount" value={formatMoney(order.total)} />
                     <Mini
                       label="Preparation"
-                      value={marketplacePreparationLabel(order, now, orderTimeZone(order), order.progress.closed)}
+                      value={marketplacePreparationLabel(
+                        order,
+                        now,
+                        orderTimeZone(order),
+                        order.progress.closed,
+                      )}
                       warning={order.slaWarning}
                     />
                     <Mini label="Payment" value={order.receivable?.status ?? order.paymentStatus} />
@@ -1896,7 +1927,7 @@ function MarketplaceControlCentre() {
                 <ExceptionRow
                   key={`sla-${order.id}`}
                   title={`${order.source.providerDisplayReference ?? order.source.externalOrderId} needs attention`}
-                  detail={`${order.provider?.displayName ?? "Marketplace"} · Received ${formatDateTime(order.source.receivedAt, undefined, undefined, orderTimeZone(order))}`}
+                  detail={`${order.provider?.displayName ?? "Marketplace"} · Received ${receivedLabel(order)}`}
                   kind="warning"
                   action={
                     <Btn
