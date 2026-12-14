@@ -81,14 +81,17 @@ export interface DocumentBusiness {
   name: string;
   address?: string;
   phone?: string;
+  /** How to pay this branch by M-Pesa (till, paybill and account, or Pochi la Biashara). */
+  payTo?: readonly string[];
 }
 
-/** Restaurant name, address and contact number, centred. Never the M-Pesa till. */
+/** Restaurant name, address, contact number and M-Pesa payment details, centred. */
 function restaurantHeader(business: DocumentBusiness, width: number, pin?: string): string[] {
   return [
     ...centered(clean(business.name).toUpperCase(), width),
     ...centered(business.address, width),
     ...centered(clean(business.phone) ? `Tel: ${clean(business.phone)}` : undefined, width),
+    ...(business.payTo ?? []).flatMap((line) => centered(clean(line) || undefined, width)),
     // A KRA eTIMS receipt shows the supplier's PIN (TIS specification, Article 3).
     ...centered(clean(pin) ? `PIN: ${clean(pin)}` : undefined, width),
   ];
@@ -376,9 +379,16 @@ export function renderApprovedInvoice(
     hasMpesa && balance > 0
       ? [
           ...wrap(payload ? "SCAN TO PAY WITH M-PESA" : "PAY WITH M-PESA", width),
-          ...labelled("Till No.", till, width).map((line) => line.replace("Till No.:", "Till No.")),
-          ...labelled("Paybill", paybill, width),
-          ...(paybill ? labelled("Account", input.mpesa?.account, width) : []),
+          // The header already names the till or paybill when the branch has set it.
+          ...(input.business.payTo?.length
+            ? []
+            : [
+                ...labelled("Till No.", till, width).map((line) =>
+                  line.replace("Till No.:", "Till No."),
+                ),
+                ...labelled("Paybill", paybill, width),
+                ...(paybill ? labelled("Account", input.mpesa?.account, width) : []),
+              ]),
           ...labelled("Amount", `${code} ${money(balance)}`, width),
           // Honest fallback: no QR is printed unless the integration supplied a real one.
           ...(payload ? [] : wrap("Dynamic QR payment unavailable.", width)),

@@ -325,9 +325,12 @@ for (const paper of PAPERS) {
       expect(rows[grand]).toMatch(/^GRAND TOTAL\s+KES 2,850\.00$/);
       expect(rows[grand - 1]).toMatch(/^-+$/);
       expect(rows[grand + 1]).toMatch(/^-+$/);
-      // The till appears only in the payment section, never in the header.
-      expect(invoice.indexOf("4235484")).toBeGreaterThan(grand);
-      expect(invoice).toContain("Till No. 4235484");
+      // The till prints once, in the header under the phone; the payment section keeps the
+      // amount without repeating it.
+      expect(rows.findIndex((row) => row.includes("M-Pesa Till: 4235484"))).toBeLessThan(
+        rows.findIndex((row) => row.trim() === "INVOICE"),
+      );
+      expect(invoice.match(/4235484/g)).toHaveLength(1);
       expect(invoice).toContain("Amount: KES 2,850.00");
       expect(invoice).toContain("Dynamic QR payment unavailable.");
       expect(invoice).not.toMatch(/UNPAID|SCAN TO PAY/);
@@ -487,7 +490,10 @@ for (const paper of PAPERS) {
       expect(rows.at(-1)!.trim()).toBe("THANK YOU FOR YOUR BUSINESS");
       // No eTIMS data from an integration, so no fiscal section or placeholder.
       expect(receipt).not.toMatch(/eTIMS|Fiscal|CU Serial|\[(?! PAID \])/);
-      expect(receipt).not.toContain("4235484");
+      // The branch's M-Pesa till is in the header, under the phone.
+      expect(rows.findIndex((row) => row.includes("M-Pesa Till: 4235484"))).toBeLessThan(
+        rows.findIndex((row) => row.startsWith("RECEIPT")),
+      );
     });
 
     it("prints cash, card and split payments as recorded", () => {
@@ -601,3 +607,22 @@ for (const paper of PAPERS) {
     });
   });
 }
+
+describe("M-Pesa details in the header", () => {
+  it("prints the branch's paybill and account under the phone instead of an older till", () => {
+    const state = createDefaultDemoPlatformState();
+    const branch = state.branches.find((item) => item.id === DEMO_WESTLANDS_BRANCH_ID)!;
+    branch.metadata = {
+      ...branch.metadata,
+      receiptPayment: { method: "PAYBILL", number: "247247", accountNumber: "MONA-01" },
+    };
+    setConfigurationRepositoryForTests(new ConfigurationRepository(state));
+    const profile = SerametPrintService.getBranchHardwareProfile(
+      DEMO_WESTLANDS_BRANCH_ID,
+      DEMO_TENANT_ID,
+    );
+    expect(profile.printIdentity.payTo).toEqual(["M-Pesa Paybill: 247247", "Account: MONA-01"]);
+    // A paybill branch has no till, so the invoice never prints the old one.
+    expect(profile.printIdentity.tillNumber).toBe("");
+  });
+});
