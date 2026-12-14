@@ -2815,7 +2815,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const nestedInvoice = nestedInvoiceId
       ? state.bills.find((candidate) => candidate.id === nestedInvoiceId)
       : undefined;
-    const sourceRefund = ["approveRefund", "rejectRefund"].includes(input.action)
+    const sourceRefund = ["approveRefund", "rejectRefund", "payOutRefund"].includes(input.action)
       ? state.refunds.find((row) => row.id === payload["refundId"])
       : undefined;
     const sourceReceiptId =
@@ -4155,6 +4155,7 @@ const financiallyLockedActions = new Set([
   "requestRefund",
   "approveRefund",
   "rejectRefund",
+  "payOutRefund",
   "recordWastage",
   "approveWastage",
   "recordBreakage",

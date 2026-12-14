@@ -665,6 +665,10 @@ export type RefundRecord = {
   rejectionReason?: string;
   createdAt: string;
   completedAt?: string;
+  /** Who paid the money back to the guest. */
+  completedBy?: string;
+  /** M-Pesa, card or bank reversal reference; cash refunds have none. */
+  payoutReference?: string;
   businessDate?: string;
 };
 
