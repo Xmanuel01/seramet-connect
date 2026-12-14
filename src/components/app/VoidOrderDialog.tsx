@@ -64,24 +64,24 @@ export function VoidOrderDialog({
         <fieldset disabled={busy} className="space-y-3">
           {!itemsOnly && (
             <>
-                <label className="flex gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="void-mode"
-                    checked={mode === "entire"}
-                    onChange={() => setMode("entire")}
-                  />
-                  Entire {target?.label}
-                </label>
-                <label className="flex gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="void-mode"
-                    checked={mode === "items"}
-                    onChange={() => setMode("items")}
-                  />
-                  Selected items
-                </label>
+              <label className="flex gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="void-mode"
+                  checked={mode === "entire"}
+                  onChange={() => setMode("entire")}
+                />
+                Entire {target?.label}
+              </label>
+              <label className="flex gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="void-mode"
+                  checked={mode === "items"}
+                  onChange={() => setMode("items")}
+                />
+                Selected items
+              </label>
             </>
           )}
           {mode === "items" && (
