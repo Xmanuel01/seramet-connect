@@ -4,7 +4,7 @@ import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Chips, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -21,7 +21,9 @@ import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatFilterDate } from "@/lib/date-filters";
+import { OrdersWorkspaceTabs } from "@/components/app/OrdersWorkspaceTabs";
+import { OrderListFilters } from "@/components/app/OrderListFilters";
+import { initialOrderFilters, matchesOrderFilters, orderQuantity } from "@/lib/order-list-filters";
 import { PhoneOrders } from "@/components/app/PhoneOrders";
 
 export const Route = createFileRoute("/orders")({
@@ -62,7 +64,7 @@ function Orders() {
   const cutoffMinutes = Number(configuredBranch?.metadata["businessDayCutoffMinutes"] ?? 0);
   const currentBusinessDate = businessDateForTimestamp(new Date(), branchTimeZone, cutoffMinutes);
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
-  const [periodDate, setPeriodDate] = useState(currentBusinessDate);
+  const [filters, setFilters] = useState(() => initialOrderFilters(currentBusinessDate));
   const [cancelOpen, setCancelOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
   const [detailsOrderId, setDetailsOrderId] = useState<string | null>(null);
@@ -71,22 +73,28 @@ function Orders() {
   const [operationBusy, setOperationBusy] = useState(false);
   const { state, mutate } = useTransactionEngine();
   const { printCustomerDocument } = useSerametPrintQueue(branchId);
-  useEffect(() => setPeriodDate(currentBusinessDate), [branchId, currentBusinessDate]);
-  const rows = state.orders
-    .filter((order) => matchesBranch(order.branchId ?? order.branch))
-    .filter(
-      (order) =>
-        !periodDate || orderBusinessDate(order, branchTimeZone, cutoffMinutes) === periodDate,
-    );
+  useEffect(() => {
+    setFilters(initialOrderFilters(currentBusinessDate));
+    setSelectedOrders([]);
+  }, [branchId, currentBusinessDate]);
+  const branchOrders = state.orders.filter((order) => matchesBranch(order.branchId ?? order.branch));
+  const periodRows = branchOrders.filter((order) => {
+    const date = orderBusinessDate(order, branchTimeZone, cutoffMinutes);
+    return (!filters.from || date >= filters.from) && (!filters.to || date <= filters.to);
+  });
+  const rows = branchOrders
+    .filter((order) => matchesOrderFilters(order, filters, branchTimeZone, cutoffMinutes))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const financials = ordersDashboardFinancials(
     state,
     matchesBranch,
-    periodDate,
+    filters.from,
     branchTimeZone,
     currency,
     cutoffMinutes,
+    filters.to,
   );
-  const cancelled = rows.filter((order) => order.status === "CANCELLED").length;
+  const cancelled = periodRows.filter((order) => order.status === "CANCELLED").length;
   const selectedOrder =
     selectedOrders.length === 1 ? rows.find((order) => order.id === selectedOrders[0]) : undefined;
   const detailsOrder = rows.find((order) => order.id === detailsOrderId);
@@ -178,7 +186,6 @@ function Orders() {
   return (
     <AppShell
       title="Orders"
-      subtitle={`${rows.length} orders · ${branchLabel}`}
       actions={
         <>
           <Btn onClick={printSelectedBill} disabled={operationBusy || !selectedOrder}>
@@ -202,6 +209,7 @@ function Orders() {
         </>
       }
     >
+      <OrdersWorkspaceTabs active="all" />
       <VoidOrderDialog
         key={voidOpen ? selectedOrder?.id : "closed"}
         target={voidOpen && selectedOrder ? { ...selectedOrder, label: "order" } : null}
@@ -212,8 +220,9 @@ function Orders() {
           setOperationNotice("Void recorded. Order, invoice and kitchen records updated.");
         }}
       />
+      <p className="mb-2 text-[11px] text-muted-foreground">Branch and period totals</p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-        <Metric label="Orders created" value={rows.length} />
+        <Metric label="Orders created" value={periodRows.length} />
         <Metric label="Open order value" value={financials.activeOrderValue} money />
         <Metric label="Invoiced outstanding" value={financials.invoiceOutstanding} money />
         <Metric label="Paid invoice sales" value={financials.paidInvoiceSales} money />
@@ -228,25 +237,17 @@ function Orders() {
         </div>
       )}
       <Panel className="mt-4">
-        <PanelHead title="All orders" />
-        <div className="border-b border-border px-4 py-3">
-          <Chips
-            items={[
-              {
-                label: "Period",
-                value: formatFilterDate(periodDate, currentBusinessDate),
-                dateValue: periodDate,
-                onDateChange: setPeriodDate,
-                onClear: () => setPeriodDate(""),
-              },
-              { label: "Scope", value: branchLabel },
-              { label: "Channel", value: "All" },
-              { label: "Status", value: "Any" },
-              { label: "Retention", value: "Permanent" },
-            ]}
-            onClear={() => setPeriodDate("")}
-          />
-        </div>
+        <PanelHead title={`All orders · ${rows.length}`} />
+        <OrderListFilters
+          filters={filters}
+          onChange={(next) => {
+            setFilters(next);
+            setSelectedOrders([]);
+          }}
+          orders={branchOrders}
+          today={currentBusinessDate}
+          branchLabel={branchLabel}
+        />
         <div className="grid gap-3 p-3 md:hidden">
           {rows.map((order) => (
             <article
@@ -270,7 +271,7 @@ function Orders() {
                       order.createdAt,
                       { hour: "2-digit", minute: "2-digit" },
                       undefined,
-                      timeZone,
+                      branchTimeZone,
                     )}
                   </span>
                 </div>
@@ -288,7 +289,11 @@ function Orders() {
               </div>
               <div className="mt-3 flex items-center justify-between">
                 <Status>{order.status}</Status>
-                <ServiceTimer orders={[order]} />
+                {orderBusinessDate(order, branchTimeZone, cutoffMinutes) === currentBusinessDate ? (
+                  <ServiceTimer orders={[order]} />
+                ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(order.status) ? (
+                  <span className="block text-[11px] text-muted-foreground">Prior business day</span>
+                ) : null}
                 <Btn onClick={() => setDetailsOrderId(order.id)}>Open</Btn>
               </div>
             </article>
@@ -301,19 +306,22 @@ function Orders() {
                 <TH>
                   <span className="sr-only">Select</span>
                 </TH>
+                <TH>#</TH>
                 <TH>Order</TH>
-                <TH>Time</TH>
+                <TH>Date / time</TH>
                 <TH>Customer / table</TH>
                 <TH>Channel</TH>
-                <TH>Employee</TH>
-                <TH className="text-right">Amount</TH>
+                <TH>Added by</TH>
+                <TH className="text-right">Qty</TH>
+                <TH className="text-right">Total</TH>
                 <TH>Payment</TH>
                 <TH>Status</TH>
                 <TH>Audit</TH>
+                <TH>Actions</TH>
               </tr>
             </thead>
             <tbody>
-              {rows.map((order) => (
+              {rows.map((order, index) => (
                 <tr key={order.id} className="hover:bg-secondary/50">
                   <TD>
                     <input
@@ -323,6 +331,7 @@ function Orders() {
                       className="h-4 w-4 accent-primary"
                     />
                   </TD>
+                  <TD className="num text-muted-foreground">{index + 1}</TD>
                   <TD className="num font-semibold">
                     <button
                       type="button"
@@ -333,27 +342,34 @@ function Orders() {
                     </button>
                   </TD>
                   <TD className="num text-muted-foreground">
+                    <div>{orderBusinessDate(order, branchTimeZone, cutoffMinutes)}</div>
                     {formatTime(
                       order.createdAt,
                       { hour: "2-digit", minute: "2-digit" },
                       undefined,
-                      timeZone,
+                      branchTimeZone,
                     )}
                   </TD>
                   <TD className="font-medium">{order.customer}</TD>
                   <TD className="text-muted-foreground">{order.channel}</TD>
                   <TD className="text-muted-foreground">{order.cashier}</TD>
+                  <TD className="num text-right">{orderQuantity(order)}</TD>
                   <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
                   <TD>
                     <Status>{order.paymentStatus}</Status>
                   </TD>
                   <TD>
                     <Status>{order.status}</Status>
-                    <ServiceTimer orders={[order]} />
+                    {orderBusinessDate(order, branchTimeZone, cutoffMinutes) === currentBusinessDate ? (
+                  <ServiceTimer orders={[order]} />
+                ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(order.status) ? (
+                  <span className="block text-[11px] text-muted-foreground">Prior business day</span>
+                ) : null}
                   </TD>
                   <TD className="text-right text-muted-foreground">
                     {order.cancellation ? "Reason given" : ""}
                   </TD>
+                  <TD><Btn onClick={() => setDetailsOrderId(order.id)}>View</Btn></TD>
                 </tr>
               ))}
             </tbody>
@@ -394,7 +410,7 @@ function Orders() {
                       detailsOrder.createdAt,
                       { hour: "2-digit", minute: "2-digit" },
                       undefined,
-                      timeZone,
+                      branchTimeZone,
                     )}
                   </dd>
                 </div>
