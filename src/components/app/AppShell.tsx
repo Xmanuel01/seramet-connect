@@ -349,7 +349,10 @@ export function AppShell({
   useEffect(() => {
     if (!watchesIntegrations) return;
     let cancelled = false;
+    // Refreshes can overlap (timer and tab return); only the latest one may update alerts.
+    let latestRefresh = 0;
     const refreshIntegrationAlerts = async () => {
+      const refreshId = ++latestRefresh;
       try {
         const response = await fetch("/api/seramet/integrations/alerts", {
           headers: {
@@ -365,7 +368,7 @@ export function AppShell({
           unhealthy?: number;
           unhealthyMessage?: string | null;
         };
-        if (cancelled || !payload.ok) return;
+        if (cancelled || refreshId !== latestRefresh || !payload.ok) return;
         const deadLetters = payload.deadLetters ?? 0;
         const mappingIssues = payload.mappingIssues ?? 0;
         const unhealthy = payload.unhealthy ?? 0;
@@ -409,10 +412,18 @@ export function AppShell({
       }
     };
     void refreshIntegrationAlerts();
-    const timer = window.setInterval(() => void refreshIntegrationAlerts(), 60_000);
+    // A hidden tab does not poll; it catches up as soon as it is shown again.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void refreshIntegrationAlerts();
+    }, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshIntegrationAlerts();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [activeTenantId, currentUser.id, watchesIntegrations]);
 

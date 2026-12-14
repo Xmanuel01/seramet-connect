@@ -73,7 +73,25 @@ export async function handleWorkerQueue(
         tenantId: message.body.tenantId,
         metadata: { error: error instanceof Error ? error.message : String(error) },
       });
-      const retry = await recordWorkerFailure(env, message.body, error);
+      let retry = true;
+      try {
+        retry = await recordWorkerFailure(env, message.body, error);
+      } catch (recordError) {
+        // The database rejected the failure record too (for example during a brief outage).
+        // Retry this one message with backoff instead of failing the whole batch, so the
+        // messages after it are still processed and are not redelivered with it. The job row
+        // keeps its leased state; the lease expiry and the scheduled sweep recover it.
+        structuredServerLog({
+          environment: env.SERAMET_ENVIRONMENT ?? "production",
+          operation: `worker:${message.body.kind}:record-failure`,
+          result: "failed",
+          correlationId: message.body.correlationId,
+          tenantId: message.body.tenantId,
+          metadata: {
+            error: recordError instanceof Error ? recordError.message : String(recordError),
+          },
+        });
+      }
       if (retry) message.retry({ delaySeconds: retryDelay(message.attempts) });
       else message.ack();
     }

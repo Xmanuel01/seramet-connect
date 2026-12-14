@@ -83,6 +83,7 @@ import { validActionKey } from "@/integrations/marketplace/manual-actions";
 import { handleInventoryApi } from "@/server/inventory-api";
 import { handleCookbookApi } from "@/server/cookbook-api";
 import { handleKitchenAnalyticsApi } from "@/server/kitchen-analytics-api";
+import { readWorkerVersion } from "@/server/deployment-identity";
 import { handlePrepApi } from "@/server/prep-api";
 import { handleManagementApi } from "@/server/management-api";
 import { handleFinanceApi } from "@/server/finance-api";
@@ -222,6 +223,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
           ok: issues.length === 0,
           environment: runtime.environment,
           buildId: runtime.buildId,
+          workerVersion: readWorkerVersion(env.SERAMET_VERSION_METADATA),
           database: env.SERAMET_DB ? "authoritative" : "unavailable",
           queue: runtime.durableQueue ? "available" : "unavailable",
           // Binding availability is not consumer execution. Prove a sentinel separately.
@@ -261,6 +263,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
           ok: issues.length === 0,
           environment: runtime.environment,
           buildId: runtime.buildId,
+          workerVersion: readWorkerVersion(env.SERAMET_VERSION_METADATA),
           database: env.SERAMET_DB ? "authoritative" : "unavailable",
           queue: runtime.durableQueue ? "available" : "unavailable",
           // Binding availability is not consumer execution. Prove a sentinel separately.

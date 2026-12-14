@@ -124,6 +124,7 @@ export const migrationFiles = [
   "0037_store_issues.sql",
   "0038_etims_oscu.sql",
   "0039_authoritative_working_set_index.sql",
+  "0040_foreign_key_lookup_indexes.sql",
 ] as const;
 
 export function applyPendingMigrations(database: SqliteD1TestDatabase) {

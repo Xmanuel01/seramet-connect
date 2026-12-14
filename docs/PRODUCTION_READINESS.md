@@ -28,6 +28,7 @@ Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/
 - Stabilisation [#290](https://github.com/Xmanuel01/seramet-connect/pull/290) retargeted to main and marked ready. Six passing workflows for c72947e767ad89f80851e12f50cf5d96321a64a8 do not address subsequent review findings (KI-001). Revalidate every revised SHA.
 - Live build matches baseline; [Cloudflare evidence](PRP_CLOUDFLARE_EVIDENCE.md) and [database evidence](PRP_DATABASE_EVIDENCE.md) confirm deployment and schema 39. [Encrypted recovery](PRP_RECOVERY_EVIDENCE.md) verified public data only. Staging waived/deferred by owner for pilot, not passed.
 - Owner authorized marketplace corrections and protected merge; this does not waive exact-commit promotion approval. [Pilot matrix](PRP_PILOT_MATRIX.md) records the NO-GO decision.
+- Branch `hardening/production-audit-20261213` (PR #299) raises the source schema to 40 (migration 0040, foreign-key indexes); production health will report a stale schema until 0040 is applied with owner approval. Held PR #285 also uses migration number 0040: whichever merges second must renumber.
 
 ## Release checklist
 
@@ -96,3 +97,15 @@ Both live health endpoints returned ok=true, schema 39, build
 No production acceptance of the corrections is possible on this build.
 
 Owner requested merge of documentation PR #291 and marketplace deployment. Inspected head 735690b5b654266fbc8c7aa8f043656900b1df00: [Seramet CI run 49084874208](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208) failed dependency audit, with cross-spawn critical/high and minimatch moderate findings; downstream validation skipped. CRM and recovery fixture jobs passed. The documentation diff is limited to eight Markdown files; the base dependency problem is tracked by KI-001 and separate PR #290. Cloudflare bot [reported success for the PR branch build](https://github.com/Xmanuel01/seramet-connect/pull/291#issuecomment-7668581993) at 08:03 UTC, but current production routing/build, schema and rollback remain unverified. Attempted read-only requests to live/operational/ready endpoints via available web access; retrieval unavailable, not evidence of site downtime. No Cloudflare deployment or workflow dispatch capability available. Impact: cannot certify or intentionally promote the current candidate. Next: review and authorize #290 independently, rerun required checks on the actual release candidate, verify live identity and compatible rollback, then use authorized Cloudflare release path and record deployment evidence. Do not bypass CI or promote the docs branch as a release workaround.
+
+## PRR-AUDIT-2026-12-13 — evidence pending (2026-12-13, high)
+
+Source: external production audit and fact-check (2026-12-13), mapped in [PRODUCTION_AUDIT_RESPONSE_2026-12-13.md](PRODUCTION_AUDIT_RESPONSE_2026-12-13.md). Code and test changes are on branch `hardening/production-audit-20261213` (draft PR). Attempted: read-only checks of the live Supabase project and Cloudflare worker list; no production writes. Blocker: the items below need the owner's accounts. Impact: production cannot be called audit-clean until each has deployed evidence.
+
+- **PRR-AUDIT-MIGRATION-0040** — apply migration 0040 to production after approval; acceptance: health `schemaVersion` 40, `ok: true`.
+- **PRR-AUDIT-PROVENANCE** — after deploy, `npm run verify:production` passes and records `workerVersion.id` with the matching `buildId`.
+- **PRR-AUDIT-CRON** — confirm the live cron trigger; see TD-009.
+- **PRR-AUDIT-BACKUP-SCHEMA** — decide retention of schema `backup_test_tenants_20261126` (13 MB; no API-role access).
+- **PRR-AUDIT-RESTORE** — record Supabase recovery points/PITR and R2 versioning, then one rehearsal per [PRODUCTION_BACKUP_RESTORE_RUNBOOK.md](PRODUCTION_BACKUP_RESTORE_RUNBOOK.md).
+- **PRR-AUDIT-METRICS** — one normal trading week of Cloudflare request, CPU, queue backlog and DLQ figures as a baseline.
+- **PRR-AUDIT-AUTH-TOGGLE** — enable leaked-password protection in Supabase Auth.

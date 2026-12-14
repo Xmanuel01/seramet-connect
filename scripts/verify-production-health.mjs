@@ -57,7 +57,8 @@ export async function verifyProductionHealth({
     const check = assessProductionHealth(payload, expectedSchemaVersion, expectedBuildId);
     if (!check.ready)
       throw new Error(`PRODUCTION_${endpoint.toUpperCase()}_REJECTED: ${check.issues.join(",")}`);
-    results.push({ endpoint, ...check });
+    // Record which uploaded Worker version answered, so evidence names the exact deployment.
+    results.push({ endpoint, workerVersionId: payload?.workerVersion?.id ?? null, ...check });
   }
   // Queue binding checks do not certify a running consumer, real providers or physical printing.
   return { runtimeReady: true, results, operationalAcceptance: "NOT_PERFORMED" };

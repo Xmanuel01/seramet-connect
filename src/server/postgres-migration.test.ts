@@ -35,6 +35,45 @@ describe("PostgreSQL migration compatibility", () => {
         "SELECT COUNT(*)::int AS count FROM information_schema.triggers WHERE trigger_schema='public'",
       );
       expect(triggers.rows[0]?.count).toBeGreaterThan(120);
+      // Migration 0040: foreign keys ranked by production load are indexed.
+      const foreignKeyIndexes = await database.query<{ indexname: string }>(
+        "SELECT indexname FROM pg_indexes WHERE schemaname='public' AND indexname LIKE 'idx_%_fk'",
+      );
+      expect(foreignKeyIndexes.rows.map((row) => row.indexname)).toEqual(
+        expect.arrayContaining([
+          "idx_worker_jobs_tenant_branch_fk",
+          "idx_journal_lines_tenant_account_fk",
+          "idx_role_permissions_permission_code_fk",
+        ]),
+      );
+      expect(foreignKeyIndexes.rows.length).toBeGreaterThanOrEqual(21);
+      // Each 0040 index covers exactly the table and columns, in order, that the migration declares.
+      const declared = Array.from(
+        readFileSync(
+          resolve(process.cwd(), "migrations", "0040_foreign_key_lookup_indexes.sql"),
+          "utf8",
+        ).matchAll(/CREATE INDEX IF NOT EXISTS (\w+)\s+ON (\w+)\(([^)]+)\)/g),
+      );
+      expect(declared).toHaveLength(21);
+      const definitions = await database.query<{ indexname: string; indexdef: string }>(
+        "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname='public'",
+      );
+      const byName = new Map(definitions.rows.map((row) => [row.indexname, row.indexdef]));
+      for (const [, name, table, columns] of declared) {
+        const normalized = columns
+          .split(",")
+          .map((column) => column.trim())
+          .join(", ");
+        expect(byName.get(name)).toBe(
+          `CREATE INDEX ${name} ON public.${table} USING btree (${normalized})`,
+        );
+      }
+      // The schema-qualified compatibility functions still behave like SQLite's.
+      const compatibility = await database.query<{ extracted: string; members: number }>(
+        `SELECT json_extract('{"a":{"b":"c"}}', '$.a.b') AS extracted,
+                (SELECT COUNT(*)::int FROM json_each('["x","y"]')) AS members`,
+      );
+      expect(compatibility.rows[0]).toEqual({ extracted: "c", members: 2 });
       await database.exec(
         `INSERT INTO tenants
           (id,slug,legal_name,trading_name,default_currency,timezone,locale,active,payload_json,created_at,updated_at)
