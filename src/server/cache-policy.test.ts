@@ -57,10 +57,10 @@ describe("default cache policy by data class", () => {
 
   it("returns only immutable build identity without caching", async () => {
     const buildId = "a".repeat(40);
-    const response = await server.fetch(
-      new Request("https://pos.seramet.co.ke/__seramet/build"),
-      { SERAMET_ENVIRONMENT: "production", SERAMET_BUILD_ID: buildId },
-    );
+    const response = await server.fetch(new Request("https://pos.seramet.co.ke/__seramet/build"), {
+      SERAMET_ENVIRONMENT: "production",
+      SERAMET_BUILD_ID: buildId,
+    });
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual({ buildId });
