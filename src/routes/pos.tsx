@@ -282,7 +282,8 @@ function POS() {
         id: (current?.id ?? 0) + 1,
         kind,
         detail: printNotice,
-        linkToPrinters: kind === "warning" && /printer|print routing|bridge|ticket/i.test(printNotice),
+        linkToPrinters:
+          kind === "warning" && /printer|print routing|bridge|ticket/i.test(printNotice),
       };
     });
   }, [printNotice, printNoticeType]);
@@ -754,9 +755,7 @@ function POS() {
     const activeLines = activeOrder.lines.filter((line) => line.productionStatus !== "CANCELLED");
     const candidates = activeLines.filter(
       (line) =>
-        line.productId === productId &&
-        line.sentAt &&
-        (line.productionStatus ?? "NEW") === "NEW",
+        line.productId === productId && line.sentAt && (line.productionStatus ?? "NEW") === "NEW",
     );
     // Never cancel the entire order by accident. Last-item replacement needs an atomic
     // substitution workflow rather than a void followed by a separate add.
@@ -1717,7 +1716,8 @@ function POS() {
                         </div>
                         <div className="mt-1 truncate text-[12px] text-muted-foreground">
                           {order.table ? `Table ${order.table}` : order.channel} - {order.customer}{" "}
-                          · {new Intl.DateTimeFormat(tenant.locale || activeLocale(), {
+                          ·{" "}
+                          {new Intl.DateTimeFormat(tenant.locale || activeLocale(), {
                             hour: "2-digit",
                             minute: "2-digit",
                             timeZone: clockTimeZone,
