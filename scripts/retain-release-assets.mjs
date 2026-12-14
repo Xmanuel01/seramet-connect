@@ -25,7 +25,9 @@ async function inspect(root) {
       if (!entry.isFile()) throw new Error("NON_REGULAR_ASSET");
       // Only generated public assets; do not retain source maps or release control files.
       if (/\.map$/i.test(name)) continue;
-      if (!/\.(?:js|mjs|css|woff2?|ttf|otf|png|jpe?g|webp|avif|svg|gif|ico|wasm|json|bin)$/i.test(name)) {
+      if (
+        !/\.(?:js|mjs|css|woff2?|ttf|otf|png|jpe?g|webp|avif|svg|gif|ico|wasm|json|bin)$/i.test(name)
+      ) {
         throw new Error("UNEXPECTED_ASSET_TYPE: " + name);
       }
       const info = await lstat(path);
@@ -83,7 +85,8 @@ async function retain(previousDir, currentDir, expectedDigest) {
   }
   const merged = await inspect(current);
   for (const [name, file] of [...old.files, ...next.files]) {
-    if (merged.files.get(name)?.hash !== file.hash) throw new Error("MERGED_ASSET_VERIFICATION_FAILED");
+    if (merged.files.get(name)?.hash !== file.hash)
+      throw new Error("MERGED_ASSET_VERIFICATION_FAILED");
   }
   return { retained: missing.length, files: merged.files.size, bytes: merged.totalBytes };
 }
@@ -96,7 +99,9 @@ if (!source || !["digest", "retain"].includes(command) || (command === "retain" 
 }
 if (command === "digest") {
   const result = await inspect(resolve(source));
-  console.log(JSON.stringify({ sha256: result.sha256, files: result.files.size, bytes: result.totalBytes }));
+  console.log(
+    JSON.stringify({ sha256: result.sha256, files: result.files.size, bytes: result.totalBytes }),
+  );
 } else {
   console.log(JSON.stringify(await retain(resolve(source), resolve(destination), expectedDigest)));
 }
