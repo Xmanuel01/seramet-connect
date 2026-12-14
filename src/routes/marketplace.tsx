@@ -93,9 +93,11 @@ function MarketplaceControlCentre() {
   const {
     activeTenantId,
     branchId,
+    branchLabel,
     currentUser,
     matchesBranch,
     timeZone,
+    branchRecords,
     currency,
     hasPermission,
     refreshConfiguration,
@@ -297,6 +299,8 @@ function MarketplaceControlCentre() {
     setPreviewMenu(null);
   }, [connectionScopeKey, connections, selectedConnectionId]);
 
+  const orderTimeZone = (order: { branchId?: string; branch?: string }) =>
+    branchRecords.find((branch) => branch.id === order.branchId)?.timezone ?? timeZone;
   const branchOrders = state.orders
     .filter((order) => matchesBranch(order.branchId ?? order.branch))
     .filter((order) => Boolean(order.externalSource))
@@ -334,7 +338,12 @@ function MarketplaceControlCentre() {
     .filter((order) => providerFilter === "ALL" || order.source.connectionId === providerFilter)
     .filter((order) => statusFilter === "ALL" || order.progress.progress === statusFilter)
     .filter((order) =>
-      matchesMarketplaceReceiptDate(order.source.receivedAt, receivedFrom, receivedTo, timeZone),
+      matchesMarketplaceReceiptDate(
+        order.source.receivedAt,
+        receivedFrom,
+        receivedTo,
+        orderTimeZone(order),
+      ),
     )
     .filter((order) =>
       paymentFilter === "ALL" || (order.receivable?.status ?? order.paymentStatus) === paymentFilter,
@@ -856,7 +865,7 @@ function MarketplaceControlCentre() {
               <div className="grid gap-2 sm:grid-cols-3">
                 <Mini label="Customer" value={selectedOrder.customer} />
                 <Mini label="Order total" value={formatMoney(selectedOrder.total)} />
-                <Mini label="Received" value={formatDateTime(selectedOrder.externalSource.receivedAt, undefined, undefined, timeZone)} />
+                <Mini label="Received" value={formatDateTime(selectedOrder.externalSource.receivedAt, undefined, undefined, orderTimeZone(selectedOrder))} />
                 <Mini
                   label="Payment"
                   value={
@@ -1200,10 +1209,10 @@ function MarketplaceControlCentre() {
                     <TD>{order.customer}</TD>
                     <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
                     <TD className="num text-muted-foreground">
-                      {formatDateTime(order.source.receivedAt, undefined, undefined, timeZone)}
+                      {formatDateTime(order.source.receivedAt, undefined, undefined, orderTimeZone(order))}
                     </TD>
                     <TD className={order.slaWarning ? "font-semibold text-warning" : ""}>
-                      {marketplacePreparationLabel(order, now, timeZone, order.progress.closed)}
+                      {marketplacePreparationLabel(order, now, orderTimeZone(order), order.progress.closed)}
                     </TD>
                     <TD>
                       <Status>{order.progress.progress}</Status>
@@ -1250,12 +1259,12 @@ function MarketplaceControlCentre() {
                     <Status>{order.progress.progress}</Status>
                   </div>
                   <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
-                    <Mini label="Received" value={formatDateTime(order.source.receivedAt, undefined, undefined, timeZone)} />
+                    <Mini label="Received" value={formatDateTime(order.source.receivedAt, undefined, undefined, orderTimeZone(order))} />
                     <Mini label="App confirmation" value={order.progress.provider} />
                     <Mini label="Amount" value={formatMoney(order.total)} />
                     <Mini
                       label="Preparation"
-                      value={marketplacePreparationLabel(order, now, timeZone, order.progress.closed)}
+                      value={marketplacePreparationLabel(order, now, orderTimeZone(order), order.progress.closed)}
                       warning={order.slaWarning}
                     />
                     <Mini label="Payment" value={order.receivable?.status ?? order.paymentStatus} />
@@ -1887,7 +1896,7 @@ function MarketplaceControlCentre() {
                 <ExceptionRow
                   key={`sla-${order.id}`}
                   title={`${order.source.providerDisplayReference ?? order.source.externalOrderId} needs attention`}
-                  detail={`${order.provider?.displayName ?? "Marketplace"} · Received ${formatDateTime(order.source.receivedAt, undefined, undefined, timeZone)}`}
+                  detail={`${order.provider?.displayName ?? "Marketplace"} · Received ${formatDateTime(order.source.receivedAt, undefined, undefined, orderTimeZone(order))}`}
                   kind="warning"
                   action={
                     <Btn
