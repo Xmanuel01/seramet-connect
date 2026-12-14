@@ -36,8 +36,13 @@ CI workflows on the exact candidate. Review migration 0041 and verify a restored
 disposable database before production migration. Existing rows must remain
 untouched. No live migration has been run by this change.
 
-Apply the additive migration through the existing owner-approved deployment
-process before deploying a build requiring schema version 41. Do not edit old
+Every request checks that the database schema exactly matches the build, so the
+order matters: merge and deploy the schema-41 build first, then apply migration
+0041 through the owner-approved process the moment that build is live. The gap
+lasts seconds. A schema-40 build refuses a schema-41 database, so a rollback must
+deploy a build that requires schema 41, not the previous build. Do not edit old
 migration files or drop populated financial-period tables during rollback.
-The previous application version can continue using its existing tables after
-the additive migration, subject to normal deployment/recovery verification.
+
+The future writer that creates a fiscal year must insert all 17 definitions
+(12 monthly, 4 quarterly, 1 annual) in one transaction, and readers must treat a
+year as available only when all 17 exist. No writer exists in this stage.

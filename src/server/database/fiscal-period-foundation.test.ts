@@ -31,6 +31,9 @@ describe("fiscal period migration", () => {
       expect(() => calendar.run("a", "branch", 1, "KES", stamp)).toThrow();
       expect(() => calendar.run("b", "missing", 1, "KES", stamp)).toThrow();
       expect(() => calendar.run("b", "branch", 13, "KES", stamp)).toThrow();
+      for (const currency of ["K1S", "kes", "KÉS", "KE", "KESS"]) {
+        expect(() => calendar.run("b", "branch", 1, currency, stamp)).toThrow();
+      }
       const period = db.sqlite.prepare(
         "INSERT INTO financial_periods(tenant_id,branch_id,fiscal_start_year,kind,ordinal,created_at) VALUES (?,?,?,?,?,?)",
       );

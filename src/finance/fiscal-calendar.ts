@@ -100,6 +100,8 @@ export function fiscalPeriodsForBusinessDate(calendar: FiscalCalendar, businessD
   validateCalendar(calendar);
   const { year, month } = parseBusinessDate(businessDate);
   const fiscalStartYear = month < calendar.startMonth ? year - 1 : year;
+  // A date whose fiscal year starts before 1900 or ends after 9999 has no supported period.
+  if (fiscalStartYear < 1900 || fiscalStartYear > 9998) throw new Error("Invalid business date");
   const offset = (month - calendar.startMonth + 12) % 12;
   return {
     monthly: defineFiscalPeriod(calendar, {

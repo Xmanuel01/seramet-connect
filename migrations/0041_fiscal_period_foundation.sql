@@ -6,7 +6,14 @@ CREATE TABLE fiscal_calendars (
   tenant_id TEXT NOT NULL,
   branch_id TEXT NOT NULL,
   start_month INTEGER NOT NULL CHECK (start_month IN (1,2,3,4,5,6,7,8,9,10,11,12)),
-  currency TEXT NOT NULL CHECK (length(currency)=3 AND currency=upper(currency)),
+  -- Exactly three uppercase ASCII letters (ISO 4217), matching validateCalendar; spelled out
+  -- letter by letter so SQLite and PostgreSQL agree regardless of collation.
+  currency TEXT NOT NULL CHECK (
+    length(currency)=3 AND
+    substr(currency,1,1) IN ('A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z') AND
+    substr(currency,2,1) IN ('A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z') AND
+    substr(currency,3,1) IN ('A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z')
+  ),
   created_at TEXT NOT NULL,
   PRIMARY KEY (tenant_id,branch_id),
   FOREIGN KEY (tenant_id,branch_id) REFERENCES branches(tenant_id,id)

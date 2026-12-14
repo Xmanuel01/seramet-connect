@@ -62,6 +62,14 @@ describe("fiscal calendar definitions", () => {
     expect(() => fiscalPeriodsForBusinessDate(calendar, "2026-07-01T00:00:00Z")).toThrow();
   });
 
+  it("rejects business dates whose fiscal year falls outside 1900 to 9998, and accepts the edges", () => {
+    const july = { ...calendar, startMonth: 7 };
+    expect(() => fiscalPeriodsForBusinessDate(july, "1900-01-15")).toThrow("Invalid business date");
+    expect(() => fiscalPeriodsForBusinessDate(july, "9999-07-01")).toThrow("Invalid business date");
+    expect(fiscalPeriodsForBusinessDate(july, "1900-07-01").annual.fiscalStartYear).toBe(1900);
+    expect(fiscalPeriodsForBusinessDate(july, "9999-06-30").annual.endDate).toBe("9999-06-30");
+  });
+
   it("retains explicit tenant, branch and currency scope", () => {
     const other = { ...calendar, tenantId: "other", branchId: "other-branch", currency: "USD" };
     expect(
