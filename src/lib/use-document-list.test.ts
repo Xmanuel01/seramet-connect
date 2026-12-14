@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { documentQueryOptions, mergeDocuments } from "./use-document-list";
+import { documentQueryOptions, mergeDocuments, refreshDocumentScope } from "./use-document-list";
 
 describe("merging server and till documents", () => {
   it("keeps every record once, preferring the till's copy", () => {
@@ -113,5 +113,48 @@ describe("document list requests", () => {
       rows: [{ id: "R-0" }, { id: "R-200" }, { id: "R-400" }],
       hasMore: false,
     });
+  });
+});
+
+describe("scoped live document refresh", () => {
+  it("invalidates only the matching tenant, operator, branch and document kind", async () => {
+    const client = new QueryClient();
+    const base = { tenantId: "tenant-a", userId: "cashier-a", branchId: "westlands", kind: "invoices" as const, date: "2026-12-14" };
+    const keys = [
+      base,
+      { ...base, date: "2026-12-15" },
+      { ...base, tenantId: "tenant-b" },
+      { ...base, userId: "cashier-b" },
+      { ...base, branchId: "ngong-road" },
+      { ...base, kind: "receipts" as const },
+    ].map((request) => documentQueryOptions(request).queryKey);
+    for (const key of keys) client.setQueryData(key, { rows: [], hasMore: false });
+    await refreshDocumentScope(client, ["tenant-a", "cashier-a", "westlands", "invoices"], true);
+    expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([
+      true, true, false, false, false, false,
+    ]);
+    client.clear();
+  });
+
+  it("does not fetch a mounted document list while the browser is hidden", async () => {
+    const client = new QueryClient();
+    const fetchPage = vi.fn(async () => ({ rows: [], hasMore: false }));
+    const options = documentQueryOptions(
+      { tenantId: "t", userId: "u", branchId: "b", kind: "invoices", date: "2026-12-15" },
+      fetchPage,
+    );
+    await client.fetchQuery(options);
+    const observer = new QueryObserver(client, options);
+    const stop = observer.subscribe(() => undefined);
+    try {
+      await refreshDocumentScope(client, ["t", "u", "b", "invoices"], true);
+      expect(fetchPage).toHaveBeenCalledTimes(1);
+      expect(client.getQueryState(options.queryKey)?.isInvalidated).toBe(true);
+      await refreshDocumentScope(client, ["t", "u", "b", "invoices"], false);
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      client.clear();
+    }
   });
 });
