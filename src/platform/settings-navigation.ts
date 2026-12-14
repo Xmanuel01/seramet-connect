@@ -1,12 +1,11 @@
 export type SettingsRoute =
-  | "/accounting"
   | "/ai"
   | "/approvals"
   | "/branches"
   | "/campaigns"
   | "/categories"
   | "/complaints"
-  | "/design-system"
+  | "/finance"
   | "/integrations"
   | "/loyalty"
   | "/marketing"
@@ -195,7 +194,7 @@ export const settingsGroups: readonly SettingsGroup[] = [
         label: "Chart of accounts",
         description: "Your accounts for bookkeeping.",
         kind: "route",
-        to: "/accounting",
+        to: "/finance",
       },
       {
         label: "Taxes",
@@ -276,12 +275,6 @@ export const settingsGroups: readonly SettingsGroup[] = [
         description: "Ask Seramet questions about your business.",
         kind: "route",
         to: "/ai",
-      },
-      {
-        label: "Appearance",
-        description: "Colours and display.",
-        kind: "route",
-        to: "/design-system",
       },
       {
         label: "System",

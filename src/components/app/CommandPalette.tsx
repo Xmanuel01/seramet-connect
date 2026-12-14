@@ -57,7 +57,6 @@ const goto: { label: string; to: string }[] = [
   { label: "Open Printers & Devices", to: "/seramet-printers" },
   { label: "Open Setup Centre", to: "/seramet-setup" },
   { label: "Go to Settings", to: "/settings" },
-  { label: "Open UI Kit", to: "/design-system" },
 ];
 
 export function CommandPalette({

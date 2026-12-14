@@ -43,6 +43,19 @@ async function scan(path) {
       "client-visible secret environment variable",
     );
     if (target.startsWith("src")) {
+      // Demo fixtures (fixed company, KPIs, sales) may feed tests only; production pages and
+      // server code must never import them, or fake figures could pass for real data.
+      const testOnly =
+        /\.test\.[cm]?[jt]sx?$/.test(entry.name) ||
+        /^src[\\/](?:testing|platform[\\/]demo)[\\/]/.test(target);
+      if (!testOnly) {
+        check(
+          target,
+          source,
+          /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](?:@\/platform\/demo\/|@\/testing\/|(?:\.\.?\/)+(?:platform\/)?demo\/|(?:\.\.?\/)+testing\/)/,
+          "demo or test fixture imported by production code",
+        );
+      }
       check(
         target,
         source,
