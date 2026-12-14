@@ -4,7 +4,6 @@ import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charg
 import { DeliveryChargeFields } from "@/delivery/DeliveryChargeFields";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
-  CheckCircle2,
   Clock,
   Flame,
   Minus,
@@ -261,15 +260,26 @@ function POS() {
   const deliveryHydratedOrderRef = useRef<string | null>(null);
   const [printNotice, setPrintNotice] = useState(IDLE_PRINT_NOTICE);
   const [printNoticeType, setPrintNoticeType] = useState<"idle" | "success" | "warning">("idle");
-  const [printToastOpen, setPrintToastOpen] = useState(false);
   useEffect(() => {
-    if (printNotice === IDLE_PRINT_NOTICE) return;
-    setPrintToastOpen(true);
-    const timer = window.setTimeout(
-      () => setPrintToastOpen(false),
-      printNoticeType === "warning" ? 12_000 : 5_000,
-    );
-    return () => window.clearTimeout(timer);
+    if (printNotice === IDLE_PRINT_NOTICE || printNotice.includes("loaded. Print routing")) return;
+    const kind = printNoticeType === "idle" ? "info" : printNoticeType;
+    setOrderIsland((current) => {
+      // Keep the definitive order outcome rather than replacing it with routine print progress.
+      // A new operational warning must still be visible.
+      if (
+        kind !== "warning" &&
+        current &&
+        ["placed", "saved", "failed"].includes(current.kind)
+      ) {
+        return current;
+      }
+      return {
+        id: (current?.id ?? 0) + 1,
+        kind,
+        detail: printNotice,
+        linkToPrinters: kind === "warning" && /printer|print routing|bridge|ticket/i.test(printNotice),
+      };
+    });
   }, [printNotice, printNoticeType]);
   const [kitchenNote, setKitchenNote] = useState(recoveredDraft?.kitchenNote ?? "");
   const [itemNotes, setItemNotes] = useState<Record<string, string>>(
@@ -2258,46 +2268,6 @@ function POS() {
           </aside>
         </div>
         <OrderIsland notice={orderIsland} onDismiss={dismissOrderIsland} />
-        {printToastOpen && printNotice !== IDLE_PRINT_NOTICE && (
-          <div
-            role="status"
-            className={cn(
-              "fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2 rounded-lg border bg-card p-3 text-[12px] shadow-lg",
-              printNoticeType === "warning"
-                ? "border-warning/40"
-                : printNoticeType === "success"
-                  ? "border-success/40"
-                  : "border-border",
-            )}
-          >
-            {printNoticeType === "success" ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-            ) : (
-              <Printer
-                className={cn(
-                  "mt-0.5 h-4 w-4 shrink-0",
-                  printNoticeType === "warning" ? "text-warning" : "text-primary",
-                )}
-              />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="font-semibold text-foreground">{printNotice}</div>
-              {printNoticeType === "warning" && (
-                <Link to="/seramet-printers" className="mt-1 inline-block underline">
-                  Check printers and kitchen routes
-                </Link>
-              )}
-            </div>
-            <button
-              type="button"
-              aria-label="Dismiss"
-              onClick={() => setPrintToastOpen(false)}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              ×
-            </button>
-          </div>
-        )}
         <Dialog open={tablePickerOpen} onOpenChange={setTablePickerOpen}>
           <DialogContent className="max-w-[920px] border-border bg-card">
             <DialogHeader>
@@ -2524,7 +2494,7 @@ function PosClock({ locale, timeZone }: { locale: string; timeZone: string }) {
   );
 }
 
-// Placeholder shown before any action; the status box stays hidden until there is news.
+// Placeholder shown before any action; the notification pill stays hidden until there is news.
 const IDLE_PRINT_NOTICE = "Print routing is running in the background.";
 
 const NO_PRINT_ROUTE = "Kitchen dispatch requires a configured printer/KDS route";
