@@ -4143,6 +4143,7 @@ const financiallyLockedActions = new Set([
   "amendKitchenOrder",
   "prepareInvoiceForPayment",
   "applyConfiguredPayment",
+  "settleInvoice",
   "applyVoucherRedemption",
   "applyGiftCardRedemption",
   "applyLoyaltyReward",

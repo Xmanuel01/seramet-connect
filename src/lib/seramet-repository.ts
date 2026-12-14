@@ -846,7 +846,9 @@ export function applyServerMutation(
     case "settleInvoice":
       return settlementService.settle(state, {
         ...(input["input"] as Parameters<SettlementService["settle"]>[1]),
-        // Cash goes to the signed-in cashier's own drawer, never one named by the browser.
+        // Cash goes to the signed-in cashier's own drawer and is recorded under their name,
+        // never a drawer or name supplied by the browser.
+        cashier: actor.name,
         cashierId: actor.id,
       });
     case "applyConfiguredPayment": {

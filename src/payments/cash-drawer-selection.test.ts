@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createEmptyTransactionState, type TransactionState } from "@/lib/transaction-engine";
+import {
+  createEmptyTransactionState,
+  TransactionEngine,
+  type TransactionState,
+} from "@/lib/transaction-engine";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { applyServerMutation } from "@/lib/seramet-repository";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
@@ -219,5 +223,60 @@ describe("which drawer a cash sale goes to", () => {
         cashierId: cashierA.id,
       }),
     ).toThrow(/Open a cash drawer before collecting cash/);
+  });
+});
+
+describe("settling an invoice in cash", () => {
+  it("books the cash to the signed-in cashier's drawer under their own name", () => {
+    let state = open(createEmptyTransactionState(tenantId), cashierA.id);
+    state = open(state, cashierB.id);
+    state = TransactionEngine.createOrder(
+      state,
+      {
+        tenantId,
+        branchId,
+        branch: "Westlands",
+        customer: "Walk-in",
+        channel: "DINE_IN",
+        cashier: "Cashier A",
+        waiter: "Cashier A",
+        lines: [
+          {
+            id: "line-1",
+            name: "Item",
+            category: "Cat",
+            quantity: 1,
+            unitPrice: 100,
+            productionStation: "NONE",
+          },
+        ],
+      },
+      "OPEN",
+    );
+    const order = state.orders[0]!;
+    state = TransactionEngine.sendToKitchen(state, order.id, "Cashier A");
+    state = TransactionEngine.requestBill(state, order.id, "Cashier A");
+    const bill = state.bills.find((candidate) => candidate.orderIds.includes(order.id))!;
+    const paid = applyServerMutation(
+      state,
+      "settleInvoice",
+      {
+        input: {
+          tenantId,
+          invoiceId: bill.id,
+          paymentMethodId: "payment-demo-cash",
+          amount: bill.total,
+          // A browser-supplied name must not replace the signed-in cashier.
+          cashier: "Someone Else",
+        },
+      },
+      cashierA,
+    );
+    const sale = paid.paymentOperations!.cashMovements.find(
+      (movement) => movement.type === "SALE",
+    )!;
+    expect(sale.drawerSessionId).toBe(drawerOf(paid, cashierA.id).id);
+    expect(sale.actor).toBe("Cashier A");
+    expect(drawerOf(paid, cashierB.id).expectedCashMinor).toBe(10000);
   });
 });
