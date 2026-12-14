@@ -32,3 +32,34 @@ Still open until remaining release gates and live verification.
 10:14 UTC: #290 merged to 268fb9e4. Post-merge CI passed, native release failed
 before promotion with R2 error 10136. See [infrastructure blocker and acceptance](PRP_CLOUDFLARE_EVIDENCE.md).
 KI-001 is not verified on production. #291 validation now passes on 1c48ad02.
+
+### FIN-305, 2026-12-14: full day of sales could not close (fixed in #305, not deployed)
+
+Found at 1f326aa by running a whole trading day through the server mutation path
+(`src/server/full-day-of-sales.test.ts`).
+
+- **Refund dead end (high).** `requestRefund`/`approveRefund` left legacy refunds at
+  APPROVED and nothing set COMPLETED (`src/lib/transaction-engine.ts`). `closeBusinessDay`
+  rejects any REQUESTED/APPROVED refund in the branch regardless of date, so one approved
+  refund blocked every later close; the cash never left the drawer. #305 adds
+  `payOutRefund` (`src/payments/refund-payout.ts`). Acceptance: approve a cash refund,
+  close is refused naming the refund, pay out, drawer expected cash drops, close succeeds
+  with `refundsMinor` equal to the refund and zero variance.
+- **Two cashiers, supervisor-led close (high).** Since #301 each cashier can open a drawer
+  and cash goes to their own drawer, but supervisor mode refused more than one open drawer
+  and `closeCashierShift` refused in that mode, with no UI to end one drawer. #305 lets a
+  supervisor end one cashier's shift. Acceptance: two open drawers, close refused, supervisor
+  ends one shift, close succeeds with both drawers in the report.
+
+Still open, not fixed in #305:
+
+- **FIN-305a, medium: non-cash refunds cannot be requested.** Settled M-Pesa and card
+  payments keep `settlementStatus: PENDING`; `refundableReceiptMinor`
+  (`src/payments/refund-eligibility.ts`) only counts SETTLED/NOT_REQUIRED, so the refundable
+  amount is zero. Needs an owner decision on when non-cash money is refundable. The payout
+  step already requires a reversal reference for these methods.
+- **FIN-305b, low: day snapshot journal shows each sale twice.** `projectFinancialLifecycle`
+  sums `journalEntries` and `paymentOperations.journals`; `settleInvoice` writes both.
+  Headline totals and tenders are unaffected. Decide which journal the report should show.
+- **FIN-305c, low: browser journey not re-run.** `tests/journey/full-day.spec.ts` was not run
+  for #305 (no browser in the environment). Run it on CI before release.
