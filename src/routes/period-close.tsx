@@ -12,7 +12,7 @@ import { useAppContext } from "@/lib/app-context";
 import { ManagementReadModelState } from "@/management/ui";
 import { useManagementIntelligence } from "@/management/use-management-intelligence";
 import { permissions } from "@/platform/permissions";
-import { canAccessPath } from "@/platform/module-access-registry";
+import { canAccessPath, moduleDecision } from "@/platform/module-access-registry";
 import { cn } from "@/lib/utils";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { formatMinor, sumMinor } from "@/payments/money";
@@ -63,8 +63,15 @@ function PeriodCloseWorkspace() {
     timeZone,
   } = useAppContext();
   const engine = useTransactionEngine();
-  const { tab } = Route.useSearch();
+  const { tab: requestedTab } = Route.useSearch();
   const navigate = useNavigate();
+  // Payment and finance staff reach this page to close the day; the monthly, quarterly and
+  // annual finance reviews stay with accounting access.
+  const canReviewPeriods = moduleDecision(moduleAccess, "accounting")?.route === true;
+  const visibleTabs = tabs.filter(
+    (item) => canReviewPeriods || item.id === "daily" || item.id === "history",
+  );
+  const tab = visibleTabs.some((item) => item.id === requestedTab) ? requestedTab : "daily";
   const [date, setDate] = useState<string>();
   const management = useManagementIntelligence();
   const readiness = management.control?.closeReadiness;
@@ -106,7 +113,7 @@ function PeriodCloseWorkspace() {
       }
     >
       <div role="tablist" aria-label="Closing periods" className="mb-4 flex gap-1 overflow-x-auto">
-        {tabs.map((item) => (
+        {visibleTabs.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -195,7 +202,6 @@ function PeriodCloseWorkspace() {
                 engine={engine}
                 connections={connections}
                 businessDate={canDaily ? date : undefined}
-                includeDailyClosing={false}
               />
             </Panel>
           )}
