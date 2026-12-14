@@ -733,12 +733,6 @@ function POS() {
   const orderTable = activeOrder?.table ?? selectedTableNo ?? undefined;
   const activeOrderHasSentLines = Boolean(activeOrder?.lines.some((line) => line.sentAt));
   const channelLocked = activeOrderHasSentLines;
-  const activeOrderKitchenSent = Boolean(
-    activeOrder &&
-    ["SENT_TO_KITCHEN", "IN_PROGRESS", "READY", "SERVED", "BILL_REQUESTED"].includes(
-      activeOrder.status,
-    ),
-  );
   const hasUnsentItems = items.some((line) => line.qty > (sentQuantities[line.p.id] ?? 0));
   const mayVoidSentItems = Boolean(
     activeOrder &&
@@ -773,15 +767,6 @@ function POS() {
   const billReady = canPrintBill && !hasUnsentItems && !appBooked;
   const takesAppOrderNumber =
     selectedChannel?.channelType === "MARKETPLACE" && !activeOrder?.externalSource;
-  const workflowState = !activeOrder
-    ? "New"
-    : activeOrder.status === "HELD"
-      ? "Held"
-      : activeOrder.status === "READY" || activeOrder.status === "SERVED"
-        ? "Ready"
-        : activeOrderKitchenSent
-          ? "Kitchen"
-          : "New";
   const subtotalMinor = items.reduce((sum, line) => sum + (line.p.priceMinor ?? 0) * line.qty, 0);
   const pricingRules = new Map(operationalMenu.pricingRules.map((rule) => [rule.id, rule]));
   // A saved menu shows at once, but orders wait for the current one so no old price is charged.
@@ -1516,17 +1501,9 @@ function POS() {
       {/* On wide screens the POS fills the space under the top bar exactly, so the order
           panel's buttons stay on screen whatever notices appear above the columns. */}
       <div className="lg:flex lg:h-[calc(100dvh-4rem)] lg:flex-col">
-        <div className="flex flex-col gap-3 border-b border-border bg-card px-4 py-3 sm:flex-row sm:items-center">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="text-[13px] font-extrabold uppercase tracking-[0.14em]">
-              Seramet POS
-            </span>
-            <Status>{workflowState}</Status>
-            <span className="text-[13px] text-muted-foreground">
-              {branch} - {role} {currentUser.name}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-card px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="mr-1 text-[15px] font-semibold tracking-tight">Point of sale</h1>
             <button
               type="button"
               disabled={!selectedChannel?.requiresTable}
@@ -1548,12 +1525,21 @@ function POS() {
             <span className="rounded-md bg-secondary px-2 py-1 text-[12px] font-semibold">
               {selectedChannel?.displayName ?? "No channel configured"}
             </span>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
             <span
               className={cn(
                 "inline-flex items-center gap-1 text-[12px] font-medium",
-                connectivity.health === "online" ? "text-emerald-700" : "text-amber-700",
+                connectivity.health === "online"
+                  ? "text-success"
+                  : connectivity.health === "offline"
+                    ? "text-danger"
+                    : "text-warning",
               )}
+              role="status"
+              aria-live="polite"
               aria-label={`Connection: ${connectivity.label}`}
+              title="Connection and transaction synchronization status"
             >
               {connectivity.health === "online" ? (
                 <Wifi className="h-3.5 w-3.5" />
