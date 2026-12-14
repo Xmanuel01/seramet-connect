@@ -119,7 +119,13 @@ describe("document list requests", () => {
 describe("scoped live document refresh", () => {
   it("invalidates only the matching tenant, operator, branch and document kind", async () => {
     const client = new QueryClient();
-    const base = { tenantId: "tenant-a", userId: "cashier-a", branchId: "westlands", kind: "invoices" as const, date: "2026-12-14" };
+    const base = {
+      tenantId: "tenant-a",
+      userId: "cashier-a",
+      branchId: "westlands",
+      kind: "invoices" as const,
+      date: "2026-12-14",
+    };
     const keys = [
       base,
       { ...base, date: "2026-12-15" },
@@ -131,7 +137,12 @@ describe("scoped live document refresh", () => {
     for (const key of keys) client.setQueryData(key, { rows: [], hasMore: false });
     await refreshDocumentScope(client, ["tenant-a", "cashier-a", "westlands", "invoices"], true);
     expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([
-      true, true, false, false, false, false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
     ]);
     client.clear();
   });
