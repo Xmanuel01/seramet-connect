@@ -2,7 +2,7 @@ import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
 import { FileUp, RefreshCcw, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Chips, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, Chips, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { businessDateForTimestamp } from "@/lib/business-date";
@@ -670,10 +670,12 @@ function PaymentControlWorkspace() {
         {tab === "payments" && paymentView === "Unmatched" && (
           <div className="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
             <div>
-              <h2 className="text-[14px] font-semibold">Payments to match</h2>
-              <p className="mb-3 text-[12px] text-muted-foreground">
-                These couldn&apos;t be matched automatically. Match each one to its bank entry.
-              </p>
+              <h2 className="mb-3 flex items-center gap-1 text-[14px] font-semibold">
+                Payments to match
+                <InfoTip label="About payments to match">
+                  These couldn&apos;t be matched automatically. Match each one to its bank entry.
+                </InfoTip>
+              </h2>
               <TransactionCards rows={unmatchedTransactions} />
             </div>
             <div className="space-y-3 rounded-lg border border-border p-3">
@@ -846,11 +848,13 @@ function PaymentControlWorkspace() {
               </Btn>
               {hasPermission(permissions.cashAdjust) && openDrawers.length > 0 && (
                 <div className="space-y-2 border-t border-border pt-3">
-                  <div className="text-[13px] font-semibold">Cash in or out</div>
-                  <p className="text-[11px] text-muted-foreground">
-                    Record cash added, paid out, taken to the safe or spent from petty cash, so the
-                    drawer still balances at closing.
-                  </p>
+                  <div className="flex items-center gap-1 text-[13px] font-semibold">
+                    Cash in or out
+                    <InfoTip label="About cash in or out">
+                      Record cash added, paid out, taken to the safe or spent from petty cash, so
+                      the drawer still balances at closing.
+                    </InfoTip>
+                  </div>
                   {openDrawers.length > 1 && (
                     <select
                       aria-label="Drawer"

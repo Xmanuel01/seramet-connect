@@ -7,7 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Btn, TD, TH } from "@/components/app/ui";
+import { Btn, InfoTip, TD, TH } from "@/components/app/ui";
 import { useAppContext } from "@/lib/app-context";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
@@ -252,9 +252,12 @@ function ScopedImport({ onPublished }: { onPublished: () => void }) {
         <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-4xl grid-cols-[minmax(0,1fr)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Import inventory items</DialogTitle>
-            <DialogDescription>
-              Review scanned items before approving and publishing. Opening quantities and costs are
-              recorded separately through authorized stock workflows.
+            <DialogDescription className="flex items-center gap-1">
+              Review items before publishing.
+              <InfoTip label="About importing items">
+                Review scanned items before approving and publishing. Opening quantities and costs
+                are recorded separately through authorized stock workflows.
+              </InfoTip>
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-wrap items-center gap-3">

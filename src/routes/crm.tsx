@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { InfoTip, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
 import { CrmEmpty, CrmError, CrmLoading, readableStatus } from "@/crm/crm-ui";
 import { useCrmApi } from "@/crm/use-crm";
 import { useAppContext } from "@/lib/app-context";
@@ -146,13 +146,15 @@ function CrmOverview() {
                   <span className="font-semibold">{dashboard.orderCount.toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>Customer evidence quality</span>
+                  <span className="flex items-center gap-1">
+                    Customer evidence quality
+                    <InfoTip label="About evidence quality">
+                      When transaction evidence is incomplete, CRM trends and segments may not be
+                      representative.
+                    </InfoTip>
+                  </span>
                   <Status>{readableStatus(dashboard.quality)}</Status>
                 </div>
-                <p className="text-[12px] text-muted-foreground">
-                  When transaction evidence is incomplete, CRM trends and segments may not be
-                  representative.
-                </p>
               </div>
             </Panel>
             <Panel>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ShieldAlert } from "lucide-react";
-import { Btn } from "@/components/app/ui";
+import { Btn, InfoTip } from "@/components/app/ui";
 import {
   accessLevelLabels,
   accessSections,
@@ -251,15 +251,15 @@ function AreaRow({
   return (
     <div className="grid gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
       <div className="min-w-0">
-        <div className="text-[12px] font-semibold">
+        <div className="flex items-center gap-1 text-[12px] font-semibold">
           {area.label}
+          {area.hint && <InfoTip label={`What ${area.label} covers`}>{area.hint}</InfoTip>}
           {level === "CUSTOM" && (
-            <span className="ml-2 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold text-warning">
+            <span className="ml-1 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold text-warning">
               Custom
             </span>
           )}
         </div>
-        <div className="text-[11px] text-muted-foreground">{area.hint}</div>
       </div>
       <div
         role="radiogroup"

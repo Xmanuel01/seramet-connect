@@ -33,7 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, InfoTip, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import type { DuplicateStrategy, ImportPreview, ImportTargetMode } from "@/onboarding/types";
 import { createCanonicalMenuTemplate } from "@/onboarding/menu-import-schema";
 import { createHistoricalSalesTemplate } from "@/onboarding/historical-sales-import-schema";
@@ -1054,8 +1054,13 @@ function MenuImport() {
                 {!historicalPreview?.rows.length && (
                   <tr>
                     <TD colSpan={8} className="py-10 text-center text-muted-foreground">
-                      Optional. Export past sales from the old POS, then preview them here before
-                      importing.
+                      <span className="inline-flex items-center gap-1">
+                        No past sales loaded (optional).
+                        <InfoTip label="About past sales">
+                          Export past sales from the old POS, then preview them here before
+                          importing.
+                        </InfoTip>
+                      </span>
                     </TD>
                   </tr>
                 )}
@@ -1088,7 +1093,7 @@ function MenuImport() {
                 )}
                 {busy ? "Checking…" : preview ? "Choose a different file" : "Choose menu file"}
                 <span className="text-[11px] font-normal text-muted-foreground">
-                  CSV or Excel (.xlsx). Each item needs a code, name, category and price.
+                  CSV or Excel (.xlsx)
                 </span>
                 <input
                   type="file"
@@ -1163,13 +1168,16 @@ function MenuImport() {
                   </fieldset>
                 )}
                 <div className="rounded-md border border-border p-3">
-                  <Btn onClick={() => setMappingOpen((previous) => !previous)}>
-                    {mappingOpen ? "Hide column names" : "My file uses different column names"}
-                  </Btn>
-                  <p className="mt-2 text-[11px] text-muted-foreground">
-                    Only needed for files from another POS. Common names such as Name, Category and
-                    Price are recognised already.
-                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <Btn onClick={() => setMappingOpen((previous) => !previous)}>
+                      {mappingOpen ? "Hide column names" : "My file uses different column names"}
+                    </Btn>
+                    <InfoTip label="About column names">
+                      Each item needs a code, name, category and price. Changing column names is
+                      only needed for files from another POS. Common names such as Name, Category
+                      and Price are recognised already.
+                    </InfoTip>
+                  </div>
                   {mappingOpen && (
                     <div className="mt-3 grid gap-2 sm:grid-cols-2">
                       {[

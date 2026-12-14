@@ -171,7 +171,7 @@ export function DeliveryCashDue({
       <Panel>
         <PanelHead
           title="Rider cash due"
-          sub="Customer money held by riders. Delivery fee earnings are separate."
+          info="Customer money held by riders. Delivery fee earnings are separate."
         />
         <div className="overflow-x-auto">
           <table className="w-full text-left">

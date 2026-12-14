@@ -8,6 +8,7 @@ import {
   readRecentGuestOrders,
   writeGuestSession,
 } from "@/guest/use-guest";
+import { InfoTip } from "@/components/app/ui";
 
 type Portal = {
   displayName: string;
@@ -120,9 +121,12 @@ function GuestActivity() {
           Restaurant home
         </Link>
         <h1 className="mt-4 text-3xl font-extrabold">Your visits and rewards</h1>
-        <p className="mt-2 text-sm text-black/55">
-          Link the secure member code issued by the restaurant to see authoritative points and
-          eligible rewards. A name or phone number alone cannot link an account.
+        <p className="mt-2 flex items-center gap-1 text-sm text-black/55">
+          Link your member code to see points and rewards.
+          <InfoTip label="About member codes" className="text-black/45">
+            Link the secure member code issued by the restaurant to see authoritative points and
+            eligible rewards. A name or phone number alone cannot link an account.
+          </InfoTip>
         </p>
 
         {!portal && (
@@ -251,11 +255,13 @@ function GuestActivity() {
         )}
 
         <section className="mt-8">
-          <h2 className="text-lg font-extrabold">Orders saved on this device</h2>
-          <p className="mt-1 text-xs text-black/45">
-            These links are convenience data on this browser; restaurant records remain on the
-            server.
-          </p>
+          <h2 className="flex items-center gap-1 text-lg font-extrabold">
+            Orders saved on this device
+            <InfoTip label="About saved orders" className="text-black/45">
+              These links are convenience data on this browser; restaurant records remain on the
+              server.
+            </InfoTip>
+          </h2>
           <div className="mt-3 grid gap-3">
             {!orders.length && <EmptyGuestState type="orders" />}
             {orders.map((order) => (

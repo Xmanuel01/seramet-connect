@@ -1,6 +1,6 @@
 import { CheckCircle2, Smartphone } from "lucide-react";
 import { useState } from "react";
-import { Btn, Status } from "@/components/app/ui";
+import { Btn, InfoTip, Status } from "@/components/app/ui";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { formatMinor } from "@/payments/money";
 import { unmatchedDirectPayments } from "@/payments/mpesa-matching";
@@ -34,9 +34,12 @@ export function MpesaToMatch({
     );
   return (
     <div className="space-y-3 p-4">
-      <p className="text-[12px] text-muted-foreground">
-        Customers paid these straight to your till or Paybill. When a cashier types the M-Pesa code
-        at the POS it is applied automatically; otherwise choose the bill it belongs to.
+      <p className="flex items-center gap-1 text-[12px] text-muted-foreground">
+        Paid straight to your till or Paybill. Choose the bill for each.
+        <InfoTip label="About M-Pesa payments to match">
+          Customers paid these straight to your till or Paybill. When a cashier types the M-Pesa
+          code at the POS it is applied automatically; otherwise choose the bill it belongs to.
+        </InfoTip>
       </p>
       {payments.map((payment) => (
         <div key={payment.transactionId} className="rounded-lg border border-border p-3">

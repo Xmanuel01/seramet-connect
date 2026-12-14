@@ -49,7 +49,7 @@ import { useAppContext } from "@/lib/app-context";
 import { kitchenDisplayAvailability } from "@/kitchen/kds-availability";
 import { permissions as permissionCodes } from "@/platform/permissions";
 import type { PermissionCode } from "@/platform/types";
-import { Btn } from "@/components/app/ui";
+import { Btn, InfoTip } from "@/components/app/ui";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -166,6 +166,7 @@ let rememberedNavScroll = 0;
 export function AppShell({
   title,
   subtitle,
+  info,
   actions,
   children,
   bare,
@@ -173,6 +174,8 @@ export function AppShell({
 }: {
   title?: string;
   subtitle?: ReactNode;
+  /** Longer page explanation, shown behind an info icon next to the page title. */
+  info?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   bare?: boolean;
@@ -716,12 +719,14 @@ export function AppShell({
               <Sparkles className="h-4 w-4 text-primary" />
               Ask Seramet
             </SheetTitle>
-            <SheetDescription>Current scope: {branch}</SheetDescription>
+            <SheetDescription className="flex items-center gap-1">
+              Current scope: {branch}
+              <InfoTip label="About Ask Seramet">
+                Evidence is retrieved only after server-side permission and branch-scope checks.
+              </InfoTip>
+            </SheetDescription>
           </SheetHeader>
           <div className="space-y-4 p-4">
-            <div className="rounded-md border border-border bg-secondary/60 p-3 text-[13px] text-muted-foreground">
-              Evidence is retrieved only after server-side permission and branch-scope checks.
-            </div>
             <Btn
               variant="primary"
               className="w-full"
@@ -1147,7 +1152,10 @@ export function AppShell({
             {title && (
               <div className="mb-5 grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                 <div className="min-w-0">
-                  <h1 className="truncate text-[22px] font-bold tracking-tight">{title}</h1>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <h1 className="min-w-0 truncate text-[22px] font-bold tracking-tight">{title}</h1>
+                    {info && <InfoTip label={`About ${title}`}>{info}</InfoTip>}
+                  </div>
                   {subtitle && (
                     <div className="mt-0.5 text-[13px] text-muted-foreground">{subtitle}</div>
                   )}

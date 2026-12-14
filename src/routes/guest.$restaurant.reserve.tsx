@@ -11,6 +11,7 @@ import {
 } from "@/guest/guest-ui";
 import type { PublicBranchProfile, ReservationStatus } from "@/guest/types";
 import { guestRequest, useGuestQuery } from "@/guest/use-guest";
+import { InfoTip } from "@/components/app/ui";
 
 type Availability = {
   available: boolean;
@@ -166,11 +167,13 @@ function GuestReservation() {
         <div className="mt-3 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <section className="rounded-lg border border-black/10 bg-white p-5 sm:p-7">
             <p className="text-xs font-bold uppercase text-[var(--guest-primary)]">Reservations</p>
-            <h1 className="mt-2 text-3xl font-extrabold">Find a table</h1>
-            <p className="mt-2 text-sm text-black/55">
-              Availability is checked against current branch hours, table capacity, and existing
-              bookings.
-            </p>
+            <h1 className="mt-2 flex items-center gap-2 text-3xl font-extrabold">
+              Find a table
+              <InfoTip label="How availability works" className="text-black/45">
+                Availability is checked against current branch hours, table capacity, and existing
+                bookings.
+              </InfoTip>
+            </h1>
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
               <GuestField
                 label="Date and time"
@@ -331,9 +334,16 @@ function GuestReservation() {
           <aside className="rounded-lg border border-black/10 bg-[#1c2522] p-5 text-white lg:self-start">
             <h2 className="font-extrabold">{profile.branchName}</h2>
             <p className="mt-2 text-sm leading-6 text-white/70">{profile.address}</p>
-            <p className="mt-5 text-xs leading-5 text-white/60">
-              Your reservation is only confirmed when the status shown here says confirmed. Deposit
-              requirements, where configured, use the restaurant's secure payment flow.
+            <p className="mt-5 flex items-center gap-1 text-xs leading-5 text-white/60">
+              Booked once the status says confirmed.
+              <InfoTip
+                label="About confirmation"
+                className="text-white/60 hover:bg-white/10 hover:text-white"
+              >
+                Your reservation is only confirmed when the status shown here says confirmed.
+                Deposit requirements, where configured, use the restaurant&apos;s secure payment
+                flow.
+              </InfoTip>
             </p>
           </aside>
         </div>

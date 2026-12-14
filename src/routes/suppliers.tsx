@@ -4,7 +4,7 @@ import { Link2, Pencil, Plus, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { SupplierPerformancePanel } from "@/procurement/SupplierPerformancePanel";
 import { cn } from "@/lib/utils";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   type InventoryBranchPayload,
@@ -369,9 +369,12 @@ function SupplierList() {
               )}
             </>
           ) : (
-            <div className="p-8 text-center text-[13px] text-muted-foreground">
-              Create the supplier master first, then link the inventory items and commercial terms
-              used when purchasing from that supplier.
+            <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
+              Select or add a supplier.
+              <InfoTip label="About suppliers">
+                Create the supplier master first, then link the inventory items and commercial terms
+                used when purchasing from that supplier.
+              </InfoTip>
             </div>
           )}
         </Panel>

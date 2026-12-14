@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Btn } from "@/components/app/ui";
+import { Btn, InfoTip } from "@/components/app/ui";
 import type { MenuItemUpdateInput } from "@/onboarding/manual-menu-item";
 import type { SetupMenuCatalogItem } from "@/onboarding/use-setup-centre";
 import { majorFromMinor } from "@/payments/money";
@@ -205,8 +205,11 @@ export function MenuItemEditDialog({
                     </Btn>
                   )}
                 </div>
-                <span className="text-muted-foreground">
-                  Shown on the POS and the online menu. JPG, PNG or WebP.
+                <span className="flex items-center gap-1 text-muted-foreground">
+                  JPG, PNG or WebP
+                  <InfoTip label="Where the photo shows">
+                    Shown on the POS and the online menu.
+                  </InfoTip>
                 </span>
               </div>
             </div>
