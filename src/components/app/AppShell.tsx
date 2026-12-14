@@ -189,6 +189,22 @@ export function AppShell({
   };
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setCollapsed(window.sessionStorage.getItem("seramet.navigation.collapsed") === "true");
+    } catch {
+      // Navigation remains usable when storage is unavailable.
+    }
+  }, []);
+  const toggleNavigation = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.sessionStorage.setItem("seramet.navigation.collapsed", String(next));
+    } catch {
+      // The current page still keeps the preference.
+    }
+  };
   const navigationPanel = usePanelWidth("seramet.navigation.width", 236, 180, 320);
   const [flyoutGroup, setFlyoutGroup] = useState<string | null>(null);
   const flyoutCloseTimer = useRef<number | undefined>(undefined);
@@ -816,7 +832,7 @@ export function AppShell({
           onClick={() => {
             clearFlyoutTimer();
             setFlyoutGroup(null);
-            setCollapsed((c) => !c);
+            toggleNavigation();
           }}
           className="flex items-center gap-2 border-t border-border px-4 py-3 text-xs font-medium text-muted-foreground hover:text-foreground"
         >
