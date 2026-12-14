@@ -76,8 +76,8 @@ export function EditTableDialog({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Edit table {table.code}</DialogTitle>
-            <DialogDescription>
-              Change capacity or dining area. Table numbers remain stable for existing orders.
+            <DialogDescription className="flex items-center gap-1">
+              Change capacity or dining area.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={(event) => void submit(event)} className="space-y-4">

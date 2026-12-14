@@ -205,8 +205,8 @@ export function MenuItemEditDialog({
                     </Btn>
                   )}
                 </div>
-                <span className="text-muted-foreground">
-                  Shown on the POS and the online menu. JPG, PNG or WebP.
+                <span className="flex items-center gap-1 text-muted-foreground">
+                  JPG, PNG or WebP
                 </span>
               </div>
             </div>

@@ -470,8 +470,8 @@ export function IntegrationOperations({
         <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto border-border bg-card">
           <DialogHeader>
             <DialogTitle>Integration event details</DialogTitle>
-            <DialogDescription>
-              Immutable payload and processing metadata are redacted before display.
+            <DialogDescription className="flex items-center gap-1">
+              Sensitive details are hidden.
             </DialogDescription>
           </DialogHeader>
           {selectedEvent && (

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, AlertTriangle, Smartphone } from "lucide-react";
-import { Btn, Panel, PanelHead } from "@/components/app/ui";
+import { Btn, InfoTip, Panel, PanelHead } from "@/components/app/ui";
 import type { useSetupCentre } from "@/onboarding/use-setup-centre";
 
 const inputClass =
@@ -119,8 +119,11 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
                 className={inputClass}
               />
             </label>
-            <p className="col-span-2 text-[11px] text-muted-foreground">
-              Often different from the till number. It is on your Lipa na M-Pesa registration.
+            <p className="col-span-2 flex items-center gap-1 text-[11px] text-muted-foreground">
+              Often different from the till number.
+              <InfoTip label="Where to find the store number">
+                It is on your Lipa na M-Pesa registration.
+              </InfoTip>
             </p>
           </div>
         ) : (

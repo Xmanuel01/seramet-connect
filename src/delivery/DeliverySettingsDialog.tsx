@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plus, Trash2, Truck } from "lucide-react";
-import { Btn } from "@/components/app/ui";
+import { Btn, InfoTip } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { OrderChannelDefinition } from "@/platform/types";
 import { deliverySettings, deliverySettingsSchema, type DeliverySettings } from "./delivery-charge";
@@ -315,9 +315,12 @@ export function DeliverySettingsDialog({
                     />
                   </label>
                 </div>
-                <span className="text-xs text-muted-foreground">
-                  The kitchen gets a scheduled order this long before it is due. When the app gives
-                  a pickup time, that is used instead of the trip.
+                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  How scheduled orders are timed
+                  <InfoTip label="How scheduled orders are timed">
+                    The kitchen gets a scheduled order this long before it is due. When the app
+                    gives a pickup time, that is used instead of the trip.
+                  </InfoTip>
                 </span>
               </div>
               {error && (
