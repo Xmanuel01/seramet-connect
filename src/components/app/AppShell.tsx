@@ -192,9 +192,11 @@ export function AppShell({
   const navigationPanel = usePanelWidth("seramet.navigation.width", 236, 180, 320);
   const [flyoutGroup, setFlyoutGroup] = useState<string | null>(null);
   const flyoutCloseTimer = useRef<number | undefined>(undefined);
+  const hoverOpenedGroup = useRef<string | null>(null);
   const clearFlyoutTimer = () => window.clearTimeout(flyoutCloseTimer.current);
   const openFlyout = (group: string) => {
     clearFlyoutTimer();
+    hoverOpenedGroup.current = group;
     setFlyoutGroup(group);
   };
   const scheduleFlyoutClose = (group: string) => {
@@ -574,6 +576,7 @@ export function AppShell({
             open={flyoutGroup === g.group}
             onOpenChange={(open) => {
               clearFlyoutTimer();
+              if (open) hoverOpenedGroup.current = null;
               setFlyoutGroup((current) => (open ? g.group : current === g.group ? null : current));
             }}
           >
@@ -583,6 +586,9 @@ export function AppShell({
               }}
               onPointerLeave={(event) => {
                 if (event.pointerType === "mouse") scheduleFlyoutClose(g.group);
+              }}
+              onClick={(event) => {
+                if (event.detail > 0 && flyoutGroup === g.group) event.preventDefault();
               }}
               title={g.group}
               aria-label={g.group}
@@ -602,8 +608,12 @@ export function AppShell({
               onPointerLeave={(event) => {
                 if (event.pointerType === "mouse") scheduleFlyoutClose(g.group);
               }}
-              onOpenAutoFocus={(event) => event.preventDefault()}
-              onCloseAutoFocus={(event) => event.preventDefault()}
+              onOpenAutoFocus={(event) => {
+                if (hoverOpenedGroup.current === g.group) event.preventDefault();
+              }}
+              onCloseAutoFocus={(event) => {
+                if (hoverOpenedGroup.current === g.group) event.preventDefault();
+              }}
               className="max-h-[var(--radix-popover-content-available-height)] w-56 overflow-y-auto border-border bg-card p-1.5 shadow-lg"
             >
               <div className="px-2.5 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -847,7 +857,9 @@ export function AppShell({
             )}
           >
             <Search className="h-4 w-4 shrink-0" />
-            {!bare && <span className="hidden truncate xl:inline">Search orders, items, people...</span>}
+            {!bare && (
+              <span className="hidden truncate xl:inline">Search orders, items, people...</span>
+            )}
             {!bare && (
               <kbd className="ml-auto hidden shrink-0 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] font-semibold xl:inline">
                 Ctrl K
@@ -1159,12 +1171,15 @@ export function AppShell({
             >
               <HelpCircle className="h-[18px] w-[18px] text-muted-foreground" />
             </button>
-            <div className="ml-1 hidden min-w-0 items-center gap-2 sm:flex" title={`${operatorName} · ${lockedContext?.role ?? role}`}>
+            <div
+              className="ml-1 hidden min-w-0 items-center gap-2 sm:flex"
+              title={`${operatorName} · ${lockedContext?.role ?? role}`}
+            >
               <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">
                 {operatorInitials}
               </div>
-              <div className="hidden leading-tight xl:block">
-                <div className="text-[13px] font-semibold">{operatorName}</div>
+              <div className={cn("hidden min-w-0 leading-tight xl:block", bare && "lg:block")}>
+                <div className="max-w-32 truncate text-[13px] font-semibold">{operatorName}</div>
                 <div className="text-[11px] text-muted-foreground">
                   {lockedContext?.role ?? role}
                 </div>
