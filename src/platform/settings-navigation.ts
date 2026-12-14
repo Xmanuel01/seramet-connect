@@ -5,7 +5,7 @@ export type SettingsRoute =
   | "/campaigns"
   | "/categories"
   | "/complaints"
-  | "/finance"
+  | "/general-ledger"
   | "/integrations"
   | "/loyalty"
   | "/marketing"
@@ -194,7 +194,9 @@ export const settingsGroups: readonly SettingsGroup[] = [
         label: "Chart of accounts",
         description: "Your accounts for bookkeeping.",
         kind: "route",
-        to: "/finance",
+        // General Ledger lists every account; it sits under accounting access, so accountants
+        // without separate finance access still reach it.
+        to: "/general-ledger",
       },
       {
         label: "Taxes",

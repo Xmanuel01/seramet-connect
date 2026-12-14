@@ -42,20 +42,21 @@ async function scan(path) {
       /VITE_[A-Z0-9_]*(?:SECRET|PASSKEY|PRIVATE_KEY)/,
       "client-visible secret environment variable",
     );
+    // Demo fixtures (fixed company, KPIs, sales) and test helpers may feed tests only. Production
+    // pages, server code and the scanner worker must never import them, whether by a named,
+    // side-effect or dynamic import, or by importing a test file that re-exports them.
+    const testOnly =
+      /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name) ||
+      /^src[\\/](?:testing|platform[\\/]demo)[\\/]/.test(target);
+    if (!testOnly) {
+      check(
+        target,
+        source,
+        /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](?:(?:[^"']*\/)?(?:platform\/demo|testing)\/|(?:\.\.?\/)+demo\/|[^"']*\.(?:test|spec)(?:\.[cm]?[jt]sx?)?["'])/,
+        "demo or test fixture imported by production code",
+      );
+    }
     if (target.startsWith("src")) {
-      // Demo fixtures (fixed company, KPIs, sales) may feed tests only; production pages and
-      // server code must never import them, or fake figures could pass for real data.
-      const testOnly =
-        /\.test\.[cm]?[jt]sx?$/.test(entry.name) ||
-        /^src[\\/](?:testing|platform[\\/]demo)[\\/]/.test(target);
-      if (!testOnly) {
-        check(
-          target,
-          source,
-          /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](?:@\/platform\/demo\/|@\/testing\/|(?:\.\.?\/)+(?:platform\/)?demo\/|(?:\.\.?\/)+testing\/)/,
-          "demo or test fixture imported by production code",
-        );
-      }
       check(
         target,
         source,

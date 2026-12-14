@@ -317,6 +317,9 @@ describe("unified daily closing", () => {
     expect(sources(closed).refunds).toEqual(before.refunds);
     expect(sources(closed).drawerSessions).toEqual(before.drawerSessions);
     const firstSnapshot = structuredClone(day.snapshots[0]);
+    // Closing finalises drawers (status and counts), so drawers are compared in full only
+    // between close and reopen: reopening must leave them exactly as the close left them.
+    const drawersAtClose = structuredClone(closed.paymentOperations!.drawerSessions);
 
     expect(() =>
       reopenBusinessDay(closed, supervisor, { dayCloseId: day.id, reason: " " }),
@@ -333,6 +336,10 @@ describe("unified daily closing", () => {
     expect(sources(reopened).bills).toEqual(before.bills);
     expect(sources(reopened).transactions).toEqual(before.transactions);
     expect(sources(reopened).cashMovements).toEqual(before.cashMovements);
+    expect(sources(reopened).orders).toEqual(before.orders);
+    expect(sources(reopened).collections).toEqual(before.collections);
+    expect(sources(reopened).refunds).toEqual(before.refunds);
+    expect(reopened.paymentOperations!.drawerSessions).toEqual(drawersAtClose);
   });
   it("retains a legitimate unpaid invoice without silently settling it", () => {
     const state = opened();
