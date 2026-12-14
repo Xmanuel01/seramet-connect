@@ -358,6 +358,8 @@ export type BillingRecord = {
   sourceBillIds?: string[];
   splitFromBillId?: string;
   splitMethod?: "ITEM" | "QUANTITY" | "GUEST" | "EQUAL" | "CUSTOM";
+  /** Set on the corrected invoice issued when items are voided from an unpaid invoice. */
+  replacesBillId?: string;
   branch: string;
   customer: string;
   customerId?: string;
@@ -3405,7 +3407,6 @@ export const TransactionEngine = {
       )
     )
       return next;
-    const order = next.orders.find((item) => item.id === bill.orderIds[0]);
     const tenantId = bill.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID;
     const branchId =
       bill.branchId ?? configurationRepository.resolveBranch(tenantId, bill.branch).id;
@@ -3431,11 +3432,20 @@ export const TransactionEngine = {
     );
     bill.paymentStatus = bill.paid >= bill.total ? "PAID" : "PARTIAL";
     bill.status = bill.paid >= bill.total ? "PAID" : "PARTIAL";
-    if (order) {
-      order.paymentStatus = bill.paymentStatus;
-      order.status = bill.paid >= bill.total ? "PAID" : "PARTIALLY_PAID";
-      order.updatedAt = now();
-      if (bill.paid >= bill.total) postOrderInventoryConsumption(next, order, input.cashier);
+    // A merged bill covers several orders and a split order has several bills, so every order
+    // on this bill is paid only once all of its live bills (not split, merged or void) are paid.
+    for (const orderId of bill.orderIds) {
+      const covered = next.orders.find((item) => item.id === orderId);
+      if (!covered || ["CANCELLED", "REFUNDED"].includes(covered.status)) continue;
+      const live = next.bills.filter(
+        (row) =>
+          row.orderIds.includes(orderId) && !["VOID", "MERGED", "SPLIT"].includes(row.status),
+      );
+      const fullyPaid = live.length > 0 && live.every((row) => row.paymentStatus === "PAID");
+      covered.paymentStatus = fullyPaid ? "PAID" : "PARTIAL";
+      covered.status = fullyPaid ? "PAID" : "PARTIALLY_PAID";
+      covered.updatedAt = now();
+      if (fullyPaid) postOrderInventoryConsumption(next, covered, input.cashier);
     }
     next.journalEntries.unshift(createPaymentJournal(next, bill, payment));
     if (

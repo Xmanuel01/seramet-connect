@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { ServerActor } from "@/lib/seramet-auth";
 import type { TransactionState } from "@/lib/transaction-engine";
@@ -238,6 +238,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   db?.close();
   setConfigurationRepositoryForTests();
 });
@@ -463,5 +464,180 @@ describe("the end of the day when things go wrong", () => {
     await cook(order.id);
     const state = await repo.loadState(tenantId);
     await expect(closeWith([drawerOf(state)])).rejects.toThrow(/OPEN_ORDER/);
+  });
+});
+
+describe("voids, split bills, merged bills and late-night sales", () => {
+  async function openDrawer() {
+    return run(cashier, "openPaymentDrawer", {
+      input: {
+        tenantId,
+        branchId,
+        employeeId: cashier.id,
+        openingFloatMinor: 100_000,
+        currency: "KES",
+        deviceId: `${branchId}-POS`,
+        actor: cashier.name,
+      },
+    });
+  }
+  async function closeDay(date = businessDate) {
+    const drawer = drawerOf(await repo.loadState(tenantId));
+    const state = await run(supervisor, "closeBusinessDay", {
+      businessDate: date,
+      drawerCounts: [
+        { drawerSessionId: drawer.id, countedByCurrency: { KES: drawer.expectedCashMinor } },
+      ],
+      confirmed: true,
+    });
+    return state.paymentOperations!.dayCloses.find((row) => row.businessDate === date)!;
+  }
+
+  it("splits one table's bill, takes each part by a different method, and closes", async () => {
+    await openDrawer();
+    const order = await placeOrder("DINE_IN", [line("Pilau", 800, 3)]);
+    await cook(order.id);
+    const invoice = await bill(order.id);
+    let state = await run(cashier, "splitBill", {
+      billId: invoice.id,
+      splits: [
+        { label: "Guest 1", amount: 1000 },
+        { label: "Guest 2", amount: invoice.total - 1000 },
+      ],
+    });
+    const [first, second] = state.bills.filter((row) => row.splitFromBillId === invoice.id);
+    state = await settle(first!.id, "cash", first!.total);
+    // One guest paying does not mark the whole table's order paid.
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PARTIALLY_PAID");
+    state = await settle(second!.id, "mpesa", second!.total, "QHT4K2LM9Z");
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
+
+    const day = await closeDay();
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: minor(invoice.total),
+      settledMinor: minor(invoice.total),
+      collectedMinor: minor(invoice.total),
+      cashVarianceMinor: 0,
+    });
+  });
+
+  it("merges two tables into one bill, and paying it pays both orders", async () => {
+    await openDrawer();
+    const a = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    const b = await placeOrder("DINE_IN", [line("Chips Masala", 350, 2)]);
+    await cook(a.id);
+    await cook(b.id);
+    const [billA, billB] = [await bill(a.id), await bill(b.id)];
+    let state = await run(cashier, "mergeBills", {
+      billIds: [billA.id, billB.id],
+      reason: "Customer requested one bill",
+    });
+    const merged = state.bills.find((row) => row.sourceBillIds?.includes(billA.id))!;
+    expect(merged.total).toBe(billA.total + billB.total);
+    state = await settle(merged.id, "cash", merged.total);
+    // Before the fix only the first order was marked paid, and the day could not close.
+    for (const id of [a.id, b.id])
+      expect(state.orders.find((row) => row.id === id)!.status).toBe("PAID");
+
+    const day = await closeDay();
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: minor(merged.total),
+      collectedMinor: minor(merged.total),
+      cashVarianceMinor: 0,
+    });
+  });
+
+  it("voids items, a whole order and a whole invoice, and the day closes on what was sold", async () => {
+    await openDrawer();
+    const kept = await placeOrder("DINE_IN", [line("Pilau", 800, 1), line("Chips Masala", 350, 2)]);
+    await cook(kept.id);
+    const invoice = await bill(kept.id);
+    const chips = invoice.lines.find((row) => row.name === "Chips Masala")!;
+    // An issued invoice is already in the ledger, so voiding an item replaces it with a
+    // corrected invoice rather than editing its amounts (which the ledger refused).
+    let state = await run(supervisor, "voidOrder", {
+      invoiceId: invoice.id,
+      lineIds: [chips.id],
+      reason: "Chips never came out",
+    });
+    expect(state.bills.find((row) => row.id === invoice.id)!.status).toBe("VOID");
+    const corrected = state.bills.find((row) => row.replacesBillId === invoice.id)!;
+    expect(corrected).toMatchObject({ status: "OPEN", total: 800, paid: 0 });
+    expect(corrected.businessDate).toBe(invoice.businessDate);
+    expect(corrected.lines.map((row) => row.name)).toEqual(["Pilau"]);
+    // A second item void on the corrected invoice works the same way.
+    const second = await placeOrder("DINE_IN", [
+      line("Pilau", 800, 1),
+      line("Soda", 100, 1, "BAR"),
+    ]);
+    await cook(second.id);
+    const secondBill = await bill(second.id);
+    state = await run(supervisor, "voidOrder", {
+      invoiceId: secondBill.id,
+      lineIds: [secondBill.lines.find((row) => row.name === "Soda")!.id],
+      reason: "Soda was warm",
+    });
+    const secondCorrected = state.bills.find((row) => row.replacesBillId === secondBill.id)!;
+    await expect(
+      run(supervisor, "voidOrder", { invoiceId: secondBill.id, reason: "Again" }),
+    ).rejects.toThrow(/already void/);
+    state = await run(supervisor, "voidOrder", {
+      invoiceId: secondCorrected.id,
+      reason: "Guest walked out",
+    });
+    expect(state.orders.find((row) => row.id === second.id)!.status).toBe("CANCELLED");
+
+    state = await settle(corrected.id, "cash", corrected.total);
+    expect(state.orders.find((row) => row.id === kept.id)!.status).toBe("PAID");
+
+    // A whole order voided before it was billed.
+    const unbilled = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    await run(supervisor, "voidOrder", { orderId: unbilled.id, reason: "Wrong table" });
+    // Paid invoices still need a refund, not a void.
+    await expect(
+      run(supervisor, "voidOrder", { invoiceId: corrected.id, reason: "Too late" }),
+    ).rejects.toThrow(/refund/);
+
+    const day = await closeDay();
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: 80_000,
+      settledMinor: 80_000,
+      collectedMinor: 80_000,
+      cashVarianceMinor: 0,
+    });
+  });
+
+  it("files sales made after midnight under the trading day until the 4 AM cutoff", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 9 PM in Nairobi on 14 December.
+    vi.setSystemTime(new Date("2026-12-14T18:00:00.000Z"));
+    await openDrawer();
+    const evening = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    await cook(evening.id);
+    // 1:30 AM on the 15th: the table pays, still on the 14th's trading day.
+    vi.setSystemTime(new Date("2026-12-14T22:30:00.000Z"));
+    const eveningBill = await bill(evening.id);
+    const late = await placeOrder("TAKEAWAY", [line("Chips Masala", 350, 1)]);
+    await cook(late.id);
+    const lateBill = await bill(late.id);
+    await settle(eveningBill.id, "cash", eveningBill.total);
+    let state = await settle(lateBill.id, "cash", lateBill.total);
+    for (const id of [evening.id, late.id])
+      expect(state.orders.find((row) => row.id === id)!.businessDate).toBe("2026-12-14");
+    for (const id of [eveningBill.id, lateBill.id])
+      expect(state.bills.find((row) => row.id === id)!.businessDate).toBe("2026-12-14");
+    expect(state.receipts.every((row) => row.businessDate === "2026-12-14")).toBe(true);
+
+    // 3:45 AM: the supervisor closes the 14th.
+    vi.setSystemTime(new Date("2026-12-15T00:45:00.000Z"));
+    const day = await closeDay("2026-12-14");
+    expect(day.snapshot).toMatchObject({ invoicedMinor: 115_000, collectedMinor: 115_000 });
+
+    // 4:15 AM: a new sale belongs to the 15th.
+    vi.setSystemTime(new Date("2026-12-15T01:15:00.000Z"));
+    await openDrawer();
+    const morning = await placeOrder("TAKEAWAY", [line("Pilau", 800, 1)]);
+    state = await repo.loadState(tenantId);
+    expect(state.orders.find((row) => row.id === morning.id)!.businessDate).toBe("2026-12-15");
   });
 });

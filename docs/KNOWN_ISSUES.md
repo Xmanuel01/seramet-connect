@@ -63,3 +63,11 @@ Still open, not fixed in #305:
   Headline totals and tenders are unaffected. Decide which journal the report should show.
 - **FIN-305c, low: browser journey not re-run.** `tests/journey/full-day.spec.ts` was not run
   for #305 (no browser in the environment). Run it on CI before release.
+
+### FIN-305d: merged and split bills left orders unpaid; item voids on an invoice were refused
+
+- **Merge:** paying a merged bill only marked the first order as paid. The other order stayed "bill requested", so the business day could not close (`OPEN_ORDER`).
+- **Split:** paying the first part of a split bill marked the whole order as paid while the other part was still unpaid.
+- **Item void on an issued invoice:** the ledger refuses to change the amounts of a posted invoice, so voiding some items on an unpaid invoice failed with "Posted invoice amounts cannot change". Now the invoice is voided (its posting is reversed) and a corrected invoice is issued, on the same business date, for the items left (`replacesBillId`).
+- **Dates:** the server already files sales made after midnight under the trading day until the branch cutoff (4 AM in Nairobi). The Invoices page now shows when each invoice was issued, in the branch's time zone. Printed and emailed invoices use the restaurant's calendar date, not the UTC date.
+- Fixed in #305 with server-level tests in `src/server/full-day-of-sales.test.ts`. Not deployed.
