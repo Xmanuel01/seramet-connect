@@ -25,6 +25,10 @@ import { MpesaPrompts, MpesaToMatch } from "@/components/app/MpesaToMatch";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { closingPolicy } from "@/payments/daily-closing";
+import {
+  drawerCashMovementTypes,
+  type DrawerCashMovementType,
+} from "@/payments/cash-drawer-selection";
 import { canUseUnifiedDailyClose } from "@/finance/period-close-review";
 import { RequestError, reportError } from "@/lib/user-facing-error";
 import { humanize } from "@/finance/finance-labels";
@@ -40,6 +44,12 @@ const tabs = [
   { id: "refunds", label: "Refunds" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
+const cashMoveLabels: Record<DrawerCashMovementType, string> = {
+  PAID_IN: "Cash in",
+  PAID_OUT: "Cash paid out",
+  CASH_DROP: "Safe drop",
+  PETTY_CASH: "Petty cash",
+};
 const paymentViews = ["All", "M-Pesa", "Unmatched"] as const;
 type PaymentView = (typeof paymentViews)[number];
 
@@ -109,6 +119,10 @@ function PaymentControlWorkspace() {
   const [manualPaymentId, setManualPaymentId] = useState("");
   const [manualBankId, setManualBankId] = useState("");
   const [manualReason, setManualReason] = useState("");
+  const [cashMoveDrawerId, setCashMoveDrawerId] = useState("");
+  const [cashMoveType, setCashMoveType] = useState<DrawerCashMovementType>("CASH_DROP");
+  const [cashMoveAmount, setCashMoveAmount] = useState("");
+  const [cashMoveReason, setCashMoveReason] = useState("");
   const [bankPreview, setBankPreview] =
     useState<StatementPreview<NormalizedBankStatementRow> | null>(null);
   const [settlementPreview, setSettlementPreview] = useState<
@@ -315,6 +329,43 @@ function PaymentControlWorkspace() {
         actor: currentUser.name,
       },
     });
+  };
+
+  const openDrawers = drawers.filter((drawer) => drawer.status === "OPEN");
+  const cashMoveDrawer =
+    openDrawers.find((drawer) => drawer.id === cashMoveDrawerId) ??
+    openDrawers.find((drawer) => drawer.employeeId === currentUser.id) ??
+    openDrawers[0];
+  const cashMoveAmountMinor = (() => {
+    if (!cashMoveDrawer) return null;
+    try {
+      const minor = parseMajorAmount(cashMoveAmount, cashMoveDrawer.baseCurrency);
+      return minor > 0 ? minor : null;
+    } catch {
+      return null;
+    }
+  })();
+  const recordCashMove = () => {
+    if (!cashMoveDrawer || cashMoveAmountMinor === null) {
+      setNotice("Enter the amount of cash.");
+      return;
+    }
+    if (cashMoveReason.trim().length < 3) {
+      setNotice("Say what the cash was for.");
+      return;
+    }
+    void mutateTransaction("recordDrawerCashMovement", {
+      drawerSessionId: cashMoveDrawer.id,
+      type: cashMoveType,
+      amountMinor: cashMoveAmountMinor,
+      reason: cashMoveReason.trim(),
+    })
+      .then(() => {
+        setNotice(`${cashMoveLabels[cashMoveType]} recorded.`);
+        setCashMoveAmount("");
+        setCashMoveReason("");
+      })
+      .catch((error) => setNotice(reportError(error, "That didn't save. Try again.")));
   };
 
   const approveDrawer = (drawerId: string) =>
@@ -793,6 +844,58 @@ function PaymentControlWorkspace() {
               >
                 Open drawer
               </Btn>
+              {hasPermission(permissions.cashAdjust) && openDrawers.length > 0 && (
+                <div className="space-y-2 border-t border-border pt-3">
+                  <div className="text-[13px] font-semibold">Cash in or out</div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Record cash added, paid out, taken to the safe or spent from petty cash, so the
+                    drawer still balances at closing.
+                  </p>
+                  {openDrawers.length > 1 && (
+                    <select
+                      aria-label="Drawer"
+                      value={cashMoveDrawer?.id ?? ""}
+                      onChange={(event) => setCashMoveDrawerId(event.target.value)}
+                      className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
+                    >
+                      {openDrawers.map((drawer) => (
+                        <option key={drawer.id} value={drawer.id}>
+                          {staffName(drawer.employeeId)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    aria-label="Type of cash movement"
+                    value={cashMoveType}
+                    onChange={(event) =>
+                      setCashMoveType(event.target.value as DrawerCashMovementType)
+                    }
+                    className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
+                  >
+                    {drawerCashMovementTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {cashMoveLabels[type]}
+                      </option>
+                    ))}
+                  </select>
+                  <MoneyInput label="Amount" value={cashMoveAmount} onChange={setCashMoveAmount} />
+                  <input
+                    aria-label="What the cash was for"
+                    value={cashMoveReason}
+                    onChange={(event) => setCashMoveReason(event.target.value)}
+                    className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
+                    placeholder="What it was for (required)"
+                  />
+                  <Btn
+                    className="w-full"
+                    onClick={recordCashMove}
+                    disabled={cashMoveAmountMinor === null || cashMoveReason.trim().length < 3}
+                  >
+                    Record
+                  </Btn>
+                </div>
+              )}
             </div>
             <div className="grid gap-3">
               {drawers.map((drawer) => (

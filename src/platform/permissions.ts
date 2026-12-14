@@ -276,6 +276,7 @@ export const mutationPermission: Record<string, PermissionCode> = {
   resolveReconciliationException: permissions.reconciliationManage,
   openPaymentDrawer: permissions.cashOpen,
   closePaymentDrawer: permissions.cashClose,
+  recordDrawerCashMovement: permissions.cashAdjust,
   approveDrawerVariance: permissions.cashAdjust,
   importBankTransactions: permissions.reconciliationManage,
   importSettlementBatches: permissions.settlementsImport,
