@@ -853,9 +853,7 @@ function MarketplaceControlCentre() {
                   onClick={() => selectOrderCard(card.stage)}
                   className={`min-w-0 rounded-xl border p-3 text-left shadow-card transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/60"}`}
                 >
-                  <div className="text-[11px] font-semibold text-muted-foreground">
-                    {card.label}
-                  </div>
+                  <div className="text-[11px] font-semibold text-muted-foreground">{card.label}</div>
                   <div className="num mt-1.5 text-[20px] font-bold leading-none">
                     {card.count.toLocaleString()}
                   </div>
@@ -1145,17 +1143,19 @@ function MarketplaceControlCentre() {
                   value={statusFilter}
                   onChange={setStatusFilter}
                   options={[
-                    "ALL",
-                    "Review",
-                    "Accepted",
-                    "Scheduled",
-                    "Kitchen queued",
-                    "Preparing",
-                    "Ready",
-                    "Collected",
-                    "Fulfilled",
-                    "Cancelled",
-                  ].map((value) => ({ value, label: value === "ALL" ? "All statuses" : value }))}
+                    { value: "ALL", label: "All statuses" },
+                    ...Array.from(
+                      new Set([
+                        "Fulfilled",
+                        "Cancelled",
+                        ...branchOrders
+                          .filter((order) => order.progress.closed)
+                          .map((order) => order.progress.progress),
+                      ]),
+                    )
+                      .sort()
+                      .map((value) => ({ value, label: value })),
+                  ]}
                 />
               </label>
             )}
