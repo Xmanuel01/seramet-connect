@@ -20,6 +20,7 @@ type ServerEntry = {
 };
 
 let serverEntryPromise: Promise<ServerEntry> | undefined;
+let lastAssetMissLogAt: number | undefined;
 
 async function getServerEntry(): Promise<ServerEntry> {
   if (!serverEntryPromise) {
@@ -96,6 +97,15 @@ export default {
         pathname.startsWith("/assets/") &&
         ["GET", "HEAD"].includes(request.method)
       ) {
+        // Bound diagnostics per Worker isolate. Never include URL, query, user or order data.
+        const now = Date.now();
+        if (lastAssetMissLogAt === undefined || now - lastAssetMissLogAt >= 30_000) {
+          lastAssetMissLogAt = now;
+          const buildId = resolvedEnvironment.SERAMET_BUILD_ID ?? "";
+          console.warn("seramet.frontend.asset_miss", {
+            buildId: /^[a-f0-9]{40}$/.test(buildId) ? buildId : null,
+          });
+        }
         return new Response(null, {
           status: 404,
           headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
