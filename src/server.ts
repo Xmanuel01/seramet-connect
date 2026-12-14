@@ -120,6 +120,8 @@ export default {
         status: 500,
         headers: {
           "content-type": "text/html; charset=utf-8",
+          // Error pages skip secureResponse, so they carry the no-store policy themselves.
+          "cache-control": "private, no-store",
         },
       });
     }

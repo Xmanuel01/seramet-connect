@@ -2072,7 +2072,8 @@ describe.sequential("Pass 5 production foundation", () => {
     };
     const onlyOrderOf = (result: { ids: string[] }, branchId: string) => {
       expect(result.ids.length).toBeGreaterThan(0);
-      expect(result.ids.every((item) => item.includes(`order-${branchId}`))).toBe(true);
+      // Quoted, so order-branch-a does not also match order-branch-a2.
+      expect(result.ids.every((item) => item.includes(`"order-${branchId}"`))).toBe(true);
     };
 
     // The cashier sees only the one branch assigned to them.

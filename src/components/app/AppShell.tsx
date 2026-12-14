@@ -349,7 +349,10 @@ export function AppShell({
   useEffect(() => {
     if (!watchesIntegrations) return;
     let cancelled = false;
+    // Refreshes can overlap (timer and tab return); only the latest one may update alerts.
+    let latestRefresh = 0;
     const refreshIntegrationAlerts = async () => {
+      const refreshId = ++latestRefresh;
       try {
         const response = await fetch("/api/seramet/integrations/alerts", {
           headers: {
@@ -365,7 +368,7 @@ export function AppShell({
           unhealthy?: number;
           unhealthyMessage?: string | null;
         };
-        if (cancelled || !payload.ok) return;
+        if (cancelled || refreshId !== latestRefresh || !payload.ok) return;
         const deadLetters = payload.deadLetters ?? 0;
         const mappingIssues = payload.mappingIssues ?? 0;
         const unhealthy = payload.unhealthy ?? 0;

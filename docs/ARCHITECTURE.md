@@ -10,3 +10,17 @@ For new designs record context, alternatives, decision, consequences, migration/
 [live database evidence](PRP_DATABASE_EVIDENCE.md) confirm version 39. Public
 schema recovery does not restore identities, object bytes or grants. See
 [PRR-289-recovery-coverage](PRP_RECOVERY_EVIDENCE.md) for unresolved boundaries.
+
+## Scheduled work (cron trigger)
+
+Decision pending (TD-009, see [SCHEDULED_WORK.md](SCHEDULED_WORK.md)). The production cron trigger
+that runs `scheduleDurableWork` is configured in the Cloudflare dashboard, not in
+`cloudflareBuildConfig`.
+
+- Option A, keep it dashboard-managed: no code change, but a dashboard edit or a new Worker
+  can silently drop it, and source review cannot see it.
+- Option B, declare `triggers: { crons: ["*/1 * * * *"] }` in `cloudflareBuildConfig` with a
+  test: the schedule is versioned and reviewed, and every deploy re-applies it.
+
+Recommended: Option B, once the owner confirms the live schedule in Cloudflare so the declared
+value matches what runs today.

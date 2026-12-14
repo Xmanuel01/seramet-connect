@@ -47,6 +47,27 @@ describe("PostgreSQL migration compatibility", () => {
         ]),
       );
       expect(foreignKeyIndexes.rows.length).toBeGreaterThanOrEqual(21);
+      // Each 0040 index covers exactly the table and columns, in order, that the migration declares.
+      const declared = Array.from(
+        readFileSync(
+          resolve(process.cwd(), "migrations", "0040_foreign_key_lookup_indexes.sql"),
+          "utf8",
+        ).matchAll(/CREATE INDEX IF NOT EXISTS (\w+)\s+ON (\w+)\(([^)]+)\)/g),
+      );
+      expect(declared).toHaveLength(21);
+      const definitions = await database.query<{ indexname: string; indexdef: string }>(
+        "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname='public'",
+      );
+      const byName = new Map(definitions.rows.map((row) => [row.indexname, row.indexdef]));
+      for (const [, name, table, columns] of declared) {
+        const normalized = columns
+          .split(",")
+          .map((column) => column.trim())
+          .join(", ");
+        expect(byName.get(name)).toBe(
+          `CREATE INDEX ${name} ON public.${table} USING btree (${normalized})`,
+        );
+      }
       // The schema-qualified compatibility functions still behave like SQLite's.
       const compatibility = await database.query<{ extracted: string; members: number }>(
         `SELECT json_extract('{"a":{"b":"c"}}', '$.a.b') AS extracted,
