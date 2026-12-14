@@ -13,6 +13,8 @@ import {
 } from "@/components/ui/dialog";
 import { formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
+import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
+import { billingDocumentToPrintOrder } from "@/lib/print-order-adapter";
 import { useAppContext } from "@/lib/app-context";
 import { formatFilterDate, todayInputValue } from "@/lib/date-filters";
 import { type BillingRecord } from "@/lib/transaction-engine";
@@ -45,6 +47,7 @@ function PendingInvoices() {
   const [settlementAmount, setSettlementAmount] = useState(0);
   const [receiptPrompt, setReceiptPrompt] = useState<BillingRecord | null>(null);
   const [warning, setWarning] = useState("");
+  const [search, setSearch] = useState("");
   const {
     activeTenantId,
     branch,
@@ -57,6 +60,7 @@ function PendingInvoices() {
     timeZone,
   } = useAppContext();
   const { state, mutate, syncFromBackend } = useTransactionEngine();
+  const { printCustomerDocument } = useSerametPrintQueue(branchId);
   const settlementService = new SettlementService();
   const settlementMethods = settlementService.listMethods(activeTenantId);
   const selectedSettlementMethod = settlementMethods.find(
@@ -88,6 +92,14 @@ function PendingInvoices() {
         bill.paymentStatus === "PARTIAL"
       );
     });
+  const needle = search.trim().toLowerCase();
+  const visibleRows = needle
+    ? rows.filter((bill) =>
+        [bill.id, bill.customer, ...bill.orderIds].some((field) =>
+          field.toLowerCase().includes(needle),
+        ),
+      )
+    : rows;
   const value = rows.reduce((sum, bill) => sum + bill.total - bill.paid, 0);
   const oldest = rows.at(-1) ? billBusinessDate(rows.at(-1)!) : "None";
   const paidCount = rows.filter((bill) => bill.paymentStatus === "PAID").length;
@@ -130,6 +142,21 @@ function PendingInvoices() {
     link.download = `pending-invoices-${periodDate || "all"}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  // Sends the receipt to the branch's receipt printer, as Invoices does, instead of
+  // printing this screen.
+  const printReceipt = (invoice: BillingRecord) => {
+    const settled = state.bills.find((bill) => bill.id === invoice.id) ?? invoice;
+    const document = billingDocumentToPrintOrder(settled, state, "RECEIPT");
+    if (!document) {
+      setWarning("This invoice has no payment receipt yet. Print it from Receipts once it syncs.");
+      return;
+    }
+    const result = printCustomerDocument(document, "RECEIPT");
+    if (result.jobs.length === 0) {
+      setWarning(result.skipped[0] ?? "Printing is not configured for this branch.");
+    }
   };
 
   const openSettle = (invoice: BillingRecord) => {
@@ -243,7 +270,13 @@ function PendingInvoices() {
       <Panel className="mt-4">
         <PanelHead
           title="Pending settlements"
-          right={<SearchInput placeholder="Search pending invoice..." />}
+          right={
+            <SearchInput
+              placeholder="Search pending invoice..."
+              value={search}
+              onChange={setSearch}
+            />
+          }
         />
         <div className="px-4 pt-3">
           <Chips
@@ -284,7 +317,7 @@ function PendingInvoices() {
             "Settle",
           ]}
         >
-          {rows.map((row) => (
+          {visibleRows.map((row) => (
             <tr key={row.id} className="hover:bg-secondary/50">
               <TD className="num font-semibold">{row.id}</TD>
               <TD className="num text-muted-foreground">{row.orderIds.join(", ")}</TD>
@@ -306,7 +339,7 @@ function PendingInvoices() {
               </TD>
             </tr>
           ))}
-          {rows.length === 0 && (
+          {visibleRows.length === 0 && (
             <tr>
               <TD className="text-muted-foreground" colSpan={8}>
                 No pending invoices match this filter.
@@ -437,7 +470,7 @@ function PendingInvoices() {
             <Btn
               variant="primary"
               onClick={() => {
-                window.print();
+                if (receiptPrompt) printReceipt(receiptPrompt);
                 setReceiptPrompt(null);
               }}
             >

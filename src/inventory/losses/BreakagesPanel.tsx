@@ -4,6 +4,7 @@ import { DataTable } from "@/components/app/Tabs";
 import { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { formatMoney } from "@/lib/currency";
+import { useAppContext } from "@/lib/app-context";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export function BreakagesPanel() {
@@ -161,6 +162,7 @@ function BreakageForm({
   onCancel: () => void;
   onSubmit: (body: Record<string, unknown>) => Promise<void>;
 }) {
+  const { currency } = useAppContext();
   const [branchId, setBranchId] = useState(branches[0]?.branchId ?? "");
   const branch = branches.find((row) => row.branchId === branchId) ?? branches[0];
   const [warehouseId, setWarehouseId] = useState(branch?.warehouses[0]?.id ?? "");
@@ -238,7 +240,7 @@ function BreakageForm({
             onChange={(event) => setUnitLabel(event.target.value)}
           />
         </Field>
-        <Field label="Estimated value (KES)">
+        <Field label={`Estimated value (${currency})`}>
           <input
             className={inputClass}
             type="number"

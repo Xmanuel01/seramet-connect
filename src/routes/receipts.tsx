@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable, SearchInput } from "@/components/app/Tabs";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, formatTime } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useAppContext } from "@/lib/app-context";
@@ -44,6 +44,8 @@ export const Route = createFileRoute("/receipts")({
 
 function Receipts() {
   const [printNotice, setPrintNotice] = useState("");
+  const [search, setSearch] = useState("");
+  const [paymentFilter, setPaymentFilter] = useState("All");
   const [askReason, reasonDialog] = useReasonPrompt();
   const [emailReceipt, setEmailReceipt] = useState<{ id: string; scope: string } | null>(null);
   const [preview, setPreview] = useState<{
@@ -74,6 +76,16 @@ function Receipts() {
   const { configurationError, printCustomerDocument } = useSerametPrintQueue(branchId);
   const configuration = getConfigurationRepository();
   const businessName = configuration.getTenant(activeTenantId).tradingName;
+  // Email receipts go out from the business email and WhatsApp links name the business, so
+  // digital delivery is only ready once the document identity is set up for this branch.
+  const deliveryChannels = (() => {
+    try {
+      const identity = configuration.getDocumentIdentity(activeTenantId, branchId);
+      return [identity.email ? "Email" : "", "WhatsApp"].filter(Boolean);
+    } catch {
+      return [];
+    }
+  })();
   const receiptBusinessDate = (receipt: (typeof state.receipts)[number]) => {
     const record = branchRecords.find((candidate) => candidate.id === receipt.branchId);
     return recordBusinessDate(
@@ -86,9 +98,27 @@ function Receipts() {
   // The chosen day comes straight from the server, so the list shows before the
   // till has loaded its full copy; the till's own receipts are merged in by id.
   const server = useDocumentList("receipts", periodDate);
-  const rows = mergeDocuments(server.rows, state.receipts)
+  const periodRows = mergeDocuments(server.rows, state.receipts)
     .filter((receipt) => matchesBranch(receipt.branchId ?? receipt.branch))
     .filter((receipt) => !periodDate || receiptBusinessDate(receipt) === periodDate);
+  const paymentMethods = Array.from(
+    new Set(periodRows.flatMap((receipt) => receipt.paymentBreakdown.map((p) => p.method))),
+  ).sort();
+  const methodFilter = paymentMethods.includes(paymentFilter as never) ? paymentFilter : "All";
+  const needle = search.trim().toLowerCase();
+  const rows = periodRows
+    .filter(
+      (receipt) =>
+        methodFilter === "All" ||
+        receipt.paymentBreakdown.some((payment) => payment.method === methodFilter),
+    )
+    .filter(
+      (receipt) =>
+        !needle ||
+        [receipt.id, receipt.orderId, receipt.invoiceId, receipt.cashier, receipt.customer]
+          .filter(Boolean)
+          .some((field) => field.toLowerCase().includes(needle)),
+    );
   const value = rows.reduce((sum, receipt) => sum + receipt.paidAmount, 0);
   const reprints = rows.reduce((sum, receipt) => sum + receipt.reprints.length, 0);
 
@@ -127,8 +157,17 @@ function Receipts() {
   };
 
   const sendWhatsApp = (receiptId: string) => {
+    const receipt = rows.find((row) => row.id === receiptId);
+    if (!receipt) return;
+    // No number is filled in: the cashier picks the customer's chat in WhatsApp.
+    const message = [
+      `${businessName} receipt ${receipt.id}`,
+      `Order: ${receipt.orderId}`,
+      `Paid: ${formatMoney(receipt.paidAmount)}`,
+      `Issued: ${formatTime(receipt.issuedAt, undefined, undefined, timeZone)}`,
+    ].join("\n");
     window.open(
-      `https://wa.me/?text=${encodeURIComponent(`${businessName} receipt ${receiptId} is ready.`)}`,
+      `https://wa.me/?text=${encodeURIComponent(message)}`,
       "_blank",
       "noopener,noreferrer",
     );
@@ -174,30 +213,29 @@ function Receipts() {
     URL.revokeObjectURL(url);
   };
 
-  const reprintFirst = () => {
-    const receipt = rows[0];
-    if (!receipt) return;
-    void printReceipt(receipt.id);
-  };
-
   return (
     <AppShell
       title="Receipts"
       subtitle={branchLabel}
       actions={
-        <>
-          <Btn onClick={exportRows}>Export</Btn>
-          <Btn variant="primary" onClick={reprintFirst}>
-            Reprint with reason
-          </Btn>
-        </>
+        <Btn onClick={exportRows} disabled={rows.length === 0}>
+          Export
+        </Btn>
       }
     >
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric label="Receipts" value={rows.length} />
         <Metric label="Value" value={value} money />
         <Metric label="Reprints" value={reprints} note="requires reason" />
-        <Metric label="Digital delivery" value="Ready" note="WhatsApp + email" />
+        <Metric
+          label="Digital delivery"
+          value={deliveryChannels.length ? "Ready" : "Not set up"}
+          note={
+            deliveryChannels.length
+              ? deliveryChannels.join(" + ")
+              : "Add business contacts in Setup Centre"
+          }
+        />
       </div>
       {server.error && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning">
@@ -215,7 +253,13 @@ function Receipts() {
       <Panel className="mt-4">
         <PanelHead
           title="Receipt register"
-          right={<SearchInput placeholder="Search receipt or order..." />}
+          right={
+            <SearchInput
+              placeholder="Search receipt or order..."
+              value={search}
+              onChange={setSearch}
+            />
+          }
         />
         <div className="border-b border-border px-4 py-3">
           <Chips
@@ -228,10 +272,19 @@ function Receipts() {
                 onClear: () => setPeriodDate(""),
               },
               { label: "Scope", value: branchLabel },
-              { label: "Payment", value: "All" },
-              { label: "Retention", value: "Permanent" },
+              {
+                label: "Payment",
+                value: methodFilter.replaceAll("_", " "),
+                options: ["All", ...paymentMethods],
+                selectedOption: methodFilter,
+                onOptionChange: setPaymentFilter,
+              },
             ]}
-            onClear={() => setPeriodDate("")}
+            onClear={() => {
+              setPeriodDate("");
+              setPaymentFilter("All");
+              setSearch("");
+            }}
           />
         </div>
         <DataTable
@@ -252,7 +305,9 @@ function Receipts() {
               <TD className="num font-semibold">{receipt.id}</TD>
               <TD className="num text-muted-foreground">{receipt.orderId}</TD>
               <TD className="num text-muted-foreground">{receipt.invoiceId}</TD>
-              <TD className="text-muted-foreground">{receipt.issuedAt.slice(11, 16)}</TD>
+              <TD className="text-muted-foreground">
+                {formatTime(receipt.issuedAt, undefined, undefined, timeZone)}
+              </TD>
               <TD>{receipt.cashier}</TD>
               <TD className="num text-right font-semibold">{formatMoney(receipt.paidAmount)}</TD>
               <TD>
@@ -292,7 +347,9 @@ function Receipts() {
           {rows.length === 0 && (
             <tr>
               <TD className="text-muted-foreground" colSpan={9}>
-                No paid receipts in the selected branch yet.
+                {periodRows.length
+                  ? "No receipts match the search or payment filter."
+                  : "No paid receipts in the selected branch yet."}
               </TD>
             </tr>
           )}

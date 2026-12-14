@@ -963,7 +963,7 @@ function DeliveryWorkspace() {
             key={currentTab}
             rows={visibleRows}
             columns={columns}
-            savedViews={["All"]}
+            exportName={`delivery-${(currentTab ?? "orders").toLowerCase().replaceAll(" ", "-")}`}
             filters={[
               `Branch: ${branch}`,
               view === "OWN"

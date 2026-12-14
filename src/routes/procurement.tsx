@@ -12,6 +12,7 @@ import {
   useInventoryControlCentre,
 } from "@/inventory/use-inventory-control-centre";
 import { useAppContext } from "@/lib/app-context";
+import { majorFromMinor } from "@/payments/money";
 
 export const Route = createFileRoute("/procurement")({
   head: () => ({
@@ -65,7 +66,7 @@ function Procurement() {
   const suppliers = serverData?.procurement.suppliers ?? [];
   const openOrders = orders.filter((order) => !["RECEIVED", "CANCELLED"].includes(order.status));
   const approvalCount = orders.filter((order) =>
-    ["DRAFT", "SUBMITTED", "PENDING_APPROVAL"].includes(order.status),
+    ["DRAFT", "SUBMITTED"].includes(order.status),
   ).length;
   const commitmentsByCurrency = new Map<string, number>();
   for (const order of openOrders) {
@@ -77,10 +78,14 @@ function Procurement() {
   const commitmentAmount =
     commitmentsByCurrency.size > 1
       ? "Multiple currencies"
-      : formatMoney(
-          [...commitmentsByCurrency.values()][0] ?? 0,
-          [...commitmentsByCurrency.keys()][0] ?? currency,
-        );
+      : (() => {
+          // Totals are in minor units; convert with the currency's own decimals before display.
+          const commitmentCurrency = [...commitmentsByCurrency.keys()][0] ?? currency;
+          return formatMoney(
+            majorFromMinor([...commitmentsByCurrency.values()][0] ?? 0, commitmentCurrency),
+            commitmentCurrency,
+          );
+        })();
 
   const run = async (operation: () => Promise<unknown>, success: string) => {
     setBusy(true);
@@ -118,9 +123,8 @@ function Procurement() {
         <Metric
           label="Deliveries expected"
           value={
-            orders.filter((order) =>
-              ["APPROVED", "PARTIALLY_RECEIVED", "PARTIAL"].includes(order.status),
-            ).length
+            orders.filter((order) => ["APPROVED", "PARTIALLY_RECEIVED"].includes(order.status))
+              .length
           }
         />
         <Metric label="On order (value)" value={commitmentAmount} />

@@ -78,8 +78,8 @@ function Prep() {
     setBusy(true);
     setNotice("");
     try {
-      await operation();
-      setNotice(success);
+      const outcome = await operation();
+      setNotice(typeof outcome === "string" && outcome ? outcome : success);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Prep operation failed");
     } finally {
@@ -908,8 +908,10 @@ function printPrepSheet(data: PrepLibrary | null, branchLabel: string) {
         "</ol></section>",
     )
     .join("");
-  const popup = window.open("", "_blank", "noopener,noreferrer,width=900,height=900");
+  // No "noopener" here: with it window.open returns null and nothing could be written to print.
+  const popup = window.open("", "_blank", "width=900,height=900");
   if (!popup) return;
+  popup.opener = null;
   popup.document.write(
     "<!doctype html><html><head><title>Prep List</title><style>" +
       "body{font-family:Arial,sans-serif;margin:28px;color:#111}h1{margin-bottom:4px}small{font-weight:normal;color:#666}" +

@@ -62,6 +62,8 @@ function Orders() {
   const cutoffMinutes = Number(configuredBranch?.metadata["businessDayCutoffMinutes"] ?? 0);
   const currentBusinessDate = businessDateForTimestamp(new Date(), branchTimeZone, cutoffMinutes);
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
+  const [channelFilter, setChannelFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("Any");
   const [periodDate, setPeriodDate] = useState(currentBusinessDate);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
@@ -85,6 +87,15 @@ function Orders() {
     branchTimeZone,
     currency,
     cutoffMinutes,
+  );
+  const channelOptions = Array.from(new Set(rows.map((order) => order.channel))).sort();
+  const statusOptions = Array.from(new Set(rows.map((order) => order.status))).sort();
+  const channel = channelOptions.includes(channelFilter) ? channelFilter : "All";
+  const status = statusOptions.includes(statusFilter as never) ? statusFilter : "Any";
+  const listRows = rows.filter(
+    (order) =>
+      (channel === "All" || order.channel === channel) &&
+      (status === "Any" || order.status === status),
   );
   const cancelled = rows.filter((order) => order.status === "CANCELLED").length;
   const selectedOrder =
@@ -240,15 +251,30 @@ function Orders() {
                 onClear: () => setPeriodDate(""),
               },
               { label: "Scope", value: branchLabel },
-              { label: "Channel", value: "All" },
-              { label: "Status", value: "Any" },
-              { label: "Retention", value: "Permanent" },
+              {
+                label: "Channel",
+                value: channel,
+                options: ["All", ...channelOptions],
+                selectedOption: channel,
+                onOptionChange: setChannelFilter,
+              },
+              {
+                label: "Status",
+                value: status,
+                options: ["Any", ...statusOptions],
+                selectedOption: status,
+                onOptionChange: setStatusFilter,
+              },
             ]}
-            onClear={() => setPeriodDate("")}
+            onClear={() => {
+              setPeriodDate("");
+              setChannelFilter("All");
+              setStatusFilter("Any");
+            }}
           />
         </div>
         <div className="grid gap-3 p-3 md:hidden">
-          {rows.map((order) => (
+          {listRows.map((order) => (
             <article
               key={order.id}
               className="rounded-lg border border-border bg-card p-3 shadow-card"
@@ -313,7 +339,7 @@ function Orders() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((order) => (
+              {listRows.map((order) => (
                 <tr key={order.id} className="hover:bg-secondary/50">
                   <TD>
                     <input

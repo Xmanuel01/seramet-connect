@@ -15,6 +15,7 @@ import {
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { formatNumber, formatMoney } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
+import { majorFromMinor } from "@/payments/money";
 
 type SuppliersView = "list" | "performance";
 const supplierViews: { id: SuppliersView; label: string }[] = [
@@ -215,7 +216,10 @@ function SupplierList() {
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
         <Panel className="self-start">
-          <PanelHead title="Supplier directory" sub={`${suppliers.length} active suppliers`} />
+          <PanelHead
+            title="Supplier directory"
+            sub={`${suppliers.filter((supplier) => Number(supplier.active) === 1).length} active of ${suppliers.length} suppliers`}
+          />
           <div className="divide-y divide-border">
             {suppliers.map((supplier) => (
               <button
@@ -228,14 +232,14 @@ function SupplierList() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold">{supplier.name}</span>
-                  <Status>Active</Status>
+                  <Status>{Number(supplier.active) === 1 ? "Active" : "Inactive"}</Status>
                 </div>
                 <div className="mt-1 text-[11px] text-muted-foreground">
                   {supplier.code} · {supplier.order_count} PO
                   {Number(supplier.order_count) === 1 ? "" : "s"}
                 </div>
                 <div className="num mt-1 text-[12px] font-semibold">
-                  {formatMoney(Number(supplier.ordered_minor) / 100)} purchased
+                  {supplierMoney(supplier.ordered_minor, supplier.currency ?? currency)} purchased
                 </div>
               </button>
             ))}
@@ -281,13 +285,13 @@ function SupplierList() {
                   label="Minimum order"
                   value={
                     Number(selected.minimum_order_minor) > 0
-                      ? formatMoney(Number(selected.minimum_order_minor) / 100)
+                      ? supplierMoney(selected.minimum_order_minor, selected.currency ?? currency)
                       : "Not set"
                   }
                 />
                 <Info label="On-time receipts" value={onTimeLabel(selected)} />
                 <Info
-                  label="This branch"
+                  label="Branches served"
                   value={`${selected.branchIds.length} branch${selected.branchIds.length === 1 ? "" : "es"}`}
                 />
               </div>
@@ -346,7 +350,10 @@ function SupplierList() {
                           <TD className="num text-right">
                             {row.contract_price_minor === null
                               ? "—"
-                              : formatMoney(Number(row.contract_price_minor) / 100)}
+                              : supplierMoney(
+                                  row.contract_price_minor,
+                                  selected.currency ?? currency,
+                                )}
                           </TD>
                           <TD className="num text-right">
                             {row.minimum_quantity_minor === null
@@ -787,3 +794,8 @@ function nonNegative(value: string) {
 
 const inputClass =
   "h-9 w-full rounded-md border border-border bg-card px-3 text-[12px] outline-none focus:border-primary";
+
+// Supplier amounts are stored in minor units of the supplier's currency.
+function supplierMoney(minor: number | string, currency: string) {
+  return formatMoney(majorFromMinor(Number(minor), currency), currency);
+}

@@ -97,6 +97,17 @@ export type PrepLibrary = {
   generatedAt: string;
 };
 
+// Bounded polling: a short wait for the background worker, never a fixed fake delay.
+const REGENERATE_CHECKS = 5;
+const REGENERATE_CHECK_INTERVAL_MS = 2000;
+
+function latestGeneration(library: PrepLibrary | null) {
+  return (library?.tasks ?? []).reduce(
+    (latest, task) => (task.generatedAt > latest ? task.generatedAt : latest),
+    "",
+  );
+}
+
 export function usePrep(enabled: boolean) {
   const { activeTenantId, branchId, currentUser, role } = useAppContext();
   const [data, setData] = useState<PrepLibrary | null>(null);
@@ -116,11 +127,11 @@ export function usePrep(enabled: boolean) {
     };
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<PrepLibrary | null> => {
     if (!enabled) {
       setStatus("idle");
       setData(null);
-      return;
+      return null;
     }
     setStatus("loading");
     setError("");
@@ -141,9 +152,11 @@ export function usePrep(enabled: boolean) {
       }
       setData(payload.prep ?? null);
       setStatus("ready");
+      return payload.prep ?? null;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Prep query failed");
       setStatus("error");
+      return null;
     }
   }, [branchId, enabled, headers]);
 
@@ -174,8 +187,11 @@ export function usePrep(enabled: boolean) {
     [enabled, headers, refresh],
   );
 
-  const regenerate = useCallback(async () => {
+  // Regeneration runs in the background worker. The result says what actually happened:
+  // the list changed, the job is still queued, or this hour's run was already requested.
+  const regenerate = useCallback(async (): Promise<string> => {
     if (!enabled) throw new Error("Prep regeneration requires the authoritative server");
+    const before = latestGeneration(data);
     const response = await fetch("/api/seramet/prep/regenerate", {
       method: "POST",
       headers,
@@ -184,13 +200,20 @@ export function usePrep(enabled: boolean) {
     const payload = (await response.json().catch(() => ({}))) as {
       message?: string;
       error?: string;
+      queued?: { duplicate?: boolean };
     };
     if (!response.ok) {
       throw new Error(payload.message ?? payload.error ?? "Prep regeneration could not be queued");
     }
-    await new Promise((resolve) => setTimeout(resolve, 1400));
-    await refresh();
-  }, [branchId, enabled, headers, refresh]);
+    for (let attempt = 0; attempt < REGENERATE_CHECKS; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, REGENERATE_CHECK_INTERVAL_MS));
+      const latest = latestGeneration(await refresh());
+      if (latest && latest !== before) return "Prep list updated.";
+    }
+    return payload.queued?.duplicate
+      ? "This hour's prep list was already requested. Press Refresh shortly to see it."
+      : "Prep list is being regenerated. Press Refresh in a minute to see it.";
+  }, [branchId, data, enabled, headers, refresh]);
 
   return { data, status, error, refresh, command, regenerate };
 }

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, formatTime } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -24,9 +24,28 @@ export const Route = createFileRoute("/online-orders")({
 });
 
 function OnlineOrders() {
-  const { activeTenantId, branchLabel, matchesBranch } = useAppContext();
-  const { state } = useTransactionEngine();
+  const { activeTenantId, branchLabel, matchesBranch, timeZone } = useAppContext();
+  const { state, syncFromBackend } = useTransactionEngine();
   const [syncNotice, setSyncNotice] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  // Delivery-app orders reach Seramet through the server; this pulls the server's latest
+  // copy onto this till. It does not ask the apps to resend anything.
+  const refreshOrders = async () => {
+    setRefreshing(true);
+    setSyncNotice("");
+    try {
+      const snapshot = await syncFromBackend();
+      setSyncNotice(
+        snapshot
+          ? "Orders refreshed from the server."
+          : "Couldn't reach the server. Orders shown are the ones already on this till.",
+      );
+    } catch {
+      setSyncNotice("Couldn't reach the server. Orders shown are the ones already on this till.");
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const repository = getConfigurationRepository();
   const channels = repository.listOrderChannels(activeTenantId, true);
   const resolveChannel = (value: string) => resolveOnlineOrderChannel(channels, value);
@@ -71,21 +90,8 @@ function OnlineOrders() {
       title="Online orders"
       subtitle={branchLabel}
       actions={
-        <Btn
-          onClick={() => {
-            const connections = repository
-              .listConnections(activeTenantId)
-              .filter(
-                (connection) => connection.status === "ACTIVE" || connection.status === "SANDBOX",
-              );
-            setSyncNotice(
-              connections.length
-                ? `${connections.length} connected channel${connections.length === 1 ? "" : "s"} queued for synchronization.`
-                : "No delivery app connected. Add one in Integrations.",
-            );
-          }}
-        >
-          Sync channels
+        <Btn disabled={refreshing} onClick={() => void refreshOrders()}>
+          {refreshing ? "Refreshing..." : "Refresh orders"}
         </Btn>
       }
     >
@@ -121,7 +127,9 @@ function OnlineOrders() {
             {rows.map((order) => (
               <tr key={order.id} className="hover:bg-secondary/50">
                 <TD className="num font-semibold">{order.id}</TD>
-                <TD className="num text-muted-foreground">{order.createdAt.slice(11, 16)}</TD>
+                <TD className="num text-muted-foreground">
+                  {formatTime(order.createdAt, undefined, undefined, timeZone)}
+                </TD>
                 <TD>{order.customer}</TD>
                 <TD>{order.partner}</TD>
                 <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
@@ -157,7 +165,10 @@ function OnlineOrders() {
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                 <OrderDetail label="Online price" value={formatMoney(order.total)} />
-                <OrderDetail label="Received" value={order.createdAt.slice(11, 16)} />
+                <OrderDetail
+                  label="Received"
+                  value={formatTime(order.createdAt, undefined, undefined, timeZone)}
+                />
                 <OrderDetail label="Settlement" value={order.settlement} />
                 <OrderDetail label="Account" value={order.account} />
               </div>

@@ -155,7 +155,8 @@ function Categories() {
         <EnterpriseTable
           rows={rows}
           columns={columns}
-          filters={[`Branch: ${branchLabel}`, "Status: Any"]}
+          filters={[`Branch: ${branchLabel}`]}
+          exportName="categories"
         />
       </Panel>
     </AppShell>

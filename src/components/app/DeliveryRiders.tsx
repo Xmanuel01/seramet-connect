@@ -304,8 +304,8 @@ export function DeliveryRiders({
         <EnterpriseTable
           rows={scopedRows}
           columns={columns}
-          filters={[`Branch: ${branch}`, "Shift: Today"]}
-          savedViews={["All"]}
+          filters={[`Branch: ${branch}`]}
+          exportName="delivery-riders"
           renderExpanded={(row) => (
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">

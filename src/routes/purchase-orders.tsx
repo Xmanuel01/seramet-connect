@@ -7,6 +7,7 @@ import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatDate, formatNumber, formatMoney } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
+import { majorFromMinor } from "@/payments/money";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import {
   type ProcurementOrderRow,
@@ -57,7 +58,10 @@ function PurchaseOrders() {
     commitmentCurrencies.length > 1
       ? "Multiple currencies"
       : formatMoney(
-          openRows.reduce((sum, row) => sum + Number(row.total_minor), 0) / 100,
+          majorFromMinor(
+            openRows.reduce((sum, row) => sum + Number(row.total_minor), 0),
+            commitmentCurrencies[0] ?? currency,
+          ),
           commitmentCurrencies[0] ?? currency,
         );
 
