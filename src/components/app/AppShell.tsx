@@ -1153,7 +1153,9 @@ export function AppShell({
               <div className="mb-5 grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <h1 className="min-w-0 truncate text-[22px] font-bold tracking-tight">{title}</h1>
+                    <h1 className="min-w-0 truncate text-[22px] font-bold tracking-tight">
+                      {title}
+                    </h1>
                     {info && <InfoTip label={`About ${title}`}>{info}</InfoTip>}
                   </div>
                   {subtitle && (
