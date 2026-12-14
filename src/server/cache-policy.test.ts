@@ -23,7 +23,7 @@ describe("default cache policy by data class", () => {
     expect(headers.get("cache-control")).toBe("public, max-age=60, stale-while-revalidate=30");
   });
 
-  it("revalidates every HTML document and leaves other page responses alone", () => {
+  it("does not store HTML documents and leaves other page responses alone", () => {
     expect(
       applyDefaultCachePolicy(
         new Headers({ "content-type": "text/html; charset=utf-8" }),
@@ -35,6 +35,35 @@ describe("default cache policy by data class", () => {
         "cache-control",
       ),
     ).toBeNull();
+  });
+
+  it("overrides an accidental public HTML cache policy", () => {
+    const headers = applyDefaultCachePolicy(
+      new Headers({ "content-type": "text/html", "cache-control": "public, max-age=3600" }),
+      false,
+    );
+    expect(headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("returns a non-cacheable, non-HTML response for missing production assets", async () => {
+    const response = await server.fetch(
+      new Request("https://pos.seramet.co.ke/assets/missing-old-build.js"),
+      { SERAMET_ENVIRONMENT: "production" },
+    );
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe("");
+  });
+
+  it("returns only immutable build identity without caching", async () => {
+    const buildId = "a".repeat(40);
+    const response = await server.fetch(
+      new Request("https://pos.seramet.co.ke/__seramet/build"),
+      { SERAMET_ENVIRONMENT: "production", SERAMET_BUILD_ID: buildId },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ buildId });
   });
 
   it("applies to API rejections built without a cache header", async () => {
