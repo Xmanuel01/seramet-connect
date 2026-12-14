@@ -61,6 +61,18 @@ const consentChannels: ConsentChannel[] = [
   "PHONE_MARKETING",
 ];
 
+/** The complaint categories every restaurant starts with. */
+const standardFeedbackCategories: ReadonlyArray<readonly [string, string]> = [
+  ["FOOD", "Food quality"],
+  ["SERVICE", "Service"],
+  ["WAITING", "Waiting time"],
+  ["ORDER_ACCURACY", "Wrong or missing items"],
+  ["CLEANLINESS", "Cleanliness"],
+  ["BILLING", "Billing and payment"],
+  ["DELIVERY", "Delivery"],
+  ["OTHER", "Something else"],
+];
+
 export class CrmService extends CrmServiceBase {
   constructor(
     db: D1Database,
@@ -1343,14 +1355,39 @@ export class CrmService extends CrmServiceBase {
 
   async listFeedbackCategories() {
     this.require(permissions.feedbackView);
-    const rows = await this.db
-      .prepare(
-        `SELECT id,code,name,active FROM customer_feedback_categories
-         WHERE tenant_id=? ORDER BY active DESC,name`,
-      )
-      .bind(this.actor.tenantId)
-      .all<{ id: string; code: string; name: string; active: number }>();
-    return rows.results ?? [];
+    const read = () =>
+      this.db
+        .prepare(
+          `SELECT id,code,name,active FROM customer_feedback_categories
+           WHERE tenant_id=? ORDER BY active DESC,name`,
+        )
+        .bind(this.actor.tenantId)
+        .all<{ id: string; code: string; name: string; active: number }>();
+    const rows = (await read()).results ?? [];
+    if (rows.length) return rows;
+    // A restaurant starts with the usual complaint categories; without any, no complaint could
+    // be recorded at all. Inserted once, idempotently, the first time categories are read.
+    const stamp = new Date().toISOString();
+    await this.db.batch(
+      standardFeedbackCategories.map(([code, name]) =>
+        this.db
+          .prepare(
+            `INSERT INTO customer_feedback_categories
+              (tenant_id,id,code,name,active,created_at,updated_at)
+             VALUES (?,?,?,?,1,?,?)
+             ON CONFLICT DO NOTHING`,
+          )
+          .bind(
+            this.actor.tenantId,
+            `feedback-category-${code.toLowerCase()}`,
+            code,
+            name,
+            stamp,
+            stamp,
+          ),
+      ),
+    );
+    return (await read()).results ?? [];
   }
 
   async listFeedback(branchId?: string, limit = 200) {

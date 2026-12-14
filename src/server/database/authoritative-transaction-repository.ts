@@ -18,6 +18,7 @@ import { emptyPaymentOperationsState } from "@/payments/payment-state";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
 import { isTillPayout, tillPayoutJournalStatements } from "@/server/database/till-payout-ledger";
+import { invoiceLineRows } from "@/server/database/invoice-lines";
 import type { RealtimeEvent } from "@/server/realtime";
 import { notifyRealtimeHub, type RealtimeHubNamespace } from "@/server/realtime-hub";
 import { authoritativeBusinessDate } from "@/server/business-date";
@@ -957,6 +958,34 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
             at,
             entity.updatedAt,
           ),
+      );
+      // The invoice's lines, replaced whenever the bill changes (splits and merges move lines).
+      // Menu profitability, theoretical stock usage and complaint links read them.
+      statements.push(
+        this.db
+          .prepare("DELETE FROM invoice_lines WHERE tenant_id=? AND invoice_id=?")
+          .bind(tenantId, entity.entityId),
+        ...invoiceLineRows(entity.entityId, payload, tenant.default_currency).map((line) =>
+          this.db
+            .prepare(
+              `INSERT INTO invoice_lines
+                (tenant_id,id,invoice_id,order_id,description,quantity_minor,unit_price_minor,
+                 tax_minor,amount_minor,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?)`,
+            )
+            .bind(
+              tenantId,
+              line.id,
+              entity.entityId,
+              line.orderId,
+              line.description,
+              line.quantityMinor,
+              line.unitPriceMinor,
+              line.taxMinor,
+              line.amountMinor,
+              JSON.stringify(line.payload),
+            ),
+        ),
       );
       if (posting) statements.push(...posting.statements);
     }
