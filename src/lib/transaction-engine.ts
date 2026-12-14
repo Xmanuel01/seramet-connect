@@ -1,5 +1,5 @@
 import { pendingGuestReview } from "@/guest/pending-review";
-import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
+import { DEVELOPMENT_TENANT_FALLBACK } from "@/platform/pilot-defaults";
 import {
   deliveryContactSchema,
   deliveryChargeSchema,
@@ -748,7 +748,7 @@ const configurationRepository = new Proxy({} as ConfigurationRepository, {
   },
 });
 
-function resolveScope(branchIdOrName: string, tenantId = LOCAL_PILOT_TENANT_ID) {
+function resolveScope(branchIdOrName: string, tenantId = DEVELOPMENT_TENANT_FALLBACK) {
   const branch = configurationRepository.resolveBranch(tenantId, branchIdOrName);
   return { tenantId, branchId: branch.id, branch: branch.name };
 }
@@ -900,7 +900,7 @@ function pricedTotals(
 function audit(state: TransactionState, event: Omit<AuditEvent, "id" | "time">) {
   const scope = resolveScope(
     event.branchId ?? event.branch,
-    event.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID,
+    event.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
   );
   state.auditEvents = [
     {
@@ -1000,7 +1000,7 @@ function normalizeScopedRecord<T extends { tenantId?: string; branchId?: string;
 }
 
 export function normalizeTransactionState(state: TransactionState): TransactionState {
-  const tenantId = state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+  const tenantId = state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
   const employees = Array.isArray(state.employees) ? clone(state.employees) : [];
   const attendanceRecords = Array.isArray(state.attendanceRecords)
     ? clone(state.attendanceRecords)
@@ -1213,10 +1213,11 @@ export const TransactionEngine = {
   storageKey,
 
   load(): TransactionState {
-    if (typeof window === "undefined") return createEmptyTransactionState(LOCAL_PILOT_TENANT_ID);
+    if (typeof window === "undefined")
+      return createEmptyTransactionState(DEVELOPMENT_TENANT_FALLBACK);
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) {
-      const initial = createEmptyTransactionState(LOCAL_PILOT_TENANT_ID);
+      const initial = createEmptyTransactionState(DEVELOPMENT_TENANT_FALLBACK);
       this.save(initial);
       return initial;
     }
@@ -1225,7 +1226,7 @@ export const TransactionEngine = {
       this.save(normalized);
       return normalized;
     } catch {
-      const initial = createEmptyTransactionState(LOCAL_PILOT_TENANT_ID);
+      const initial = createEmptyTransactionState(DEVELOPMENT_TENANT_FALLBACK);
       this.save(initial);
       return initial;
     }
@@ -1237,13 +1238,13 @@ export const TransactionEngine = {
   },
 
   reset() {
-    const state = createEmptyTransactionState(LOCAL_PILOT_TENANT_ID);
+    const state = createEmptyTransactionState(DEVELOPMENT_TENANT_FALLBACK);
     this.save(state);
     return state;
   },
 
   getInventoryRows(state: TransactionState, branch: string) {
-    const tenantId = state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const rows = state.inventory.filter((item) => recordMatchesBranch(item, tenantId, branch));
     if (!isAllBranchScopeInput(branch)) {
       return rows.map((item) => ({ ...item, status: stockStatus(item) }));
@@ -1263,7 +1264,7 @@ export const TransactionEngine = {
   },
 
   getRecipeLibrary(state: TransactionState, branch: string) {
-    const tenantId = state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const targetBranch = configurationRepository.getBranch(
       tenantId,
       selectedBranchIds(tenantId, branch)[0]!,
@@ -1285,7 +1286,7 @@ export const TransactionEngine = {
 
   generatePurchaseOrders(state: TransactionState, branch: string, user: string) {
     const next = clone(normalizeTransactionState(state));
-    const tenantId = next.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const targetBranches = selectedBranchIds(tenantId, branch).map((branchId) =>
       configurationRepository.getBranch(tenantId, branchId),
     );
@@ -1437,7 +1438,7 @@ export const TransactionEngine = {
     },
   ) {
     const next = clone(normalizeTransactionState(state));
-    const scope = resolveScope(input.branch, next.tenantId ?? LOCAL_PILOT_TENANT_ID);
+    const scope = resolveScope(input.branch, next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK);
     const stock = input.sku ? findInventoryItem(next, scope.branch, input.sku) : undefined;
     const quantity = Math.max(0, input.quantity);
     const cost = money(quantity * (stock?.averageCost ?? 0));
@@ -1494,7 +1495,7 @@ export const TransactionEngine = {
     record.approvedBy = user;
     const scope = resolveScope(
       record.branchId ?? record.branch,
-      next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
     const stock = record.sku ? findInventoryItem(next, scope.branch, record.sku) : undefined;
     if (stock && record.quantity > 0) {
@@ -1587,7 +1588,7 @@ export const TransactionEngine = {
 
   getAttendanceRows(state: TransactionState, branch: string, date?: string) {
     if (state.employees.length === 0) return [];
-    const tenantId = state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const attendanceDate = date ?? dateInTimeZone(scopeTimeZone(tenantId, branch));
     return state.employees
       .filter((employee) => employee.active && recordMatchesBranch(employee, tenantId, branch))
@@ -1610,7 +1611,7 @@ export const TransactionEngine = {
     if (!employee || !employee.active) return next;
     const scope = resolveScope(
       employee.branchId ?? employee.branch,
-      next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
     const timeZone = scopeTimeZone(scope.tenantId, scope.branchId);
     const date = dateInTimeZone(timeZone);
@@ -1672,7 +1673,7 @@ export const TransactionEngine = {
     if (!employee) return next;
     const scope = resolveScope(
       employee.branchId ?? employee.branch,
-      next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
     const timeZone = scopeTimeZone(scope.tenantId, scope.branchId);
     const date = dateInTimeZone(timeZone);
@@ -1717,7 +1718,7 @@ export const TransactionEngine = {
     if (!employee && profile?.name.trim() && profile.branchId) {
       employee = {
         id: employeeId,
-        tenantId: next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+        tenantId: next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
         branchId: profile.branchId,
         name: profile.name.trim(),
         role: profile.role?.trim() || "Staff",
@@ -1761,7 +1762,7 @@ export const TransactionEngine = {
       !/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(input.shift.trim())
     )
       throw new Error("Enter a valid rider shift as HH:MM-HH:MM");
-    const scope = resolveScope(input.branch.trim(), next.tenantId ?? LOCAL_PILOT_TENANT_ID);
+    const scope = resolveScope(input.branch.trim(), next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK);
     if (
       next.employees.some(
         (employee) =>
@@ -1863,7 +1864,7 @@ export const TransactionEngine = {
 
   getPayrollPreview(state: TransactionState, branch: string, month?: string) {
     if (state.employees.length === 0) return [];
-    const tenantId = state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const targetMonth = month ?? dateInTimeZone(scopeTimeZone(tenantId, branch)).slice(0, 7);
     return state.employees
       .filter((employee) => employee.active && recordMatchesBranch(employee, tenantId, branch))
@@ -1895,7 +1896,7 @@ export const TransactionEngine = {
     const next = clone(state);
     const scope = resolveScope(
       draft.branchId ?? draft.branch,
-      draft.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      draft.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
     const normalizedLines = draft.lines.map((line) => {
       const productionStatus =
@@ -1982,7 +1983,7 @@ export const TransactionEngine = {
     kind: KitchenPrintObligation["kind"],
     stamp: string,
   ) {
-    const tenantId = order.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = order.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       order.branchId ?? configurationRepository.resolveBranch(tenantId, order.branch).id;
     const groups = new Map<string, TransactionLine[]>();
@@ -2261,11 +2262,11 @@ export const TransactionEngine = {
       obligationKind = "ADDITION";
       next.productionAmendments.unshift({
         id: sourceId,
-        tenantId: order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+        tenantId: order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
         branchId:
           order.branchId ??
           configurationRepository.resolveBranch(
-            order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+            order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
             order.branch,
           ).id,
         branch: order.branch,
@@ -2307,9 +2308,9 @@ export const TransactionEngine = {
 
     const scope = resolveScope(
       draft.branchId ?? draft.branch,
-      draft.tenantId ?? order.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      draft.tenantId ?? order.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
-    const currentTenantId = order.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const currentTenantId = order.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const currentBranchId =
       order.branchId ?? configurationRepository.resolveBranch(currentTenantId, order.branch).id;
     if (scope.tenantId !== currentTenantId || scope.branchId !== currentBranchId) {
@@ -2656,7 +2657,7 @@ export const TransactionEngine = {
     }
     const scope = resolveScope(
       order.branchId ?? order.branch,
-      order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
     const bill: BillingRecord = {
       ...(order.delivery ? { deliveryDetails: [structuredClone(order.delivery)] } : {}),
@@ -2777,7 +2778,7 @@ export const TransactionEngine = {
       (candidate) => candidate.orderIds.includes(orderId) && candidate.status !== "VOID",
     );
     if (!order || !bill) return next;
-    const tenantId = order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       order.branchId ?? configurationRepository.resolveBranch(tenantId, order.branch).id;
     const stamp = now();
@@ -2853,7 +2854,7 @@ export const TransactionEngine = {
     const next = clone(normalizeTransactionState(state));
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) return next;
-    const tenantId = order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       order.branchId ?? configurationRepository.resolveBranch(tenantId, order.branch).id;
     for (const charge of charges) {
@@ -2922,11 +2923,11 @@ export const TransactionEngine = {
       if (additions.length) {
         next.productionAmendments.unshift({
           id: id("AMD", next, "productionAmendments"),
-          tenantId: order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+          tenantId: order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
           branchId:
             order.branchId ??
             configurationRepository.resolveBranch(
-              order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+              order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
               order.branch,
             ).id,
           branch: order.branch,
@@ -2942,11 +2943,11 @@ export const TransactionEngine = {
       if (removals.length) {
         next.productionAmendments.unshift({
           id: id("AMD", next, "productionAmendments"),
-          tenantId: order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+          tenantId: order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
           branchId:
             order.branchId ??
             configurationRepository.resolveBranch(
-              order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+              order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
               order.branch,
             ).id,
           branch: order.branch,
@@ -3032,9 +3033,9 @@ export const TransactionEngine = {
     const before = `${order.lines.length} lines, ${order.total}`;
     const scope = resolveScope(
       draft.branchId ?? draft.branch,
-      draft.tenantId ?? order.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      draft.tenantId ?? order.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
-    const currentTenantId = order.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const currentTenantId = order.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const currentBranchId =
       order.branchId ?? configurationRepository.resolveBranch(currentTenantId, order.branch).id;
     if (scope.tenantId !== currentTenantId || scope.branchId !== currentBranchId) {
@@ -3158,7 +3159,7 @@ export const TransactionEngine = {
     if (!Number.isFinite(input.amount) || input.amount <= 0 || input.amount > outstanding) {
       throw new Error("Payment intent amount must be within the outstanding invoice balance");
     }
-    const tenantId = invoice.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = invoice.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       invoice.branchId ?? configurationRepository.resolveBranch(tenantId, invoice.branch).id;
     const tenant = configurationRepository.getTenant(tenantId);
@@ -3237,7 +3238,10 @@ export const TransactionEngine = {
       reconciliationStatus: "MATCHED",
       settlementStatus:
         configurationRepository
-          .listPaymentMethods(intent.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID, false)
+          .listPaymentMethods(
+            intent.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
+            false,
+          )
           .find((method) => method.code === intent.method || method.id === intent.method)
           ?.category === "CASH"
           ? "NOT_REQUIRED"
@@ -3253,7 +3257,7 @@ export const TransactionEngine = {
   ) {
     const bill = state.bills.find((item) => item.id === invoiceId);
     if (!bill) return state;
-    const tenantId = bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = bill.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       bill.branchId ?? configurationRepository.resolveBranch(tenantId, bill.branch).id;
     const method = configuredPaymentMethod(tenantId, "DIGITAL_WALLET");
@@ -3277,7 +3281,7 @@ export const TransactionEngine = {
   ) {
     const bill = state.bills.find((item) => item.id === invoiceId);
     if (!bill) throw new Error("Cash collection requires an existing invoice");
-    const tenantId = bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = bill.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       bill.branchId ?? configurationRepository.resolveBranch(tenantId, bill.branch).id;
     const method = configuredPaymentMethod(tenantId, "CASH");
@@ -3318,7 +3322,7 @@ export const TransactionEngine = {
   ) {
     const bill = state.bills.find((item) => item.id === invoiceId);
     if (!bill) return state;
-    const tenantId = bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = bill.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       bill.branchId ?? configurationRepository.resolveBranch(tenantId, bill.branch).id;
     const method = configuredPaymentMethod(tenantId, "CARD");
@@ -3354,7 +3358,7 @@ export const TransactionEngine = {
   ) {
     const bill = state.bills.find((item) => item.id === invoiceId);
     if (!bill) return state;
-    const tenantId = bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = bill.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       bill.branchId ?? configurationRepository.resolveBranch(tenantId, bill.branch).id;
     const method = configuredPaymentMethod(tenantId, "BANK_TRANSFER");
@@ -3402,7 +3406,7 @@ export const TransactionEngine = {
     )
       return next;
     const order = next.orders.find((item) => item.id === bill.orderIds[0]);
-    const tenantId = bill.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID;
+    const tenantId = bill.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
     const branchId =
       bill.branchId ?? configurationRepository.resolveBranch(tenantId, bill.branch).id;
     const payment: PaymentRecord = {
@@ -3481,7 +3485,7 @@ export const TransactionEngine = {
     const customerCodes = [...new Set(bills.map((bill) => bill.customerCode).filter(Boolean))];
     const scope = resolveScope(
       firstBill.branchId ?? firstBill.branch,
-      firstBill.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      firstBill.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
     const currency = configurationRepository.getTenant(scope.tenantId).defaultCurrency;
     const total = Object.fromEntries(
@@ -3651,11 +3655,11 @@ export const TransactionEngine = {
       if (activeLines.length) {
         next.productionAmendments.unshift({
           id: id("AMD", next, "productionAmendments"),
-          tenantId: order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+          tenantId: order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
           branchId:
             order.branchId ??
             configurationRepository.resolveBranch(
-              order.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+              order.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
               order.branch,
             ).id,
           branch: order.branch,
@@ -3716,7 +3720,7 @@ export const TransactionEngine = {
       throw new Error("Select an authoritative source receipt and invoice");
     const scope = resolveScope(
       receipt.branchId ?? receipt.branch,
-      state.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     );
     if (
       (input.tenantId && input.tenantId !== scope.tenantId) ||
@@ -3797,7 +3801,7 @@ export const TransactionEngine = {
     if (refund.status !== "REQUESTED") throw new Error("Selected refund is not awaiting approval");
     const receipt = next.receipts.find((item) => item.id === refund.receiptId);
     const currency = configurationRepository.getTenant(
-      refund.tenantId ?? next.tenantId ?? LOCAL_PILOT_TENANT_ID,
+      refund.tenantId ?? next.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
     ).defaultCurrency;
     if (
       !receipt ||
@@ -4010,7 +4014,7 @@ function createReceipt(
   payments: PaymentRecord[],
 ): ReceiptRecord {
   const currency = getConfigurationRepository().getTenant(
-    bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID,
+    bill.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
   ).defaultCurrency;
   const paidAmount = majorFromMinor(
     sumMinor(payments.map((payment) => parseMajorAmount(payment.amount, currency))),
@@ -4019,7 +4023,7 @@ function createReceipt(
   const cashChange = payments.reduce((sum, payment) => sum + (payment.cash?.change ?? 0), 0);
   const scope = resolveScope(
     bill.branchId ?? bill.branch,
-    bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID,
+    bill.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
   );
   return {
     id: id("RC", state, "receipts"),
@@ -4061,7 +4065,7 @@ function createPaymentJournal(
 ): JournalEntry {
   const scope = resolveScope(
     bill.branchId ?? bill.branch,
-    bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID,
+    bill.tenantId ?? state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
   );
   const method = getConfigurationRepository()
     .listPaymentMethods(scope.tenantId, false)

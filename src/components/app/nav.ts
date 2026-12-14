@@ -17,6 +17,7 @@ import {
   FileSpreadsheet,
   FileText,
   Gauge,
+  Gift,
   GitBranch,
   Globe2,
   HandCoins,
@@ -27,6 +28,7 @@ import {
   ListTodo,
   Martini,
   Megaphone,
+  MessageSquare,
   PackageCheck,
   Plug,
   Printer,
@@ -35,10 +37,12 @@ import {
   RotateCcw,
   Scale,
   Settings,
+  ShieldCheck,
   ShoppingCart,
   Sparkles,
   Store,
   Tags,
+  TrendingUp,
   Truck,
   UserPlus,
   UserRound,
@@ -49,7 +53,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { AppRole } from "@/lib/app-context";
-import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
+import { DEVELOPMENT_TENANT_FALLBACK } from "@/platform/pilot-defaults";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import type { PermissionCode } from "@/platform/types";
@@ -239,6 +243,24 @@ export const navGroups: NavGroup[] = [
         icon: ClipboardList,
         permission: permissions.crmView,
       },
+      {
+        label: "Gift Cards",
+        to: "/gift-cards",
+        icon: Gift,
+        permission: permissions.giftCardView,
+      },
+      {
+        label: "Feedback",
+        to: "/feedback",
+        icon: MessageSquare,
+        permission: permissions.feedbackView,
+      },
+      {
+        label: "Privacy Requests",
+        to: "/privacy-requests",
+        icon: ShieldCheck,
+        permission: permissions.crmPrivacyManage,
+      },
     ],
   },
   {
@@ -251,6 +273,7 @@ export const navGroups: NavGroup[] = [
       { label: "Clock In/Out", to: "/attendance", icon: ClipboardCheck },
       { label: "Team Timecards", to: "/schedule", icon: CalendarDays },
       { label: "Payroll", to: "/payroll", icon: Wallet, permission: permissions.payrollManage },
+      { label: "Performance", to: "/performance", icon: TrendingUp },
     ],
   },
   {
@@ -392,7 +415,7 @@ export function getVisibleNavGroups(
   role: AppRole,
   _branch?: string,
   grantedPermissions?: PermissionCode[],
-  tenantId = LOCAL_PILOT_TENANT_ID,
+  tenantId = DEVELOPMENT_TENANT_FALLBACK,
   moduleAccess?: ModuleAccessProfile,
 ) {
   const allowed = new Set(grantedPermissions ?? permissionsForRole(role, tenantId));
@@ -467,7 +490,7 @@ export function roleCanAccessPath(
   path: string,
   branch?: string,
   grantedPermissions?: PermissionCode[],
-  tenantId = LOCAL_PILOT_TENANT_ID,
+  tenantId = DEVELOPMENT_TENANT_FALLBACK,
   moduleAccess?: ModuleAccessProfile,
 ) {
   const target = movedPaths[path] ?? path;
@@ -476,7 +499,7 @@ export function roleCanAccessPath(
   );
 }
 
-export function getDefaultRoutePermissions(tenantId = LOCAL_PILOT_TENANT_ID) {
+export function getDefaultRoutePermissions(tenantId = DEVELOPMENT_TENANT_FALLBACK) {
   return Object.fromEntries(
     navGroups.flatMap((group) =>
       group.items
@@ -489,14 +512,14 @@ export function getDefaultRoutePermissions(tenantId = LOCAL_PILOT_TENANT_ID) {
   ) as Record<string, AppRole[]>;
 }
 
-export function getRoutePermissionRoles(path: string, tenantId = LOCAL_PILOT_TENANT_ID) {
+export function getRoutePermissionRoles(path: string, tenantId = DEVELOPMENT_TENANT_FALLBACK) {
   return getDefaultRoutePermissions(tenantId)[path] ?? [];
 }
 
 export function setRoutePermissionRoles(
   path: string,
   roleNames: AppRole[],
-  tenantId = LOCAL_PILOT_TENANT_ID,
+  tenantId = DEVELOPMENT_TENANT_FALLBACK,
 ) {
   const permission = permissionForPath(path);
   if (!permission) return;

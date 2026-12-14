@@ -390,7 +390,7 @@ function GuestMenu() {
         {!searchParams.qr && (
           <section className="relative h-[270px] overflow-hidden bg-black sm:h-[340px]">
             <img
-              src={profile.coverUrl ?? "/guest-cover.png"}
+              src={profile.coverUrl ?? "/guest-cover.webp"}
               alt="Fresh dishes from the restaurant"
               className="h-full w-full object-cover"
               fetchPriority="high"
@@ -564,12 +564,22 @@ function GuestMenu() {
                         )}
                       </div>
                     </div>
-                    <img
-                      src={item.imageUrl ?? profile.coverUrl ?? "/guest-cover.png"}
-                      alt=""
-                      loading="lazy"
-                      className="h-full w-full object-cover"
-                    />
+                    {item.imageUrl ? (
+                      <img
+                        src={item.imageUrl}
+                        alt=""
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      // No photo: a light tile with the dish's initial, not the restaurant cover.
+                      <div
+                        aria-hidden="true"
+                        className="flex h-full w-full items-center justify-center bg-black/[0.04] text-3xl font-extrabold text-black/20"
+                      >
+                        {item.name.trim().charAt(0).toUpperCase()}
+                      </div>
+                    )}
                   </article>
                 );
               })}
