@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, Building2, Check, Loader2, MapPin, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Panel } from "@/components/app/ui";
+import { Btn, InfoTip, Panel } from "@/components/app/ui";
 import { useAppContext } from "@/lib/app-context";
 import {
   ONBOARDING_REVIEW_STEP,
@@ -623,12 +623,7 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
                 checked={locationConfirmed}
                 onChange={(event) => setLocationConfirmed(event.target.checked)}
               />
-              <span>
-                This address is correct
-                <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
-                  Your country sets the time zone, language and suggested currency.
-                </span>
-              </span>
+              <span>This address is correct </span>
             </label>
           </div>
         );
@@ -665,10 +660,9 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
               <p className="text-xs text-warning">{state.baseCurrencyLockReason}</p>
             )}
             <div>
-              <div className="text-sm font-semibold">Accepted foreign currencies</div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Optional. Each needs an exchange rate before you can accept it.
-              </p>
+              <div className="flex items-center gap-1 text-sm font-semibold">
+                Accepted foreign currencies (optional)
+              </div>
               <div className="mt-3 grid max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
                 {availableSecondary.map((currency) => {
                   const checked = secondaryCurrencies.includes(currency.code);
@@ -830,9 +824,6 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
                 </div>
               );
             })}
-            <p className="pt-1 text-xs text-muted-foreground">
-              A closing time earlier than the opening time means you trade past midnight.
-            </p>
           </div>
         );
       case "serviceModes":
@@ -881,9 +872,12 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
               onRate={(servicePercent) => setTax({ ...tax, servicePercent })}
               onMode={(serviceMode) => setTax({ ...tax, serviceMode })}
             />
-            <p className="text-xs text-muted-foreground">
-              Seramet does not assume a rate. Confirm rates with your accountant; you can change
-              them later in Setup Centre.
+            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              Not sure about rates?
+              <InfoTip label="About tax rates">
+                Seramet does not assume a rate. Confirm rates with your accountant; you can change
+                them later in Setup Centre.
+              </InfoTip>
             </p>
           </div>
         );
@@ -1182,12 +1176,7 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
                 checked={standardAccounts}
                 onChange={(event) => setStandardAccounts(event.target.checked)}
               />
-              <span>
-                Use Seramet&apos;s standard restaurant chart of accounts
-                <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
-                  Needed so bills reach your books. Your accountant can change it later.
-                </span>
-              </span>
+              <span>Use Seramet&apos;s standard restaurant chart of accounts </span>
             </label>
             <div>
               <div className="text-sm font-semibold">Next up in Setup Centre</div>

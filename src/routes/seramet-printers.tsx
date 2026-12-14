@@ -500,7 +500,7 @@ function SerametPrinters() {
         <Panel className="mb-4">
           <PanelHead
             title="Kitchen tickets to check"
-            sub="Check the printer before printing again, so the kitchen doesn't make an order twice."
+            info="Check the printer before printing again, so the kitchen doesn't make an order twice."
             right={<Status>{recoveryItems.length} to check</Status>}
           />
           <div className="space-y-3 p-4 text-[13px]">

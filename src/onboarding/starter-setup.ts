@@ -88,6 +88,13 @@ export const standardRestaurantChart: readonly StandardAccount[] = [
     name: "Marketplace commissions",
     accountType: "EXPENSE",
   },
+  // Cash paid out of the till and petty cash (see server/database/till-payout-ledger.ts).
+  {
+    mappingKey: "TILL_PAYOUTS",
+    code: "6200",
+    name: "Till payouts and petty cash",
+    accountType: "EXPENSE",
+  },
 ];
 
 /** Tenant-wide default layouts for any document type that has no active template yet. */

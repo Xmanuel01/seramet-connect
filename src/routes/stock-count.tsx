@@ -341,9 +341,8 @@ function StockCount() {
         </div>
       )}
       {isAllBranches && (
-        <div className="mb-4 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-[12px]">
-          Select a single branch before starting a stock count. Existing sessions from all
-          accessible branches remain visible below.
+        <div className="mb-4 flex items-center gap-1 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-[12px]">
+          Select one branch to start a stock count.
         </div>
       )}
 

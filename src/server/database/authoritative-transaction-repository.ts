@@ -17,6 +17,7 @@ import type { ServerActor } from "@/lib/seramet-auth";
 import { emptyPaymentOperationsState } from "@/payments/payment-state";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
+import { isTillPayout, tillPayoutJournalStatements } from "@/server/database/till-payout-ledger";
 import type { RealtimeEvent } from "@/server/realtime";
 import { notifyRealtimeHub, type RealtimeHubNamespace } from "@/server/realtime-hub";
 import { authoritativeBusinessDate } from "@/server/business-date";
@@ -1344,6 +1345,40 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         throw new Error(`Unsupported authoritative journal status: ${desiredStatus}`);
       }
     }
+    // Cash paid out of a till or spent as petty cash is booked as an expense once, when the
+    // drawer movement is first recorded.
+    const newPayouts = changed
+      .filter(
+        (entity) =>
+          entity.entityType === "payments:cashMovements" &&
+          !currentByKey.has(`${entity.entityType}:${entity.entityId}`),
+      )
+      .map((entity) => parseObject(entity.payloadJson))
+      .filter(isTillPayout)
+      .map((payload) => ({
+        id: stringValue(payload["id"]) ?? "",
+        ...(stringValue(payload["paymentTransactionId"])
+          ? { paymentTransactionId: stringValue(payload["paymentTransactionId"]) }
+          : {}),
+        branchId: stringValue(payload["branchId"]) ?? "",
+        type: stringValue(payload["type"]) ?? "",
+        amountMinor: numberValue(payload["amountMinor"]) ?? 0,
+        currency: stringValue(payload["currency"]) ?? tenant.default_currency,
+        reason: stringValue(payload["reason"]) ?? "",
+        actor: stringValue(payload["actor"]) ?? input.actor.name,
+        timestamp: stringValue(payload["timestamp"]) ?? stamp,
+      }));
+    statements.push(
+      ...(await tillPayoutJournalStatements(this.db, {
+        tenantId,
+        currency: tenant.default_currency,
+        movements: newPayouts,
+        branches: branchByReference,
+        actorId: input.actor.id,
+        correlationId: input.correlationId,
+        stamp,
+      })),
+    );
     return statements;
   }
 

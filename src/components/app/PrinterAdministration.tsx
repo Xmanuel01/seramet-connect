@@ -769,8 +769,8 @@ export function PrinterAdministration() {
                       className={inputClass}
                     />
                   </label>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Usually 9100. Leave it unless your printer's manual says otherwise.
+                  <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                    Usually 9100.
                   </p>
                 </div>
               </>

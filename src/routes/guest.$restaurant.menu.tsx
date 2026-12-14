@@ -736,8 +736,7 @@ function GuestMenu() {
                   </GuestButton>
                 )}
                 <p className="text-center text-[11px] leading-4 text-black/45">
-                  Your final amount is always checked by the restaurant before the order is
-                  accepted.
+                  The restaurant checks the final amount before accepting.
                 </p>
               </div>
             ) : (

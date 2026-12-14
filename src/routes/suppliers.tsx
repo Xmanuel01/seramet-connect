@@ -369,9 +369,8 @@ function SupplierList() {
               )}
             </>
           ) : (
-            <div className="p-8 text-center text-[13px] text-muted-foreground">
-              Create the supplier master first, then link the inventory items and commercial terms
-              used when purchasing from that supplier.
+            <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
+              Select or add a supplier.
             </div>
           )}
         </Panel>
