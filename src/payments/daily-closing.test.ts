@@ -297,7 +297,10 @@ describe("unified daily closing", () => {
       structuredClone({
         orders: value.orders,
         bills: value.bills,
-        payments: value.paymentOperations!.payments,
+        transactions: value.paymentOperations!.transactions,
+        collections: value.paymentOperations!.collections,
+        cashMovements: value.paymentOperations!.cashMovements,
+        refunds: value.paymentOperations!.refunds,
         drawerSessions: value.paymentOperations!.drawerSessions.map((session) => session.id),
       });
     const before = sources(state);
@@ -308,7 +311,10 @@ describe("unified daily closing", () => {
     // Closing records a snapshot; it never removes or rewrites the day's sales.
     expect(sources(closed).orders).toEqual(before.orders);
     expect(sources(closed).bills).toEqual(before.bills);
-    expect(sources(closed).payments).toEqual(before.payments);
+    expect(sources(closed).transactions).toEqual(before.transactions);
+    expect(sources(closed).collections).toEqual(before.collections);
+    expect(sources(closed).cashMovements).toEqual(before.cashMovements);
+    expect(sources(closed).refunds).toEqual(before.refunds);
     expect(sources(closed).drawerSessions).toEqual(before.drawerSessions);
     const firstSnapshot = structuredClone(day.snapshots[0]);
 
@@ -325,7 +331,8 @@ describe("unified daily closing", () => {
     expect(reopenedDay.snapshots).toHaveLength(1);
     expect(reopenedDay.snapshots[0]).toEqual(firstSnapshot);
     expect(sources(reopened).bills).toEqual(before.bills);
-    expect(sources(reopened).payments).toEqual(before.payments);
+    expect(sources(reopened).transactions).toEqual(before.transactions);
+    expect(sources(reopened).cashMovements).toEqual(before.cashMovements);
   });
   it("retains a legitimate unpaid invoice without silently settling it", () => {
     const state = opened();
