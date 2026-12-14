@@ -275,11 +275,7 @@ function POS() {
     setOrderIsland((current) => {
       // Keep the definitive order outcome rather than replacing it with routine print progress.
       // A new operational warning must still be visible.
-      if (
-        kind !== "warning" &&
-        current &&
-        ["placed", "saved", "failed"].includes(current.kind)
-      ) {
+      if (kind !== "warning" && current && ["placed", "saved", "failed"].includes(current.kind)) {
         return current;
       }
       return {
@@ -751,7 +747,8 @@ function POS() {
     !billedOrderIds.has(activeOrder.id) &&
     hasPermission(permissions.ordersCancel) &&
     backendStatus === "synced" &&
-    !hasUnsentItems &&
+    !Object.entries(lines).some(([id, qty]) => qty > (sentQuantities[id] ?? 0)) &&
+    activeOrder.lines.every((line) => line.sentAt || line.productionStatus === "CANCELLED") &&
     !orderActionBusy &&
     activeMutationCount === 0 &&
     pendingSyncCount === 0 &&
