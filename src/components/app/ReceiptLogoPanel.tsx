@@ -12,7 +12,7 @@ import {
   toPrintableLogo,
   type PrintableReceiptLogo,
 } from "@/lib/receipt-logo";
-import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
+import { Btn, InfoTip, Panel, PanelHead, Status } from "@/components/app/ui";
 
 type Scope = "COMPANY" | "BRANCH";
 type SavedLogo = PrintableReceiptLogo & { updatedAt: string };
@@ -205,18 +205,19 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
             </div>
             {draft && (
               <div className="space-y-3 rounded-lg border border-border bg-secondary/30 p-3">
-                <div className="font-semibold">
+                <div className="flex items-center gap-1 font-semibold">
                   {draft.scope === "BRANCH" ? `New ${branch} logo` : "New company logo"}: how it
                   will print
+                  <InfoTip label="About logo printing">
+                    Thermal printers print black only. Simple, high-contrast logos print best.
+                  </InfoTip>
                 </div>
                 <img
                   src={draftImage}
                   alt="New logo in black and white"
                   className="h-32 w-full rounded-md border border-border bg-white object-contain p-3 [image-rendering:pixelated]"
                 />
-                <p className="text-[12px] text-muted-foreground">
-                  Thermal printers print black only. Simple, high-contrast logos print best.
-                </p>
+
                 <div className="flex flex-wrap gap-2">
                   <Btn
                     disabled={busy}

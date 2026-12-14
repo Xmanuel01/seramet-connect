@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAppContext } from "@/lib/app-context";
 import { getSerametAccessToken } from "@/lib/access-token";
-import { Btn } from "@/components/app/ui";
+import { Btn, InfoTip } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -108,8 +108,11 @@ export function EmployeeStationAccess({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Preparation stations: {name}</DialogTitle>
-          <DialogDescription>
-            Active branch only. No selected stations means no preparation-ticket access.
+          <DialogDescription className="flex items-center gap-1">
+            Active branch only.
+            <InfoTip label="About station access">
+              No selected stations means no preparation-ticket access.
+            </InfoTip>
           </DialogDescription>
         </DialogHeader>
         {stations.map((station) => (

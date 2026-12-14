@@ -233,7 +233,12 @@ function Payroll() {
               money
               invert={total("lateDeduction") > 0}
             />
-            <Metric label="Net pay" value={Math.round(total("netPay"))} money />
+            <Metric
+              label="Net pay"
+              value={Math.round(total("netPay"))}
+              money
+              info="Monthly pay less late minutes at each employee's per-minute rate (26 days of 8 hours). Taxes and statutory deductions aren't included."
+            />
           </div>
           {notice && (
             <p
@@ -314,10 +319,6 @@ function Payroll() {
               </tbody>
             </table>
           </Panel>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Net pay is monthly pay less late minutes at each employee&apos;s per-minute rate (26
-            days of 8 hours). Taxes and statutory deductions aren&apos;t included.
-          </p>
         </>
       )}
     </AppShell>

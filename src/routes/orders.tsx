@@ -221,10 +221,7 @@ function Orders() {
         <Metric label="Completed refunds" value={financials.completedRefunds} money invert />
         <Metric label="Cancelled orders" value={cancelled} invert />
       </div>
-      <p className="mt-2 text-[12px] text-muted-foreground">
-        Open order value counts held and kitchen orders that are not yet paid. Paid sales are before
-        refunds. For revenue in your books, see Finance.
-      </p>
+
       {operationNotice && (
         <div className="mt-3 rounded-md border border-border bg-card px-3 py-2 text-[13px]">
           {operationNotice}
@@ -372,9 +369,7 @@ function Orders() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{detailsOrder?.id ?? "Order details"}</DialogTitle>
-            <DialogDescription>
-              Read-only order details. Use the existing authorized actions for changes.
-            </DialogDescription>
+            <DialogDescription className="flex items-center gap-1">Read only</DialogDescription>
           </DialogHeader>
           {detailsOrder && (
             <div className="max-h-[60vh] space-y-3 overflow-y-auto text-[13px]">

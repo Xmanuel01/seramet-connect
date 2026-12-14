@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, FileSpreadsheet, Pencil, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
+import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -821,9 +821,11 @@ function RecipeImportDialog({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="font-semibold">Canonical recipe spreadsheet</div>
-              <div className="mt-1 text-[12px] text-muted-foreground">
-                CSV or XLSX. One row per ingredient; repeat recipe-level fields for every
-                ingredient.
+              <div className="mt-1 flex items-center gap-1 text-[12px] text-muted-foreground">
+                CSV or XLSX
+                <InfoTip label="File layout">
+                  One row per ingredient; repeat recipe-level fields for every ingredient.
+                </InfoTip>
               </div>
             </div>
             <Btn
