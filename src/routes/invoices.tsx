@@ -170,6 +170,7 @@ function Invoices() {
   const [tenderCurrency, setTenderCurrency] = useState("");
   const [fxQuote, setFxQuote] = useState<FxPaymentQuote | null>(null);
   const [settling, setSettling] = useState(false);
+  const settlementInFlight = useRef(false);
   const [receiptPrompt, setReceiptPrompt] = useState<BillingRecord | null>(null);
   const [printPreview, setPrintPreview] = useState<PrintPreviewState | null>(null);
   const [emailInvoice, setEmailInvoice] = useState<{ id: string; scope: string } | null>(null);
@@ -469,7 +470,7 @@ function Invoices() {
   };
 
   const openSettle = (invoice: BillingRecord) => {
-    if (!loadedLocally(invoice)) return;
+    if (!canCollect || settlementInFlight.current || !loadedLocally(invoice)) return;
     setSettleInvoice(invoice);
     setSettlementMethod(
       settlementService.recommendMethod(activeTenantId, invoice, state)?.id ??
@@ -499,13 +500,22 @@ function Invoices() {
     };
   };
 
+  const confirmedInvoice = (
+    result: Awaited<ReturnType<typeof mutate>>,
+    invoice: BillingRecord,
+  ) => {
+    if (scopeRef.current !== scope) throw new UserFacingError("Branch changed. Verify the payment on the original branch.");
+    const saved = result?.state?.bills.find((bill) => bill.id === invoice.id);
+    if (!saved || (result && "offline" in result && result.offline))
+      throw new UserFacingError("Payment confirmation unavailable. Verify the invoice before retrying.");
+    return saved;
+  };
+
   const settleInForeignCash = async (
     invoice: BillingRecord,
     amount: number,
     paymentMethodId: string,
   ) => {
-    if (settling) return;
-    setSettling(true);
     try {
       const amountMinor = parseMajorAmount(amount, currency);
       // First press: lock the rate so the cashier can tell the customer what to pay.
@@ -528,6 +538,7 @@ function Invoices() {
         };
         if (!response.ok || !body.quote)
           throw new RequestError(response.ok ? 502 : response.status, body.message ?? "");
+        if (scopeRef.current !== scope) return;
         setFxQuote(body.quote);
         return;
       }
@@ -538,7 +549,7 @@ function Invoices() {
         setWarning("Cash received is less than the amount due in this currency.");
         return;
       }
-      await mutate("applyConfiguredPayment", {
+      const result = await mutate("applyConfiguredPayment", {
         invoiceId: invoice.id,
         paymentMethodId,
         amountMinor,
@@ -547,22 +558,25 @@ function Invoices() {
         tenderCurrency: fxQuote.tenderCurrency,
         tenderedAmountMinor: tenderedMinor,
       });
+      const saved = confirmedInvoice(result, invoice);
       const changeMinor = tenderedMinor - fxQuote.tenderAmountMinor;
       setChangeGiven(
         changeMinor > 0 ? formatMinor(changeMinor, fxQuote.tenderCurrency, activeLocale()) : "",
       );
-      setReceiptPrompt(invoice);
+      if (saved.paymentStatus === "PAID") setReceiptPrompt(saved);
+      else setNotice(`Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`);
       setSettleInvoice(null);
     } catch (error) {
       // A rejected or expired rate is dropped so the next press asks for a fresh one.
       setFxQuote(null);
-      setWarning(reportError(error, "Couldn't take payment in this currency. Try again."));
-    } finally {
-      setSettling(false);
+      setSettleInvoice(null);
+      setWarning(reportError(error, "Payment not confirmed. Check the invoice before retrying."));
     }
   };
 
-  const splitMethods = settlementMethods.filter((method) => !method.metadata["providerOperation"]);
+  const splitMethods = settlementMethods.filter(
+    (method) => settlementService.disposition(method) === "CONFIRMED",
+  );
   const startSplit = () => {
     if (!settleInvoice) return;
     const outstanding = settleInvoice.total - settleInvoice.paid;
@@ -594,13 +608,13 @@ function Invoices() {
         return;
       }
     }
-    setSettling(true);
     let recorded = 0;
+    let latestInvoice = settleInvoice;
     try {
       // One payment per part, in order. If one fails, the parts before it stay recorded and
       // the invoice stays open for the rest, so nothing is charged twice.
       for (const [index, row] of rows.entries()) {
-        await mutate("settleInvoice", {
+        const result = await mutate("settleInvoice", {
           input: {
             tenantId: activeTenantId,
             invoiceId: settleInvoice.id,
@@ -612,24 +626,26 @@ function Invoices() {
             cashier: currentUser.name,
           },
         });
-        recorded += row.amount;
+        const saved = confirmedInvoice(result, settleInvoice);
+        if (parseMajorAmount(saved.paid - latestInvoice.paid, currency) !== parseMajorAmount(row.amount, currency))
+          throw new UserFacingError("Payment amount not confirmed. Check the invoice before continuing.");
+        latestInvoice = saved;
+        recorded = saved.paid - settleInvoice.paid;
       }
     } catch (error) {
       setWarning(
         recorded > 0
-          ? `${formatMoney(recorded)} was recorded; the rest wasn't. Settle the remaining ${formatMoney(
+          ? `${formatMoney(recorded)} was confirmed. Check whether the next part was recorded; verify the remaining ${formatMoney(
               outstanding - recorded,
-            )} again.`
-          : reportError(error, "Couldn't record the payment. Try again."),
+            )} only after verifying the latest payment status.`
+          : reportError(error, "Payment not confirmed. Check the invoice before retrying."),
       );
-      setSettling(false);
       setSettleInvoice(null);
       return;
     }
-    setSettling(false);
-    if (recorded >= outstanding - 0.001) {
+    if (latestInvoice.paymentStatus === "PAID") {
       setChangeGiven("");
-      setReceiptPrompt(settleInvoice);
+      setReceiptPrompt(latestInvoice);
     } else {
       setWarning(
         `${formatMoney(recorded)} recorded. ${formatMoney(outstanding - recorded)} is still owed.`,
@@ -638,14 +654,15 @@ function Invoices() {
     setSettleInvoice(null);
   };
 
-  const confirmSettlement = async () => {
+  const performSettlement = async () => {
     if (!settleInvoice) return;
     if (splitMode) {
       await confirmSplit();
       return;
     }
     if (settlementMethod === "PENDING") {
-      await mutate("markBillPending", { invoiceId: settleInvoice.id, module: "Invoices" });
+      const result = await mutate("markBillPending", { invoiceId: settleInvoice.id, module: "Invoices" });
+      confirmedInvoice(result, settleInvoice);
       setSettleInvoice(null);
       return;
     }
@@ -712,8 +729,9 @@ function Invoices() {
       setSettleInvoice(null);
       return;
     }
+    let saved: BillingRecord;
     try {
-      await mutate("settleInvoice", {
+      const result = await mutate("settleInvoice", {
         input: {
           tenantId: activeTenantId,
           invoiceId: settleInvoice.id,
@@ -723,19 +741,38 @@ function Invoices() {
           cashier: currentUser.name,
         },
       });
+      saved = confirmedInvoice(result, settleInvoice);
     } catch (error) {
-      setWarning(reportError(error, "Couldn't record the payment. Try again."));
+      setSettleInvoice(null);
+      setWarning(reportError(error, "Payment not confirmed. Check the invoice before retrying."));
       return;
     }
     if (disposition === "CONFIRMED") {
       setChangeGiven(change > 0 ? formatMoney(change) : "");
-      setReceiptPrompt(settleInvoice);
+      if (saved.paymentStatus === "PAID") setReceiptPrompt(saved);
+      else setNotice(`Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`);
     } else if (disposition === "AWAITING_VERIFICATION") {
       setWarning("Reference saved. It's marked paid once checked.");
     } else if (disposition === "ON_ACCOUNT") {
       setWarning("Added to the customer's account.");
     }
     setSettleInvoice(null);
+  };
+
+  const confirmSettlement = async () => {
+    if (!canCollect || !settleInvoice || settlementInFlight.current) return;
+    settlementInFlight.current = true;
+    setSettling(true);
+    try {
+      await performSettlement();
+    } catch (error) {
+      if (scopeRef.current !== scope) return;
+      setSettleInvoice(null);
+      setWarning(reportError(error, "Payment not confirmed. Check the invoice before retrying."));
+    } finally {
+      settlementInFlight.current = false;
+      setSettling(false);
+    }
   };
 
   return (
@@ -1021,7 +1058,10 @@ function Invoices() {
           setNotice("Void recorded. Invoice and kitchen records updated.");
         }}
       />
-      <Dialog open={!!settleInvoice} onOpenChange={(open) => !open && setSettleInvoice(null)}>
+      <Dialog
+        open={!!settleInvoice}
+        onOpenChange={(open) => !open && !settlementInFlight.current && setSettleInvoice(null)}
+      >
         <DialogContent className="max-w-[560px] border-border bg-card">
           <DialogHeader>
             <DialogTitle>Settle invoice</DialogTitle>
@@ -1286,8 +1326,8 @@ function Invoices() {
                 </div>
               )}
               <div className="flex justify-end gap-2 border-t border-border pt-4">
-                <Btn onClick={() => setSettleInvoice(null)}>Cancel</Btn>
-                <Btn variant="primary" disabled={settling} onClick={confirmSettlement}>
+                <Btn onClick={() => setSettleInvoice(null)} disabled={settling}>Cancel</Btn>
+                <Btn variant="primary" disabled={settling || !canCollect} onClick={confirmSettlement}>
                   {splitMode
                     ? "Record payments"
                     : settlementMethod === "PENDING"
