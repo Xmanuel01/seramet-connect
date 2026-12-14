@@ -21,6 +21,15 @@ type RecordByKind = {
   REPLAY: IntegrationReplay;
 };
 
+/** Statuses an inbound order event can be left in when it still needs an attempt. */
+export const INBOUND_RECOVERY_STATUSES: string[] = ["RETRY_PENDING", "RECEIVED", "PROCESSING"];
+/** Marketplace order webhooks; the only inbound events the runtime retries itself. */
+export const INBOUND_RECOVERY_EVENT_TYPES: string[] = [
+  "ORDER_CREATED",
+  "ORDER_UPDATED",
+  "ORDER_CANCELLED",
+];
+
 export type IntegrationRepository = {
   migrate(): Promise<void>;
   appendEvent(event: IntegrationEvent): Promise<void>;
@@ -39,6 +48,16 @@ export type IntegrationRepository = {
     id: string,
     update: Partial<Omit<IntegrationEvent, "id" | "tenantId" | "payload" | "createdAt">>,
   ): Promise<IntegrationEvent>;
+  /**
+   * Inbound order events received at or after `since` that may still need an attempt
+   * (RETRY_PENDING, or RECEIVED/PROCESSING from a worker that stopped), oldest first. Replays
+   * are left out. Not capped by the general event listing limit.
+   */
+  listInboundRecoveryEvents(
+    tenantId: string,
+    since: string,
+    limit: number,
+  ): Promise<IntegrationEvent[]>;
   getIdempotency(
     tenantId: string,
     connectionId: string,
@@ -162,6 +181,19 @@ class MemoryIntegrationRepository implements IntegrationRepository {
     };
     this.records.EVENT.set(key(tenantId, id), next);
     return clone(next);
+  }
+  async listInboundRecoveryEvents(tenantId: string, since: string, limit: number) {
+    return this.list("EVENT", tenantId)
+      .filter(
+        (row) =>
+          row.direction === "INBOUND" &&
+          INBOUND_RECOVERY_STATUSES.includes(row.status) &&
+          INBOUND_RECOVERY_EVENT_TYPES.includes(row.eventType) &&
+          !row.responseMetadata?.["replayOf"] &&
+          row.receivedAt >= since,
+      )
+      .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
+      .slice(0, limit);
   }
   async getIdempotency(tenantId: string, connectionId: string, idempotencyKey: string) {
     const id = `${connectionId}:${idempotencyKey}`;
@@ -527,6 +559,28 @@ class D1IntegrationRepository implements IntegrationRepository {
       )
       .run();
     return next;
+  }
+  async listInboundRecoveryEvents(tenantId: string, since: string, limit: number) {
+    await this.migrate();
+    const statuses = INBOUND_RECOVERY_STATUSES.map(() => "?").join(", ");
+    const types = INBOUND_RECOVERY_EVENT_TYPES.map(() => "?").join(", ");
+    const result = await this.db
+      .prepare(
+        `SELECT payload_json FROM provider_events
+         WHERE tenant_id = ? AND direction = 'INBOUND' AND status IN (${statuses})
+           AND event_type IN (${types}) AND received_at >= ?
+           AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL
+         ORDER BY received_at ASC LIMIT ?`,
+      )
+      .bind(
+        tenantId,
+        ...INBOUND_RECOVERY_STATUSES,
+        ...INBOUND_RECOVERY_EVENT_TYPES,
+        since,
+        Math.max(1, Math.min(500, limit)),
+      )
+      .all<{ payload_json: string }>();
+    return (result.results ?? []).map((row) => JSON.parse(row.payload_json) as IntegrationEvent);
   }
   async getIdempotency(tenantId: string, connectionId: string, idempotencyKey: string) {
     return this.get("IDEMPOTENCY", tenantId, `${connectionId}:${idempotencyKey}`);

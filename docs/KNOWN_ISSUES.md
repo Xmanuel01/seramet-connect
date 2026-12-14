@@ -65,3 +65,27 @@ instead of holding them. Inbound order events now retry with backoff (30 s, 1, 2
 Still required to go live: owner-approved deploy, then publish the menu to the
 Uber store (or set the unmapped-item policy to manager review) and place a fresh
 sandbox order end to end.
+
+Owner: Xmanuel01. PR: [#304](https://github.com/Xmanuel01/seramet-connect/pull/304).
+Affected code: `src/integrations/runtime/integration-runtime.ts` (`handleWebhook`,
+`runInboundEvent`, `failInboundAttempt`, `reclaimInboundEvent`,
+`processDueInboundRetries`, `replayEvent`, `mapItems`, `deadLetterEvent`),
+`src/integrations/runtime/integration-repository.ts` (`replaceIdempotency`,
+`listInboundRecoveryEvents`), `src/server/workers.ts` (INTEGRATION_OUTBOX_RECOVERY),
+`src/integrations/delivery/uber-eats/adapter.ts` (`normalizeUberItem`, `serializeUberMenu`).
+Acceptance tests: "Marketplace order delivery hardening" in
+`src/integrations/pass-2-integration-engine.test.ts` and the Uber `external_data`
+case in `src/integrations/pass-3-provider-contracts.test.ts`.
+
+Review of 527fa2c (Sourcery) found further cases, addressed in the next commit:
+a redelivery before the backoff used up attempts; a stale attempt could release or
+overwrite a newer attempt's claim; a claim saved without its event was answered as a
+duplicate forever; RECEIVED/PROCESSING events from a stopped worker were never swept;
+the sweep read only the newest 500 events; setup failures in the sweep retried
+forever; a catalog outage rejected valid orders; a health write failure marked a
+processed order for retry; the dead letter was written after the terminal status;
+replay of an update on an imported order was skipped and left its dead letter open;
+Retry-After was capped at 10 minutes; and the sweep query matched `replayOf` anywhere
+in the payload. A second POS order for one marketplace order is still prevented by
+the unique index `uq_authoritative_marketplace_external_order` (confirmed present in
+production on 2026-12-14); the claim lease is now 5 minutes.

@@ -1,4 +1,5 @@
 import { createIntegrationRuntime } from "@/integrations/runtime/create-runtime";
+import { INBOUND_RECOVERY_WINDOW_MS } from "@/integrations/runtime/integration-runtime";
 import type { SerametEnv } from "@/lib/seramet-auth";
 import type { DurableQueueBatch, DurableQueueMessage } from "@/server/environment";
 import { structuredServerLog } from "@/server/logging";
@@ -416,9 +417,12 @@ export async function findTenantsWithSweepWork(
          WHERE status IN ('PENDING', 'RETRY_PENDING') AND next_attempt_at <= ?
          UNION
          SELECT DISTINCT tenant_id FROM provider_events
-         WHERE direction = 'INBOUND' AND status = 'RETRY_PENDING'
-           AND payload_json NOT LIKE '%"replayOf"%'`,
-        [now],
+         WHERE direction = 'INBOUND'
+           AND status IN ('RETRY_PENDING', 'RECEIVED', 'PROCESSING')
+           AND event_type IN ('ORDER_CREATED', 'ORDER_UPDATED', 'ORDER_CANCELLED')
+           AND received_at >= ?
+           AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL`,
+        [now, new Date(at.getTime() - INBOUND_RECOVERY_WINDOW_MS).toISOString()],
       ),
     // M-Pesa prompts the customer hasn't answered yet.
     PAYMENT_PROMPT_STATUS_CHECK: () =>
