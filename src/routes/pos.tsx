@@ -21,6 +21,7 @@ import { OrderIsland, type OrderIslandNotice } from "@/components/app/OrderIslan
 import { PanelResizeHandle } from "@/components/app/PanelResizeHandle";
 import { usePanelWidth } from "@/hooks/use-panel-width";
 import { PosCustomerPicker } from "@/components/app/PosCustomerPicker";
+import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { orderChannelDispatchError } from "@/orders/order-channel-service";
 import { UpcomingScheduledOrders } from "@/components/app/UpcomingScheduledOrders";
 import { branchLocalTimeToIso } from "@/orders/scheduled-orders";
@@ -60,6 +61,7 @@ import {
   nextTransactionRecordId,
   TransactionEngine,
   type OrderDraft,
+  type TransactionLine,
   type TransactionOrder,
 } from "@/lib/transaction-engine";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
@@ -245,6 +247,13 @@ function POS() {
   const kotAcknowledgeRef = useRef<Promise<void>>(Promise.resolve());
   const [orderActionBusy, setOrderActionBusy] = useState(false);
   const [billConfirmOpen, setBillConfirmOpen] = useState(false);
+  const [posVoidTarget, setPosVoidTarget] = useState<{
+    id: string;
+    label: string;
+    lines: TransactionLine[];
+    revision: number;
+    scope: string;
+  } | null>(null);
   const [lines, setLines] = useState<Record<string, number>>(recoveredDraft?.lines ?? {});
   const [recipientName, setRecipientName] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
@@ -735,6 +744,33 @@ function POS() {
     ),
   );
   const hasUnsentItems = items.some((line) => line.qty > (sentQuantities[line.p.id] ?? 0));
+  const mayVoidSentItems = Boolean(
+    activeOrder &&
+    activeOrder.paymentStatus === "UNPAID" &&
+    !activeOrder.externalSource &&
+    !billedOrderIds.has(activeOrder.id) &&
+    hasPermission(permissions.ordersCancel) &&
+    backendStatus === "synced" &&
+    !hasUnsentItems &&
+    !orderActionBusy &&
+    activeMutationCount === 0 &&
+    pendingSyncCount === 0 &&
+    !offlineReplayInProgress,
+  );
+
+  const cancellableSentLines = (productId: string) => {
+    if (!activeOrder || !mayVoidSentItems) return [];
+    const activeLines = activeOrder.lines.filter((line) => line.productionStatus !== "CANCELLED");
+    const candidates = activeLines.filter(
+      (line) =>
+        line.productId === productId &&
+        line.sentAt &&
+        (line.productionStatus ?? "NEW") === "NEW",
+    );
+    // Never cancel the entire order by accident. Last-item replacement needs an atomic
+    // substitution workflow rather than a void followed by a separate add.
+    return candidates.length < activeLines.length ? candidates : [];
+  };
   // An order is billed once it has been to the kitchen and nothing new is waiting to go.
   const appBooked = activeOrder?.paymentStatus === "PROVIDER_RECEIVABLE";
   const billReady = canPrintBill && !hasUnsentItems && !appBooked;
@@ -2122,6 +2158,8 @@ function POS() {
               )}
               {items.map((l) => {
                 const sentQuantity = sentQuantities[l.p.id] ?? 0;
+                const removableSentLines = cancellableSentLines(l.p.id);
+                const removesUnsent = l.qty > sentQuantity;
                 return (
                   <div key={l.p.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 px-4 py-3">
                     <div className="min-w-0">
@@ -2164,10 +2202,29 @@ function POS() {
                       </span>
                       <button
                         type="button"
-                        aria-label={`Remove unsent ${l.p.name}`}
-                        title={sentQuantity > 0 ? "Remove unsent quantity only" : "Remove item"}
-                        disabled={l.qty <= sentQuantity || orderActionBusy}
+                        aria-label={`Remove ${l.p.name}`}
+                        title={
+                          removesUnsent
+                            ? sentQuantity > 0
+                              ? "Remove unsent quantity only"
+                              : "Remove item"
+                            : removableSentLines.length
+                              ? "Remove sent items (reason required)"
+                              : "Sent item locked; use authorized order correction"
+                        }
+                        disabled={orderActionBusy || (!removesUnsent && !removableSentLines.length)}
                         onClick={() => {
+                          if (!removesUnsent) {
+                            if (!activeOrder || !removableSentLines.length) return;
+                            setPosVoidTarget({
+                              id: activeOrder.id,
+                              label: "order",
+                              lines: removableSentLines,
+                              revision: transactionRevision,
+                              scope: `${activeTenantId}:${branchId}`,
+                            });
+                            return;
+                          }
                           bump(l.p.id, -(l.qty - sentQuantity));
                           if (!sentQuantity) {
                             setItemNotes((current) => {
@@ -2268,6 +2325,61 @@ function POS() {
           </aside>
         </div>
         <OrderIsland notice={orderIsland} onDismiss={dismissOrderIsland} />
+        <VoidOrderDialog
+          key={posVoidTarget?.id ?? "closed"}
+          target={posVoidTarget}
+          itemsOnly
+          onClose={() => setPosVoidTarget(null)}
+          onVoid={async (lineIds, reason) => {
+            if (
+              !posVoidTarget ||
+              !activeOrder ||
+              !mayVoidSentItems ||
+              orderActionRef.current ||
+              posVoidTarget.id !== activeOrder.id ||
+              posVoidTarget.scope !== `${activeTenantId}:${branchId}` ||
+              posVoidTarget.revision !== transactionRevision ||
+              !lineIds?.length ||
+              lineIds.some((id) => !posVoidTarget.lines.some((line) => line.id === id))
+            )
+              throw new Error("Order changed or is unavailable. Reopen it before removing items.");
+            const baseline = orderBaseline.current;
+            if (!baseline || (await digestOrder(activeOrder)) !== baseline.digest)
+              throw new Error("Order changed. Reopen it before removing items.");
+            orderActionRef.current = true;
+            setOrderActionBusy(true);
+            try {
+              const result = await mutateBackendTransaction(
+                "voidOrder",
+                { orderId: activeOrder.id, lineIds, reason },
+                undefined,
+                undefined,
+                posVoidTarget.revision,
+              );
+              if (!result || "offline" in result)
+                throw new Error("Removal not confirmed. Check the saved order before retrying.");
+              const saved = result.state.orders.find((order) => order.id === activeOrder.id);
+              if (!saved || saved.status === "CANCELLED")
+                throw new Error("Check the saved order before continuing.");
+              setLines(
+                saved.lines.reduce<Record<string, number>>((quantities, line) => {
+                  if (line.productId && line.productionStatus !== "CANCELLED")
+                    quantities[line.productId] = (quantities[line.productId] ?? 0) + line.quantity;
+                  return quantities;
+                }, {}),
+              );
+              orderBaseline.current = {
+                revision: result.revision ?? transactionRevision,
+                digest: await digestOrder(saved),
+              };
+              setBaselineEpoch((value) => value + 1);
+              showOrderIsland("success", "Removal recorded · check kitchen cancellation", false);
+            } finally {
+              orderActionRef.current = false;
+              setOrderActionBusy(false);
+            }
+          }}
+        />
         <Dialog open={tablePickerOpen} onOpenChange={setTablePickerOpen}>
           <DialogContent className="max-w-[920px] border-border bg-card">
             <DialogHeader>
