@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AlertTriangle, Check, Clock3, RefreshCw, Store, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
+import { Btn, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
 import { formatDateTime, formatMoney } from "@/lib/currency";
 import { getSerametAccessToken } from "@/lib/access-token";
@@ -28,7 +28,6 @@ import { parseMarketplaceConnectionConfig } from "@/integrations/marketplace/typ
 import {
   availabilityLabel,
   orderStage,
-  orderStages,
   prepCountdown,
   marketplacePreparationLabel,
   matchesMarketplaceReceiptDate,
@@ -339,9 +338,8 @@ function MarketplaceControlCentre() {
             ageMinutes >= slaMinutes),
       };
     });
-  const allOrders = branchOrders
+  const filteredOrders = branchOrders
     .filter((order) => providerFilter === "ALL" || order.source.connectionId === providerFilter)
-    .filter((order) => statusFilter === "ALL" || order.progress.progress === statusFilter)
     .filter((order) =>
       matchesMarketplaceReceiptDate(
         order.source.receivedAt,
@@ -360,24 +358,48 @@ function MarketplaceControlCentre() {
     )
     .sort((a, b) => b.source.receivedAt.localeCompare(a.source.receivedAt));
 
-  const marketplaceOrders = allOrders.filter((order) => {
-    if (history) return order.progress.closed;
-    return stage === "All active"
-      ? !order.progress.closed
-      : orderStage(order, diagnostics.outbox) === stage;
+  const completedOnCurrentDay = (order: (typeof branchOrders)[number]) =>
+    Boolean(
+      order.source.completedAt &&
+      businessDateForTimestamp(order.source.completedAt, orderTimeZone(order)) ===
+        businessDateForTimestamp(now, orderTimeZone(order)),
+    );
+  const marketplaceOrders = filteredOrders.filter((order) => {
+    if (history) {
+      return (
+        order.progress.closed &&
+        (stage !== "Completed" || completedOnCurrentDay(order)) &&
+        (statusFilter === "ALL" || order.progress.progress === statusFilter)
+      );
+    }
+    return (
+      !order.progress.closed &&
+      (stage === "All active" || orderStage(order, diagnostics.outbox) === stage)
+    );
   });
 
-  const storeOrders = branchOrders.filter(
-    (order) => providerFilter === "ALL" || order.source.connectionId === providerFilter,
-  );
-  const stageCount = (value: OrderStage) =>
-    storeOrders.filter((order) => orderStage(order, diagnostics.outbox) === value).length;
-  const completedToday = storeOrders.filter(
-    (order) =>
-      order.source.completedAt &&
-      businessDateForTimestamp(order.source.completedAt, timeZone) ===
-        businessDateForTimestamp(now, timeZone),
-  ).length;
+  const orderCards: { stage: OrderStage; label: string; count: number }[] = [
+    { stage: "New", label: "New orders", count: 0 },
+    { stage: "Preparing", label: "Preparing", count: 0 },
+    { stage: "Ready", label: "Ready", count: 0 },
+    { stage: "Scheduled", label: "Scheduled", count: 0 },
+    { stage: "Collected", label: "Collected", count: 0 },
+    { stage: "Completed", label: "Completed today", count: 0 },
+  ];
+  for (const order of filteredOrders) {
+    const cardStage = order.progress.closed
+      ? (completedOnCurrentDay(order) ? "Completed" : null)
+      : orderStage(order, diagnostics.outbox);
+    const card = orderCards.find((candidate) => candidate.stage === cardStage);
+    if (card) card.count++;
+  }
+  const selectOrderCard = (next: OrderStage) => {
+    const isSelected = stage === next && (next === "Completed" ? history : !history);
+    setStatusFilter("ALL");
+    setSelectedOrderId("");
+    setTab(next === "Completed" ? "HISTORY" : "ORDERS");
+    setStage(isSelected ? "All active" : next);
+  };
   const openExceptions = diagnostics.deadLetters.filter((letter) => letter.status === "OPEN");
   const selectedProvider = providers.find(
     (provider) => provider.id === selectedConnection?.providerId,
@@ -770,13 +792,6 @@ function MarketplaceControlCentre() {
           Test mode · sample orders
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Metric label="New orders" value={stageCount("New")} />
-        <Metric label="Preparing" value={stageCount("Preparing")} />
-        <Metric label="Ready" value={stageCount("Ready")} />
-        <Metric label="Completed today" value={completedToday} />
-      </div>
-
       <div className="mt-4 flex gap-1 overflow-x-auto border-b border-border pb-2">
         {(
           [
@@ -826,37 +841,28 @@ function MarketplaceControlCentre() {
 
       {(tab === "ORDERS" || tab === "HISTORY") && (
         <>
-          {!history && (
-            <div
-              role="tablist"
-              aria-label="Order stage"
-              className="my-4 flex gap-2 overflow-x-auto pb-2"
-            >
-              {orderStages
-                .filter((value) => value !== "Completed")
-                .map((value) => (
-                  <button
-                    key={value}
-                    role="tab"
-                    aria-selected={stage === value && !history}
-                    onClick={() => {
-                      setStage(value);
-                    }}
-                    className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm ${stage === value && !history ? "border-primary text-primary font-semibold" : "border-transparent text-muted-foreground"}`}
-                  >
-                    {value} (
-                    {
-                      allOrders.filter((order) =>
-                        value === "All active"
-                          ? !order.progress.closed
-                          : orderStage(order, diagnostics.outbox) === value,
-                      ).length
-                    }
-                    )
-                  </button>
-                ))}
-            </div>
-          )}
+          <div className="my-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+            {orderCards.map((card) => {
+              const selected =
+                stage === card.stage && (card.stage === "Completed" ? history : !history);
+              return (
+                <button
+                  key={card.stage}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => selectOrderCard(card.stage)}
+                  className={`min-w-0 rounded-xl border p-3 text-left shadow-card transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/60"}`}
+                >
+                  <div className="text-[11px] font-semibold text-muted-foreground">
+                    {card.label}
+                  </div>
+                  <div className="num mt-1.5 text-[20px] font-bold leading-none">
+                    {card.count.toLocaleString()}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
           {selectedOrder?.externalSource && (
             <section className="my-4 space-y-3 rounded-xl border border-border bg-card p-4 shadow-card">
               <div className="flex items-center justify-between gap-3">
@@ -1132,25 +1138,27 @@ function MarketplaceControlCentre() {
                 ]}
               />
             </label>
-            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
-              Order status
-              <Select
-                value={statusFilter}
-                onChange={setStatusFilter}
-                options={[
-                  "ALL",
-                  "Review",
-                  "Accepted",
-                  "Scheduled",
-                  "Kitchen queued",
-                  "Preparing",
-                  "Ready",
-                  "Collected",
-                  "Fulfilled",
-                  "Cancelled",
-                ].map((value) => ({ value, label: value === "ALL" ? "All statuses" : value }))}
-              />
-            </label>
+            {history && (
+              <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+                Order status
+                <Select
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={[
+                    "ALL",
+                    "Review",
+                    "Accepted",
+                    "Scheduled",
+                    "Kitchen queued",
+                    "Preparing",
+                    "Ready",
+                    "Collected",
+                    "Fulfilled",
+                    "Cancelled",
+                  ].map((value) => ({ value, label: value === "ALL" ? "All statuses" : value }))}
+                />
+              </label>
+            )}
             <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
               Search orders
               <input
@@ -1168,6 +1176,19 @@ function MarketplaceControlCentre() {
               {marketplaceOrders.length} orders ·{" "}
               {receivedFrom || receivedTo ? "Selected receipt dates" : "All receipt dates"}
             </span>
+            {stage !== "All active" && (
+              <button
+                type="button"
+                className="font-semibold text-primary"
+                onClick={() => {
+                  setStage("All active");
+                  setStatusFilter("ALL");
+                  setSelectedOrderId("");
+                }}
+              >
+                {history ? "All history" : "All active orders"}
+              </button>
+            )}
             <button
               type="button"
               className="font-semibold text-primary"
@@ -1200,7 +1221,13 @@ function MarketplaceControlCentre() {
           </div>
           <Panel>
             <PanelHead
-              title={history ? "Order history" : stage === "All active" ? "Active orders" : stage}
+              title={
+                history
+                  ? (stage === "Completed" ? "Completed today" : "Order history")
+                  : stage === "All active"
+                    ? "Active orders"
+                    : stage
+              }
             />
             <div className="hidden md:block overflow-x-auto">
               <DataTable
