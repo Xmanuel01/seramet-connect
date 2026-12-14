@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { formatTime, formatMoney } from "@/lib/currency";
+import { formatDate, formatTime, formatMoney } from "@/lib/currency";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { ordersDashboardFinancials } from "@/lib/orders-dashboard-financials";
 import { invoiceCandidatesForOrder, orderBusinessDate } from "@/lib/orders-interface";
@@ -267,6 +267,7 @@ function Orders() {
                 <div className="rounded-md bg-secondary/60 px-2 py-1.5">
                   <span className="text-muted-foreground">Created </span>
                   <span className="num font-semibold">
+                    {formatDate(order.createdAt, { dateStyle: "medium" }, undefined, branchTimeZone)}{" "}
                     {formatTime(
                       order.createdAt,
                       { hour: "2-digit", minute: "2-digit" },
@@ -342,7 +343,7 @@ function Orders() {
                     </button>
                   </TD>
                   <TD className="num text-muted-foreground">
-                    <div>{orderBusinessDate(order, branchTimeZone, cutoffMinutes)}</div>
+                    <div>{formatDate(order.createdAt, { dateStyle: "medium" }, undefined, branchTimeZone)}</div>
                     {formatTime(
                       order.createdAt,
                       { hour: "2-digit", minute: "2-digit" },
@@ -369,7 +370,9 @@ function Orders() {
                   <TD className="text-right text-muted-foreground">
                     {order.cancellation ? "Reason given" : ""}
                   </TD>
-                  <TD><Btn onClick={() => setDetailsOrderId(order.id)}>View</Btn></TD>
+                  <TD>
+                    <Btn onClick={() => setDetailsOrderId(order.id)}>View</Btn>
+                  </TD>
                 </tr>
               ))}
             </tbody>
