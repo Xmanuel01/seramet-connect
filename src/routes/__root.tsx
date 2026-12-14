@@ -16,8 +16,8 @@ import { AppProvider } from "@/lib/app-context";
 import { RouteAccessBoundary } from "@/components/app/RouteAccessBoundary";
 import {
   checkBuildStatus,
-  type BuildStatus,
   installStaleBuildRecovery,
+  type BuildStatus,
   isStaleBuildError,
   reloadForNewBuild,
 } from "@/lib/stale-build-recovery";
@@ -52,6 +52,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   useEffect(() => {
     if (!staleBuild) return;
     const controller = new AbortController();
+    setBuildStatus("unknown");
     const timeout = window.setTimeout(() => controller.abort(), 5_000);
     void checkBuildStatus(controller.signal).then((status) => {
       if (!controller.signal.aborted) setBuildStatus(status);
@@ -61,13 +62,17 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [staleBuild]);
+  }, [staleBuild, error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {staleBuild ? "Seramet was updated" : "This page didn't load"}
+          {staleBuild
+            ? buildStatus === "updated"
+              ? "A new Seramet version is available"
+              : "Seramet could not load this page"
+            : "This page didn't load"}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {staleBuild
@@ -93,6 +98,11 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
           </button>
           <a
             href="/"
+            onClick={(event) => {
+              if (staleBuild && !window.confirm("Leave this page? Unsaved changes may be lost.")) {
+                event.preventDefault();
+              }
+            }}
             className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
             Go home
