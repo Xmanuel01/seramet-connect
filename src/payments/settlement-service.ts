@@ -5,6 +5,7 @@ import {
 } from "@/lib/transaction-engine";
 import { parseMajorAmount } from "@/payments/money";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
+import { drawerForCashSale } from "@/payments/cash-drawer-selection";
 import {
   getConfigurationRepository,
   PlatformConfigurationError,
@@ -19,6 +20,8 @@ export type SettlementInput = {
   amount: number;
   reference?: string;
   cashier: string;
+  /** The signed-in cashier's user id, set by the server; their own drawer takes the cash. */
+  cashierId?: string;
   deviceId?: string;
 };
 
@@ -118,14 +121,17 @@ export class SettlementService {
     const allocation = [{ invoiceId: invoice.id, amountMinor }];
 
     if (method.category === "CASH") {
-      const drawer = next.paymentOperations?.drawerSessions.find(
-        (candidate) =>
-          candidate.tenantId === input.tenantId &&
-          candidate.branchId === branch.id &&
-          candidate.status === "OPEN",
-      );
-      if (!drawer) {
-        throw new PlatformConfigurationError("Open a cash drawer before collecting cash");
+      let drawer;
+      try {
+        drawer = drawerForCashSale(next, {
+          tenantId: input.tenantId,
+          branchId: branch.id,
+          ...(input.cashierId ? { cashierId: input.cashierId } : {}),
+        });
+      } catch (error) {
+        throw new PlatformConfigurationError(
+          error instanceof Error ? error.message : "Open a cash drawer before collecting cash",
+        );
       }
       return paymentOrchestrator.recordCash(next, {
         tenantId: input.tenantId,

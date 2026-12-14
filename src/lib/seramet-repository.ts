@@ -26,6 +26,7 @@ import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import { custodyLedger } from "@/payments/custody-ledger";
 import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { SettlementService } from "@/payments/settlement-service";
+import { drawerForCashSale, prepareDrawerCashMovement } from "@/payments/cash-drawer-selection";
 import {
   closeBusinessDay,
   reopenBusinessDay,
@@ -843,10 +844,11 @@ export function applyServerMutation(
       };
     }
     case "settleInvoice":
-      return settlementService.settle(
-        state,
-        input["input"] as Parameters<SettlementService["settle"]>[1],
-      );
+      return settlementService.settle(state, {
+        ...(input["input"] as Parameters<SettlementService["settle"]>[1]),
+        // Cash goes to the signed-in cashier's own drawer, never one named by the browser.
+        cashierId: actor.id,
+      });
     case "applyConfiguredPayment": {
       const invoiceId = String(input["invoiceId"]);
       const paymentMethodId = String(input["paymentMethodId"]);
@@ -888,13 +890,11 @@ export function applyServerMutation(
         throw new Error("Provider-initiated payments must use the integration runtime");
       }
       if (method.category === "CASH") {
-        const drawer = state.paymentOperations?.drawerSessions.find(
-          (candidate) =>
-            candidate.tenantId === actor.tenantId &&
-            candidate.branchId === actor.branchId &&
-            candidate.status === "OPEN",
-        );
-        if (!drawer) throw new Error("Open a cash drawer before collecting cash");
+        const drawer = drawerForCashSale(state, {
+          tenantId: actor.tenantId,
+          branchId: actor.branchId,
+          cashierId: actor.id,
+        });
         return paymentOrchestrator.recordCash(state, {
           tenantId: actor.tenantId,
           branchId: actor.branchId,
@@ -1458,6 +1458,21 @@ export function applyServerMutation(
       )
         throw new Error("Cannot open another cashier's drawer");
       return paymentOrchestrator.openDrawer(state, { ...requested, actor: actor.id });
+    }
+    case "recordDrawerCashMovement": {
+      const movement = prepareDrawerCashMovement(state, actor, input);
+      return paymentOrchestrator.addCashMovement(state, {
+        tenantId: actor.tenantId,
+        branchId: actor.branchId,
+        drawerSessionId: movement.drawer.id,
+        type: movement.type,
+        amountMinor: movement.amountMinor,
+        currency: movement.drawer.baseCurrency,
+        reason: movement.reason,
+        actor: actor.name,
+        // Recording cash in or out needs cash.adjust, so the recorder is the approver.
+        ...(movement.outflow ? { approvedBy: actor.name } : {}),
+      });
     }
     case "closePaymentDrawer": {
       const requested = input["input"] as Parameters<typeof paymentOrchestrator.closeDrawer>[1] & {

@@ -4132,6 +4132,7 @@ const financiallyLockedActions = new Set([
   "commitGuestOrderReview",
   "voidOrder",
   "openPaymentDrawer",
+  "recordDrawerCashMovement",
   "applyUnallocatedPayment",
   "collectCashPayment",
   "holdOrder",
