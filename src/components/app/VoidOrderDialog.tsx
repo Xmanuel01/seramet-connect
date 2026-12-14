@@ -109,19 +109,22 @@ export function VoidOrderDialog({
           {itemsOnly && (
             <fieldset className="grid gap-2">
               <legend className="mb-2 text-sm font-semibold">Reason</legend>
-              {["Item unavailable", "Customer changed order", "Incorrect item entered", "Other"].map(
-                (choice) => (
-                  <label key={choice} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="radio"
-                      name="pos-void-reason"
-                      checked={reasonChoice === choice}
-                      onChange={() => setReasonChoice(choice)}
-                    />
-                    {choice}
-                  </label>
-                ),
-              )}
+              {[
+                "Item unavailable",
+                "Customer changed order",
+                "Incorrect item entered",
+                "Other",
+              ].map((choice) => (
+                <label key={choice} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="pos-void-reason"
+                    checked={reasonChoice === choice}
+                    onChange={() => setReasonChoice(choice)}
+                  />
+                  {choice}
+                </label>
+              ))}
             </fieldset>
           )}
           {(!itemsOnly || reasonChoice === "Other") && (
