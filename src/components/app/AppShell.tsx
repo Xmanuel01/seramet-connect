@@ -273,6 +273,22 @@ export function AppShell({
         ),
     }))
     .filter((group) => group.items.length > 0);
+  // Only consolidate the sidebar when the operator can access both existing routes.
+  // Route authorization is unchanged; online-only roles keep their own entry.
+  for (const group of visibleNavGroups) {
+    if (
+      group.items.some((item) => item.to === "/orders") &&
+      group.items.some((item) => item.to === "/online-orders")
+    ) {
+      group.items = group.items
+        .filter((item) => item.to !== "/online-orders")
+        .map((item) =>
+          item.to === "/orders"
+            ? { ...item, activePaths: [...(item.activePaths ?? []), "/online-orders"] }
+            : item,
+        );
+    }
+  }
   const path = useRouterState().location.pathname;
   const locationSearch = useRouterState().location.search as Record<string, unknown>;
   const isActive = (item: NavItem, siblings: readonly NavItem[] = []) =>
