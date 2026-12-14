@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw, RotateCcw } from "lucide-react";
-import { Btn, InfoTip, Panel, PanelHead, Status } from "@/components/app/ui";
+import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -472,9 +472,6 @@ export function IntegrationOperations({
             <DialogTitle>Integration event details</DialogTitle>
             <DialogDescription className="flex items-center gap-1">
               Sensitive details are hidden.
-              <InfoTip label="About event details">
-                Immutable payload and processing metadata are redacted before display.
-              </InfoTip>
             </DialogDescription>
           </DialogHeader>
           {selectedEvent && (

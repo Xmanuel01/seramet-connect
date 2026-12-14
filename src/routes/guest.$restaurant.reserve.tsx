@@ -167,13 +167,7 @@ function GuestReservation() {
         <div className="mt-3 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <section className="rounded-lg border border-black/10 bg-white p-5 sm:p-7">
             <p className="text-xs font-bold uppercase text-[var(--guest-primary)]">Reservations</p>
-            <h1 className="mt-2 flex items-center gap-2 text-3xl font-extrabold">
-              Find a table
-              <InfoTip label="How availability works" className="text-black/45">
-                Availability is checked against current branch hours, table capacity, and existing
-                bookings.
-              </InfoTip>
-            </h1>
+            <h1 className="mt-2 flex items-center gap-2 text-3xl font-extrabold">Find a table</h1>
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
               <GuestField
                 label="Date and time"

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { CrmEmpty, CrmError, CrmLoading, readableStatus, shortDate } from "@/crm/crm-ui";
 import type { CustomerSummary } from "@/crm/types";
 import { useCrmApi, useCrmQuery } from "@/crm/use-crm";
@@ -147,10 +147,7 @@ function Feedback() {
             />
           </div>
           <Panel className="mt-4">
-            <PanelHead
-              title="Feedback queue"
-              info="To compensate a guest, issue a reward or voucher."
-            />
+            <PanelHead title="Feedback queue" />
             {!rows.length ? (
               <CrmEmpty
                 title="No feedback"
@@ -239,9 +236,6 @@ function Feedback() {
             <DialogTitle>Record customer feedback</DialogTitle>
             <DialogDescription className="flex items-center gap-1">
               Link a customer only when known.
-              <InfoTip label="About feedback types">
-                General ratings do not become NPS or CSAT unless that survey type is selected.
-              </InfoTip>
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">

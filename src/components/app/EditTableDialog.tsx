@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useAppContext } from "@/lib/app-context";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { permissions } from "@/platform/permissions";
-import { Btn, InfoTip } from "@/components/app/ui";
+import { Btn } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -78,9 +78,6 @@ export function EditTableDialog({
             <DialogTitle>Edit table {table.code}</DialogTitle>
             <DialogDescription className="flex items-center gap-1">
               Change capacity or dining area.
-              <InfoTip label="About table numbers">
-                Table numbers remain stable for existing orders.
-              </InfoTip>
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={(event) => void submit(event)} className="space-y-4">

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ClipboardCheck, Download, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { requisitionCsv } from "@/inventory/requisition-export";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatDate, formatNumber } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
@@ -255,9 +255,6 @@ function Requisitions() {
           ) : (
             <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
               No stock requests yet.
-              <InfoTip label="About stock requests">
-                A manager approves each request before it is ordered.
-              </InfoTip>
             </div>
           )}
         </Panel>

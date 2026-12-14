@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ShieldAlert } from "lucide-react";
-import { Btn, InfoTip } from "@/components/app/ui";
+import { Btn } from "@/components/app/ui";
 import {
   accessLevelLabels,
   accessSections,
@@ -253,7 +253,6 @@ function AreaRow({
       <div className="min-w-0">
         <div className="flex items-center gap-1 text-[12px] font-semibold">
           {area.label}
-          {area.hint && <InfoTip label={`What ${area.label} covers`}>{area.hint}</InfoTip>}
           {level === "CUSTOM" && (
             <span className="ml-1 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold text-warning">
               Custom

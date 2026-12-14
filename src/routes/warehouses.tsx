@@ -108,7 +108,7 @@ function Warehouses() {
       </div>
 
       <Panel className="mt-4">
-        <PanelHead title="Locations" info="Can't archive a location that still holds stock." />
+        <PanelHead title="Locations" />
         <DataTable
           cols={[
             "Location",

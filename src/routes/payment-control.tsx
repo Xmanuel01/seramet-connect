@@ -2,7 +2,7 @@ import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
 import { FileUp, RefreshCcw, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Chips, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, Chips, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { businessDateForTimestamp } from "@/lib/business-date";
@@ -672,9 +672,6 @@ function PaymentControlWorkspace() {
             <div>
               <h2 className="mb-3 flex items-center gap-1 text-[14px] font-semibold">
                 Payments to match
-                <InfoTip label="About payments to match">
-                  These couldn&apos;t be matched automatically. Match each one to its bank entry.
-                </InfoTip>
               </h2>
               <TransactionCards rows={unmatchedTransactions} />
             </div>
@@ -850,10 +847,6 @@ function PaymentControlWorkspace() {
                 <div className="space-y-2 border-t border-border pt-3">
                   <div className="flex items-center gap-1 text-[13px] font-semibold">
                     Cash in or out
-                    <InfoTip label="About cash in or out">
-                      Record cash added, paid out, taken to the safe or spent from petty cash, so
-                      the drawer still balances at closing.
-                    </InfoTip>
                   </div>
                   {openDrawers.length > 1 && (
                     <select

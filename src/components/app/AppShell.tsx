@@ -721,9 +721,6 @@ export function AppShell({
             </SheetTitle>
             <SheetDescription className="flex items-center gap-1">
               Current scope: {branch}
-              <InfoTip label="About Ask Seramet">
-                Evidence is retrieved only after server-side permission and branch-scope checks.
-              </InfoTip>
             </SheetDescription>
           </SheetHeader>
           <div className="space-y-4 p-4">

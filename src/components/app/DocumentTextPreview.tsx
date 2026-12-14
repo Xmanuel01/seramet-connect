@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { solidRules } from "../../../printing-core/solid-rules.mjs";
 import { renderRichDocument, type RichDocument } from "../../../printing-core/rich-render.mjs";
-import { InfoTip } from "@/components/app/ui";
 
 const PREVIEW_DOTS = { "80mm": 576, "58mm": 384 } as const;
 
@@ -38,9 +37,6 @@ export function RichDocumentPreview({ document }: { document: RichDocument }) {
       />
       <p className="mt-2 flex items-center justify-center gap-1 text-[11px] text-muted-foreground">
         Print preview
-        <InfoTip label="About the print preview">
-          As printed by printers set to Image. Printers set to Text print a plain-text version.
-        </InfoTip>
       </p>
     </div>
   );

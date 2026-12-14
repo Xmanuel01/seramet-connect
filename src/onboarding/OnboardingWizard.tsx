@@ -623,12 +623,7 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
                 checked={locationConfirmed}
                 onChange={(event) => setLocationConfirmed(event.target.checked)}
               />
-              <span>
-                This address is correct{" "}
-                <InfoTip label="Why the address matters">
-                  Your country sets the time zone, language and suggested currency.
-                </InfoTip>
-              </span>
+              <span>This address is correct </span>
             </label>
           </div>
         );
@@ -667,9 +662,6 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
             <div>
               <div className="flex items-center gap-1 text-sm font-semibold">
                 Accepted foreign currencies (optional)
-                <InfoTip label="About foreign currencies">
-                  Each needs an exchange rate before you can accept it.
-                </InfoTip>
               </div>
               <div className="mt-3 grid max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
                 {availableSecondary.map((currency) => {
@@ -832,12 +824,6 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
                 </div>
               );
             })}
-            <p className="flex items-center gap-1 pt-1 text-xs text-muted-foreground">
-              Open past midnight?
-              <InfoTip label="Trading past midnight">
-                A closing time earlier than the opening time means you trade past midnight.
-              </InfoTip>
-            </p>
           </div>
         );
       case "serviceModes":
@@ -1190,12 +1176,7 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
                 checked={standardAccounts}
                 onChange={(event) => setStandardAccounts(event.target.checked)}
               />
-              <span>
-                Use Seramet&apos;s standard restaurant chart of accounts{" "}
-                <InfoTip label="About the chart of accounts">
-                  Needed so bills reach your books. Your accountant can change it later.
-                </InfoTip>
-              </span>
+              <span>Use Seramet&apos;s standard restaurant chart of accounts </span>
             </label>
             <div>
               <div className="text-sm font-semibold">Next up in Setup Centre</div>

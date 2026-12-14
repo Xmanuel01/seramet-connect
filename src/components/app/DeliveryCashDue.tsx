@@ -169,10 +169,7 @@ export function DeliveryCashDue({
         </p>
       )}
       <Panel>
-        <PanelHead
-          title="Rider cash due"
-          info="Customer money held by riders. Delivery fee earnings are separate."
-        />
+        <PanelHead title="Rider cash due" />
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>

@@ -35,7 +35,7 @@ import {
 } from "@/lib/print-bridge-pairing";
 import { SerametLocalPrintBridge, type PrintJob } from "@/lib/seramet-print-service";
 import type { PrinterConfiguration } from "@/printing/printer-configuration";
-import { Btn, InfoTip, Panel, PanelHead, TD, TH } from "@/components/app/ui";
+import { Btn, Panel, PanelHead, TD, TH } from "@/components/app/ui";
 import {
   bridgeStageLabel,
   connectionLabel,
@@ -771,9 +771,6 @@ export function PrinterAdministration() {
                   </label>
                   <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
                     Usually 9100.
-                    <InfoTip label="About the printer port">
-                      Leave it unless your printer&apos;s manual says otherwise.
-                    </InfoTip>
                   </p>
                 </div>
               </>

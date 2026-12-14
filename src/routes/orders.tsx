@@ -4,7 +4,7 @@ import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Chips, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, Chips, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -214,19 +214,9 @@ function Orders() {
       />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
         <Metric label="Orders created" value={rows.length} />
-        <Metric
-          label="Open order value"
-          value={financials.activeOrderValue}
-          money
-          info="Held and kitchen orders that are not yet paid."
-        />
+        <Metric label="Open order value" value={financials.activeOrderValue} money />
         <Metric label="Invoiced outstanding" value={financials.invoiceOutstanding} money />
-        <Metric
-          label="Paid invoice sales"
-          value={financials.paidInvoiceSales}
-          money
-          info="Before refunds. For revenue in your books, see Finance."
-        />
+        <Metric label="Paid invoice sales" value={financials.paidInvoiceSales} money />
         <Metric label="Provider receivables" value={financials.providerReceivables} money />
         <Metric label="Completed refunds" value={financials.completedRefunds} money invert />
         <Metric label="Cancelled orders" value={cancelled} invert />
@@ -379,12 +369,7 @@ function Orders() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{detailsOrder?.id ?? "Order details"}</DialogTitle>
-            <DialogDescription className="flex items-center gap-1">
-              Read only
-              <InfoTip label="About order details">
-                Read-only order details. Use the existing authorized actions for changes.
-              </InfoTip>
-            </DialogDescription>
+            <DialogDescription className="flex items-center gap-1">Read only</DialogDescription>
           </DialogHeader>
           {detailsOrder && (
             <div className="max-h-[60vh] space-y-3 overflow-y-auto text-[13px]">

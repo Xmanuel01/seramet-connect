@@ -413,7 +413,6 @@ function Home() {
             <PanelHead
               title="Top-selling products"
               sub={period}
-              info="Paid and marketplace orders; item value before invoice adjustments."
               right={
                 <Segmented
                   options={["Quantity", "Value"]}
@@ -479,12 +478,7 @@ function Home() {
             </div>
             <div className="border-t border-border px-4 py-3">
               <div className="flex items-center justify-between gap-3 text-[13px]">
-                <span className="flex items-center gap-1 font-medium">
-                  Outstanding app payouts
-                  <InfoTip label="About outstanding app payouts">
-                    Current balance for invoices issued in this period; not included in collections.
-                  </InfoTip>
-                </span>
+                <span className="flex items-center gap-1 font-medium">Outstanding app payouts</span>
                 <span className="num shrink-0 font-semibold text-primary">
                   {formatMoney(report.marketplaceOutstanding)}
                 </span>

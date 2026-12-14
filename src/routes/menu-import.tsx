@@ -1056,10 +1056,6 @@ function MenuImport() {
                     <TD colSpan={8} className="py-10 text-center text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
                         No past sales loaded (optional).
-                        <InfoTip label="About past sales">
-                          Export past sales from the old POS, then preview them here before
-                          importing.
-                        </InfoTip>
                       </span>
                     </TD>
                   </tr>

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
+import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
 import { formatMoney } from "@/lib/currency";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
@@ -343,9 +343,6 @@ function StockCount() {
       {isAllBranches && (
         <div className="mb-4 flex items-center gap-1 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-[12px]">
           Select one branch to start a stock count.
-          <InfoTip label="About branch selection">
-            Existing sessions from all accessible branches remain visible below.
-          </InfoTip>
         </div>
       )}
 

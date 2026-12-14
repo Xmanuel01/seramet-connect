@@ -257,10 +257,6 @@ function GuestActivity() {
         <section className="mt-8">
           <h2 className="flex items-center gap-1 text-lg font-extrabold">
             Orders saved on this device
-            <InfoTip label="About saved orders" className="text-black/45">
-              These links are convenience data on this browser; restaurant records remain on the
-              server.
-            </InfoTip>
           </h2>
           <div className="mt-3 grid gap-3">
             {!orders.length && <EmptyGuestState type="orders" />}

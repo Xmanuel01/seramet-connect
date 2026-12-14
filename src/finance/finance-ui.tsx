@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
-import { Btn, InfoTip, Panel, Status } from "@/components/app/ui";
+import { Btn, Panel, Status } from "@/components/app/ui";
 import { formatMinor as formatCurrencyMinor } from "@/payments/money";
 import { activeLocale } from "@/lib/currency";
 import type { FinancialIssue } from "@/finance/use-finance-report";
@@ -108,13 +108,7 @@ export function FinanceQuality({
   return (
     <Panel className="mt-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-1 font-semibold">
-          Data checks
-          <InfoTip label="About data checks">
-            Posted figures are checked automatically. Bank and supplier statements still need your
-            own review.
-          </InfoTip>
-        </h3>
+        <h3 className="flex items-center gap-1 font-semibold">Data checks</h3>
         <Status>{quality === "RECONCILED" ? "All checks passed" : "Needs attention"}</Status>
       </div>
       {issues.length > 0 && (

@@ -3,7 +3,7 @@ import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useEffect, useMemo, useState } from "react";
 import { PackageCheck, RefreshCw, RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { formatDate, formatNumber, formatMoney } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -283,9 +283,6 @@ function Receiving() {
         {!po ? (
           <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
             Approve a purchase order first.
-            <InfoTip label="About receiving">
-              Approved and partially received orders will appear here automatically.
-            </InfoTip>
           </div>
         ) : (
           <>

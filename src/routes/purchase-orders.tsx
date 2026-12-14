@@ -3,7 +3,7 @@ import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ClipboardCheck, Download, PackageCheck, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatDate, formatNumber, formatMoney } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
@@ -313,10 +313,6 @@ function PurchaseOrders() {
           ) : (
             <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
               Select or create a purchase order.
-              <InfoTip label="About purchase orders">
-                Approved requisitions can be converted into supplier purchase orders here, or a
-                direct purchase order can be created when no requisition is required.
-              </InfoTip>
             </div>
           )}
         </Panel>

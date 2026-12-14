@@ -131,10 +131,7 @@ function PeriodCloseWorkspace() {
       </div>
       {isAllBranches ? (
         <Panel>
-          <PanelHead
-            title="Select a branch"
-            info="Closing and report reviews are branch-specific. No business day can be closed in all-branches scope."
-          />
+          <PanelHead title="Select a branch" />
           <p className="p-4 text-sm text-muted-foreground">
             Pick one branch in the branch selector.
           </p>
@@ -164,10 +161,7 @@ function PeriodCloseWorkspace() {
                   </div>
                 </div>
                 <Panel>
-                  <PanelHead
-                    title="Before closing"
-                    info="Current business-day checks. The closing engine makes the final decision."
-                  />
+                  <PanelHead title="Before closing" />
                   <NeedsAttention
                     blockers={readiness.blockers}
                     empty="No reported blockers. Review the closing details before confirming."
@@ -177,10 +171,7 @@ function PeriodCloseWorkspace() {
             )}
           {canDaily ? (
             <Panel>
-              <PanelHead
-                title="Daily closing"
-                info="Cashier shifts, reconciliation and confirmation."
-              />
+              <PanelHead title="Daily closing" />
               <DailyClosingPanel
                 engine={engine}
                 selectedBusinessDate={date}
@@ -207,18 +198,12 @@ function PeriodCloseWorkspace() {
         </div>
       ) : !canReadHistory ? (
         <Panel>
-          <PanelHead
-            title="Closing reports unavailable"
-            info="Reconciliation viewing permission and existing daily closing access are required."
-          />
+          <PanelHead title="Closing reports unavailable" />
           <p className="p-4 text-sm text-muted-foreground">You don&apos;t have access.</p>
         </Panel>
       ) : tab === "history" ? (
         <Panel>
-          <PanelHead
-            title="Closing history"
-            info="Saved daily report revisions and delivery status."
-          />
+          <PanelHead title="Closing history" />
           <DailyClosingPanel engine={engine} historyOnly />
         </Panel>
       ) : (
@@ -268,11 +253,7 @@ function PeriodReview({
   return (
     <div className="space-y-4">
       <Panel>
-        <PanelHead
-          title={`${label} review`}
-          sub="View only"
-          info="Built from saved daily closings. Calendar periods only. These figures cover confirmed daily report snapshots, not all financial activity. Missing dates do not establish whether the branch traded."
-        />
+        <PanelHead title={`${label} review`} sub="View only" />
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-end gap-3">
             <label className="grid gap-1 text-sm">
@@ -331,10 +312,7 @@ function PeriodReview({
         </div>
       </Panel>
       <Panel>
-        <PanelHead
-          title="Financial statement"
-          info="Posted accounting records for the selected period, through the current business date."
-        />
+        <PanelHead title="Financial statement" />
         <div className="space-y-3 p-4">
           {bounds && bounds.start <= reportEnd ? (
             <FinanceFetchState status={report.status} error={report.error} retry={report.refresh} />
@@ -413,10 +391,7 @@ function PeriodReview({
         </div>
       </Panel>
       <Panel>
-        <PanelHead
-          title="Review financial controls"
-          info="Open existing authorised financial workspaces."
-        />
+        <PanelHead title="Review financial controls" />
         <div className="flex flex-wrap gap-3 p-4 text-sm">
           {canAccessPath(moduleAccess, "/statements") && (
             <Link to="/statements" search={{ tab: "profit-loss" }} className="text-primary">

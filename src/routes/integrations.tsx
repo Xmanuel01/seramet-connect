@@ -56,7 +56,6 @@ function Integrations() {
   return (
     <AppShell
       title="Integrations"
-      info="Connect and manage the services your restaurant uses."
       actions={
         <Link
           to="/seramet-setup"

@@ -13,7 +13,6 @@ import { useState, type ReactNode } from "react";
 import { GuestButton, GuestError, GuestLoading, GuestMoney, GuestShell } from "@/guest/guest-ui";
 import { guestRequest, readGuestSession, useGuestQuery } from "@/guest/use-guest";
 import { formatMinor } from "@/payments/money";
-import { InfoTip } from "@/components/app/ui";
 
 type TrackingOrder = {
   reference: string;
@@ -220,12 +219,6 @@ function TrackOrder() {
             </div>
             <h1 className="mt-3 flex items-center gap-2 text-3xl font-extrabold">
               {statusTitle(order.status)}
-              <InfoTip
-                label="About order updates"
-                className="text-white/65 hover:bg-white/10 hover:text-white"
-              >
-                Updates come from the restaurant&apos;s authoritative order and kitchen workflow.
-              </InfoTip>
             </h1>
           </div>
           <div className="p-5 sm:p-7">
