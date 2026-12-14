@@ -618,8 +618,10 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
       },
     );
   });
+  const publishedInternalId = stringAt(item, "external_data");
   return {
-    externalItemId: stringAt(item, "id") ?? stringAt(item, "external_data") ?? `unmapped-${index}`,
+    externalItemId: stringAt(item, "id") ?? publishedInternalId ?? `unmapped-${index}`,
+    ...(publishedInternalId ? { publishedInternalId } : {}),
     name: stringAt(item, "title") ?? stringAt(item, "name") ?? "External item",
     quantity,
     unitPrice,
@@ -635,8 +637,14 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu, factor = 100)
   const categoryId = (internalId: string) =>
     menu.categories.find((category) => category.internalId === internalId)?.externalId ??
     internalId;
-  const itemId = (internalId: string) =>
-    menu.items.find((item) => item.internalId === internalId)?.externalId ?? internalId;
+  // Must match the id menu sync stores in the ITEM mapping (externalId ?? sku ?? internalId),
+  // otherwise orders for published items come back with ids nothing maps.
+  const publishedItemId = (item: NormalizedMarketplaceMenu["items"][number]) =>
+    item.externalId ?? item.sku ?? item.internalId;
+  const itemId = (internalId: string) => {
+    const item = menu.items.find((entry) => entry.internalId === internalId);
+    return item ? publishedItemId(item) : internalId;
+  };
   const modifierGroupId = (internalId: string) =>
     menu.modifierGroups.find((group) => group.internalId === internalId)?.externalId ?? internalId;
   const modifierItems = menu.modifierGroups.flatMap((group) =>
@@ -674,7 +682,7 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu, factor = 100)
     })),
     items: [
       ...menu.items.map((item) => ({
-        id: item.externalId ?? item.internalId,
+        id: publishedItemId(item),
         external_data: item.internalId,
         title: translated(item.name),
         ...(item.description ? { description: translated(item.description) } : {}),

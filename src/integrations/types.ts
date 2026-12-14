@@ -123,6 +123,12 @@ export type NormalizedExternalOrder = {
   items: Array<{
     externalItemId: string;
     internalItemId?: string;
+    /**
+     * The Seramet product id the provider echoes back for items Seramet published (Uber
+     * `external_data`). A hint only: used when no item mapping exists and the id names a live
+     * product of the order's branch.
+     */
+    publishedInternalId?: string;
     name: string;
     quantity: number;
     unitPrice: number;

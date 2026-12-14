@@ -413,7 +413,11 @@ export async function findTenantsWithSweepWork(
     INTEGRATION_OUTBOX_RECOVERY: () =>
       tenants(
         `SELECT DISTINCT tenant_id FROM integration_outbox
-         WHERE status IN ('PENDING', 'RETRY_PENDING') AND next_attempt_at <= ?`,
+         WHERE status IN ('PENDING', 'RETRY_PENDING') AND next_attempt_at <= ?
+         UNION
+         SELECT DISTINCT tenant_id FROM provider_events
+         WHERE direction = 'INBOUND' AND status = 'RETRY_PENDING'
+           AND payload_json NOT LIKE '%"replayOf"%'`,
         [now],
       ),
     // M-Pesa prompts the customer hasn't answered yet.
@@ -810,6 +814,8 @@ async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
     }
     case "INTEGRATION_OUTBOX_RECOVERY":
       await requeueDueOutbox(env, job.tenant_id);
+      // Marketplace orders whose first attempt failed for a temporary reason.
+      await runtime.processDueInboundRetries(job.tenant_id);
       return;
     case "EOD_AGGREGATION":
       await aggregateEod(env, job.tenant_id);

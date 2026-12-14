@@ -2011,3 +2011,184 @@ describe("marketplace store lifecycle webhooks", () => {
     });
   });
 });
+
+describe("Marketplace order delivery hardening", () => {
+  const eventFor = async (f: Fixture, id: string) =>
+    (await f.repository.listEvents(DEMO_TENANT_ID)).find((event) => event.id === id);
+
+  it("processes the provider's redelivery after a temporary failure, once", async () => {
+    const f = fixture();
+    await f.ready;
+    vi.spyOn(f.transactions, "loadState").mockRejectedValueOnce(
+      new ProviderUnavailableError("Database briefly unavailable"),
+    );
+    await expect(f.runtime.handleWebhook(webhook())).rejects.toMatchObject({
+      code: "PROVIDER_UNAVAILABLE",
+    });
+    const [failed] = await f.repository.listEvents(DEMO_TENANT_ID);
+    expect(failed).toMatchObject({ status: "RETRY_PENDING", attemptCount: 1 });
+    expect(Date.parse(failed!.nextAttemptAt!)).toBeGreaterThan(Date.now());
+    expect(await f.repository.listDeadLetters(DEMO_TENANT_ID)).toHaveLength(0);
+
+    const redelivered = await f.runtime.handleWebhook(webhook());
+    expect(redelivered).toMatchObject({ duplicate: false, eventId: failed!.id });
+    expect(f.transactions.state.orders).toHaveLength(1);
+    expect(await eventFor(f, failed!.id)).toMatchObject({ status: "PROCESSED", attemptCount: 2 });
+
+    const again = await f.runtime.handleWebhook(webhook());
+    expect(again.duplicate).toBe(true);
+    expect(f.transactions.state.orders).toHaveLength(1);
+    expect(await f.repository.listEvents(DEMO_TENANT_ID)).toHaveLength(1);
+  });
+
+  it("retries a failed order on its own when the provider does not redeliver", async () => {
+    const f = fixture();
+    await f.ready;
+    vi.spyOn(f.transactions, "loadState").mockRejectedValueOnce(
+      new ProviderUnavailableError("Database briefly unavailable"),
+    );
+    await expect(f.runtime.handleWebhook(webhook())).rejects.toBeTruthy();
+    const [failed] = await f.repository.listEvents(DEMO_TENANT_ID);
+    // Not due yet: the backoff is respected.
+    expect((await f.runtime.processDueInboundRetries(DEMO_TENANT_ID)).processed).toBe(0);
+    await f.repository.updateEvent(DEMO_TENANT_ID, failed!.id, {
+      nextAttemptAt: new Date(Date.now() - 1000).toISOString(),
+    });
+    const sweep = await f.runtime.processDueInboundRetries(DEMO_TENANT_ID);
+    expect(sweep.results).toEqual([{ eventId: failed!.id, status: "PROCESSED" }]);
+    expect(f.transactions.state.orders).toHaveLength(1);
+    expect((await f.runtime.handleWebhook(webhook())).duplicate).toBe(true);
+    expect(f.transactions.state.orders).toHaveLength(1);
+  });
+
+  it("dead-letters a temporary failure only after the last attempt, with the real count", async () => {
+    const f = fixture();
+    await f.ready;
+    vi.spyOn(f.transactions, "loadState").mockRejectedValue(
+      new ProviderUnavailableError("Database unavailable"),
+    );
+    for (let attempt = 1; attempt <= 5; attempt += 1)
+      await expect(f.runtime.handleWebhook(webhook())).rejects.toBeTruthy();
+    const [event] = await f.repository.listEvents(DEMO_TENANT_ID);
+    expect(event).toMatchObject({ status: "DEAD_LETTER", attemptCount: 5 });
+    const letters = await f.repository.listDeadLetters(DEMO_TENANT_ID);
+    expect(letters).toHaveLength(1);
+    expect(letters[0]).toMatchObject({ attemptCount: 5, status: "OPEN" });
+    expect(letters[0]?.error).toContain("gave up after 5 attempts");
+    expect((await f.runtime.handleWebhook(webhook())).duplicate).toBe(true);
+  });
+
+  it("backs off 30 s, 1, 2 and 4 minutes and honours a longer Retry-After", async () => {
+    const { inboundRetryDelayMs } = await import("@/integrations/runtime/integration-runtime");
+    expect([1, 2, 3, 4, 5].map((attempt) => inboundRetryDelayMs(attempt))).toEqual([
+      30_000, 60_000, 120_000, 240_000, 240_000,
+    ]);
+    expect(inboundRetryDelayMs(1, 90_000)).toBe(90_000);
+  });
+
+  it("replays a dead-lettered order that needs fetching and resolves its dead letter", async () => {
+    const controls: TestDeliveryControls = { ordersById: {} };
+    const f = fixture(controls);
+    await f.ready;
+    const fetchOnly = {
+      ...webhook(),
+      rawBody: new TextEncoder().encode(
+        JSON.stringify({
+          eventId: "event-fetch",
+          eventType: "ORDER_CREATED",
+          resourceId: "external-order-001",
+          storeId: externalStoreId,
+        }),
+      ),
+    };
+    // The first attempt cannot fetch the order, so it is dead-lettered.
+    await expect(f.runtime.handleWebhook(fetchOnly)).rejects.toBeTruthy();
+    const [original] = await f.repository.listEvents(DEMO_TENANT_ID);
+    expect(original?.status).toBe("DEAD_LETTER");
+    controls.ordersById!["external-order-001"] = order();
+    const replay = await f.runtime.replayEvent(DEMO_TENANT_ID, original!.id, "manager-1");
+    expect(replay.resultStatus).toBe("PROCESSED");
+    expect(f.transactions.state.orders).toHaveLength(1);
+    const [letter] = await f.repository.listDeadLetters(DEMO_TENANT_ID);
+    expect(letter).toMatchObject({ status: "RESOLVED", resolvedBy: "manager-1" });
+  });
+
+  it("holds an order for staff instead of dropping it when automatic acceptance is not allowed", async () => {
+    const controls: TestDeliveryControls = { acceptedOrders: [] };
+    const f = fixture(controls, { acceptancePolicy: "AUTO_ACCEPT_VALID" });
+    await f.ready;
+    const current = f.configuration
+      .listConnections(DEMO_TENANT_ID)
+      .find((item) => item.id === connectionId)!;
+    f.configuration.upsertConnection(DEMO_TENANT_ID, { ...current, status: "DEGRADED" });
+    const handled = await f.runtime.handleWebhook(webhook());
+    expect(handled.duplicate).toBe(false);
+    expect(handled.result).toMatchObject({ acceptanceQueued: false });
+    expect(f.transactions.state.orders).toHaveLength(1);
+    expect(await f.repository.listDeadLetters(DEMO_TENANT_ID)).toHaveLength(0);
+    expect(
+      (await f.repository.listOutbox(DEMO_TENANT_ID)).some(
+        (record) => record.eventType === "ORDER_ACCEPTED",
+      ),
+    ).toBe(false);
+  });
+
+  it("maps an item Seramet published by the product id the provider echoes back", async () => {
+    const f = fixture({}, { itemMapping: false });
+    await f.ready;
+    const echoed = order({
+      items: [
+        {
+          externalItemId: "provider-generated-id",
+          publishedInternalId: products[0]!.id,
+          name: products[0]!.name,
+          quantity: 2,
+          unitPrice: 500,
+          total: 1000,
+          modifiers: [],
+        },
+      ],
+    });
+    await f.runtime.handleWebhook(webhook(echoed));
+    expect(f.transactions.state.orders[0]?.lines[0]?.productId).toBe(products[0]!.id);
+
+    resetIntegrationMemoryForTests();
+    const unknown = fixture({}, { itemMapping: false });
+    await unknown.ready;
+    const forged = order({
+      items: [{ ...echoed.items[0]!, publishedInternalId: "not-a-product" }],
+    });
+    await expect(unknown.runtime.handleWebhook(webhook(forged))).rejects.toMatchObject({
+      code: "MAPPING",
+    });
+  });
+
+  it("publishes Uber item ids that match the stored item mapping", async () => {
+    const { serializeUberMenu } = await import("@/integrations/delivery/uber-eats/adapter");
+    const menu = serializeUberMenu({
+      storeId: "uber-store-1",
+      currency: "KES",
+      locale: "en-KE",
+      menus: [{ internalId: "menu-1", name: "Main", categoryIds: ["category-1"] }],
+      categories: [
+        { internalId: "category-1", name: "Main", itemIds: ["product-1"], metadata: {} },
+      ],
+      items: [
+        {
+          internalId: "product-1",
+          sku: "SKU-1",
+          name: "Chicken Biryani",
+          price: 1200,
+          available: true,
+          categoryIds: ["category-1"],
+          modifierGroupIds: [],
+          metadata: {},
+        },
+      ],
+      modifierGroups: [],
+      metadata: {},
+    });
+    expect(menu.items[0]).toMatchObject({ id: "SKU-1", external_data: "product-1" });
+    expect(menu.categories[0]?.entities).toEqual([{ id: "SKU-1", type: "ITEM" }]);
+  });
+});

@@ -53,6 +53,15 @@ export type IntegrationRepository = {
     key: string,
     result: unknown,
   ): Promise<void>;
+  /**
+   * Compare-and-set on a claimed key: writes `next` only while the stored record is still
+   * `expected` (same event, status and update time). Lets exactly one caller retry an event
+   * whose earlier attempt failed or was abandoned.
+   */
+  replaceIdempotency(
+    expected: IntegrationIdempotencyRecord,
+    next: IntegrationIdempotencyRecord,
+  ): Promise<boolean>;
   upsertMapping(mapping: ExternalResourceMapping): Promise<void>;
   replaceMapping(
     expected: ExternalResourceMapping,
@@ -181,6 +190,19 @@ class MemoryIntegrationRepository implements IntegrationRepository {
       result: clone(result),
       updatedAt: new Date().toISOString(),
     });
+  }
+  async replaceIdempotency(
+    expected: IntegrationIdempotencyRecord,
+    next: IntegrationIdempotencyRecord,
+  ) {
+    const recordKey = key(expected.tenantId, expected.id);
+    const current = this.records.IDEMPOTENCY.get(recordKey);
+    if (!current || !sameIdempotencyClaim(current, expected)) return false;
+    this.records.IDEMPOTENCY.set(
+      recordKey,
+      clone({ ...next, id: expected.id, tenantId: expected.tenantId }),
+    );
+    return true;
   }
   async upsertMapping(mapping: ExternalResourceMapping) {
     this.records.MAPPING.set(key(mapping.tenantId, mapping.id), clone(mapping));
@@ -541,6 +563,35 @@ class D1IntegrationRepository implements IntegrationRepository {
       updatedAt: new Date().toISOString(),
     });
   }
+  async replaceIdempotency(
+    expected: IntegrationIdempotencyRecord,
+    next: IntegrationIdempotencyRecord,
+  ) {
+    await this.migrate();
+    const row = await this.db
+      .prepare(
+        "SELECT payload_json FROM integration_runtime_records WHERE tenant_id = ? AND kind = 'IDEMPOTENCY' AND id = ?",
+      )
+      .bind(expected.tenantId, expected.id)
+      .first<{ payload_json: string }>();
+    if (!row) return false;
+    const current = JSON.parse(row.payload_json) as IntegrationIdempotencyRecord;
+    if (!sameIdempotencyClaim(current, expected)) return false;
+    // The stored text is the compare value, so two callers cannot both win the same claim.
+    const result = await this.db
+      .prepare(
+        "UPDATE integration_runtime_records SET payload_json = ?, updated_at = ? WHERE tenant_id = ? AND kind = 'IDEMPOTENCY' AND id = ? AND payload_json = ?",
+      )
+      .bind(
+        JSON.stringify({ ...next, id: expected.id, tenantId: expected.tenantId }),
+        new Date().toISOString(),
+        expected.tenantId,
+        expected.id,
+        row.payload_json,
+      )
+      .run();
+    return result.meta?.changes === 1;
+  }
   async upsertMapping(mapping: ExternalResourceMapping) {
     await this.migrate();
     await this.db
@@ -876,4 +927,15 @@ function assertRuntimeIdentifier(value: string) {
     "created_at",
   ]);
   if (!allowed.has(value)) throw new Error("Unsafe runtime database identifier");
+}
+
+function sameIdempotencyClaim(
+  current: IntegrationIdempotencyRecord,
+  expected: IntegrationIdempotencyRecord,
+) {
+  return (
+    current.eventId === expected.eventId &&
+    current.status === expected.status &&
+    current.updatedAt === expected.updatedAt
+  );
 }
