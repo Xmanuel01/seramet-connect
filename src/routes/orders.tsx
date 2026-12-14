@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { formatDate, formatTime, formatMoney } from "@/lib/currency";
+import { formatDate, formatDateTime, formatTime, formatMoney } from "@/lib/currency";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { ordersDashboardFinancials } from "@/lib/orders-dashboard-financials";
 import { invoiceCandidatesForOrder, orderBusinessDate } from "@/lib/orders-interface";
@@ -94,6 +94,43 @@ function Orders() {
     cutoffMinutes,
     filters.to,
   );
+  const closedDays = new Set(
+    (state.paymentOperations?.dayCloses ?? [])
+      .filter((day) => day.status === "CLOSED")
+      .map((day) => `${day.branchId}:${day.businessDate}`),
+  );
+  const showLiveTimer = (order: (typeof rows)[number]) => {
+    const date = orderBusinessDate(order, branchTimeZone, cutoffMinutes);
+    return date === currentBusinessDate && !closedDays.has(`${order.branchId ?? branchId}:${date}`);
+  };
+  const exportOrders = () => {
+    const cell = (value: unknown) => {
+      const text = String(value ?? "");
+      const safe = /^[=+@\-\t\r]/.test(text.trimStart()) ? "'" + text : text;
+      return '"' + safe.replaceAll('"', '""') + '"';
+    };
+    const records = [
+      ["Order", "Date/time", "Customer/table", "Channel", "Added by", "Quantity", "Total", "Currency", "Payment", "Status"],
+      ...rows.map((order) => [
+        order.id,
+        formatDateTime(order.createdAt, undefined, undefined, branchTimeZone),
+        order.customer,
+        order.channel,
+        order.cashier,
+        orderQuantity(order),
+        order.total,
+        currency,
+        order.paymentStatus,
+        order.status,
+      ]),
+    ];
+    const url = URL.createObjectURL(new Blob(["\uFEFF", records.map((record) => record.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "orders.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
   const cancelled = periodRows.filter((order) => order.status === "CANCELLED").length;
   const selectedOrder =
     selectedOrders.length === 1 ? rows.find((order) => order.id === selectedOrders[0]) : undefined;
@@ -188,6 +225,7 @@ function Orders() {
       title="Orders"
       actions={
         <>
+          <Btn onClick={exportOrders} disabled={!rows.length}>Export CSV</Btn>
           <Btn onClick={printSelectedBill} disabled={operationBusy || !selectedOrder}>
             Print selected bill
           </Btn>
@@ -290,10 +328,10 @@ function Orders() {
               </div>
               <div className="mt-3 flex items-center justify-between">
                 <Status>{order.status}</Status>
-                {orderBusinessDate(order, branchTimeZone, cutoffMinutes) === currentBusinessDate ? (
+                {showLiveTimer(order) ? (
                   <ServiceTimer orders={[order]} />
                 ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(order.status) ? (
-                  <span className="block text-[11px] text-muted-foreground">Prior business day</span>
+                  <span className="block text-[11px] text-muted-foreground">Unresolved · timer stopped</span>
                 ) : null}
                 <Btn onClick={() => setDetailsOrderId(order.id)}>Open</Btn>
               </div>
@@ -361,10 +399,10 @@ function Orders() {
                   </TD>
                   <TD>
                     <Status>{order.status}</Status>
-                    {orderBusinessDate(order, branchTimeZone, cutoffMinutes) === currentBusinessDate ? (
+                    {showLiveTimer(order) ? (
                   <ServiceTimer orders={[order]} />
                 ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(order.status) ? (
-                  <span className="block text-[11px] text-muted-foreground">Prior business day</span>
+                  <span className="block text-[11px] text-muted-foreground">Unresolved · timer stopped</span>
                 ) : null}
                   </TD>
                   <TD className="text-right text-muted-foreground">
