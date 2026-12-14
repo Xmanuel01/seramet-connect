@@ -153,4 +153,78 @@ describe("till payouts in the ledger", () => {
     const database = setup({ cashMapping: false });
     await expect(post(database, [movement()])).rejects.toThrow(/cash account/);
   });
+
+  it("does not book change given on a sale as a payout", async () => {
+    const database = setup();
+    expect(await post(database, [movement({ paymentTransactionId: "PTX-0001" })])).toBe(0);
+  });
+
+  it("refuses a payout in a currency other than the restaurant's", async () => {
+    const database = setup();
+    await expect(post(database, [movement({ currency: "USD" })])).rejects.toThrow(
+      /Record cash paid out in KES/,
+    );
+  });
+
+  it("prefers the branch's own cash account and ignores unapproved mappings", async () => {
+    const database = setup({ cashMapping: false });
+    const account = database.sqlite.prepare(
+      "INSERT INTO accounts (tenant_id,id,branch_id,code,name,account_type,currency,active,payload_json) VALUES (?,?,?,?,?,?,'KES',1,'{}')",
+    );
+    account.run(tenantId, "acc-branch-cash", branch.id, "1001", "Branch till", "CASH");
+    const mapping = database.sqlite.prepare(
+      `INSERT INTO setup_account_mappings
+        (tenant_id,id,branch_id,scope_key,mapping_key,requirement,account_id,status,
+         finance_signoff_status,signed_off_by,signed_off_at,updated_by,updated_at)
+       VALUES (?,?,?,?,'CASH','REQUIRED',?,'CONFIGURED',?,'owner',?,'owner',?)`,
+    );
+    // An unapproved restaurant-wide mapping is not used.
+    mapping.run(tenantId, "map-cash", null, "TENANT", "acc-cash", "PENDING", stamp, stamp);
+    await expect(post(database, [movement()])).rejects.toThrow(/Set up the cash account/);
+    mapping.run(
+      tenantId,
+      "map-branch-cash",
+      branch.id,
+      `BRANCH:${branch.id}`,
+      "acc-branch-cash",
+      "APPROVED",
+      stamp,
+      stamp,
+    );
+    await post(database, [movement()]);
+    expect(
+      database.sqlite.prepare("SELECT account_id FROM journal_lines WHERE credit_minor>0").get(),
+    ).toEqual({ account_id: "acc-branch-cash" });
+  });
+
+  it("refuses a mapped cash account that is inactive", async () => {
+    const database = setup();
+    database.sqlite.prepare("UPDATE accounts SET active=0 WHERE id='acc-cash'").run();
+    await expect(post(database, [movement()])).rejects.toThrow(/cannot take this entry/);
+  });
+
+  it("aborts when someone maps the payout account at the same moment", async () => {
+    const database = setup();
+    const statements = await tillPayoutJournalStatements(database, {
+      tenantId,
+      currency: "KES",
+      movements: [movement()],
+      branches: new Map([[branch.id, branch]]),
+      actorId: "owner",
+      correlationId: "corr-1",
+      stamp,
+    });
+    database.sqlite
+      .prepare(
+        `INSERT INTO setup_account_mappings
+          (tenant_id,id,branch_id,scope_key,mapping_key,requirement,account_id,status,
+           finance_signoff_status,signed_off_by,signed_off_at,updated_by,updated_at)
+         VALUES (?,'map-other',NULL,'TENANT','TILL_PAYOUTS','OPTIONAL','acc-cash','CONFIGURED','APPROVED','owner',?,'owner',?)`,
+      )
+      .run(tenantId, stamp, stamp);
+    await expect(database.batch(statements)).rejects.toThrow();
+    expect(database.sqlite.prepare("SELECT COUNT(*) AS count FROM journal_entries").get()).toEqual({
+      count: 0,
+    });
+  });
 });

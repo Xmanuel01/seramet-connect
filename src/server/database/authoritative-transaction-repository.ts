@@ -1357,6 +1357,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       .filter(isTillPayout)
       .map((payload) => ({
         id: stringValue(payload["id"]) ?? "",
+        ...(stringValue(payload["paymentTransactionId"])
+          ? { paymentTransactionId: stringValue(payload["paymentTransactionId"]) }
+          : {}),
         branchId: stringValue(payload["branchId"]) ?? "",
         type: stringValue(payload["type"]) ?? "",
         amountMinor: numberValue(payload["amountMinor"]) ?? 0,
