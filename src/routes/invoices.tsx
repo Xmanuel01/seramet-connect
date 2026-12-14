@@ -215,6 +215,8 @@ function Invoices() {
   const { state, mutate, syncFromBackend } = useTransactionEngine();
   const { printCustomerDocument } = useSerametPrintQueue(branchId);
   useEffect(() => {
+    setAcceptedCurrencies([]);
+    if (!canCollect || !settleInvoice) return;
     const controller = new AbortController();
     const token = getSerametAccessToken();
     void fetch("/api/seramet/setup/payment-currencies", {
@@ -230,12 +232,13 @@ function Invoices() {
     })
       .then(async (response) => {
         const body = (await response.json()) as { currencies?: AcceptedCurrency[] };
-        if (response.ok && body.currencies) setAcceptedCurrencies(body.currencies);
+        if (!controller.signal.aborted && response.ok && body.currencies)
+          setAcceptedCurrencies(body.currencies);
       })
       // Without the list, cash is taken in the base currency only.
       .catch(() => undefined);
     return () => controller.abort();
-  }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
+  }, [activeTenantId, branchId, currentUser.id, currentUser.name, role, canCollect, settleInvoice]);
   const settlementService = new SettlementService();
   const settlementMethods = settlementService.listMethods(activeTenantId);
   const selectedSettlementMethod = settlementMethods.find(
