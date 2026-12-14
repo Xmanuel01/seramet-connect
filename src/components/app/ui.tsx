@@ -1,5 +1,6 @@
 import { Children, isValidElement, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Info } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatMoney } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
@@ -11,19 +12,64 @@ export function Panel({ className, children }: { className?: string; children: R
   );
 }
 
+/**
+ * A small info icon that opens the longer explanation on tap or click, so screens keep
+ * short labels and the detail stays one tap away. Works on touch tills (no hover needed).
+ */
+export function InfoTip({
+  children,
+  label = "More info",
+  className,
+}: {
+  children: ReactNode;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          onClick={(event) => event.stopPropagation()}
+          className={cn(
+            "inline-grid h-5 w-5 shrink-0 place-items-center rounded-full align-middle text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            className,
+          )}
+        >
+          <Info className="h-3.5 w-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-auto max-w-[min(20rem,calc(100vw-2rem))] p-3 text-[13px] font-normal normal-case leading-snug tracking-normal text-foreground"
+      >
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function PanelHead({
   title,
   sub,
+  info,
   right,
 }: {
   title: string;
   sub?: string;
+  /** Longer explanation, shown behind an info icon next to the title. */
+  info?: ReactNode;
   right?: ReactNode;
 }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-4 py-3">
       <div className="min-w-0">
-        <h2 className="truncate text-[14px] font-semibold tracking-tight">{title}</h2>
+        <div className="flex min-w-0 items-center gap-1">
+          <h2 className="min-w-0 truncate text-[14px] font-semibold tracking-tight">{title}</h2>
+          {info && <InfoTip label={`About ${title}`}>{info}</InfoTip>}
+        </div>
         {sub && <p className="truncate text-[12px] text-muted-foreground">{sub}</p>}
       </div>
       {right && <div className="flex shrink-0 items-center gap-1.5">{right}</div>}
@@ -110,6 +156,7 @@ export function Metric({
   suffix,
   invert,
   note,
+  info,
 }: {
   label: string;
   value: number | string;
@@ -118,14 +165,17 @@ export function Metric({
   suffix?: string;
   invert?: boolean;
   note?: string;
+  /** Longer explanation of what the figure counts, behind an info icon. */
+  info?: ReactNode;
 }) {
   const good = delta === undefined ? true : invert ? delta < 0 : delta >= 0;
   const display =
     typeof value === "number" ? (money ? formatMoney(value) : value.toLocaleString()) : value;
   return (
     <div className="rounded-xl border border-border bg-card p-3.5 shadow-card">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-        {label}
+      <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+        <span className="truncate">{label}</span>
+        {info && <InfoTip label={`About ${label}`}>{info}</InfoTip>}
       </div>
       <div className="num mt-1.5 text-[20px] font-bold leading-none">
         {display}

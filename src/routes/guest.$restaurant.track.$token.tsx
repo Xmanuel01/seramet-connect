@@ -217,10 +217,9 @@ function TrackOrder() {
                 {order.status.replaceAll("_", " ")}
               </span>
             </div>
-            <h1 className="mt-3 text-3xl font-extrabold">{statusTitle(order.status)}</h1>
-            <p className="mt-2 text-sm text-white/65">
-              Updates come from the restaurant's authoritative order and kitchen workflow.
-            </p>
+            <h1 className="mt-3 flex items-center gap-2 text-3xl font-extrabold">
+              {statusTitle(order.status)}
+            </h1>
           </div>
           <div className="p-5 sm:p-7">
             <div className="grid grid-cols-3 gap-2 text-center text-xs">

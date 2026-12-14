@@ -252,9 +252,8 @@ function ScopedImport({ onPublished }: { onPublished: () => void }) {
         <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-4xl grid-cols-[minmax(0,1fr)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Import inventory items</DialogTitle>
-            <DialogDescription>
-              Review scanned items before approving and publishing. Opening quantities and costs are
-              recorded separately through authorized stock workflows.
+            <DialogDescription className="flex items-center gap-1">
+              Review items before publishing.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-wrap items-center gap-3">

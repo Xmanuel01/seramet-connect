@@ -128,7 +128,7 @@ export function GlovoConnect({ centre }: { centre: ReturnType<typeof useSetupCen
         )}
       </Panel>
       <Panel>
-        <PanelHead title="Add a Glovo store" sub="Use the details supplied by Glovo Partner API." />
+        <PanelHead title="Add a Glovo store" />
         <form onSubmit={(event) => void submit(event)} className="grid gap-3 p-4">
           <label className={labelClass}>
             Branch
