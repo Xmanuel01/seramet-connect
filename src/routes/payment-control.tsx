@@ -849,7 +849,8 @@ function PaymentControlWorkspace() {
                   <div className="text-[13px] font-semibold">Cash in or out</div>
                   <p className="text-[11px] text-muted-foreground">
                     Record cash added, paid out, taken to the safe or spent from petty cash, so the
-                    drawer still balances at closing.
+                    drawer still balances at closing. Cash paid out and petty cash are booked as
+                    expenses under Till payouts and petty cash.
                   </p>
                   {openDrawers.length > 1 && (
                     <select

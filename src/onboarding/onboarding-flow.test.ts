@@ -334,7 +334,11 @@ describe.sequential("guided onboarding flow against real records", () => {
          WHERE m.tenant_id=? ORDER BY m.mapping_key`,
       )
       .all(provisioned.tenantId) as Array<Record<string, string>>;
-    expect(mappings).toHaveLength(18);
+    // The 18 required mappings plus the till payouts expense account.
+    expect(mappings).toHaveLength(19);
+    expect(mappings.find((row) => row["mapping_key"] === "TILL_PAYOUTS")?.["account_type"]).toBe(
+      "EXPENSE",
+    );
     expect(
       mappings.every(
         (row) =>
