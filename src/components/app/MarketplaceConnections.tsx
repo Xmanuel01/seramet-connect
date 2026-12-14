@@ -1,5 +1,6 @@
 import { Check, RefreshCw, Settings, Store } from "lucide-react";
 import { Btn, Status } from "./ui";
+import { marketplaceReadiness } from "@/integrations/marketplace/readiness";
 import type { IntegrationConnection, ProviderDefinition } from "@/platform/types";
 import type {
   ExternalResourceMapping,
@@ -57,9 +58,6 @@ export function MarketplaceConnections({
         const store = mappings.find(
           (row) => row.resourceType === "STORE" && row.status === "MAPPED",
         );
-        const items = mappings.filter(
-          (row) => row.resourceType === "ITEM" && ["MAPPED", "AUTO_MATCHED"].includes(row.status),
-        );
         const latestOrder = diagnostics.events
           .filter((row) => row.connectionId === connection.id && row.eventType.includes("ORDER"))
           .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0];
@@ -74,36 +72,7 @@ export function MarketplaceConnections({
             (b.processedAt ?? b.createdAt).localeCompare(a.processedAt ?? a.createdAt),
           )[0];
         const provider = providers.find((row) => row.id === connection.providerId);
-        const steps = [
-          { label: "Connect account", done: health?.credentialValid === true },
-          { label: "Link store", done: Boolean(store) },
-          {
-            label: "Link menu",
-            done:
-              items.length > 0 &&
-              !mappings.some((row) => ["UNMAPPED", "CONFLICT"].includes(row.status)),
-          },
-          {
-            label: "Verify order",
-            done: diagnostics.events.some(
-              (row) =>
-                row.connectionId === connection.id &&
-                row.eventType === "ORDER_CREATED" &&
-                row.status === "PROCESSED" &&
-                diagnostics.outbox.some(
-                  (action) =>
-                    action.connectionId === connection.id &&
-                    action.resourceId === row.externalResourceId &&
-                    action.eventType === "ORDER_ACCEPTED" &&
-                    action.status === "PROCESSED",
-                ),
-            ),
-          },
-          {
-            label: "Activate",
-            done: connection.environment === "PRODUCTION" && connection.status === "ACTIVE",
-          },
-        ];
+        const steps = marketplaceReadiness(connection, provider, diagnostics);
         return (
           <article
             key={connection.id}
@@ -114,13 +83,19 @@ export function MarketplaceConnections({
                 <h3 className="font-semibold">{connection.displayName}</h3>
                 <p className="text-sm text-muted-foreground">
                   {provider?.displayName} ·{" "}
-                  {connection.environment === "SANDBOX" ? "Test connection" : "Live connection"}
+                  {connection.metadata["localSimulation"]
+                    ? "Local simulation"
+                    : connection.environment === "SANDBOX"
+                      ? "Test connection"
+                      : "Live connection"}
                 </p>
               </div>
               <Status>
-                {health?.status === "HEALTHY"
-                  ? "Connection healthy"
-                  : (health?.status ?? "Not checked")}
+                {connection.metadata["localSimulation"]
+                  ? "Simulation only"
+                  : health?.status === "HEALTHY"
+                    ? "Connection healthy"
+                    : (health?.status ?? "Not checked")}
               </Status>
             </div>
             <details className="my-4 rounded-md border border-border p-3">
@@ -134,6 +109,7 @@ export function MarketplaceConnections({
                       <span className="text-muted-foreground">{index + 1}.</span>
                     )}
                     {step.label}
+                    {!step.applicable && " (not supported)"}
                   </li>
                 ))}
               </ol>
@@ -155,7 +131,9 @@ export function MarketplaceConnections({
               <div>
                 <dt className="text-muted-foreground">Last menu published</dt>
                 <dd>
-                  {latestMenu
+                  {latestMenu &&
+                  !connection.metadata["localSimulation"] &&
+                  provider?.capabilities.includes("SYNC_MENU")
                     ? new Date(latestMenu.processedAt ?? latestMenu.createdAt).toLocaleString(
                         undefined,
                         { timeZone },

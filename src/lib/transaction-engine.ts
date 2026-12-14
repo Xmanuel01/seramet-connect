@@ -1,3 +1,4 @@
+import { pendingGuestReview } from "@/guest/pending-review";
 import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
 import {
   deliveryContactSchema,
@@ -158,6 +159,13 @@ export type TransactionOrder = {
     amountDueMinor?: number;
     currency?: string;
     acceptancePolicy?: "AUTO_ACCEPT" | "WAITER_REVIEW" | "CASHIER_REVIEW";
+    reviewedAt?: string;
+    reviewedBy?: string;
+    reviewedById?: string;
+    reviewDecision?: "ACCEPT" | "REJECT";
+    reviewReason?: string;
+    reviewOperationKey?: string;
+    reviewRequestHash?: string;
   };
   cancellation?: {
     reason: string;
@@ -1945,6 +1953,7 @@ export const TransactionEngine = {
     const next = clone(state);
     const order = next.orders.find((item) => item.id === orderId);
     if (!order || order.status !== "HELD") return next;
+    if (pendingGuestReview(order)) throw new Error("Use cashier review to accept this guest order");
     order.status = "OPEN";
     order.updatedAt = now();
     audit(next, {
@@ -2227,6 +2236,8 @@ export const TransactionEngine = {
     const next = clone(state);
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
+    if (pendingGuestReview(order))
+      throw new Error("Cashier acceptance is required before kitchen dispatch");
     const channel = configurationRepository
       .listOrderChannels(order.tenantId ?? next.tenantId!, false)
       .find((row) => [row.id, row.code, row.displayName].includes(order.channel));
@@ -2467,6 +2478,10 @@ export const TransactionEngine = {
     const next = clone(normalizeTransactionState(state));
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
+    if (pendingGuestReview(order))
+      throw new Error(
+        "Cashier acceptance is required before preparing or billing this guest order",
+      );
     if (order.status === "CANCELLED" || order.status === "REFUNDED") {
       throw new Error(`Order ${orderId} cannot change production state from ${order.status}`);
     }
@@ -2541,6 +2556,10 @@ export const TransactionEngine = {
     const next = clone(normalizeTransactionState(state));
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
+    if (pendingGuestReview(order))
+      throw new Error(
+        "Cashier acceptance is required before preparing or billing this guest order",
+      );
     if (order.status === "CANCELLED" || order.status === "REFUNDED") {
       throw new Error(`Order ${orderId} cannot be recalled from ${order.status}`);
     }
@@ -2590,6 +2609,8 @@ export const TransactionEngine = {
     const next = clone(normalizeTransactionState(state));
     const order = next.orders.find((item) => item.id === orderId);
     if (!order || order.status === "CANCELLED" || order.status === "PAID") return next;
+    if (pendingGuestReview(order))
+      throw new Error("Cashier acceptance is required before serving this guest order");
     const before = order.status;
     const stamp = now();
     order.lines.forEach((line) => {
@@ -2678,6 +2699,10 @@ export const TransactionEngine = {
     let next = clone(normalizeTransactionState(state));
     const order = next.orders.find((candidate) => candidate.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
+    if (pendingGuestReview(order))
+      throw new Error(
+        "Cashier acceptance is required before preparing or billing this guest order",
+      );
     const orderInvoices = next.bills.filter((invoice) => invoice.orderIds.includes(orderId));
     if (orderInvoices.some((invoice) => invoice.status === "PAID")) {
       throw new Error("The invoice has already been paid");
@@ -2991,6 +3016,7 @@ export const TransactionEngine = {
     const next = clone(state);
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
+    if (pendingGuestReview(order)) throw new Error("Use cashier review to modify this guest order");
     if (
       [
         "BILL_REQUESTED",
@@ -3250,12 +3276,12 @@ export const TransactionEngine = {
     input: { received: number; cashier: string; terminal: string },
   ) {
     const bill = state.bills.find((item) => item.id === invoiceId);
-    if (!bill) return state;
+    if (!bill) throw new Error("Cash collection requires an existing invoice");
     const tenantId = bill.tenantId ?? state.tenantId ?? LOCAL_PILOT_TENANT_ID;
     const branchId =
       bill.branchId ?? configurationRepository.resolveBranch(tenantId, bill.branch).id;
     const method = configuredPaymentMethod(tenantId, "CASH");
-    if (!method) return state;
+    if (!method) throw new Error("An enabled cash payment method is required");
     const due = Math.max(0, (bill?.total ?? 0) - (bill?.paid ?? 0));
     const amount = Math.min(input.received, due);
     return this.applyPayment(state, invoiceId, {
@@ -4229,8 +4255,7 @@ export function transactionMetrics(state: TransactionState) {
     .reduce((sum, bill) => sum + bill.total, 0);
   const outstanding = state.bills
     .filter(
-      (bill) =>
-        bill.paymentStatus !== "PAID" && bill.status !== "MERGED" && bill.status !== "SPLIT",
+      (bill) => bill.paymentStatus !== "PAID" && !["VOID", "MERGED", "SPLIT"].includes(bill.status),
     )
     .reduce((sum, bill) => sum + bill.total - bill.paid, 0);
   const unreconciled = state.externalTransactions.filter(

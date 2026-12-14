@@ -1,0 +1,111 @@
+# Current release evidence — 2026-12-13
+
+## Current disposition: promotion blocked
+
+This checkpoint supersedes the pre-merge notes below. [Owner approval](https://github.com/Xmanuel01/seramet-connect/pull/290#issuecomment-7670373955)
+for a78e3b10 was verified and [#290](https://github.com/Xmanuel01/seramet-connect/pull/290)
+merged through protection at 10:14:57 UTC. Main 268fb9e431ee99d4f23b14361e03bd3728ea2eb1
+and the approved head have identical tree f37f373c1a9094754dc1219c900a10f20cbb306f.
+[Post-merge CI](https://github.com/Xmanuel01/seramet-connect/actions/runs/49097141266)
+passed. **Not deployed**: [PRR-289-infrastructure-verification](PRP_CLOUDFLARE_EVIDENCE.md)
+records the R2 subscription blocker and exact retry gates. No staging or new resources.
+
+[#291](https://github.com/Xmanuel01/seramet-connect/pull/291) synced to main:
+1c48ad02966581ff989099a1b2616a7b7c645ec4, eight Markdown files only,
+[CI passed](https://github.com/Xmanuel01/seramet-connect/actions/runs/49097201259).
+Separate exact owner approval outstanding. All seven workflow IDs below passed
+on #295 at 07d47a31. After retargeting to main and synchronizing, head
+bf52bd505430200269253e7956f449e53242cb0f has identical tree
+def98e01d7b526faac391d52358c35b04f57a829. Check that head independently;
+refresh again if main advances. Require separate approval and successful
+deployment before authenticated marketplace smoke. No live acceptance claimed.
+
+## Earlier checkpoints
+
+Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.
+
+- Marketplace redesign [#280](https://github.com/Xmanuel01/seramet-connect/pull/280) merged 2026-11-30 at 7d21ab11108975296760f91c0e1a3e4afc9344ed. Historical Cloudflare success on 9e51cc40 is not current live identity. Main baseline 88223c7a549339a43bdb9efb39f16d35da77596b is 21 commits ahead of merge. Do not redeploy the old commit as a rollback or assume main is marketplace-only.
+- Stabilisation [#290](https://github.com/Xmanuel01/seramet-connect/pull/290) retargeted to main and marked ready. Six passing workflows for c72947e767ad89f80851e12f50cf5d96321a64a8 do not address subsequent review findings (KI-001). Revalidate every revised SHA.
+- Live build matches baseline; [Cloudflare evidence](PRP_CLOUDFLARE_EVIDENCE.md) and [database evidence](PRP_DATABASE_EVIDENCE.md) confirm deployment and schema 39. [Encrypted recovery](PRP_RECOVERY_EVIDENCE.md) verified public data only. Staging waived/deferred by owner for pilot, not passed.
+- Owner authorized marketplace corrections and protected merge; this does not waive exact-commit promotion approval. [Pilot matrix](PRP_PILOT_MATRIX.md) records the NO-GO decision.
+- Branch `hardening/production-audit-20261213` (PR #299) raises the source schema to 40 (migration 0040, foreign-key indexes); production health will report a stale schema until 0040 is applied with owner approval. Held PR #285 also uses migration number 0040: whichever merges second must renumber.
+
+## Release checklist
+
+- [ ] Read current live build identity via authorized Cloudflare dashboard and operational/ready endpoints.
+- [ ] Compare live SHA to marketplace candidate; if already present, verify actual UI rather than redeploy.
+- [ ] Identify all candidate changes; obtain exact-candidate approval through existing release mechanism and fresh required CI; exclude unrelated PRs.
+- [ ] Verify schema/migration parity, binding health, backup/restore evidence and previous compatible immutable artifact.
+- [ ] Deploy through existing authorized Cloudflare workflow; do not modify infrastructure or migrations for a UI-only change.
+- [ ] Verify exact build and schema using the invocation below, then read-only authenticated marketplace smoke: navigation, orders/history, store menu, integrations, closing permissions, no errors.
+- [ ] Record deployment ID, build SHA, timestamps, checks and rollback decision in #289. If failed, follow existing rollback runbook; no synthetic live financial mutations.
+
+Do not issue an approval token, bypass checks or promote an unrelated branch merely to publish this document.
+
+## Health check invocation
+
+From the exact approved candidate checkout, set the verified HTTPS production origin and full 40-character commit SHA associated with the approved Cloudflare deployment (obtain it independently from the release record and Cloudflare deployment metadata; do not copy the health response as the expected identity). Example PowerShell:
+
+```powershell
+$env:SERAMET_PUBLIC_ORIGIN = 'https://pos.seramet.co.ke'
+$env:SERAMET_EXPECTED_BUILD_ID = '<approved full 40-character Git SHA>'
+npm run verify:production
+```
+
+Replace the placeholder before running. The script reads the expected schema from the candidate source and checks operational and ready endpoints. A pass does not certify physical devices or live provider transactions.
+
+## PRR-289-marketplace-release — blocked (2026-12-13, high)
+
+Update: after owner sign-in, Cloudflare and both live health probes match main at
+`88223c7a549339a43bdb9efb39f16d35da77596b`. This includes #280, not the new HC
+corrections. The following earlier observations are superseded for infrastructure
+access and identity. Required: green isolated correction PR, review resolution,
+exact owner approval, current rollback compatibility, post-merge Worker identity
+and authenticated read-only marketplace smoke. No synthetic live orders.
+
+The [read-only runtime check](https://github.com/Xmanuel01/seramet-connect/actions/runs/49093881979)
+passed on 88223c7a. [#295](https://github.com/Xmanuel01/seramet-connect/pull/295) revision
+f93b43b27f733db632f0b65887419d813b8d48f6 incorporates the current #290 candidate,
+not a production release SHA. [Finance 16/17](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095287177)
+and [menu PostgreSQL](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095287257)
+passed. Revalidate on main after #290 and #291, including changes to API clients
+requiring marketplace action keys. Do not use a preview build as proof of promotion.
+
+Latest #295 review head at this checkpoint: 07d47a31cefdd5f583d217546d03c1e0169311ad.
+All seven earlier threads answered and resolved. [Browser regression and scope](https://github.com/Xmanuel01/seramet-connect/blob/07d47a31cefdd5f583d217546d03c1e0169311ad/docs/PRP_MARKETPLACE_REMEDIATION.md).
+Fresh workflow IDs (links, not pass claims):
+[CI](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869480),
+[contract](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869439),
+[finance](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869436),
+[browser](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869444),
+[POS](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869432),
+[menu](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869513),
+[operational demo](https://github.com/Xmanuel01/seramet-connect/actions/runs/49095869515).
+Reconfirm actual conclusions and head before relying on any run.
+
+**2026-12-13 10:11 UTC gate recheck (#289, #290, #291, #295).** All six
+workflows passed for #290 at a78e3b10a7c134e7380a6fbfc0ccc1fa0cf00eef,
+including [the POS aggregate](https://github.com/Xmanuel01/seramet-connect/actions/runs/49094487274).
+All three threads resolved. GitHub still reports BLOCKED: no exact owner comment
+or required owner-approved-production-candidate status. Follow
+[the protected procedure](SOLO_RELEASE_POLICY.md); main can publish automatically.
+Refresh #291 after that merge (validate still failing), then retarget #295 and
+validate the resulting head. On #295 at 07d47a31 the seven threads are resolved;
+five workflows passed while browser and POS remained in progress at inspection.
+Both live health endpoints returned ok=true, schema 39, build
+88223c7a549339a43bdb9efb39f16d35da77596b, matching current main, not #295.
+No production acceptance of the corrections is possible on this build.
+
+Owner requested merge of documentation PR #291 and marketplace deployment. Inspected head 735690b5b654266fbc8c7aa8f043656900b1df00: [Seramet CI run 49084874208](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208) failed dependency audit, with cross-spawn critical/high and minimatch moderate findings; downstream validation skipped. CRM and recovery fixture jobs passed. The documentation diff is limited to eight Markdown files; the base dependency problem is tracked by KI-001 and separate PR #290. Cloudflare bot [reported success for the PR branch build](https://github.com/Xmanuel01/seramet-connect/pull/291#issuecomment-7668581993) at 08:03 UTC, but current production routing/build, schema and rollback remain unverified. Attempted read-only requests to live/operational/ready endpoints via available web access; retrieval unavailable, not evidence of site downtime. No Cloudflare deployment or workflow dispatch capability available. Impact: cannot certify or intentionally promote the current candidate. Next: review and authorize #290 independently, rerun required checks on the actual release candidate, verify live identity and compatible rollback, then use authorized Cloudflare release path and record deployment evidence. Do not bypass CI or promote the docs branch as a release workaround.
+
+## PRR-AUDIT-2026-12-13 — evidence pending (2026-12-13, high)
+
+Source: external production audit and fact-check (2026-12-13), mapped in [PRODUCTION_AUDIT_RESPONSE_2026-12-13.md](PRODUCTION_AUDIT_RESPONSE_2026-12-13.md). Code and test changes are on branch `hardening/production-audit-20261213` (draft PR). Attempted: read-only checks of the live Supabase project and Cloudflare worker list; no production writes. Blocker: the items below need the owner's accounts. Impact: production cannot be called audit-clean until each has deployed evidence.
+
+- **PRR-AUDIT-MIGRATION-0040** — apply migration 0040 to production after approval; acceptance: health `schemaVersion` 40, `ok: true`.
+- **PRR-AUDIT-PROVENANCE** — after deploy, `npm run verify:production` passes and records `workerVersion.id` with the matching `buildId`.
+- **PRR-AUDIT-CRON** — confirm the live cron trigger; see TD-009.
+- **PRR-AUDIT-BACKUP-SCHEMA** — decide retention of schema `backup_test_tenants_20261126` (13 MB; no API-role access).
+- **PRR-AUDIT-RESTORE** — record Supabase recovery points/PITR and R2 versioning, then one rehearsal per [PRODUCTION_BACKUP_RESTORE_RUNBOOK.md](PRODUCTION_BACKUP_RESTORE_RUNBOOK.md).
+- **PRR-AUDIT-METRICS** — one normal trading week of Cloudflare request, CPU, queue backlog and DLQ figures as a baseline.
+- **PRR-AUDIT-AUTH-TOGGLE** — enable leaked-password protection in Supabase Auth.

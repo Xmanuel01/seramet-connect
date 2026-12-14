@@ -1,3 +1,4 @@
+import { GuestOrderReview } from "@/components/app/GuestOrderReview";
 import { clearInteractiveSignIn, revokeAllBrowserSessions } from "@/lib/auth-client";
 import { emptyRecords } from "@/lib/empty-records";
 import { useAttendanceDelays } from "@/hooks/use-attendance-delays";
@@ -45,6 +46,7 @@ import { Logo } from "./Logo";
 import { CommandPalette } from "./CommandPalette";
 import { cn } from "@/lib/utils";
 import { useAppContext } from "@/lib/app-context";
+import { kitchenDisplayAvailability } from "@/kitchen/kds-availability";
 import { permissions as permissionCodes } from "@/platform/permissions";
 import type { PermissionCode } from "@/platform/types";
 import { Btn } from "@/components/app/ui";
@@ -206,6 +208,7 @@ export function AppShell({
     currentUser,
     canSwitchBranch,
     canUseAllBranchScope,
+    isAllBranches,
     switchableBranchRecords,
     platformState,
   } = useAppContext();
@@ -246,6 +249,9 @@ export function AppShell({
       search: { store: connection.id },
       child: true,
     }));
+  const showKitchenDisplay =
+    kitchenDisplayAvailability(platformState.branches, activeTenantId, branchId, isAllBranches) ===
+    "ENABLED";
   const visibleNavGroups = getVisibleNavGroups(
     role,
     branch,
@@ -257,6 +263,7 @@ export function AppShell({
       ...group,
       items: group.items
         .filter((item) => item.to !== "/enterprise" || tenantBranchCount > 1)
+        .filter((item) => item.to !== "/kitchen" || showKitchenDisplay)
         // Each linked marketplace store gets its own entry under Marketplace.
         .flatMap((item) =>
           item.to === "/marketplace" ? [item, ...marketplaceStoreItems] : [item],
@@ -342,7 +349,10 @@ export function AppShell({
   useEffect(() => {
     if (!watchesIntegrations) return;
     let cancelled = false;
+    // Refreshes can overlap (timer and tab return); only the latest one may update alerts.
+    let latestRefresh = 0;
     const refreshIntegrationAlerts = async () => {
+      const refreshId = ++latestRefresh;
       try {
         const response = await fetch("/api/seramet/integrations/alerts", {
           headers: {
@@ -358,7 +368,7 @@ export function AppShell({
           unhealthy?: number;
           unhealthyMessage?: string | null;
         };
-        if (cancelled || !payload.ok) return;
+        if (cancelled || refreshId !== latestRefresh || !payload.ok) return;
         const deadLetters = payload.deadLetters ?? 0;
         const mappingIssues = payload.mappingIssues ?? 0;
         const unhealthy = payload.unhealthy ?? 0;
@@ -402,10 +412,18 @@ export function AppShell({
       }
     };
     void refreshIntegrationAlerts();
-    const timer = window.setInterval(() => void refreshIntegrationAlerts(), 60_000);
+    // A hidden tab does not poll; it catches up as soon as it is shown again.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void refreshIntegrationAlerts();
+    }, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshIntegrationAlerts();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [activeTenantId, currentUser.id, watchesIntegrations]);
 
@@ -1121,6 +1139,7 @@ export function AppShell({
           </DialogContent>
         </Dialog>
 
+        <GuestOrderReview />
         {bare ? (
           <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>
         ) : (

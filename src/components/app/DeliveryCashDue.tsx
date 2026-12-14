@@ -149,7 +149,7 @@ export function DeliveryCashDue({
         confirmed.remittedMinor < current.obligation.remittedMinor + amountMinor ||
         (result && "offline" in result && result.offline)
       ) {
-        throw new Error("Handover has not been confirmed. Refresh before trying again.");
+        throw new Error("Handover not saved. Refresh and try again.");
       }
       setNotice("Rider handover recorded.");
       setSelected("");
@@ -303,10 +303,7 @@ export function DeliveryCashDue({
         )}
       </Panel>
       <Panel>
-        <PanelHead
-          title="Handover history"
-          sub="Recorded transfers from riders to the restaurant"
-        />
+        <PanelHead title="Handover history" />
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>

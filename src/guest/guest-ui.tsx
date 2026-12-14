@@ -18,9 +18,11 @@ import type { PublicBranchProfile } from "@/guest/types";
 export function GuestShell({
   children,
   profile,
+  orderingOnly = false,
 }: {
   children: ReactNode;
   profile?: PublicBranchProfile;
+  orderingOnly?: boolean;
 }) {
   const primary = profile?.branding["primary"] ?? "#147d64";
   const accent = profile?.branding["accent"] ?? "#d89b2b";
@@ -43,7 +45,7 @@ export function GuestShell({
               <div className="truncate text-[11px] text-black/55">{profile.branchName}</div>
             )}
           </Link>
-          {profile && (
+          {profile && !orderingOnly && (
             <nav className="flex items-center gap-1" aria-label="Guest navigation">
               <Link
                 to="/guest/$restaurant/reserve"

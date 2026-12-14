@@ -1,6 +1,6 @@
 # Release 5B.2 — inactive financial period foundation
 
-Migration 0040 adds only immutable branch-scoped fiscal calendar and period definitions.
+Migration 0041 adds only immutable branch-scoped fiscal calendar and period definitions.
 It does not create records automatically, modify journals or day closures, grant
 permissions, register new API routes, activate locks, or enable any finalisation UI.
 Existing daily closing and Release 5A read-only reviews remain unchanged.
@@ -32,12 +32,12 @@ or executable in this foundation.
 Unit tests cover fiscal boundaries, leap dates, invalid inputs, branch scope and
 non-calendar financial years. SQLite migration tests and the disposable PostgreSQL
 smoke test cover uniqueness, foreign keys, immutability and RLS. Run all existing
-CI workflows on the exact candidate. Review migration 0040 and verify a restored
+CI workflows on the exact candidate. Review migration 0041 and verify a restored
 disposable database before production migration. Existing rows must remain
 untouched. No live migration has been run by this change.
 
 Apply the additive migration through the existing owner-approved deployment
-process before deploying a build requiring schema version 40. Do not edit old
+process before deploying a build requiring schema version 41. Do not edit old
 migration files or drop populated financial-period tables during rollback.
 The previous application version can continue using its existing tables after
 the additive migration, subject to normal deployment/recovery verification.

@@ -28,24 +28,44 @@ export type MonochromeBitmap = {
   height: number;
 };
 
+function paperLuminance(data: Uint8ClampedArray, index: number) {
+  const source = index * 4;
+  const alpha = (data[source + 3] ?? 255) / 255;
+  const ink =
+    (data[source] ?? 0) * 0.299 + (data[source + 1] ?? 0) * 0.587 + (data[source + 2] ?? 0) * 0.114;
+  return ink * alpha + 255 * (1 - alpha);
+}
+
+/** Only a consistently dark perimeter is evidence of a reverse-colour logo. */
+export function hasDarkLogoBackground(data: Uint8ClampedArray, width: number, height: number) {
+  if (width < 8 || height < 8) return false;
+  const sides: number[][] = [[], [], [], []];
+  for (let x = 0; x < width; x++) {
+    sides[0].push(paperLuminance(data, x));
+    sides[1].push(paperLuminance(data, (height - 1) * width + x));
+  }
+  for (let y = 0; y < height; y++) {
+    sides[2].push(paperLuminance(data, y * width));
+    sides[3].push(paperLuminance(data, y * width + width - 1));
+  }
+  return sides.every((side) => side.filter((value) => value < 100).length / side.length >= 0.9);
+}
+
 export function convertRgbaToMonochrome(
   data: Uint8ClampedArray,
   width: number,
   height: number,
   threshold = 150,
+  polarity: "auto" | "normal" | "inverted" = "auto",
 ): MonochromeBitmap {
   const pixels = new Uint8Array(width * height);
   const rowBytes = Math.ceil(width / 8);
   const packed = new Uint8Array(rowBytes * height);
+  const invert =
+    polarity === "inverted" || (polarity === "auto" && hasDarkLogoBackground(data, width, height));
   for (let index = 0; index < width * height; index += 1) {
-    const source = index * 4;
-    const alpha = data[source + 3] ?? 255;
-    const luminance =
-      alpha === 0
-        ? 255
-        : (data[source] ?? 0) * 0.299 +
-          (data[source + 1] ?? 0) * 0.587 +
-          (data[source + 2] ?? 0) * 0.114;
+    const value = paperLuminance(data, index);
+    const luminance = invert ? 255 - value : value;
     const black = luminance < threshold ? 1 : 0;
     pixels[index] = black;
     if (black) {
@@ -90,6 +110,7 @@ export async function processReceiptLogoFile(
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, width, height);
   context.drawImage(image, 0, 0, width, height);
+  image.close();
   const imageData = context.getImageData(0, 0, width, height);
   const mono = convertRgbaToMonochrome(imageData.data, width, height, threshold);
   for (let index = 0; index < mono.pixels.length; index += 1) {
@@ -133,6 +154,18 @@ export function toPrintableLogo(asset: ReceiptLogoAsset): PrintableReceiptLogo {
     height: asset.height,
     data: btoa(String.fromCharCode(...bytes)),
   };
+}
+
+/** Repairs an existing packed logo without the original file or a bridge update. */
+export function invertPrintableLogo(logo: PrintableReceiptLogo): PrintableReceiptLogo {
+  const bytes = Uint8Array.from(atob(logo.data), (character) => character.charCodeAt(0) ^ 255);
+  const stride = Math.ceil(logo.width / 8);
+  // Padding outside the declared image must stay white on the physical printer.
+  if (logo.width % 8) {
+    const mask = (255 << (8 - (logo.width % 8))) & 255;
+    for (let y = 0; y < logo.height; y++) bytes[y * stride + stride - 1] &= mask;
+  }
+  return { width: logo.width, height: logo.height, data: btoa(String.fromCharCode(...bytes)) };
 }
 
 /** Draws a saved logo as black on white, the way the printer will. */

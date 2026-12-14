@@ -1293,6 +1293,162 @@ describe.sequential("Pass 5 production foundation", () => {
     expect((await repository.loadState(tenantA)).orders).toHaveLength(1);
   });
 
+  it.each(["SYNCED", "SYNCING", "FAILED", "CONFLICT"])(
+    "rejects an altered offline payload before replaying a %s command",
+    async (syncStatus) => {
+      const repository = new D1AuthoritativeTransactionRepository(database);
+      const token = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });
+      const command = {
+        id: "offline-bound-command",
+        tenantId: tenantA,
+        branchId: branchA,
+        deviceId: deviceA,
+        actorId: userA,
+        commandType: "upsertOrderDraft",
+        payload: { draft: orderDraft("Original offline sale"), targetStatus: "OPEN" },
+        createdAt: new Date().toISOString(),
+        clientSequence: 1,
+        idempotencyKey: "offline-bound-key",
+        syncStatus: "PENDING",
+        correlationId: "offline-bound-correlation",
+      };
+      const sync = (input: typeof command) =>
+        handleOfflineSyncApi(
+          new Request("https://seramet.test/api/seramet/offline/sync", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ commands: [input] }),
+          }),
+          testEnv(),
+          new D1AuthoritativeTransactionRepository(database),
+        );
+      await sync(command);
+      await database
+        .prepare("UPDATE offline_commands SET sync_status=? WHERE tenant_id=?")
+        .bind(syncStatus, tenantA)
+        .run();
+      const before = await repository.loadState(tenantA);
+      const stored = await database
+        .prepare("SELECT * FROM offline_commands WHERE tenant_id=?")
+        .bind(tenantA)
+        .first();
+      await expect(
+        sync({
+          ...command,
+          payload: { ...command.payload, draft: orderDraft("Altered offline sale") },
+        }),
+      ).rejects.toMatchObject({ status: 409, code: "DUPLICATE" });
+      expect(await repository.loadState(tenantA)).toEqual(before);
+      expect(
+        await database
+          .prepare("SELECT * FROM offline_commands WHERE tenant_id=?")
+          .bind(tenantA)
+          .first(),
+      ).toEqual(stored);
+      expect(await count("mutation_commits", tenantA)).toBe(1);
+    },
+  );
+
+  it.each(["id", "branchId", "deviceId", "actorId", "commandType", "clientSequence"])(
+    "binds offline replay to the original %s without disclosing its stored result",
+    async (field) => {
+      const token = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });
+      const command = {
+        id: "offline-owner-command",
+        tenantId: tenantA,
+        branchId: branchA,
+        deviceId: deviceA,
+        actorId: userA,
+        commandType: "upsertOrderDraft",
+        payload: { draft: orderDraft("Offline owner"), targetStatus: "OPEN" },
+        createdAt: new Date().toISOString(),
+        clientSequence: 1,
+        idempotencyKey: "offline-owner-key",
+        syncStatus: "PENDING",
+        correlationId: "offline-owner-correlation",
+      };
+      const sync = () =>
+        handleOfflineSyncApi(
+          new Request("https://seramet.test/api/seramet/offline/sync", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ commands: [command] }),
+          }),
+          testEnv(),
+          new D1AuthoritativeTransactionRepository(database),
+        );
+      await sync();
+      // Model an existing key owned by a different immutable command identity.
+      const original = { ...command, [field]: field === "clientSequence" ? 2 : "other" };
+      await database
+        .prepare("UPDATE offline_commands SET payload_json=? WHERE tenant_id=?")
+        .bind(JSON.stringify(original), tenantA)
+        .run();
+      await expect(sync()).rejects.toMatchObject({ status: 409, code: "DUPLICATE" });
+      expect(await count("mutation_commits", tenantA)).toBe(1);
+    },
+  );
+
+  it.each(["missing invoice", "missing cash method"])(
+    "never acknowledges an offline cash collection with %s as synchronized",
+    async (missing) => {
+      await database
+        .prepare(
+          "INSERT INTO permissions (code,description) VALUES ('payments.record','Cash recording') ON CONFLICT DO NOTHING",
+        )
+        .run();
+      await database
+        .prepare("INSERT INTO role_permissions VALUES (?,?,'payments.record')")
+        .bind(tenantA, `role-${tenantA}`)
+        .run();
+      const invoiceId =
+        missing === "missing invoice" ? "missing" : (await seedLiveOrderWithBill()).bill.id;
+      const repository = new D1AuthoritativeTransactionRepository(database);
+      const before = await repository.loadState(tenantA);
+      const revision = await repository.revision(tenantA);
+      const token = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });
+      await expect(
+        handleOfflineSyncApi(
+          new Request("https://seramet.test/api/seramet/offline/sync", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              commands: [
+                {
+                  id: "offline-cash-missing",
+                  tenantId: tenantA,
+                  branchId: branchA,
+                  deviceId: deviceA,
+                  actorId: userA,
+                  commandType: "recordCashPayment",
+                  payload: {
+                    invoiceId,
+                    input: { received: 1000, cashier: userA, terminal: deviceA },
+                  },
+                  createdAt: new Date().toISOString(),
+                  clientSequence: 1,
+                  idempotencyKey: "offline-cash-missing-key",
+                  syncStatus: "PENDING",
+                  correlationId: "offline-cash-missing-correlation",
+                },
+              ],
+            }),
+          }),
+          testEnv(),
+          repository,
+        ),
+      ).rejects.toThrow(/invoice|cash payment method/i);
+      expect(await repository.loadState(tenantA)).toEqual(before);
+      expect(await repository.revision(tenantA)).toBe(revision);
+      expect(
+        await database
+          .prepare("SELECT sync_status FROM offline_commands WHERE tenant_id=?")
+          .bind(tenantA)
+          .first("sync_status"),
+      ).toBe("FAILED");
+    },
+  );
+
   it("syncs sequential offline commands from one cached revision without losing either command", async () => {
     const repository = new D1AuthoritativeTransactionRepository(database);
     const token = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });
@@ -1789,6 +1945,176 @@ describe.sequential("Pass 5 production foundation", () => {
         bytes: new TextEncoder().encode("not-a-workbook"),
       }),
     ).rejects.toThrow(/signature is invalid/);
+  });
+
+  it("isolates two restaurants with two branches each on every read path", async () => {
+    // Audit 2026-12-13: one matrix proving a token, query string or header can never cross
+    // a restaurant or a branch the user is not assigned to.
+    const stamp = new Date().toISOString();
+    const addBranch = async (tenantId: string, branchId: string) =>
+      database
+        .prepare(
+          `INSERT INTO branches (tenant_id,id,code,name,timezone,business_day_cutoff_minutes,active,payload_json)
+           VALUES (?,?,?,?,'Africa/Nairobi',240,1,?)`,
+        )
+        .bind(
+          tenantId,
+          branchId,
+          branchId,
+          branchId,
+          JSON.stringify({ id: branchId, tenantId, code: branchId, name: branchId, active: true }),
+        )
+        .run();
+    await addBranch(tenantA, "branch-a2");
+    await addBranch(tenantB, "branch-b2");
+    for (const [tenantId, branchId] of [
+      [tenantA, branchA],
+      [tenantA, "branch-a2"],
+      [tenantB, "branch-b"],
+      [tenantB, "branch-b2"],
+    ]) {
+      await database
+        .prepare(
+          `INSERT INTO authoritative_records
+          (tenant_id,entity_type,entity_id,branch_id,status,payload_json,version,created_at,updated_at)
+         VALUES (?,'state:orders',?,?,'OPEN',?,1,?,?)`,
+        )
+        .bind(
+          tenantId,
+          `order-${branchId}`,
+          branchId,
+          JSON.stringify({ id: `order-${branchId}` }),
+          stamp,
+          stamp,
+        )
+        .run();
+    }
+    // A second user in restaurant A assigned to both of its branches.
+    await database
+      .prepare(
+        "INSERT INTO users (tenant_id,id,email,name,password_version,active,payload_json,created_at,updated_at) VALUES (?,?,?,?,1,1,'{}',?,?)",
+      )
+      .bind(tenantA, "owner-a", "owner-a@test.local", "owner-a", stamp, stamp)
+      .run();
+    // The owner's role may also switch between assigned branches.
+    await database
+      .prepare(
+        "INSERT INTO roles (tenant_id,id,code,name,active,payload_json) VALUES (?,?,?,?,1,'{}')",
+      )
+      .bind(tenantA, "role-owner-a", "OWNER", "Owner")
+      .run();
+    for (const code of [permissions.ordersView, permissions.branchSwitch]) {
+      await database
+        .prepare("INSERT INTO permissions (code,description) VALUES (?,?) ON CONFLICT DO NOTHING")
+        .bind(code, code)
+        .run();
+      await database
+        .prepare("INSERT INTO role_permissions VALUES (?,?,?)")
+        .bind(tenantA, "role-owner-a", code)
+        .run();
+    }
+    await database
+      .prepare("INSERT INTO user_roles VALUES (?,?,?)")
+      .bind(tenantA, "owner-a", "role-owner-a")
+      .run();
+    for (const branchId of [branchA, "branch-a2"]) {
+      await database
+        .prepare("INSERT INTO user_branches VALUES (?,?,?)")
+        .bind(tenantA, "owner-a", branchId)
+        .run();
+    }
+    await database
+      .prepare(
+        `INSERT INTO auth_sessions (tenant_id,id,user_id,device_id,issued_at,expires_at,last_seen_at,token_version,metadata_json)
+         VALUES (?,?,?,?,?,?,?,1,'{}')`,
+      )
+      .bind(
+        tenantA,
+        "session-owner-a",
+        "owner-a",
+        deviceA,
+        stamp,
+        new Date(Date.now() + 3_600_000).toISOString(),
+        stamp,
+      )
+      .run();
+
+    const cashier = await signToken({ tid: tenantA, sub: userA, sid: sessionA, deviceId: deviceA });
+    const owner = await signToken({
+      tid: tenantA,
+      sub: "owner-a",
+      sid: "session-owner-a",
+      deviceId: deviceA,
+    });
+    const read = async (token: string, branchId: string, headerBranch = branchId) => {
+      let response: Response | null | undefined;
+      try {
+        response = await handleOperationsApi(
+          new Request(`https://seramet.test/api/seramet/query/orders?branchId=${branchId}`, {
+            headers: { authorization: `Bearer ${token}`, "x-seramet-branch-id": headerBranch },
+          }),
+          testEnv(),
+        );
+      } catch (error) {
+        // Authentication refusals are thrown and turned into responses by the outer router.
+        const status = (error as { status?: number }).status;
+        if (typeof status !== "number") throw error;
+        return { status, ids: [] as string[] };
+      }
+      const body =
+        response!.status === 200
+          ? ((await response!.json()) as { items: Array<{ id?: string; entityId?: string }> })
+          : null;
+      return {
+        status: response!.status,
+        ids: body?.items.map((item) => JSON.stringify(item)) ?? [],
+      };
+    };
+    const onlyOrderOf = (result: { ids: string[] }, branchId: string) => {
+      expect(result.ids.length).toBeGreaterThan(0);
+      // Quoted, so order-branch-a does not also match order-branch-a2.
+      expect(result.ids.every((item) => item.includes(`"order-${branchId}"`))).toBe(true);
+    };
+
+    // The cashier sees only the one branch assigned to them.
+    const own = await read(cashier, branchA);
+    expect(own.status).toBe(200);
+    onlyOrderOf(own, branchA);
+    for (const branchId of ["branch-a2", "branch-b", "branch-b2"]) {
+      expect((await read(cashier, branchId)).status).toBe(403);
+    }
+    // A header naming an assigned branch does not unlock another branch in the query.
+    expect((await read(cashier, "branch-a2", branchA)).status).toBe(403);
+    expect((await read(cashier, "branch-b", branchA)).status).toBe(403);
+
+    // The owner sees each of restaurant A's branches, each with only its own orders.
+    for (const branchId of [branchA, "branch-a2"]) {
+      const result = await read(owner, branchId);
+      expect(result.status).toBe(200);
+      onlyOrderOf(result, branchId);
+    }
+    for (const branchId of ["branch-b", "branch-b2"]) {
+      expect((await read(owner, branchId)).status).toBe(403);
+    }
+
+    // A token that claims restaurant B for restaurant A's user and session is refused.
+    const forged = await signToken({ tid: tenantB, sub: userA, sid: sessionA, deviceId: deviceA });
+    expect([401, 403]).toContain((await read(forged, "branch-b")).status);
+
+    // Removing a branch assignment takes effect on the next request.
+    await database
+      .prepare("DELETE FROM user_branches WHERE tenant_id=? AND user_id=? AND branch_id=?")
+      .bind(tenantA, "owner-a", "branch-a2")
+      .run();
+    expect((await read(owner, "branch-a2")).status).toBe(403);
+    expect((await read(owner, branchA)).status).toBe(200);
+
+    // A deactivated user loses every branch.
+    await database
+      .prepare("UPDATE users SET active=0 WHERE tenant_id=? AND id=?")
+      .bind(tenantA, "owner-a")
+      .run();
+    expect([401, 403]).toContain((await read(owner, branchA)).status);
   });
 });
 

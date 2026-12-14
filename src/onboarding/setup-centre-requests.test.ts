@@ -421,10 +421,13 @@ it("authenticates and opens Setup Centre on PostgreSQL", async () => {
       SERAMET_JWT_ISSUER: jwtIssuer,
       SERAMET_JWT_AUDIENCE: jwtAudience,
     };
-    const get = async (path: string) => {
+    const request = async (path: string, postBody?: unknown) => {
       const response = await handleSerametApiRequest(
         new Request(`http://localhost${path}`, {
+          method: postBody === undefined ? "GET" : "POST",
+          body: JSON.stringify(postBody),
           headers: {
+            "content-type": "application/json",
             authorization: `Bearer ${token}`,
             "x-seramet-tenant-id": provisioned.tenantId,
             "x-seramet-branch-id": provisioned.branchId,
@@ -435,7 +438,7 @@ it("authenticates and opens Setup Centre on PostgreSQL", async () => {
       return { status: response.status, body: (await response.json()) as Record<string, unknown> };
     };
     const branchQuery = `?branchId=${encodeURIComponent(provisioned.branchId)}`;
-    const bootstrap = await get(`/api/seramet/setup/bootstrap${branchQuery}`);
+    const bootstrap = await request(`/api/seramet/setup/bootstrap${branchQuery}`);
     expect(bootstrap.status, JSON.stringify(bootstrap.body)).toBe(200);
     const sections = bootstrap.body.sections as Record<string, { ok: boolean; status: number }>;
     for (const [name, section] of Object.entries(sections)) {
@@ -443,17 +446,74 @@ it("authenticates and opens Setup Centre on PostgreSQL", async () => {
       expect(section.ok, `${name}: ${JSON.stringify(section)}`).toBe(true);
     }
     // The section endpoints answer the same as the bootstrap's sections.
-    const centre = await get(`/api/seramet/setup/centre${branchQuery}`);
+    const centre = await request(`/api/seramet/setup/centre${branchQuery}`);
     expect(centre.status, JSON.stringify(centre.body)).toBe(200);
     const fromBootstrap = (sections.centre as unknown as { value: { setup: { stages: unknown } } })
       .value.setup.stages;
     expect((centre.body.setup as { stages: unknown }).stages).toEqual(fromBootstrap);
+    // Verify the tenant revision and a second edit based on the stale snapshot.
+    await db
+      .prepare(
+        `INSERT INTO provider_connections
+      (tenant_id,id,branch_id,provider_id,environment,status,payload_json,created_at,updated_at)
+      VALUES (?,'policy-store',?,'provider-delivery-uber-eats','SANDBOX','CONFIGURED','{}',?,?)`,
+      )
+      .bind(provisioned.tenantId, provisioned.branchId, issued, issued)
+      .run();
+    const path = "/api/seramet/integrations/marketplace/policy";
+    const read = () => request(path + "?connectionId=policy-store");
+    const revision = async () =>
+      Number(
+        (
+          await db
+            .prepare("SELECT revision FROM configuration_revisions WHERE scope=?")
+            .bind("tenant:" + provisioned.tenantId)
+            .first<{ revision: number }>()
+        )?.revision ?? 0,
+      );
+    const original = await read();
+    expect(original.status, JSON.stringify(original.body)).toBe(200);
+    const before = await revision();
+    const change = {
+      connectionId: "policy-store",
+      reason: "Adjust preparation time for service",
+      revision: original.body.revision,
+      policy: { ...(original.body.policy as Record<string, unknown>), defaultPrepMinutes: 18 },
+    };
+    const saved = await request(path, change);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(await revision()).toBe(before + 1);
+    expect((await read()).body).toMatchObject({
+      policy: change.policy,
+      revision: saved.body.revision,
+    });
+    const conflict = { ...change, policy: { ...change.policy, defaultPrepMinutes: 19 } };
+    expect((await request(path, conflict)).status).toBe(409);
+    expect((await read()).body.policy).toEqual(change.policy);
+    expect(await revision()).toBe(before + 1);
+    const audits = await db
+      .prepare(
+        "SELECT actor_id FROM audit_events WHERE tenant_id=? AND action='MARKETPLACE_POLICY_UPDATED' AND entity_id='policy-store'",
+      )
+      .bind(provisioned.tenantId)
+      .all();
+    expect(audits.results).toEqual([{ actor_id: provisioned.userId }]);
+    await postgres.exec(
+      "ALTER TABLE audit_events ADD CONSTRAINT fail_policy_audit CHECK (action <> 'MARKETPLACE_POLICY_UPDATED') NOT VALID",
+    );
+    const rejected = await request(path, { ...conflict, revision: saved.body.revision });
+    expect(rejected.status).toBeGreaterThanOrEqual(400);
+    expect((await read()).body).toMatchObject({
+      policy: change.policy,
+      revision: saved.body.revision,
+    });
+    expect(await revision()).toBe(before + 1);
     // A revoked session is refused on the very next request.
     await db
       .prepare("UPDATE auth_sessions SET revoked_at=? WHERE tenant_id=? AND id=?")
       .bind(new Date().toISOString(), provisioned.tenantId, "api-session-setup-postgres")
       .run();
-    expect((await get("/api/seramet/setup/providers")).status).toBe(401);
+    expect((await request("/api/seramet/setup/providers")).status).toBe(401);
   } finally {
     await postgres.close();
   }

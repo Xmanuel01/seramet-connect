@@ -63,4 +63,4 @@ END;
 -- POSTGRES_ONLY: ALTER TABLE financial_periods ENABLE ROW LEVEL SECURITY;
 
 INSERT INTO schema_migrations(version,name,checksum,applied_at)
-VALUES(40,'fiscal_period_foundation','fiscal-period-foundation-0040-v1',CURRENT_TIMESTAMP);
+VALUES(41,'fiscal_period_foundation','fiscal-period-foundation-0041-v1',CURRENT_TIMESTAMP);
