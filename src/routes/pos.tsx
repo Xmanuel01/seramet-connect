@@ -14,6 +14,7 @@ import {
   Wifi,
   WifiOff,
   RefreshCcw,
+  Trash2,
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
@@ -1687,7 +1688,16 @@ function POS() {
                         </div>
                         <div className="mt-1 truncate text-[12px] text-muted-foreground">
                           {order.table ? `Table ${order.table}` : order.channel} - {order.customer}{" "}
-                          - {order.lines.length} lines - {formatMoney(order.total)}
+                          · {new Intl.DateTimeFormat(tenant.locale || activeLocale(), {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            timeZone: clockTimeZone,
+                          }).format(new Date(order.createdAt))}
+                          {" · "}
+                          {order.lines
+                            .filter((line) => line.productionStatus !== "CANCELLED")
+                            .reduce((count, line) => count + line.quantity, 0)}{" "}
+                          items · {formatMoney(order.total)}
                         </div>
                       </button>
                     ))}
@@ -2065,8 +2075,19 @@ function POS() {
             <div className="border-b border-border px-4 py-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-[14px] font-bold">Order {currentOrderNumber}</div>
-                  <div className="text-[12px] text-muted-foreground">{orderContextLabel}</div>
+                  <div className="text-[14px] font-bold">{currentOrderNumber}</div>
+                  <div className="text-[12px] text-muted-foreground">
+                    {activeOrder
+                      ? [
+                          activeOrder.table ? `Table ${activeOrder.table}` : activeOrder.customer,
+                          new Intl.DateTimeFormat(tenant.locale || activeLocale(), {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            timeZone: clockTimeZone,
+                          }).format(new Date(activeOrder.createdAt)),
+                        ].join(" · ")
+                      : orderContextLabel}
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <Status>{activeOrder?.status.replaceAll("_", " ") ?? "New"}</Status>
@@ -2131,6 +2152,25 @@ function POS() {
                       <span className="num w-16 text-right text-[13px] font-bold">
                         {formatMoney(l.p.price * l.qty)}
                       </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove unsent ${l.p.name}`}
+                        title={sentQuantity > 0 ? "Remove unsent quantity only" : "Remove item"}
+                        disabled={l.qty <= sentQuantity || orderActionBusy}
+                        onClick={() => {
+                          bump(l.p.id, -(l.qty - sentQuantity));
+                          if (!sentQuantity) {
+                            setItemNotes((current) => {
+                              const next = { ...current };
+                              delete next[l.p.id];
+                              return next;
+                            });
+                          }
+                        }}
+                        className="grid h-7 w-7 place-items-center rounded-md text-danger hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 );
@@ -2145,6 +2185,10 @@ function POS() {
                 className="mb-3 w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-[12px] outline-none focus:border-primary"
               />
               <dl className="space-y-1.5 text-[13px]">
+                <div className="flex justify-between text-muted-foreground">
+                  <dt>Quantity</dt>
+                  <dd className="num">{items.reduce((count, item) => count + item.qty, 0)}</dd>
+                </div>
                 <div className="flex justify-between text-muted-foreground">
                   <dt>Subtotal</dt>
                   <dd className="num">{formatMoney(subtotal)}</dd>
@@ -2162,7 +2206,7 @@ function POS() {
                   <dd className="num">{formatMoney(tax)}</dd>
                 </div>
                 <div className="flex justify-between border-t border-border pt-2 text-[16px] font-bold">
-                  <dt>Total</dt>
+                  <dt>Grand total</dt>
                   <dd className="num">{formatMoney(total)}</dd>
                 </div>
               </dl>
