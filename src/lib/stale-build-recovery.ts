@@ -1,8 +1,8 @@
 /**
  * Each page's code is a separate file named after its content. After a deploy, a tab opened
- * earlier still asks for the previous files, which no longer exist, so opening another page
- * failed with "This page didn't load" until the browser was refreshed. These helpers recognise
- * that failure and load the current version of the app instead.
+ * earlier may still ask for previous files. Similar errors can also be caused by a network
+ * outage or a broken deployment. These helpers distinguish a confirmed release change
+ * from an unknown asset failure without automatically refreshing a working terminal.
  */
 const staleBuildPatterns = [
   /failed to fetch dynamically imported module/i,
@@ -41,7 +41,9 @@ export function compareBuildIds(current: string | null, latest: unknown): BuildS
 /** An on-demand probe only: never poll or reload a working terminal. */
 export async function checkBuildStatus(signal: AbortSignal): Promise<BuildStatus> {
   try {
-    const current = document.querySelector('meta[name="seramet-build-id"]')?.getAttribute("content");
+    const current = document
+      .querySelector('meta[name="seramet-build-id"]')
+      ?.getAttribute("content");
     if (!current) return "unknown";
     const response = await fetch("/__seramet/build", {
       cache: "no-store",
