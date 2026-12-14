@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildModuleAccessProfile } from "@/platform/module-access-registry";
+import { buildModuleAccessProfile, moduleDecision } from "@/platform/module-access-registry";
 import { permissions } from "@/platform/permissions";
 import type { DayClose } from "@/payments/types";
 import {
@@ -18,9 +18,12 @@ const profile = (granted: string[]) =>
   });
 
 describe("unified period close review", () => {
-  it("preserves access for payment-only users without granting accounting access", () => {
+  it("closes the day on Period Close for payment-only users without granting accounting access", () => {
+    // Period Close is the only daily-closing page, so payment staff reach it to close the day,
+    // but the monthly, quarterly and annual finance reviews stay with accounting access.
     const paymentOnly = [permissions.paymentsView, permissions.cashClose];
-    expect(canUseUnifiedDailyClose(profile(paymentOnly), paymentOnly)).toBe(false);
+    expect(canUseUnifiedDailyClose(profile(paymentOnly), paymentOnly)).toBe(true);
+    expect(moduleDecision(profile(paymentOnly), "accounting")?.route).toBe(false);
     const accountingOnly = [permissions.accountingView];
     expect(canUseUnifiedDailyClose(profile(accountingOnly), accountingOnly)).toBe(false);
     const both = [...paymentOnly, permissions.accountingView];

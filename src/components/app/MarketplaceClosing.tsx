@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { canAccessPath } from "@/platform/module-access-registry";
-import { DailyClosingPanel } from "./DailyClosingPanel";
 import { DataTable } from "./Tabs";
 import { TD, Status } from "./ui";
 import { useAppContext } from "@/lib/app-context";
@@ -18,12 +17,10 @@ export function MarketplaceClosing({
   engine,
   connections,
   businessDate,
-  includeDailyClosing = true,
 }: {
   engine: ReturnType<typeof useTransactionEngine>;
   connections: IntegrationConnection[];
   businessDate?: string;
-  includeDailyClosing?: boolean;
 }) {
   const { activeTenantId, branchId, timeZone, hasPermission, currency, moduleAccess } =
     useAppContext();
@@ -178,12 +175,10 @@ export function MarketplaceClosing({
           Review payments and payout exceptions
         </Link>
       )}
-      {includeDailyClosing && hasPermission(permissions.financeManage) && (
-        <DailyClosingPanel
-          engine={engine}
-          selectedBusinessDate={date}
-          onBusinessDateChange={setDate}
-        />
+      {canAccessPath(moduleAccess, "/period-close") && (
+        <Link to="/period-close" search={{ tab: "daily" }} className="inline-block text-primary">
+          Close the business day in Period Close
+        </Link>
       )}
     </section>
   );

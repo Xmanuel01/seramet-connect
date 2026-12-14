@@ -21,7 +21,6 @@ import { getConfigurationRepository } from "@/platform/repositories/configuratio
 import { cn } from "@/lib/utils";
 import { projectFinancialLifecycle } from "@/lib/financial-lifecycle";
 import { recordBusinessDate } from "@/lib/pos-workflow";
-import { DailyClosingPanel } from "@/components/app/DailyClosingPanel";
 import { MpesaPrompts, MpesaToMatch } from "@/components/app/MpesaToMatch";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getSerametAccessToken } from "@/lib/access-token";
@@ -39,15 +38,20 @@ const tabs = [
   { id: "cash-drawers", label: "Cash drawers" },
   { id: "bank", label: "Bank & reconciliation" },
   { id: "refunds", label: "Refunds" },
-  { id: "daily-closing", label: "Daily closing" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
 const paymentViews = ["All", "M-Pesa", "Unmatched"] as const;
 type PaymentView = (typeof paymentViews)[number];
 
 export const Route = createFileRoute("/payment-control")({
-  validateSearch: (search: Record<string, unknown>): { tab: Tab } => ({
-    tab: tabs.some((tab) => tab.id === search["tab"]) ? (search["tab"] as Tab) : "payments",
+  // Daily closing lives only on Period Close; old ?tab=daily-closing links are sent there.
+  validateSearch: (search: Record<string, unknown>): { tab: Tab | "daily-closing" } => ({
+    tab:
+      search["tab"] === "daily-closing"
+        ? "daily-closing"
+        : tabs.some((tab) => tab.id === search["tab"])
+          ? (search["tab"] as Tab)
+          : "payments",
   }),
   head: () => ({ meta: [{ title: "Payments - Seramet" }] }),
   component: PaymentControlCentre,
@@ -56,7 +60,7 @@ export const Route = createFileRoute("/payment-control")({
 function PaymentControlCentre() {
   const { moduleAccess, permissions: granted } = useAppContext();
   const { tab } = Route.useSearch();
-  if (tab === "daily-closing" && canUseUnifiedDailyClose(moduleAccess, granted)) {
+  if (tab === "daily-closing") {
     return <Navigate to="/period-close" search={{ tab: "daily" }} replace />;
   }
   return <PaymentControlWorkspace />;
@@ -80,14 +84,9 @@ function PaymentControlWorkspace() {
   } = useAppContext();
   const { tab } = Route.useSearch();
   const navigate = useNavigate();
-  const unifiedClosing = canUseUnifiedDailyClose(moduleAccess, granted);
-  const setTab = (next: Tab) => {
-    if (next === "daily-closing" && unifiedClosing) {
-      void navigate({ to: "/period-close", search: { tab: "daily" } });
-    } else {
-      void navigate({ to: "/payment-control", search: { tab: next } });
-    }
-  };
+  const canClose = canUseUnifiedDailyClose(moduleAccess, granted);
+  const setTab = (next: Tab) => void navigate({ to: "/payment-control", search: { tab: next } });
+  const openDailyClosing = () => void navigate({ to: "/period-close", search: { tab: "daily" } });
   const [paymentView, setPaymentView] = useState<PaymentView>("All");
   const staffName = (id: string) =>
     platformState.users.find((user) => user.id === id)?.name ??
@@ -475,8 +474,8 @@ function PaymentControlWorkspace() {
           </Btn>
           <Btn
             variant="primary"
-            onClick={() => setTab("daily-closing")}
-            disabled={!hasPermission(permissions.reconciliationView)}
+            onClick={openDailyClosing}
+            disabled={!canClose || !hasPermission(permissions.reconciliationView)}
           >
             <ShieldCheck className="h-4 w-4" /> Daily closing
           </Btn>
@@ -504,23 +503,21 @@ function PaymentControlWorkspace() {
       <Panel className="mt-4 overflow-hidden">
         <div className="border-b border-border p-3">
           <div className="flex gap-1 overflow-x-auto">
-            {tabs
-              .filter((item) => !unifiedClosing || item.id !== "daily-closing")
-              .map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === item.id}
-                  onClick={() => setTab(item.id)}
-                  className={cn(
-                    "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
-                    tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
+            {tabs.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                onClick={() => setTab(item.id)}
+                className={cn(
+                  "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
+                  tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
@@ -813,8 +810,8 @@ function PaymentControlWorkspace() {
                         closingPolicy(state, activeTenantId, branchId).mode ===
                           "MULTI_CASHIER_SHIFTS" && (
                           <Btn
-                            onClick={() => setTab("daily-closing")}
-                            disabled={!hasPermission(permissions.cashClose)}
+                            onClick={openDailyClosing}
+                            disabled={!canClose || !hasPermission(permissions.cashClose)}
                           >
                             Shift review
                           </Btn>
@@ -945,10 +942,6 @@ function PaymentControlWorkspace() {
               />
             </div>
           </div>
-        )}
-
-        {tab === "daily-closing" && !unifiedClosing && (
-          <DailyClosingPanel key={`${activeTenantId}:${branchId}`} engine={engine} />
         )}
       </Panel>
     </AppShell>

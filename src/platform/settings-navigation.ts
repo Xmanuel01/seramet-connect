@@ -1,12 +1,11 @@
 export type SettingsRoute =
-  | "/accounting"
   | "/ai"
   | "/approvals"
   | "/branches"
   | "/campaigns"
   | "/categories"
   | "/complaints"
-  | "/design-system"
+  | "/general-ledger"
   | "/integrations"
   | "/loyalty"
   | "/marketing"
@@ -195,7 +194,9 @@ export const settingsGroups: readonly SettingsGroup[] = [
         label: "Chart of accounts",
         description: "Your accounts for bookkeeping.",
         kind: "route",
-        to: "/accounting",
+        // General Ledger lists every account; it sits under accounting access, so accountants
+        // without separate finance access still reach it.
+        to: "/general-ledger",
       },
       {
         label: "Taxes",
@@ -276,12 +277,6 @@ export const settingsGroups: readonly SettingsGroup[] = [
         description: "Ask Seramet questions about your business.",
         kind: "route",
         to: "/ai",
-      },
-      {
-        label: "Appearance",
-        description: "Colours and display.",
-        kind: "route",
-        to: "/design-system",
       },
       {
         label: "System",

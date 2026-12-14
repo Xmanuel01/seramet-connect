@@ -7,6 +7,7 @@ import {
   closingPolicy,
   closingStateForReader,
   configureClosing,
+  reopenBusinessDay,
   type DrawerCount,
 } from "./daily-closing";
 import { paymentOrchestrator } from "./payment-orchestrator";
@@ -271,6 +272,74 @@ describe("unified daily closing", () => {
     expect(closed.paymentOperations!.dayCloses[0]!.snapshot!.dailyReport!.drawers).toHaveLength(2);
     expect(closed.paymentOperations!.cashMovements).toEqual(movements);
     expect(() => closeCashierShift(closed, supervisor, count(closed))).toThrow(/finalized/);
+  });
+  it("closes and reopens without deleting or altering any source record or earlier snapshot", () => {
+    const state = opened();
+    state.bills.push({
+      id: "day-sale",
+      tenantId,
+      branchId,
+      branch: "Westlands",
+      orderIds: [],
+      customer: "Walk-in",
+      status: "OPEN",
+      paymentStatus: "UNPAID",
+      issuedAt: "2026-10-15T08:00:00Z",
+      businessDate: date,
+      dueAt: "2026-10-20T08:00:00Z",
+      lines: [],
+      subtotal: 100,
+      tax: 16,
+      total: 116,
+      paid: 0,
+    });
+    const sources = (value: TransactionState) =>
+      structuredClone({
+        orders: value.orders,
+        bills: value.bills,
+        transactions: value.paymentOperations!.transactions,
+        collections: value.paymentOperations!.collections,
+        cashMovements: value.paymentOperations!.cashMovements,
+        refunds: value.paymentOperations!.refunds,
+        drawerSessions: value.paymentOperations!.drawerSessions.map((session) => session.id),
+      });
+    const before = sources(state);
+
+    const closed = close(state);
+    const day = closed.paymentOperations!.dayCloses[0]!;
+    expect(day.status).toBe("CLOSED");
+    // Closing records a snapshot; it never removes or rewrites the day's sales.
+    expect(sources(closed).orders).toEqual(before.orders);
+    expect(sources(closed).bills).toEqual(before.bills);
+    expect(sources(closed).transactions).toEqual(before.transactions);
+    expect(sources(closed).collections).toEqual(before.collections);
+    expect(sources(closed).cashMovements).toEqual(before.cashMovements);
+    expect(sources(closed).refunds).toEqual(before.refunds);
+    expect(sources(closed).drawerSessions).toEqual(before.drawerSessions);
+    const firstSnapshot = structuredClone(day.snapshots[0]);
+    // Closing finalises drawers (status and counts), so drawers are compared in full only
+    // between close and reopen: reopening must leave them exactly as the close left them.
+    const drawersAtClose = structuredClone(closed.paymentOperations!.drawerSessions);
+
+    expect(() =>
+      reopenBusinessDay(closed, supervisor, { dayCloseId: day.id, reason: " " }),
+    ).toThrow(/reason/);
+    const reopened = reopenBusinessDay(closed, supervisor, {
+      dayCloseId: day.id,
+      reason: "Late card settlement to include",
+    });
+    const reopenedDay = reopened.paymentOperations!.dayCloses[0]!;
+    expect(reopenedDay.status).toBe("REOPENED");
+    // Reopening keeps the earlier revision and every source record.
+    expect(reopenedDay.snapshots).toHaveLength(1);
+    expect(reopenedDay.snapshots[0]).toEqual(firstSnapshot);
+    expect(sources(reopened).bills).toEqual(before.bills);
+    expect(sources(reopened).transactions).toEqual(before.transactions);
+    expect(sources(reopened).cashMovements).toEqual(before.cashMovements);
+    expect(sources(reopened).orders).toEqual(before.orders);
+    expect(sources(reopened).collections).toEqual(before.collections);
+    expect(sources(reopened).refunds).toEqual(before.refunds);
+    expect(reopened.paymentOperations!.drawerSessions).toEqual(drawersAtClose);
   });
   it("retains a legitimate unpaid invoice without silently settling it", () => {
     const state = opened();
