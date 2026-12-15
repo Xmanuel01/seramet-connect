@@ -17,6 +17,7 @@ export type ModuleKey =
   | "invoices"
   | "receipts"
   | "payments"
+  | "refunds"
   | "guest-operations"
   | "delivery"
   | "kitchen"
@@ -216,7 +217,22 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
     supportedScopes: branchScopes,
     policyCode: "MODULE_ACCESS.PAYMENTS",
     // Period Close is the only daily-closing page; payment staff close the day there.
-    routes: ["/payment-control", "/reconciliation", "/refunds", "/returns", "/period-close"],
+    routes: ["/payment-control", "/reconciliation", "/period-close"],
+  },
+  {
+    key: "refunds",
+    label: "Refunds",
+    navigationPermission: anyOf(permissions.paymentsRefundRequest, permissions.paymentsRefundApprove),
+    routePermission: anyOf(permissions.paymentsRefundRequest, permissions.paymentsRefundApprove),
+    actionPermissions: actions(
+      anyOf(permissions.paymentsRefundRequest, permissions.paymentsRefundApprove),
+      permissions.paymentsRefundRequest,
+      null,
+      permissions.paymentsRefundApprove,
+    ),
+    supportedScopes: branchScopes,
+    policyCode: "MODULE_ACCESS.REFUNDS",
+    routes: ["/refunds", "/returns"],
   },
   {
     key: "guest-operations",
@@ -924,7 +940,8 @@ export function evaluateModuleAccess(
     (definition.key === "time-tracking" && context.policies?.attendance === "DENY") ||
     (definition.key === "employees" && context.policies?.users === "DENY") ||
     (definition.key === "requisitions" && context.policies?.procurement === "DENY") ||
-    (definition.key === "store-issues" && context.policies?.inventory === "DENY");
+    (definition.key === "store-issues" && context.policies?.inventory === "DENY") ||
+    (definition.key === "refunds" && context.policies?.payments === "DENY");
   const policy = inheritedDeny ? "DENY" : (context.policies?.[definition.key] ?? "ALLOW");
   const baseAllowed = scopeAllowed && entitlementAllowed && featureAllowed && policy === "ALLOW";
   const route = baseAllowed && hasPermission(context.permissions, definition.routePermission);
