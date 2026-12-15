@@ -1,0 +1,101 @@
+# Resource usage: Hyperdrive query budget
+
+Written 2026-12-14 for [#312](https://github.com/Xmanuel01/seramet-connect/issues/312), after
+Cloudflare reported 75% of the daily Hyperdrive query limit (100,000 queries/day on the Workers
+Free plan). Base commit inspected: `1f326aa`.
+
+Every SQL statement the Worker sends through Hyperdrive counts as one query, including the
+`BEGIN` and `COMMIT` around each `batch()`. Cutting usage therefore means sending fewer
+statements, not smaller ones.
+
+## Where the queries go (verified)
+
+Read-only inspection of production `pg_stat_statements` (Supabase project "Seramet POS", stats
+reset 2026-11-11 11:54 UTC, read 2026-12-14 17:49 UTC: ~33 days, ~3.26M statements, ≈ 99k/day
+including the pooler's own ~10%). Worker job counts are from `worker_jobs` for the last 24 hours
+(older rows are pruned). Two restaurants are active.
+
+| Source                                                                | Evidence                                                                                                       | Share / volume                    |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Configuration reload (`loadTenantConfigurationState`, ~26 statements) | 39,421 reloads; 52,756 revision checks; reloads track job claims 1:1 (2 claims ⇒ 2 reloads in a 2-minute diff) | ~1.0M statements, **~31%**        |
+| One-minute cron tick (`scheduleDurableWork`)                          | 47,859 ticks = 1,440/day; ~8 statements each when idle                                                         | ~12k/day, ~12%                    |
+| Queue jobs themselves (claim, work, complete, `BEGIN`/`COMMIT`)       | ~830 jobs/day: 9 hourly recalculation types × 24 × 2 restaurants, `DAILY_SUMMARY_DISPATCH` 288/day             | most of the rest                  |
+| Management intelligence recalculation                                 | ~60 statements per run, 5,404 runs; 102 runs/day (hourly + one chained from each inventory recalculation)      | ~6k/day                           |
+| Authenticated HTTP requests                                           | 30,298 session reads ≈ 900 requests/day                                                                        | small                             |
+| SSE real-time fallback                                                | 10,550 event reads ≈ 320/day                                                                                   | small (WebSocket push is working) |
+
+Conclusion: background work for two restaurants, not their users, consumes most of the budget,
+and it grows with the number of restaurants, not with their activity.
+
+Why the configuration reload ran on nearly every job: the cached configuration was dropped
+after 5 minutes even when the shared revision said nothing had changed (production revisions
+last moved on 2026-11-30). Hourly jobs run at least 5 minutes apart and the summary check runs
+exactly every 5 minutes, so each job found its copy expired and reloaded it.
+
+## What changed in this PR
+
+| Change                                                                                                                                                                                                          | Statements saved (estimate)                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Configuration cache safety-net lifetime 5 min → 60 min ([authoritative-configuration.ts](../src/server/database/authoritative-configuration.ts)). Every request and job still checks the shared revision first. | Up to ~26 per job, ≈ 20k/day while the Worker instance stays warm. **Hypothesis until measured after deploy.** |
+| The six per-minute sweep checks run as one `UNION ALL` statement; if it fails they run one by one with the old per-check fallback ([workers.ts](../src/server/workers.ts) `findTenantsWithSweepWork`).          | 5 per tick = 7,200/day (tested: an idle tick is 3 statements, was 8).                                          |
+| `DAILY_SUMMARY_DISPATCH` and the marketplace attention poll read the working set instead of the whole history (`loadLiveState`).                                                                                | 1 per call (no stable-revision read) and far fewer rows transferred.                                           |
+| The marketplace attention poll (every 15 s, in every screen for staff who manage marketplace orders) no longer polls from hidden tabs; it catches up when the tab is shown, like the other pollers.             | ~5 per skipped poll; depends on how many hidden tabs are left open.                                            |
+
+Combined expected reduction: roughly a third or more of current usage. The exact figure must
+come from the post-deploy measurement below, not from this estimate.
+
+## Out-of-band configuration changes
+
+With the longer lifetime, a configuration change made **outside the API** (direct SQL in the
+Supabase console, a migration that edits rows) can take up to an hour to reach a running
+Worker instance, instead of 5 minutes. Changes made through Seramet are unaffected: they bump
+`configuration_revisions` and every server reloads on its next request.
+
+After a direct SQL change to configuration tables (tenants, branches, stations, roles, users,
+print routes, document templates and the other tables loaded by
+`loadTenantConfigurationState`), bump the revision so it takes effect at once:
+
+```sql
+-- One restaurant:
+UPDATE configuration_revisions SET revision = revision + 1, updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+WHERE scope = 'tenant:<tenant id>';
+-- Every restaurant:
+UPDATE configuration_revisions SET revision = revision + 1, updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+WHERE scope = 'platform';
+```
+
+## How to measure after deploy
+
+`pg_stat_statements` is cumulative; compare two reads taken some hours apart (read-only):
+
+```sql
+SELECT now(),
+  (SELECT sum(calls) FROM pg_stat_statements s JOIN pg_roles r ON r.oid = s.userid
+    WHERE r.rolname = 'seramet_runtime') AS runtime_statements,
+  (SELECT calls FROM pg_stat_statements
+    WHERE query LIKE 'SELECT * FROM service_areas WHERE tenant_id=%') AS configuration_reloads,
+  (SELECT calls FROM pg_stat_statements
+    WHERE query LIKE 'SELECT status,result_json FROM worker_jobs%') AS job_claims;
+```
+
+Pre-deploy baseline (2026-12-14 17:50:56 UTC): `runtime_statements` 2,949,625,
+`configuration_reloads` 39,423, `job_claims` 41,773. Healthy after deploy: reloads grow far
+slower than job claims, and runtime statements per day fall accordingly. Cloudflare's own
+Hyperdrive metrics for the configuration show the daily query count directly.
+
+## Open items (owner decisions)
+
+See TD-312-hourly-recalculations, TD-312-summary-dispatch and PRR-312-hyperdrive-budget in the
+registers. In short:
+
+1. Hourly recalculations run for every restaurant every hour whether or not anything changed.
+   Several have change-event tables (`inventory_recalculation_events`,
+   `management_recalculation_events`, `crm_recalculation_events`,
+   `setup_recalculation_events`) that could gate them, but some results depend on the clock
+   (expiry, lateness, readiness), so skipping them is a behaviour change for the owner to
+   approve per job type.
+2. The end-of-day summary check runs a job every 5 minutes for a restaurant with recipients,
+   though a send is due once a day per branch. Deciding "due" inside the sweep would remove
+   ~280 jobs/day per such restaurant.
+3. The Free plan's 100,000/day limit is shared by everything; usage scales with restaurant
+   count. Upgrading to Workers Paid removes the hard daily cap. That is a billing decision.

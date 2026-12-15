@@ -67,10 +67,14 @@ const cache = new WeakMap<object, DatabaseCache>();
 // by the database it came from; otherwise every request reloaded it.
 const sharedCache = new Map<string, DatabaseCache>();
 // Without a shared revision a cached copy is trusted for 15 seconds. With one, a copy stays
-// valid until any server records a configuration change, refreshed at least every 5 minutes
-// in case something changed configuration outside the API.
+// valid until any server records a configuration change, refreshed at least every hour in case
+// something changed configuration outside the API (see "Out-of-band configuration changes" in
+// docs/RESOURCE_USAGE.md: bump configuration_revisions after a direct SQL change).
+// The safety net used to be 5 minutes. Queue jobs run minutes apart, so nearly every job
+// reloaded the whole configuration (about 26 queries) although nothing had changed; that
+// reload was the largest single share of Hyperdrive queries (TD-312).
 const cacheLifetimeMs = 15_000;
-const revisionedLifetimeMs = 5 * 60_000;
+const revisionedLifetimeMs = 60 * 60_000;
 
 const tenantScope = (tenantId: string) => `tenant:${tenantId}`;
 
