@@ -135,6 +135,30 @@ describe("Pass 11 digital guest experience", () => {
     await expect(response.json()).resolves.toMatchObject({ code: "VALIDATION_FAILED" });
   });
 
+  it.each([
+    { mode: "EXCLUSIVE", taxMinor: 32_000, totalMinor: 232_000 },
+    { mode: "INCLUSIVE", taxMinor: 27_586, totalMinor: 200_000 },
+  ])(
+    "charges the business $mode VAT rule on items with no rule of their own",
+    async ({ mode, taxMinor, totalMinor }) => {
+      db.sqlite
+        .prepare(
+          `INSERT INTO tax_service_rules (tenant_id,id,rule_type,code,name,rate_bps,calculation_mode,effective_from,active,updated_by,updated_at)
+           VALUES (?,'business-vat','TAX','VAT16','VAT 16%',1600,?,'2026-01-01T00:00:00.000Z',1,'test','2026-01-01T00:00:00.000Z')`,
+        )
+        .run(tenantId, mode);
+      db.sqlite
+        .prepare("UPDATE menu_catalog_items SET tax_rule_id=NULL WHERE tenant_id=?")
+        .run(tenantId);
+      const session = await webSession();
+      const quote = await service.createQuote(session.token, {
+        serviceMode: "PICKUP",
+        items: [{ itemId: "menu-demo-biryani", quantity: 2 }],
+      });
+      expect(quote).toMatchObject({ subtotalMinor: 200_000, taxMinor, totalMinor });
+    },
+  );
+
   it("charges an item's online price on online orders and the normal price at the table", async () => {
     await db
       .prepare(

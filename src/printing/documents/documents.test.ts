@@ -127,6 +127,15 @@ describe("amounts", () => {
     expect(totals).toMatchObject({ net: 0.2, vat: 0.03, total: 0.23 });
   });
 
+  it("never guesses a VAT rate the business has not configured", () => {
+    const totals = computeSaleTotals([{ name: "x", quantity: 1, unitPrice: 2850 }], {
+      vatRegistered: true,
+    });
+    expect(totals.total).toBe(2850);
+    expect(totals.vat).toBeUndefined();
+    expect(totals.vatRate).toBeUndefined();
+  });
+
   it("omits VAT lines for restaurants that are not VAT registered", () => {
     const receipt = renderSalesReceipt(
       {

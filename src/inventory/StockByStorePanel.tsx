@@ -5,7 +5,7 @@ import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 
 type StockRow = {
   branchId: string;
@@ -123,7 +123,7 @@ export function StockByStorePanel() {
     );
   });
 
-  const totalValue = filtered.reduce((sum, row) => sum + row.total_value_minor / 100, 0);
+  const totalValue = filtered.reduce((sum, row) => sum + toMajor(row.total_value_minor), 0);
   const low = filtered.filter((row) => stockState(row) === "Low stock").length;
   const out = filtered.filter((row) => stockState(row) === "Out of stock").length;
 
@@ -254,10 +254,10 @@ export function StockByStorePanel() {
                     {quantity(row.target_quantity_minor)}
                   </TD>
                   <TD className="num text-right">
-                    {formatMoney(row.average_unit_cost_minor / 100)}
+                    {formatMoney(toMajor(row.average_unit_cost_minor))}
                   </TD>
                   <TD className="num text-right font-semibold">
-                    {formatMoney(row.total_value_minor / 100)}
+                    {formatMoney(toMajor(row.total_value_minor))}
                   </TD>
                   <TD>
                     <Status>{stockState(row)}</Status>
@@ -317,8 +317,8 @@ function exportStock(rows: StockRow[]) {
       row.quantity_available_minor / 1_000_000,
       row.reorder_point_minor / 1_000_000,
       row.target_quantity_minor / 1_000_000,
-      row.average_unit_cost_minor / 100,
-      row.total_value_minor / 100,
+      toMajor(row.average_unit_cost_minor),
+      toMajor(row.total_value_minor),
       stockState(row),
     ]),
   ];

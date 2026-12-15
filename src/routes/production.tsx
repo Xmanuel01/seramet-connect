@@ -1,3 +1,4 @@
+import { toMajor } from "@/lib/currency";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { CheckCircle2, Factory, Play, Plus, Printer, RefreshCw, XCircle } from "lucide-react";
@@ -135,7 +136,7 @@ function Production() {
     >
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric label="Runs today" value={todayRows.length} />
-        <Metric label="Output value" value={Math.round(outputValueMinor / 100)} money />
+        <Metric label="Output value" value={Math.round(toMajor(outputValueMinor))} money />
         <Metric
           label="Yield variance"
           value={Number.isFinite(weightedVariance) ? weightedVariance.toFixed(1) : "0.0"}
@@ -624,7 +625,7 @@ function formatMoneyMinor(value: number, currency: string) {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
-  }).format(Number(value) / 100);
+  }).format(toMajor(Number(value), currency));
 }
 
 function formatDateTime(value: string) {

@@ -5,7 +5,7 @@ import {
   type PrinterConnection,
 } from "@/lib/seramet-print-service";
 import { TransactionEngine, type TransactionState } from "@/lib/transaction-engine";
-import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
+import { DEVELOPMENT_TENANT_FALLBACK } from "@/platform/pilot-defaults";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
 export type OperationsSeverity = "critical" | "warning" | "info";
@@ -105,7 +105,7 @@ export function deriveBranchOperations(
     .filter((recipe) => {
       if (isAllBranchScope(branch)) {
         const configuredBranches = getConfigurationRepository()
-          .listBranches(state.tenantId ?? LOCAL_PILOT_TENANT_ID)
+          .listBranches(state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK)
           .map((configuredBranch) => configuredBranch.name);
         return configuredBranches.every(
           (candidate) =>

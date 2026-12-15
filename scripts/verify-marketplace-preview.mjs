@@ -44,6 +44,19 @@ try {
         .innerText()
     ).includes("Accepted"),
   );
+  const preparingCard = page.getByRole("button", { name: /^Preparing \d+$/ });
+  await preparingCard.click();
+  assert.equal(await preparingCard.getAttribute("aria-pressed"), "true");
+  await first.waitFor();
+  assert.equal(await page.getByRole("tablist", { name: "Order stage" }).count(), 0);
+  await page.getByRole("button", { name: "All active orders", exact: true }).click();
+  assert.equal(await preparingCard.getAttribute("aria-pressed"), "false");
+  const completedCard = page.getByRole("button", { name: /^Completed today \d+$/ });
+  await completedCard.click();
+  assert.equal(await completedCard.getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", { name: "All history", exact: true }).click();
+  assert.equal(await completedCard.getAttribute("aria-pressed"), "false");
+  await page.getByRole("button", { name: "Orders", exact: true }).click();
   await page.getByRole("button", { name: "Menu", exact: true }).click();
   await page.getByRole("combobox").first().selectOption("local-preview-uber");
   await page.getByRole("button", { name: "Review menu", exact: true }).click();
@@ -85,9 +98,14 @@ try {
   await page.screenshot({ path: output + "/connections-desktop.png", fullPage: true });
   await page.goto(origin + "/marketplace");
   await page.getByText("Local simulation · sample orders · no marketplace requests").waitFor();
-  const financeLink = page.getByRole("link", { name: "Financial closing", exact: true });
-  if (await financeLink.count()) await financeLink.click();
-  else await page.getByRole("button", { name: "Financial closing", exact: true }).click();
+  assert.equal(await page.getByRole("link", { name: "Financial closing", exact: true }).count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Financial closing", exact: true }).count(),
+    0,
+  );
+  await page.getByLabel("Received from", { exact: true }).waitFor();
+  await page.getByLabel("Received to", { exact: true }).waitFor();
+  await page.goto(origin + "/period-close?tab=daily");
   await page.getByRole("heading", { name: "Marketplace closing", exact: true }).waitFor();
   await page.screenshot({ path: output + "/closing-desktop.png", fullPage: true });
   await page.goto(origin + "/marketplace");

@@ -7,27 +7,36 @@ import {
 } from "@/components/app/nav";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 
-const systemItems = (granted: readonly string[]) =>
+const setupItems = (granted: readonly string[]) =>
   getVisibleNavGroups("Owner", undefined, [...granted] as typeof allPermissionCodes)
-    .find((group) => group.group === "System")
+    .find((group) => group.group === "Setup")
     ?.items.map((item) => [item.label, item.to]);
 
-it("lists restaurant administration in System, most used first, without the UI kit", () => {
-  expect(systemItems(allPermissionCodes)).toEqual([
-    ["Settings", "/settings"],
-    ["Setup Centre", "/seramet-setup"],
-    ["Imports", "/menu-import"],
-    ["Printers & Devices", "/seramet-printers"],
-    ["Integrations", "/integrations"],
-    ["System Health", "/system-health"],
-  ]);
+it("gathers restaurant administration under one Setup entry, without the UI kit", () => {
+  expect(setupItems(allPermissionCodes)).toEqual([["Setup", "/setup"]]);
+  const setup = getVisibleNavGroups("Owner", undefined, [...allPermissionCodes]).find(
+    (group) => group.group === "Setup",
+  )!.items[0]!;
+  // The pages it gathers keep the Setup entry highlighted.
+  for (const path of [
+    "/settings",
+    "/seramet-setup",
+    "/menu-import",
+    "/seramet-printers",
+    "/integrations",
+    "/system-health",
+  ])
+    expect(navItemIsActive(setup, path, {})).toBe(true);
+  expect(navItemIsActive(setup, "/design-system", {})).toBe(false);
 });
 
-it("shows each System entry only to people allowed to open it", () => {
-  const withoutHardware = allPermissionCodes.filter(
-    (code) => code !== permissions.settingsHardwareView,
+it("shows Setup to anyone who may open one of its pages, and to nobody else", () => {
+  // A manager who only looks after printers still reaches them through Setup.
+  expect(setupItems([permissions.settingsHardwareView])).toEqual([["Setup", "/setup"]]);
+  expect(roleCanAccessPath("Owner", "/setup", undefined, [permissions.settingsHardwareView])).toBe(
+    true,
   );
-  expect(systemItems(withoutHardware)?.map(([label]) => label)).not.toContain("Printers & Devices");
+  expect(setupItems([permissions.ordersView])).toBeUndefined();
 });
 
 it("keeps shortcuts to pages that became tabs, for people who can open the new page", () => {
