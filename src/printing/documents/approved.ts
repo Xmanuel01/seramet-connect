@@ -14,8 +14,16 @@ import { centered, clean, compose, money, quantity, spread, table, wrap } from "
 import type { Column } from "./ruled";
 import type { LoyaltyDetails } from "./front-of-house";
 import { invoiceRich, orderTicketRich, receiptRich } from "./approved-rich";
-import { currency as currencyCode, lineAmount, widthOf } from "./shared";
+import {
+  currency as currencyCode,
+  itemCount,
+  lineAmount,
+  orderDetailRows,
+  extraFooter,
+  widthOf,
+} from "./shared";
 import type {
+  DocumentOrderDetails,
   EtimsStatus,
   Payment,
   PrintContext,
@@ -283,6 +291,11 @@ export interface DocumentTotals {
   serviceCharge?: number;
   discount?: number;
   total: number;
+  /**
+   * The grand total less the recorded VAT, worked out by the till from its own
+   * figures. Printed only when prices include VAT, so the guest sees both.
+   */
+  totalExclVat?: number;
 }
 
 function amountRows(width: number, rows: Array<[string, string] | false | undefined>) {
@@ -311,7 +324,24 @@ function totalsBlock(width: number, totals: DocumentTotals, ctx: PrintContext): 
     solidSeparator(width),
     ...spread("GRAND TOTAL", `${code} ${money(totals.total)}`, width),
     solidSeparator(width),
+    ...(totals.totalExclVat !== undefined
+      ? amountRows(width, [
+          ["TOTAL EXCL. VAT", money(totals.totalExclVat)],
+          [totals.vatLabel ?? "VAT", money(totals.vat ?? 0)],
+        ])
+      : []),
   ];
+}
+
+/** "6 items / 5 lines", under the item table. */
+function itemCountLine(lines: SaleLine[]) {
+  return lines.length ? [`ITEMS: ${itemCount(lines)}`] : [];
+}
+
+/** The template's footer message, centred above the closing line. */
+function footerLines(footer: string | undefined, width: number) {
+  const text = extraFooter(footer);
+  return text ? ["", ...centered(text, width)] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -340,6 +370,9 @@ export interface ApprovedInvoiceInput {
   table?: string;
   /** Delivery recipient line(s), only for delivery orders. */
   deliverTo?: string;
+  order?: DocumentOrderDetails;
+  /** Message from the document template, printed at the foot. */
+  footer?: string;
   lines: SaleLine[];
   totals: DocumentTotals;
   /** Payments already recorded against the invoice. */
@@ -395,21 +428,24 @@ export function renderApprovedInvoice(
       clean(input.customer) || "Walk-in",
       input.date,
       input.time,
-      [
-        clean(input.table) && `TABLE: ${clean(input.table)}`,
-        clean(input.deliverTo) && `DELIVER TO: ${clean(input.deliverTo)}`,
-      ].filter((line): line is string => Boolean(line)),
+      orderDetailRows(input.table, input.order, input.deliverTo).map(
+        ([label, value]) => `${label}: ${value}`,
+      ),
     ),
+    [""],
     dashedSeparator(width),
     approvedItemsTable(width, input.lines, ctx),
+    itemCountLine(input.lines),
+    [""],
     totalsBlock(width, input.totals, ctx),
     paid > 0 &&
       amountRows(width, [
         ["AMOUNT PAID", money(paid)],
         ["BALANCE DUE", money(balance)],
       ]),
-    mpesa.length > 0 && mpesa,
+    mpesa.length > 0 && ["", ...mpesa],
     balance > 0 && instructions.length > 0 && instructions.flatMap((line) => wrap(line, width)),
+    footerLines(input.footer, width),
   ]);
   return {
     kind,
@@ -430,6 +466,9 @@ export interface ApprovedReceiptInput {
   time: string;
   customer?: string;
   table?: string;
+  order?: DocumentOrderDetails;
+  /** Message from the document template, printed above the thank-you line. */
+  footer?: string;
   lines: SaleLine[];
   totals: DocumentTotals;
   /** Payments recorded on the transaction, as tendered. */
@@ -505,11 +544,15 @@ export function renderApprovedReceipt(
       clean(input.customer) || "Walk-in",
       input.date,
       input.time,
-      clean(input.table) ? [`TABLE: ${clean(input.table)}`] : [],
+      orderDetailRows(input.table, input.order).map(([label, value]) => `${label}: ${value}`),
     ),
+    [""],
     dashedSeparator(width),
     approvedItemsTable(width, input.lines, ctx),
+    itemCountLine(input.lines),
+    [""],
     totalsBlock(width, input.totals, ctx),
+    [""],
     sideBySide
       ? besideEachOther(payments, fiscal, width, etimsWidth)
       : [...payments, ...(fiscal.length ? [dashedSeparator(width), ...fiscal] : [])],
@@ -525,6 +568,7 @@ export function renderApprovedReceipt(
     ],
     solidSeparator(width),
     centered("THANK YOU FOR YOUR BUSINESS", width),
+    centered(extraFooter(input.footer) || undefined, width),
   ]);
   return {
     kind: "RECEIPT",

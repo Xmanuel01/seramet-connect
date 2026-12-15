@@ -1376,6 +1376,11 @@ function renderApprovedCustomerDocument(
     if (exclusive) return rate ? `VAT (${rate})` : "VAT";
     return rate ? `VAT (${rate} incl.)` : "VAT (incl.)";
   })();
+  // With VAT inside the prices, the guest also sees the total without it.
+  const totalExclVat =
+    showVat && !exclusive && cents(order.tax) > 0
+      ? (cents(order.total) - cents(order.tax)) / 100
+      : undefined;
   const totals = {
     subtotal: order.subtotal,
     ...(showVat ? { vat: order.tax, vatLabel } : {}),
@@ -1383,10 +1388,29 @@ function renderApprovedCustomerDocument(
     ...(service ? { serviceCharge: service } : {}),
     ...(discount ? { discount } : {}),
     total: order.total,
+    ...(totalExclVat !== undefined ? { totalExclVat } : {}),
   };
   const ctx = { paper, currency: identity.currency ?? activeCurrency() } as const;
   const customer = ticketCustomer(order);
   const table = set(order.table);
+  // Order details from the till's records. Stand-ins that adapters use when a
+  // record has no value ("Branch Operator", "Configured channel") never print.
+  const real = (value: string | undefined) => {
+    const v = set(value);
+    return v && !/^(branch operator|configured channel)$/i.test(v) ? v : undefined;
+  };
+  const orderNumber = set(order.orderId?.replace(/^#/, ""));
+  const cashier = template.showCashier ? real(order.cashier) : undefined;
+  const servedBy = real(order.waiter);
+  const orderDetails = {
+    ...(orderNumber && orderNumber !== order.invoiceNumber && orderNumber !== order.receiptNumber
+      ? { orderNumber }
+      : {}),
+    ...(real(order.orderType) ? { orderType: real(order.orderType) } : {}),
+    ...(servedBy && servedBy !== cashier ? { servedBy } : {}),
+    ...(cashier ? { cashier } : {}),
+  };
+  const footer = set(template.footerMessage) ?? set(identity.footerMessage);
 
   if (documentType === "RECEIPT") {
     const payments = (
@@ -1424,6 +1448,8 @@ function renderApprovedCustomerDocument(
         time: issued.time,
         customer,
         ...(table ? { table } : {}),
+        order: orderDetails,
+        ...(footer ? { footer } : {}),
         lines,
         totals,
         payments,
@@ -1462,6 +1488,8 @@ function renderApprovedCustomerDocument(
       customer,
       ...(table ? { table } : {}),
       ...(deliverTo ? { deliverTo } : {}),
+      order: orderDetails,
+      ...(footer ? { footer } : {}),
       lines,
       totals,
       paid: order.paid ?? 0,

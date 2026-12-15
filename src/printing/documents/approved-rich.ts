@@ -15,7 +15,7 @@ import type {
   RichStyle,
 } from "../../../printing-core/rich-render.mjs";
 import { clean, money, quantity } from "./ruled";
-import { lineAmount } from "./shared";
+import { itemCount, lineAmount, orderDetailRows, extraFooter } from "./shared";
 import type {
   ApprovedInvoiceInput,
   ApprovedReceiptInput,
@@ -61,6 +61,23 @@ export function qrModules(payload: string): string[] {
   }
   return rows;
 }
+
+/**
+ * Breathing room between sections of a bill, invoice or receipt, so the slip
+ * reads as separate parts instead of one dense block. Built only from gap
+ * blocks and paddings every bridge already understands.
+ */
+const breathe = (paper: RichPaper): RichBlock => ({ t: "gap", h: paper === "80mm" ? 12 : 8 });
+
+/** "ITEMS: 6 items / 5 lines" under the item table. */
+const itemCountBlock = (lines: SaleLine[]): RichBlock[] =>
+  lines.length
+    ? [text([raw("infoLabel", "ITEMS: "), run("infoValue", itemCount(lines))], { pad: 4 })]
+    : [];
+
+/** The template's footer message, centred, unless it repeats the standard thanks. */
+const footerBlocks = (footer: string | undefined): RichBlock[] =>
+  extraFooter(footer) ? [centred("payText", extraFooter(footer), 4)] : [];
 
 function indentFor(paper: RichPaper) {
   return paper === "80mm" ? 40 : 26;
@@ -218,17 +235,17 @@ function infoColumns(
         blocks: [
           text([run("docNo", number)], { pad: 4 }),
           { t: "gap", h: 6 },
-          field("CUSTOMER", customer, "infoLabel", "infoValue"),
-          ...extra.map(([label, value]) => field(label, value, "infoLabel", "infoValue")),
+          field("CUSTOMER", customer, "infoLabel", "infoValue", 4),
+          ...extra.map(([label, value]) => field(label, value, "infoLabel", "infoValue", 4)),
         ],
       },
       {
         w: 40,
         blocks: [
-          text([run("infoLabel", "DATE:")], { pad: 1 }),
-          text([run("infoValue", date)], { pad: 1, indent: 4 }),
-          text([run("infoLabel", "TIME:")], { pad: 1 }),
-          text([run("infoValue", time)], { pad: 1, indent: 4 }),
+          text([run("infoLabel", "DATE:")], { pad: 2 }),
+          text([run("infoValue", date)], { pad: 2, indent: 4 }),
+          text([run("infoLabel", "TIME:")], { pad: 2 }),
+          text([run("infoValue", time)], { pad: 2, indent: 4 }),
         ],
       },
     ],
@@ -279,14 +296,25 @@ function totalsBlocks(totals: DocumentTotals, currency: string): RichBlock[] {
   if (totals.deliveryCharge) rows.push(["DELIVERY CHARGE", money(totals.deliveryCharge)]);
   return [
     { t: "amounts", rows },
-    { t: "rule", style: "solid", pad: 6 },
+    { t: "rule", style: "solid", pad: 8 },
     {
       t: "spread",
       left: [run("grand", "GRAND TOTAL")],
       right: [run("grand", `${currency} ${money(totals.total)}`)],
-      pad: 4,
+      pad: 6,
     },
-    { t: "rule", style: "solid", pad: 6 },
+    { t: "rule", style: "solid", pad: 8 },
+    ...(totals.totalExclVat !== undefined
+      ? [
+          {
+            t: "amounts",
+            rows: [
+              ["TOTAL EXCL. VAT", money(totals.totalExclVat)],
+              [totals.vatLabel ?? "VAT", money(totals.vat ?? 0)],
+            ],
+          } as RichBlock,
+        ]
+      : []),
   ];
 }
 
@@ -342,9 +370,7 @@ export function invoiceRich(
       : [];
   const instructions =
     balance > 0 ? (input.paymentInstructions ?? []).map(clean).filter(Boolean) : [];
-  const extra: Array<[string, string]> = [];
-  if (clean(input.table)) extra.push(["TABLE", clean(input.table)]);
-  if (clean(input.deliverTo)) extra.push(["DELIVER TO", clean(input.deliverTo)]);
+  const extra = orderDetailRows(input.table, input.order, input.deliverTo);
   return {
     v: 1,
     paper,
@@ -358,8 +384,11 @@ export function invoiceRich(
         input.time,
         extra,
       ),
+      breathe(paper),
       dashed,
       itemsTable(input.lines, currency, paper),
+      ...itemCountBlock(input.lines),
+      breathe(paper),
       ...totalsBlocks(input.totals, currency),
       ...(paid > 0
         ? [
@@ -372,8 +401,9 @@ export function invoiceRich(
             } as RichBlock,
           ]
         : []),
-      ...pay,
+      ...(pay.length ? [breathe(paper), ...pay] : []),
       ...instructions.map((line) => text([run("payText", line)], { pad: 1 })),
+      ...(clean(input.footer) ? [breathe(paper), dashed, ...footerBlocks(input.footer)] : []),
       { t: "gap", h: paper === "80mm" ? 12 : 8 },
     ],
   };
@@ -467,11 +497,15 @@ export function receiptRich(
         clean(input.customer) || "Walk-in",
         input.date,
         input.time,
-        clean(input.table) ? [["TABLE", clean(input.table)]] : [],
+        orderDetailRows(input.table, input.order),
       ),
+      breathe(paper),
       dashed,
       itemsTable(input.lines, currency, paper),
+      ...itemCountBlock(input.lines),
+      breathe(paper),
       ...totalsBlocks(input.totals, currency),
+      breathe(paper),
       ...(input.etims
         ? [
             {
@@ -486,8 +520,10 @@ export function receiptRich(
         : payments),
       ...scuBlocks(input.etims, currency),
       ...(loyaltyBlocks.length ? [dashed, ...loyaltyBlocks] : []),
-      { t: "rule", style: "solid", pad: 8 },
-      centred("thanks", "THANK YOU FOR YOUR BUSINESS", 4),
+      { t: "rule", style: "solid", pad: 10 },
+      centred("thanks", "THANK YOU FOR YOUR BUSINESS", 6),
+      ...footerBlocks(input.footer),
+      { t: "gap", h: paper === "80mm" ? 12 : 8 },
     ],
   };
 }

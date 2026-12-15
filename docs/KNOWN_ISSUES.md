@@ -6,6 +6,7 @@
 | KI-002 | Baseline identity verified; UI acceptance pending | Production at 88223c7a contains #280 unchanged in src/routes/marketplace.tsx. This does not include the new HC corrections. | [#280](https://github.com/Xmanuel01/seramet-connect/pull/280), [release gate](PRODUCTION_READINESS.md), [Worker evidence](PRP_CLOUDFLARE_EVIDENCE.md). |
 | KI-003 | Reported; needs reproduction | Owner reported marketplace integration/order-entry complexity and prior missing Uber Eats orders/connection. | Reproduce against authorized branch and redacted diagnostics; separate UI discoverability from webhook/connection failures; do not replay live orders. |
 | KI-330-RECEIPT-LOGO-RASTER | Fixed in branch `claude/nifty-albattani-f0v4ej`; not released, physical acceptance pending | Image-mode (raster) printers printed bills, receipts and invoices without the saved receipt logo since typeset v3 printing (96f1188). Text-mode printers were unaffected. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below. |
+| KI-330-SLIP-DETAILS | Implemented in branch `claude/nifty-albattani-f0v4ej`; not released, owner review of printed output pending | Owner reported bills, invoices and receipts print too short and sparse. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below. |
 
 Add observed vs expected, reproducible steps, scope, severity, evidence, issue/PR and status. Never mark an issue resolved solely from a merge or a mock.
 
@@ -65,3 +66,32 @@ Inspected at a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff. Tracking [#330](https://g
 - **Still open:** bridge 3.6.0 must be published and installed on each till
   PC (PRR-330-BRIDGE-ROLLOUT); physical 58mm/80mm image-mode acceptance not
   done. Do not mark resolved until both are evidenced.
+
+### KI-330-SLIP-DETAILS, 2026-12-15, medium, implemented in branch / not released
+
+Module: `src/printing/documents` (approved bill/invoice/receipt, text and
+typeset forms), `src/lib/seramet-print-service.ts`, `src/lib/print-order-adapter.ts`.
+Owner chose, from real data only: order details, served by / cashier, footer
+message, item count and VAT detail, plus more spacing.
+
+- **Done:** ORDER, TYPE, TABLE, SERVED BY (only when different from the
+  cashier), CASHIER (honours the template's Show cashier switch) under the
+  document number; "ITEMS: n items / n lines" under the table; "TOTAL EXCL.
+  VAT" with the VAT row under the grand total when prices include VAT (total
+  less recorded tax, cents arithmetic in the print service); the template
+  footer message (falling back to the business footer), skipped when it only
+  repeats "THANK YOU FOR YOUR BUSINESS"; extra section spacing built only from
+  existing gap/padding blocks, so 3.5.0 bridges render the same pixels. Adapter
+  stand-ins ("Branch Operator", "Configured channel") never print. Bills now
+  take the waiter from the linked order rather than the first cashier.
+- **Evidence:** reference 80mm receipt 969 -> 1148 dots tall, 58mm 893 -> 1040;
+  invoice 836 -> 1029 and 712 -> 867. Golden hashes updated for invoice and
+  receipt only (KOT/BOT unchanged); previews in `docs/print-previews/approved`.
+  New tests in `approved.test.ts`; `npm test` 212 files / 2093 tests passed.
+- **Not done:** number of guests (covers) is not printed because there is no
+  authoritative field ([TD-006](TECHNICAL_DEBT.md)). The customer bill uses the
+  invoice layout and prints the title "INVOICE"
+  ([approved.ts L391](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/printing/documents/approved.ts#L391),
+  [approved-rich.ts L353](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/printing/documents/approved-rich.ts#L353));
+  needs an owner decision whether a pre-payment bill should read "BILL".
+  Physical print check on 58mm and 80mm outstanding.

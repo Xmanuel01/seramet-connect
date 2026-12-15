@@ -8,6 +8,11 @@ RCPT #0386S        | DATE:
                    | 22 Nov 2026
 CUSTOMER:          | TIME:
 Walk-in            | 11:36 AM
+ORDER: ORD-06600   |
+TYPE: Takeaway     |
+CASHIER: Emmanuel  |
+O.                 |
+
 - - - - - - - - - - - - - - - -
 +---+--------------+-----------+
 |QTY|ITEM          |TOTAL (KES)|
@@ -29,11 +34,14 @@ Walk-in            | 11:36 AM
 | 1 |Toast Plain   |     150.00|
 |   |@ 150.00      |           |
 +---+--------------+-----------+
+ITEMS: 6 items / 5 lines
+
             SUBTOTAL    1,000.00
             VAT (0%)        0.00
 --------------------------------
 GRAND TOTAL         KES 1,000.00
 --------------------------------
+
 PAYMENT DETAILS
 Method: M-Pesa
 Reference: TKM3QX81ZP
