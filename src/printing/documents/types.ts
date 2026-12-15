@@ -43,6 +43,19 @@ export interface ProductionLine {
   note?: string;
 }
 
+/**
+ * Order details for a bill, invoice or receipt, from the till's own records.
+ * Anything unknown is left out; placeholders are never passed in.
+ */
+export interface DocumentOrderDetails {
+  orderNumber?: string;
+  /** The configured order channel, e.g. Dine-in, Takeaway, Uber Eats. */
+  orderType?: string;
+  /** The waiter who served the table, when different from the cashier. */
+  servedBy?: string;
+  cashier?: string;
+}
+
 export interface Payment {
   method: string;
   amount: number;

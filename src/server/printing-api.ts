@@ -32,6 +32,12 @@ import { resolveRuntimeConfiguration } from "@/server/environment";
 import { pairableBridgeId } from "@/lib/print-bridge-client-config";
 import { invalidateAuthoritativeConfiguration } from "@/server/database/authoritative-configuration";
 import {
+  normalizeReceiptPayment,
+  receiptPaymentLines,
+  receiptPaymentMethods,
+  type ReceiptPaymentDetails,
+} from "@/printing/receipt-payment";
+import {
   activeKitchenPrintBypass,
   endKitchenPrintBypass,
   startKitchenPrintBypass,
@@ -69,6 +75,11 @@ const authorizationSchema = z
     reprintId: z.string().uuid().optional(),
     testKind: z.enum(["BILL", "RECEIPT", "FOOD_KOT"]).optional(),
     testRenderingMode: z.enum(["TEXT_ESC_POS", "RASTER_ESC_POS"]).optional(),
+    /**
+     * Features the till's print bridge reports on /health. Only selects what
+     * the envelope may carry; a wrong claim makes that bridge refuse the job.
+     */
+    bridgeFeatures: z.array(z.string().max(40)).max(20).optional(),
   })
   .strict();
 
@@ -774,6 +785,70 @@ export async function handlePrintingApi(
     ]);
     return respond(await readReceiptLogos(db, actor.tenantId, actor.branchId));
   }
+  if (url.pathname === "/api/seramet/printing/receipt-payment" && request.method === "PUT") {
+    // How customers pay this branch by M-Pesa, printed under the address and phone on
+    // receipts, bills and invoices. Also a setup step, so whoever may run setup can set it.
+    requireFullAuthentication(actor);
+    if (
+      !actor.permissions.includes(permissions.settingsHardwareManage) &&
+      !actor.permissions.includes(permissions.setupManage)
+    )
+      requirePermission(actor, permissions.settingsHardwareManage);
+    const parsedInput = z
+      .object({
+        branchId: z.string().min(1).optional(),
+        method: z.enum(["NONE", ...receiptPaymentMethods]),
+        number: z.string().max(40).optional(),
+        accountNumber: z.string().max(40).optional(),
+      })
+      .strict()
+      .safeParse(await parse(request));
+    if (!parsedInput.success)
+      throw new SerametHttpError(400, "Choose how customers pay you by M-Pesa.");
+    const input = parsedInput.data;
+    const branchId = input.branchId ?? actor.branchId;
+    if (
+      branchId !== actor.branchId &&
+      actor.branchScope.type !== "ALL" &&
+      !actor.assignedBranchIds.includes(branchId)
+    )
+      throw new SerametHttpError(403, "Printer action is not authorized");
+    let details: ReceiptPaymentDetails | undefined;
+    if (input.method !== "NONE") {
+      const normalized = normalizeReceiptPayment(input);
+      if (!normalized.ok) throw new SerametHttpError(400, normalized.message);
+      details = normalized.details;
+    }
+    const branchRow = await db
+      .prepare("SELECT payload_json FROM branches WHERE tenant_id=? AND id=?")
+      .bind(actor.tenantId, branchId)
+      .first<{ payload_json: string }>();
+    if (!branchRow) throw new SerametHttpError(404, "Branch not found");
+    const branchPayload = JSON.parse(branchRow.payload_json) as {
+      metadata?: Record<string, unknown>;
+    };
+    const { receiptPayment: before, ...otherMetadata } = branchPayload.metadata ?? {};
+    await db.batch([
+      db.prepare("UPDATE branches SET payload_json=? WHERE tenant_id=? AND id=?").bind(
+        JSON.stringify({
+          ...branchPayload,
+          metadata: details ? { ...otherMetadata, receiptPayment: details } : otherMetadata,
+        }),
+        actor.tenantId,
+        branchId,
+      ),
+      auditStatement(
+        db,
+        actor,
+        `RECEIPT-PAYMENT:${crypto.randomUUID()}`,
+        "RECEIPT_PAYMENT_SET",
+        `Branch ${branchId}: ${details ? receiptPaymentLines(details).join(", ") : "removed"}`,
+        { before: before ?? null, after: details ?? null },
+      ),
+    ]);
+    await invalidateAuthoritativeConfiguration(db, actor.tenantId);
+    return respond({ branchId, receiptPayment: details ?? null });
+  }
   if (url.pathname === "/api/seramet/printing/kitchen-mode" && request.method === "PUT") {
     // How kitchen orders reach the kitchen, for a branch with or without printers. It is also
     // an onboarding step, so whoever may run setup can choose it as well.
@@ -1136,10 +1211,11 @@ export async function handlePrintingApi(
   let document: ReturnType<typeof buildThermalLayout> | undefined;
   // Bills, receipts and invoices (and their test prints) carry the branch's logo.
   const logoKind = input.documentType === "TEST" ? (input.testKind ?? "BILL") : input.documentType;
-  // The approved layout's header is the business name, address and phone, so a
-  // typeset document carries no separate logo image.
+  // A typeset (v3) document draws the logo above its header. Bridges before
+  // 3.6.0 refuse a v3 logo, so those still print the document without it.
+  const logoFits = !typeset || input.bridgeFeatures?.includes("RICH_LOGO") === true;
   let logo =
-    !typeset && LOGO_DOCUMENT_TYPES.includes(logoKind)
+    logoFits && LOGO_DOCUMENT_TYPES.includes(logoKind)
       ? await effectiveReceiptLogo(db, actor.tenantId, actor.branchId)
       : undefined;
   try {

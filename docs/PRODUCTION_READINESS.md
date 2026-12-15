@@ -20,6 +20,25 @@ def98e01d7b526faac391d52358c35b04f57a829. Check that head independently;
 refresh again if main advances. Require separate approval and successful
 deployment before authenticated marketplace smoke. No live acceptance claimed.
 
+## PRR-330-BRIDGE-ROLLOUT, 2026-12-15, open
+
+Receipt-logo fix (KI-330-RECEIPT-LOGO-RASTER, [#330](https://github.com/Xmanuel01/seramet-connect/issues/330)) bumps the Windows print
+bridge to 3.6.0. Merging to main triggers _Publish Windows Print Bridge_, which
+must succeed before the Printers page download link (now v3.6.0) works. Till
+PCs on 3.5.0 or older keep printing without the logo on image-mode printers
+until updated with the Update button. Acceptance: release `print-bridge-v3.6.0`
+exists with checksum; one 58mm and one 80mm image-mode printer and one
+text-mode printer print a test bill with the logo centred above the header and
+no clipping; a 3.5.0 bridge still prints the same test without the logo. Not
+deployed; no production or physical print claimed.
+
+Bridge 3.6.0 also carries the text-mode bold headings and double-size titles
+(KI-330-SLIP-DETAILS). Acceptance adds: on one 58mm and one 80mm text-mode
+printer with "Bold headings and large titles" ticked, INVOICE / RECEIPT /
+KITCHEN ORDER / BAR ORDER print double size and centred, RECEIPT keeps
+"[ PAID ]" on the same line, and nothing wraps or clips. Existing printers saved
+with bold off must be switched on per printer by an administrator.
+
 ## Earlier checkpoints
 
 Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.
@@ -105,7 +124,7 @@ Source: external production audit and fact-check (2026-12-13), mapped in [PRODUC
 - **PRR-AUDIT-MIGRATION-0040** — apply migration 0040 to production after approval; acceptance: health `schemaVersion` 40, `ok: true`.
 - **PRR-AUDIT-PROVENANCE** — after deploy, `npm run verify:production` passes and records `workerVersion.id` with the matching `buildId`.
 - **PRR-AUDIT-CRON** — confirm the live cron trigger; see TD-009.
-- **PRR-AUDIT-BACKUP-SCHEMA** — decide retention of schema `backup_test_tenants_20261126` (13 MB; no API-role access).
+- **PRR-AUDIT-BACKUP-SCHEMA** — closed 2026-12-14: on the owner's instruction, schema `backup_test_tenants_20261126` (13 MB, 326 tables, no API-role access, no dependents outside its own TOAST storage) was dropped from production; a read-back shows no `backup_%` schema left.
 - **PRR-AUDIT-RESTORE** — record Supabase recovery points/PITR and R2 versioning, then one rehearsal per [PRODUCTION_BACKUP_RESTORE_RUNBOOK.md](PRODUCTION_BACKUP_RESTORE_RUNBOOK.md).
 - **PRR-AUDIT-METRICS** — one normal trading week of Cloudflare request, CPU, queue backlog and DLQ figures as a baseline.
 - **PRR-AUDIT-AUTH-TOGGLE** — enable leaked-password protection in Supabase Auth.
@@ -139,3 +158,13 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
   [RESOURCE_USAGE.md](RESOURCE_USAGE.md#after-deploy-2026-12-15). Open: owner decision on
   Workers Paid; confirm whether staging/older Workers and Hyperdrive configs still send
   queries (account-wide limit).
+
+## PRR-342-file-scanner — blocked (2026-12-15, high)
+
+- Production file scanning fails with `ENGINE_UNAVAILABLE` since at least 11:58 UTC on
+  2026-12-15, so no menu or other file import can complete. Details and evidence:
+  [KI-342](KNOWN_ISSUES.md), issue [#342](https://github.com/Xmanuel01/seramet-connect/issues/342).
+- Blocker: the ClamAV container logs and the Cloudflare plan were not visible to this session.
+- Owner action: check Containers → `seramet-file-scanner-production` logs and whether the
+  account is on Workers Paid (Containers are not available on the Free plan).
+- Acceptance: one production menu upload reaches `SCANNED_CLEAN` and `STAGED`.

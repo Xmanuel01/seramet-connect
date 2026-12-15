@@ -292,7 +292,12 @@ export type FiscalReceiptInput = {
 
 type TaxRule = { rateBps: number; mode: "INCLUSIVE" | "EXCLUSIVE" };
 
-async function itemTaxRules(db: D1Database, tenantId: string, productIds: string[]) {
+async function itemTaxRules(
+  db: D1Database,
+  tenantId: string,
+  branchId: string,
+  productIds: string[],
+) {
   const rules = new Map<string, TaxRule | undefined>();
   if (!productIds.length) return rules;
   const rows = await db
@@ -309,14 +314,35 @@ async function itemTaxRules(db: D1Database, tenantId: string, productIds: string
       rate_bps: number | null;
       calculation_mode: "INCLUSIVE" | "EXCLUSIVE" | null;
     }>();
+  // Items with no VAT rule of their own use the business's VAT rule, as the POS does.
+  const fallback = await defaultBranchVatRule(db, tenantId, branchId);
   for (const row of rows.results ?? [])
     rules.set(
       row.id,
       row.rate_bps === null || row.rate_bps === undefined
-        ? undefined
+        ? fallback
         : { rateBps: Number(row.rate_bps), mode: row.calculation_mode ?? "INCLUSIVE" },
     );
   return rules;
+}
+
+/** The branch's own active VAT rule, else the business-level one. */
+async function defaultBranchVatRule(
+  db: D1Database,
+  tenantId: string,
+  branchId: string,
+): Promise<TaxRule | undefined> {
+  const now = new Date().toISOString();
+  const row = await db
+    .prepare(
+      `SELECT rate_bps, calculation_mode FROM tax_service_rules
+       WHERE tenant_id=? AND rule_type='TAX' AND active=1 AND (branch_id=? OR branch_id IS NULL)
+         AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)
+       ORDER BY CASE WHEN branch_id IS NULL THEN 1 ELSE 0 END,id LIMIT 1`,
+    )
+    .bind(tenantId, branchId, now, now)
+    .first<{ rate_bps: number; calculation_mode: "INCLUSIVE" | "EXCLUSIVE" }>();
+  return row ? { rateBps: Number(row.rate_bps), mode: row.calculation_mode } : undefined;
 }
 
 async function branchVatRates(db: D1Database, tenantId: string, branchId: string) {
@@ -500,7 +526,7 @@ export async function fiscalizeReceipt(
     const ids = [
       ...new Set(input.lines.map((l) => l.productId).filter((id): id is string => !!id)),
     ];
-    const rules = await itemTaxRules(db, actor.tenantId, ids);
+    const rules = await itemTaxRules(db, actor.tenantId, branchId, ids);
     const rates = await branchVatRates(db, actor.tenantId, branchId);
     const chargeType = taxTypeForRate(
       rates.length === 1 ? rates[0] : undefined,

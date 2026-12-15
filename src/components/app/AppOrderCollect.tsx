@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Btn } from "@/components/app/ui";
 import {
   Dialog,
@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatMoney } from "@/lib/currency";
-import type { BillingRecord } from "@/lib/transaction-engine";
+import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import type { AppOrderBalance } from "@/payments/app-order-balance";
 import { parseMajorAmount } from "@/payments/money";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -31,7 +31,10 @@ export function AppOrderCollect({
   balance: AppOrderBalance;
   tenantId: string;
   canCollect: boolean;
-  mutate: (action: "recordDirectCompanyCollection", payload: unknown) => Promise<unknown>;
+  mutate: (
+    action: "recordDirectCompanyCollection",
+    payload: unknown,
+  ) => Promise<{ state?: TransactionState; offline?: boolean } | undefined>;
   onDone: (message: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -39,6 +42,8 @@ export function AppOrderCollect({
   const [amount, setAmount] = useState("");
   const [reference, setReference] = useState("");
   const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
+  const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
   if (!balance.obligationId || balance.toCollect <= 0) return null;
   const methods = getConfigurationRepository()
@@ -52,36 +57,66 @@ export function AppOrderCollect({
   const cash = method?.category === "CASH";
 
   const start = () => {
+    if (!canCollect || inFlight.current) return;
     setMethodId(methods[0]?.id ?? "");
     setAmount(String(balance.toCollect));
     setReference("");
-    setError("");
+    setError(
+      uncertain
+        ? "Previous payment is unconfirmed. Refresh and verify it before collecting again."
+        : "",
+    );
     setOpen(true);
   };
 
   const confirm = async () => {
+    if (!canCollect || inFlight.current || uncertain || !balance.obligationId) return;
     const value = Number(amount);
     if (!method) return setError("Choose how the money was paid.");
     if (!Number.isFinite(value) || value <= 0) return setError("Enter the amount received.");
     if (value > balance.toCollect)
       return setError(`Only ${formatMoney(balance.toCollect)} is left to collect.`);
     if (!cash && !reference.trim()) return setError("Enter the transaction reference.");
+    inFlight.current = true;
     setSaving(true);
     setError("");
     try {
-      await mutate("recordDirectCompanyCollection", {
+      const amountMinor = parseMajorAmount(value, balance.currency);
+      const result = await mutate("recordDirectCompanyCollection", {
         input: {
           obligationId: balance.obligationId,
-          amountMinor: parseMajorAmount(value, balance.currency),
+          amountMinor,
           paymentMethodId: method.id,
           ...(reference.trim() ? { reference: reference.trim() } : {}),
         },
       });
+      const obligation = result?.state?.paymentOperations?.custodyObligations.find(
+        (candidate) => candidate.id === balance.obligationId && candidate.tenantId === tenantId,
+      );
+      const previouslyCollected = parseMajorAmount(balance.collected, balance.currency);
+      if (
+        result?.offline ||
+        !obligation ||
+        obligation.collectedMinor < previouslyCollected + amountMinor
+      ) {
+        setUncertain(true);
+        setError("Payment confirmation unavailable. Verify the collection before trying again.");
+        return;
+      }
       setOpen(false);
       onDone(`${formatMoney(value)} received for ${invoiceName}.`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The payment was not recorded. Try again.");
+      const status = (cause as { httpStatus?: number } | null)?.httpStatus;
+      if (status === undefined || status >= 500 || status === 408 || status === 409) {
+        setUncertain(true);
+        setError(
+          "Payment result not confirmed. Refresh and verify the collection before retrying.",
+        );
+      } else {
+        setError(cause instanceof Error ? cause.message : "The payment was rejected.");
+      }
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   };
@@ -162,7 +197,11 @@ export function AppOrderCollect({
               <Btn onClick={() => setOpen(false)} disabled={saving}>
                 Cancel
               </Btn>
-              <Btn variant="primary" onClick={() => void confirm()} disabled={saving}>
+              <Btn
+                variant="primary"
+                onClick={() => void confirm()}
+                disabled={saving || uncertain || !canCollect}
+              >
                 {saving ? "Saving..." : "Record payment"}
               </Btn>
             </div>

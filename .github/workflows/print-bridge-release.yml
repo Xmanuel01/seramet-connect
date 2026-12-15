@@ -42,7 +42,7 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci
-      - run: node --test local-print-bridge/printing.test.mjs local-print-bridge/raster.test.mjs local-print-bridge/service.test.mjs
+      - run: node --test local-print-bridge/printing.test.mjs local-print-bridge/raster.test.mjs local-print-bridge/rich.test.mjs local-print-bridge/service.test.mjs
       - run: npm run bridge:build
       - run: node scripts/smoke-print-bridge-exe.mjs
       - name: Publish release
