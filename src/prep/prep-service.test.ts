@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrepService } from "@/prep/prep-service";
+import { InventoryIntelligenceService } from "@/inventory/inventory-intelligence-service";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { allPermissionCodes } from "@/platform/permissions";
 import {
@@ -159,6 +160,8 @@ describe("authoritative prep execution", () => {
     await expect(
       service.dismiss(recommendationId, { expectedRevision: 1, reason: "Stale dismissal" }),
     ).rejects.toThrow(/refresh/);
+    const standalone = new InventoryIntelligenceService(db, actor());
+    await expect(standalone.startProduction(approved.productionBatchId!)).rejects.toThrow(/linked to Prep/);
     const started = await service.start(recommendationId, approved.revision);
     await expect(
       service.complete(recommendationId, {
