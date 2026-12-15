@@ -492,6 +492,27 @@ async function handleGuestAdmin(
       )),
     });
   }
+  if (route[0] === "reservations" && !route[1] && request.method === "POST") {
+    const { branchId: selectedBranch, ...input } = createReservationSchema
+      .extend({ branchId: z.string().trim().min(1).max(120) })
+      .parse(await readJson(request));
+    const { manageToken: _manageToken, ...reservation } = await service.createReservation(
+      "",
+      "",
+      input,
+      { actor, branchId: selectedBranch },
+    );
+    return response({ ok: true, reservation }, 201);
+  }
+  if (route[0] === "waitlist" && !route[1] && request.method === "POST") {
+    const { branchId: selectedBranch, entryId, ...input } = waitlistSchema
+      .extend({ branchId: z.string().trim().min(1).max(120), entryId: z.string().uuid() })
+      .parse(await readJson(request));
+    return response(
+      { ok: true, waitlist: await service.joinWaitlist("", "", input, { actor, branchId: selectedBranch, entryId }) },
+      201,
+    );
+  }
   if (route[0] === "reservations" && route[1] === "transition" && request.method === "POST") {
     return response({
       ok: true,
