@@ -8,12 +8,11 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { formatMoney } from "@/lib/currency";
+import { formatDateTime, formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { formatFilterDate } from "@/lib/date-filters";
 import { recordBusinessDate } from "@/lib/pos-workflow";
-import { businessDateForTimestamp } from "@/lib/business-date";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { permissions } from "@/platform/permissions";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
@@ -58,14 +57,8 @@ export function RefundsWorkspace() {
   } | null>(null);
   const [draft, setDraft] = useState({ receiptId: "", method: "", amount: "", reason: "" });
   const [statusFilter, setStatusFilter] = useState("All");
-  const branch = branchRecords.find((item) => item.id === branchId);
-  const [periodDate, setPeriodDate] = useState(() =>
-    businessDateForTimestamp(
-      new Date(),
-      branch?.timezone ?? timeZone,
-      Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0),
-    ),
-  );
+  const [periodDate, setPeriodDate] = useState("");
+  const [search, setSearch] = useState("");
   const canRequest = hasPermission(permissions.paymentsRefundRequest) && !isAllBranches;
   const canApprove = hasPermission(permissions.paymentsRefundApprove) && !isAllBranches;
   const refundDate = (row: (typeof state.refunds)[number]) => {
@@ -78,10 +71,18 @@ export function RefundsWorkspace() {
     );
   };
   const rows = state.refunds
-    .filter((row) => matchesBranch(row.branchId ?? row.branch))
+    .filter((row) =>
+      (!row.tenantId || row.tenantId === activeTenantId) && matchesBranch(row.branchId ?? row.branch),
+    )
     .filter((row) => statusFilter === "All" || humanize(row.status) === statusFilter)
-    .filter((row) => !periodDate || refundDate(row) === periodDate);
+    .filter((row) => !periodDate || refundDate(row) === periodDate)
+    .filter((row) => [row.id, row.receiptId, row.invoiceId, row.requestedBy].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const selected = rows.find((row) => row.id === selectedId);
+  const mayApprove = (row: (typeof rows)[number] | undefined) =>
+    canApprove && row?.status === "REQUESTED" && !!row.requestedById && row.requestedById !== currentUser.id;
+  const stamp = (value: string, row: (typeof rows)[number]) =>
+    formatDateTime(value, undefined, undefined, branchRecords.find((item) => item.id === row.branchId)?.timezone ?? timeZone);
   const receipts = state.receipts.filter(
     (row) =>
       matchesBranch(row.branchId ?? row.branch) &&
@@ -109,6 +110,7 @@ export function RefundsWorkspace() {
       return;
     if (operation.kind !== "request" && (!canApprove || !pending || pending.status !== "REQUESTED"))
       return;
+    if (operation.kind === "approve" && !mayApprove(pending)) return;
     if (operation.kind === "reject" && draft.reason.trim().length < 3) return;
     const requestedScope = scope;
     busyRef.current = true;
@@ -177,7 +179,7 @@ export function RefundsWorkspace() {
     }
   };
   const beginApproval = () => {
-    if (!selected || selected.status !== "REQUESTED" || !canApprove) return;
+    if (!selected || !mayApprove(selected)) return;
     setError("");
     setOperation({
       kind: "approve",
@@ -189,7 +191,7 @@ export function RefundsWorkspace() {
   return (
     <div className="space-y-4 p-4">
       <div className="flex flex-wrap justify-end gap-2">
-        <Btn disabled={!canApprove || selected?.status !== "REQUESTED"} onClick={beginApproval}>
+        <Btn disabled={!mayApprove(selected)} onClick={beginApproval}>
           Approve selected
         </Btn>
         <Btn
@@ -225,6 +227,7 @@ export function RefundsWorkspace() {
           {notice}
         </p>
       )}
+      <p className="text-xs text-muted-foreground">Approval is not a payout. This workspace currently records requests and decisions; it does not send or confirm money returned to a customer. History and totals reflect records loaded on this terminal.</p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         <Metric label="Requests" value={rows.length} />
         <Metric
@@ -240,7 +243,8 @@ export function RefundsWorkspace() {
       <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_340px]">
         <Panel>
           <PanelHead title="Refund requests" />
-          <div className="border-b border-border p-3">
+          <div className="space-y-2 border-b border-border p-3">
+            <input type="search" aria-label="Search refunds" placeholder="Refund, receipt, invoice or employee" value={search} onChange={(event) => setSearch(event.target.value)} className="h-9 w-full rounded-md border border-border bg-card px-3 text-sm" />
             <Chips
               items={[
                 {
@@ -262,11 +266,12 @@ export function RefundsWorkspace() {
               onClear={() => {
                 setStatusFilter("All");
                 setPeriodDate("");
+                setSearch("");
               }}
             />
           </div>
           <DataTable
-            cols={["Refund", "Receipt", "Invoice", "Method", { l: "Amount", r: true }, "Status"]}
+            cols={["Refund", "Receipt", "Invoice", "Requested at", "Method", { l: "Amount", r: true }, "Status"]}
           >
             {rows.map((row) => (
               <tr key={row.id}>
@@ -282,6 +287,7 @@ export function RefundsWorkspace() {
                 </TD>
                 <TD>{row.receiptId ?? "Not recorded"}</TD>
                 <TD>{row.invoiceId}</TD>
+                <TD>{stamp(row.createdAt, row)}</TD>
                 <TD>{methodLabel(row.method)}</TD>
                 <TD className="text-right">{formatMoney(row.amount)}</TD>
                 <TD>
@@ -291,7 +297,7 @@ export function RefundsWorkspace() {
             ))}
             {!rows.length && (
               <tr>
-                <TD colSpan={6}>No refund requests match these filters.</TD>
+                <TD colSpan={7}>No refund requests match these filters.</TD>
               </tr>
             )}
           </DataTable>
@@ -322,6 +328,9 @@ export function RefundsWorkspace() {
               <div>
                 <dt>Approval</dt>
                 <dd>{selected.approvedBy ?? "Not approved"}</dd>
+                {selected.approvedAt && <dd>{stamp(selected.approvedAt, selected)}</dd>}
+                {selected.status === "REQUESTED" && canApprove && !mayApprove(selected) && <dd className="text-warning">A different verified employee must approve this refund.</dd>}
+                {selected.status === "APPROVED" && <dd className="text-warning">Approved · payout not confirmed</dd>}
               </div>
               {selected.rejectionReason && (
                 <div>
@@ -489,6 +498,7 @@ export function RefundsWorkspace() {
                     ? !receipt || !validAmount || draft.reason.trim().length < 3
                     : !pending ||
                       pending.status !== "REQUESTED" ||
+                      (operation?.kind === "approve" && !mayApprove(pending)) ||
                       (operation?.kind === "reject" && draft.reason.trim().length < 3))
                 }
               >
