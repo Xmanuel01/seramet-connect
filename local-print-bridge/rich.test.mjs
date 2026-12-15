@@ -4,7 +4,12 @@ import { createHmac } from "node:crypto";
 import { encodePrintDocument } from "./raster-renderer.mjs";
 import { verifyPrintAuthorization } from "./authorization.mjs";
 import { parseRasterWire } from "../scripts/raster-wire-parser.mjs";
-import { renderRichForProfile } from "../printing-core/rich-render.mjs";
+import {
+  fitLogoForPaper,
+  renderRichForProfile,
+  validateRichDocument,
+  withLogo,
+} from "../printing-core/rich-render.mjs";
 
 // A typeset approved KOT, as the server sends it in a v3 envelope.
 const rich = {
@@ -139,7 +144,9 @@ test("v3 authorizations verify, and altered or downgraded envelopes are refused"
     (j) => delete j.rich,
     (j) => (j.rich.blocks[0].runs[0].s = "unknown"),
     (j) => (j.rich.paper = "58mm"),
-    (j) => (j.logo = { width: 8, height: 1, data: "AA==" }),
+    // A v3 logo must be a well-formed 1-bit image: wrong length, then too narrow.
+    (j) => (j.logo = { width: 8, height: 1, data: "AAAAAAAA" }),
+    (j) => (j.logo = { width: 7, height: 1, data: "AA==" }),
     (j) => (j.profile.raster.maxHeightDots = 256),
   ]) {
     const j = structuredClone(job());
@@ -158,4 +165,84 @@ test("v3 authorizations verify, and altered or downgraded envelopes are refused"
       ),
     /INVALID_AUTHORIZATION/,
   );
+});
+
+// 40 x 4 dots: a solid bar with a one-dot hole, so position and scale are checkable.
+const logoBytes = Buffer.alloc(5 * 4, 0xff);
+logoBytes[5] = 0x7f; // row 1, first dot white
+const logo = { width: 40, height: 4, data: logoBytes.toString("base64") };
+
+function dotsOf(bitmap) {
+  const stride = bitmap.width >> 3;
+  const on = (x, y) => (bitmap.data[y * stride + (x >> 3)] & (0x80 >> (x & 7))) !== 0;
+  return on;
+}
+
+test("v3 receipts print the logo inside the typeset bitmap, centred above the header", () => {
+  const j = { ...job(), documentType: "RECEIPT", logo };
+  const bytes = encodePrintDocument(j);
+  const wire = parseRasterWire(bytes);
+  const expected = renderRichForProfile(withLogo(rich, logo), j.profile.raster);
+  assert.ok(Buffer.from(expected.data).equals(wire.data), "printed pixels differ from preview");
+  // Exactly the logo's height more than the document without it (+ pad and gap).
+  const plain = renderRichForProfile(rich, j.profile.raster);
+  assert.equal(wire.height, plain.height + 4 + 2 * 2 + 6);
+  // Centred: the 40-dot bar sits in the middle of the 560 content dots.
+  const on = dotsOf(wire);
+  const left = 8 + Math.floor((560 - 40) / 2);
+  const top = 4 + 2;
+  assert.ok(on(left, top) && on(left + 39, top) && !on(left - 1, top) && !on(left + 40, top));
+  assert.ok(!on(left, top + 1) && on(left + 1, top + 1), "the hole is where the image has it");
+  // No separate GS v 0 logo image ahead of the bands: one bitmap, one width.
+  assert.equal(wire.width, 576);
+});
+
+test("v3 logos are scaled to the paper and the composed document is size-checked", () => {
+  const wide = { width: 384, height: 100, data: Buffer.alloc(48 * 100, 0xff).toString("base64") };
+  const doc = withLogo({ ...rich, paper: "58mm" }, wide);
+  validateRichDocument(doc);
+  const bitmap = renderRichForProfile(doc, { printableWidthDots: 384, dpi: 203 });
+  const on = dotsOf(bitmap);
+  // 58mm caps the logo at 256 dots wide, keeping its aspect ratio (100 -> 66 rows).
+  const row = 4 + 2 + 10;
+  const black = Array.from({ length: 384 }, (_, x) => on(x, row)).filter(Boolean).length;
+  assert.equal(black, 256);
+  assert.equal(fitLogoForPaper(wide, "58mm").width, 256);
+  assert.equal(fitLogoForPaper(wide, "58mm").height, 66);
+  assert.equal(fitLogoForPaper(wide, "80mm"), wide);
+  // A printer whose byte budget fits the document but not the logo is refused, so
+  // the server can drop the logo and still print.
+  const tight = job({ raster: { ...job().profile.raster, maxBytes: 4096 } });
+  assert.throws(
+    () => encodePrintDocument({ ...tight, documentType: "RECEIPT", logo: wide }),
+    /RASTER_SIZE_LIMIT/,
+  );
+});
+
+test("a text-mode printer on 58mm gets the logo as its own image, scaled to the paper", () => {
+  const wide = { width: 384, height: 2, data: Buffer.alloc(96, 0xff).toString("base64") };
+  const text = encodePrintDocument(
+    { ...job(), documentType: "RECEIPT", logo: wide },
+    {
+      paperWidth: "58mm",
+      encoding: "ascii",
+      cutter: "partial",
+    },
+  );
+  // ESC @, ESC a 1, GS v 0 0 with a 32-byte (256-dot) stride and 1 row.
+  assert.deepEqual([...text.subarray(0, 13)], [27, 64, 27, 97, 1, 29, 118, 48, 0, 32, 0, 1, 0]);
+});
+
+test("image blocks are validated like every other block", () => {
+  const block = { t: "image", w: 40, h: 4, data: logo.data };
+  validateRichDocument({ ...rich, blocks: [block] });
+  for (const bad of [
+    { ...block, data: "AAAA" },
+    { ...block, w: 400 },
+    { ...block, h: 0 },
+    { ...block, data: "<svg/>" + "A".repeat(21) },
+    { ...block, align: "middle" },
+    { ...block, maxWidth: 2 },
+  ])
+    assert.throws(() => validateRichDocument({ ...rich, blocks: [bad] }), /INVALID_RICH_DOCUMENT/);
 });

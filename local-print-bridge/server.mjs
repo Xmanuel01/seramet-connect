@@ -14,7 +14,13 @@ import { encodePrintDocument } from "./raster-renderer.mjs";
 import { sendTcp, sendWindows, sendWindowsRaw, deliverWithFallback } from "./transports.mjs";
 import { createPrinterDiscovery } from "./printer-discovery.mjs";
 
-export const BRIDGE_VERSION = "3.5.0";
+export const BRIDGE_VERSION = "3.6.0";
+/**
+ * Optional abilities the Seramet server may use, reported on /health so the
+ * POS can tell the server what this bridge accepts. RICH_LOGO: the receipt
+ * logo can accompany a typeset (v3) document.
+ */
+export const BRIDGE_FEATURES = ["RICH_LOGO"];
 
 export async function createBridge(
   config,
@@ -133,6 +139,7 @@ export async function createBridge(
         authorizationVersions: [1, 2],
         renderingModes: ["TEXT_ESC_POS", "RASTER_ESC_POS"],
         rasterCommands: ["GS_V_0"],
+        features: BRIDGE_FEATURES,
         dryRun: false,
         platform: process.platform,
         bridgeId: config.bridgeId,

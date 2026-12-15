@@ -105,6 +105,98 @@ const GEOMETRY = {
 const LIMITS = { blocks: 400, text: 4000, total: 96000, depth: 3, qrMin: 21, qrMax: 177 };
 const PHONE = "☎";
 
+/**
+ * Receipt logo limits, in dots at 203 dpi. The stored logo is at most 384 x 200
+ * (thermal-layout MAX_LOGO_*). On paper it is capped per paper width so a 58mm
+ * receipt spends proportionally less paper on branding than an 80mm one.
+ */
+export const IMAGE_MAX_WIDTH = 384;
+export const IMAGE_MAX_HEIGHT = 200;
+export const LOGO_PAPER_MAX_WIDTH = { "80mm": 384, "58mm": 256 };
+
+function base64Bytes(value) {
+  const bin =
+    typeof atob === "function" ? atob(value) : Buffer.from(value, "base64").toString("latin1");
+  const data = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
+  return data;
+}
+
+function bytesBase64(bytes) {
+  if (typeof btoa !== "function") return Buffer.from(bytes).toString("base64");
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/**
+ * Shrinks a packed 1-bit image (MSB first, rows padded to whole bytes) to fit
+ * within maxWidth x maxHeight, keeping its aspect ratio. Never enlarges. A dot
+ * is black when any source dot it covers is black, so thin strokes survive.
+ */
+export function fitPackedImage(image, maxWidth, maxHeight = image.height) {
+  const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
+  if (scale >= 1) return image;
+  const width = Math.max(1, Math.floor(image.width * scale));
+  const height = Math.max(1, Math.floor(image.height * scale));
+  const srcStride = (image.width + 7) >> 3;
+  const stride = (width + 7) >> 3;
+  const data = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.floor((y * image.height) / height);
+    const y1 = Math.max(y0 + 1, Math.floor(((y + 1) * image.height) / height));
+    for (let x = 0; x < width; x++) {
+      const x0 = Math.floor((x * image.width) / width);
+      const x1 = Math.max(x0 + 1, Math.floor(((x + 1) * image.width) / width));
+      let on = false;
+      for (let sy = y0; sy < y1 && !on; sy++)
+        for (let sx = x0; sx < x1 && !on; sx++)
+          on = (image.data[sy * srcStride + (sx >> 3)] & (0x80 >> (sx & 7))) !== 0;
+      if (on) data[y * stride + (x >> 3)] |= 0x80 >> (x & 7);
+    }
+  }
+  return { width, height, data };
+}
+
+/**
+ * A stored receipt logo ({width, height, data: base64}) sized for one paper,
+ * in the same shape. Used for text-mode printers, where the logo is sent as
+ * its own GS v 0 image ahead of the text.
+ */
+export function fitLogoForPaper(logo, paper) {
+  const max = LOGO_PAPER_MAX_WIDTH[paper] ?? IMAGE_MAX_WIDTH;
+  if (logo.width <= max) return logo;
+  const fitted = fitPackedImage(
+    { width: logo.width, height: logo.height, data: base64Bytes(logo.data) },
+    max,
+  );
+  return { width: fitted.width, height: fitted.height, data: bytesBase64(fitted.data) };
+}
+
+/**
+ * The typeset document with the receipt logo centred above its header, so an
+ * image-mode printer, the bridge and every on-screen preview draw the logo
+ * from the same bitmap. No logo returns the document unchanged.
+ */
+export function withLogo(doc, logo) {
+  if (!logo) return doc;
+  return {
+    ...doc,
+    blocks: [
+      {
+        t: "image",
+        w: logo.width,
+        h: logo.height,
+        data: logo.data,
+        maxWidth: LOGO_PAPER_MAX_WIDTH[doc.paper] ?? IMAGE_MAX_WIDTH,
+      },
+      { t: "gap", h: 6 },
+      ...doc.blocks,
+    ],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Fonts
 
@@ -633,6 +725,32 @@ function layoutBlock(paper, block, width, depth = 0) {
       };
     }
 
+    case "image": {
+      // A 1-bit picture (the receipt logo), shrunk to fit the line if needed.
+      const image = fitPackedImage(
+        { width: block.w, height: block.h, data: base64Bytes(block.data) },
+        Math.min(width, block.maxWidth ?? width),
+      );
+      const stride = (image.width + 7) >> 3;
+      const pad = block.pad ?? 2;
+      return {
+        height: image.height + 2 * pad,
+        draw(c, x, y) {
+          const left =
+            x +
+            (block.align === "left"
+              ? 0
+              : block.align === "right"
+                ? width - image.width
+                : Math.floor((width - image.width) / 2));
+          for (let row = 0; row < image.height; row++)
+            for (let col = 0; col < image.width; col++)
+              if (image.data[row * stride + (col >> 3)] & (0x80 >> (col & 7)))
+                c.dot(left + col, y + pad + row);
+        },
+      };
+    }
+
     default:
       throw new Error("INVALID_RICH_DOCUMENT");
   }
@@ -652,6 +770,7 @@ const BLOCK_TYPES = new Set([
   "amounts",
   "columns",
   "qr",
+  "image",
 ]);
 
 /** Rejects anything that is not a well-formed, bounded rich document. */
@@ -742,6 +861,22 @@ export function validateRichDocument(doc) {
         )
           throw new Error("INVALID_RICH_DOCUMENT");
         num(b.size, 60, 600);
+      }
+      if (b.t === "image") {
+        if (
+          !Number.isInteger(b.w) ||
+          !Number.isInteger(b.h) ||
+          b.w < 8 ||
+          b.w > IMAGE_MAX_WIDTH ||
+          b.h < 1 ||
+          b.h > IMAGE_MAX_HEIGHT ||
+          typeof b.data !== "string" ||
+          !/^[A-Za-z0-9+/]*={0,2}$/.test(b.data) ||
+          b.data.length !== 4 * Math.ceil((((b.w + 7) >> 3) * b.h) / 3) ||
+          ![undefined, "left", "center", "right"].includes(b.align)
+        )
+          throw new Error("INVALID_RICH_DOCUMENT");
+        num(b.maxWidth, 8, 832);
       }
     }
   };
