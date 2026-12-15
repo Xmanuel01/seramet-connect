@@ -608,6 +608,85 @@ for (const paper of PAPERS) {
   });
 }
 
+describe("bill, invoice and receipt order details", () => {
+  const richText = (doc: unknown) => JSON.stringify(doc);
+  for (const paper of PAPERS) {
+    it(`prints order number, type, server, cashier and footer, without an item count, on ${paper}`, () => {
+      const profile = profileFor(paper);
+      for (const template of Object.values(profile.templateSettings))
+        template.footerMessage = "Karibu tena! Open daily 7am - 11pm";
+      const order = baseOrder({ table: "T-12", waiter: "Ann W.", cashier: "Emmanuel O." });
+      for (const type of ["BILL", "INVOICE", "RECEIPT"] as const) {
+        const job = SerametPrintService.createDocumentJob(profile, order, type);
+        bounded(job.content, paper);
+        for (const expected of [
+          "ORDER: ORD-06551",
+          "TYPE: Uber Eats",
+          "TABLE: T-12",
+          "SERVED BY: Ann W.",
+          "CASHIER: Emmanuel O.",
+          "Karibu tena!",
+        ])
+          // Joined across wrapped lines and the date column's divider.
+          expect(job.content.replace(/[\s|]+/g, " "), `${type} text: ${expected}`).toContain(
+            expected.replace(/\s+/g, " "),
+          );
+        const rich = richText(job.rich);
+        for (const expected of ["ORD-06551", "Ann W.", "Emmanuel O."])
+          expect(rich, `${type} image: ${expected}`).toContain(expected);
+        // Owner decision: no "N items / N lines" count under the item table.
+        expect(job.content + rich).not.toMatch(/ITEMS:|\d+ items? \/ \d+ lines?/);
+        expect(rich).toContain("Karibu tena! Open daily 7am - 11pm");
+      }
+    });
+  }
+
+  it("never prints stand-ins, honours Show cashier and does not repeat the standard thanks", () => {
+    const profile = profileFor("80mm");
+    for (const template of Object.values(profile.templateSettings)) {
+      template.showCashier = false;
+      template.footerMessage = "Thank you for your business!";
+    }
+    const order = baseOrder({
+      orderType: "Configured channel",
+      cashier: "Branch Operator",
+      waiter: "Branch Operator",
+    });
+    const receipt = SerametPrintService.createDocumentJob(profile, order, "RECEIPT");
+    for (const absent of ["Configured channel", "Branch Operator", "CASHIER:", "SERVED BY:"])
+      expect(receipt.content + richText(receipt.rich)).not.toContain(absent);
+    // The footer only repeats the approved closing line, so it prints once.
+    expect(receipt.content.match(/thank you for your business/gi)).toHaveLength(1);
+    // A cashier who also served is not printed twice.
+    profile.templateSettings.RECEIPT!.showCashier = true;
+    const same = SerametPrintService.createDocumentJob(profile, baseOrder(), "RECEIPT");
+    expect(same.content).toContain("CASHIER: Emmanuel O.");
+    expect(same.content).not.toContain("SERVED BY:");
+  });
+
+  it("shows the total excluding VAT when prices include VAT, from the recorded figures", () => {
+    const profile = profileFor("80mm");
+    const order = baseOrder({
+      subtotal: 2850,
+      deliveryCharge: 0,
+      tax: 393.1,
+      taxRatesBps: [1600],
+      total: 2850,
+    });
+    const receipt = SerametPrintService.createDocumentJob(profile, order, "RECEIPT");
+    expect(receipt.content).toMatch(/TOTAL EXCL\. VAT\s+2,456\.90/);
+    expect(receipt.content).toMatch(/VAT \(16% incl\.\)\s+393\.10/);
+    expect(richText(receipt.rich)).toContain("2,456.90");
+    // VAT added on top: the subtotal already is the amount before VAT.
+    const exclusive = SerametPrintService.createDocumentJob(
+      profile,
+      baseOrder({ subtotal: 2750, deliveryCharge: 0, tax: 440, taxRatesBps: [1600], total: 3190 }),
+      "RECEIPT",
+    );
+    expect(exclusive.content).not.toContain("TOTAL EXCL. VAT");
+  });
+});
+
 describe("M-Pesa details in the header", () => {
   it("prints the branch's paybill and account under the phone instead of an older till", () => {
     const state = createDefaultDemoPlatformState();

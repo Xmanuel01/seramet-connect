@@ -9,6 +9,11 @@ INV #0633U         | DATE:
                    | 22 Nov 2026
 CUSTOMER:          | TIME:
 Uber Eats          | 10:25 AM
+ORDER: ORD-06551   |
+TYPE: Uber Eats    |
+CASHIER: Emmanuel  |
+O.                 |
+
 - - - - - - - - - - - - - - - -
 +---+--------------+-----------+
 |QTY|ITEM          |TOTAL (KES)|
@@ -20,12 +25,14 @@ Uber Eats          | 10:25 AM
 | 3 |Ugali         |     450.00|
 |   |@ 150.00      |           |
 +---+--------------+-----------+
+
             SUBTOTAL    2,750.00
             VAT (0%)        0.00
      DELIVERY CHARGE      100.00
 --------------------------------
 GRAND TOTAL         KES 2,850.00
 --------------------------------
+
 PAY WITH M-PESA
 Amount: KES 2,850.00
 Dynamic QR payment unavailable.

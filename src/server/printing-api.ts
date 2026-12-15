@@ -75,6 +75,11 @@ const authorizationSchema = z
     reprintId: z.string().uuid().optional(),
     testKind: z.enum(["BILL", "RECEIPT", "FOOD_KOT"]).optional(),
     testRenderingMode: z.enum(["TEXT_ESC_POS", "RASTER_ESC_POS"]).optional(),
+    /**
+     * Features the till's print bridge reports on /health. Only selects what
+     * the envelope may carry; a wrong claim makes that bridge refuse the job.
+     */
+    bridgeFeatures: z.array(z.string().max(40)).max(20).optional(),
   })
   .strict();
 
@@ -1206,10 +1211,11 @@ export async function handlePrintingApi(
   let document: ReturnType<typeof buildThermalLayout> | undefined;
   // Bills, receipts and invoices (and their test prints) carry the branch's logo.
   const logoKind = input.documentType === "TEST" ? (input.testKind ?? "BILL") : input.documentType;
-  // The approved layout's header is the business name, address and phone, so a
-  // typeset document carries no separate logo image.
+  // A typeset (v3) document draws the logo above its header. Bridges before
+  // 3.6.0 refuse a v3 logo, so those still print the document without it.
+  const logoFits = !typeset || input.bridgeFeatures?.includes("RICH_LOGO") === true;
   let logo =
-    !typeset && LOGO_DOCUMENT_TYPES.includes(logoKind)
+    logoFits && LOGO_DOCUMENT_TYPES.includes(logoKind)
       ? await effectiveReceiptLogo(db, actor.tenantId, actor.branchId)
       : undefined;
   try {

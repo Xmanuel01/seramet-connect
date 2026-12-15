@@ -62,6 +62,8 @@ export function billingRecordToPrintOrder(
 ): OrderForPrint {
   const invoicePayments = payments.filter((payment) => payment.invoiceId === row.id);
   const operator = invoicePayments[0]?.cashier ?? "Branch Operator";
+  // The waiter who took the order, when the bill's order is known.
+  const waiter = orders.find((order) => row.orderIds.includes(order.id))?.waiter;
   return {
     orderId: row.orderIds[0] ?? row.id,
     branch: row.branch,
@@ -72,7 +74,7 @@ export function billingRecordToPrintOrder(
     orderType: orderTypeFromBilling(row, orders),
     requestedBy: operator,
     cashier: operator,
-    waiter: operator,
+    waiter: waiter ?? operator,
     createdAt: row.issuedAt,
     customer: row.customer,
     deliveryDetails:

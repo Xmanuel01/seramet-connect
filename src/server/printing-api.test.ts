@@ -17,6 +17,7 @@ import { printerConfigurationSchema } from "@/printing/printer-configuration";
 import { createEmptyTransactionState } from "@/lib/transaction-engine";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import { loadTenantConfigurationState } from "@/server/database/authoritative-configuration";
+import { validateRenderJob } from "../../printing-core/thermal-layout.mjs";
 
 vi.mock("@/lib/seramet-auth", async (original) => ({
   ...(await original<object>()),
@@ -979,6 +980,60 @@ it("saves company and branch receipt logos, prints the branch one on bills and r
     "RECEIPT_LOGO_SAVED",
     "RECEIPT_LOGO_SAVED",
   ]);
+});
+
+it("prints the logo on typeset (image-mode) receipts for bridges that report RICH_LOGO", async () => {
+  // Regression: v3 typeset receipts used to drop the saved logo on every image printer.
+  await handlePrintingApi(
+    logoRequest("PUT", { scope: "BRANCH", logo: sampleLogo }),
+    env(),
+    repository,
+  );
+  const raster = {
+    command: "GS_V_0",
+    printableWidthDots: 576,
+    dpi: 203,
+    maxBandHeight: 128,
+    maxHeightDots: 8192,
+    maxBytes: 524288,
+  };
+  const printer = (
+    await (await handlePrintingApi(
+      request("printers", { ...configuration(), renderingMode: "RASTER_ESC_POS", raster }),
+      env(),
+      repository,
+    ))!.json()
+  ).printer;
+  const authorize = async (testKind: string, bridgeFeatures?: string[]) =>
+    JSON.parse(
+      Buffer.from(
+        (
+          await (await handlePrintingApi(
+            request("authorize", {
+              printerId: printer.id,
+              documentType: "TEST",
+              recordId: crypto.randomUUID(),
+              testKind,
+              ...(bridgeFeatures ? { bridgeFeatures } : {}),
+            }),
+            env(),
+            repository,
+          ))!.json()
+        ).authorization.payload,
+        "base64url",
+      ).toString("utf8"),
+    );
+  const current = await authorize("RECEIPT", ["RICH_LOGO"]);
+  expect(current.v).toBe(3);
+  expect(current.logo).toEqual(sampleLogo);
+  // The signed envelope is one the bridge accepts and prints.
+  expect(() => validateRenderJob(current)).not.toThrow();
+  // Older bridges refuse a v3 logo, so they still get the receipt without it.
+  const older = await authorize("RECEIPT");
+  expect(older.v).toBe(3);
+  expect(older.logo).toBeUndefined();
+  // Kitchen tickets never carry the logo.
+  expect((await authorize("FOOD_KOT", ["RICH_LOGO"])).logo).toBeUndefined();
 });
 
 it("keeps logos out of settings snapshots and refuses bad images and missing rights", async () => {

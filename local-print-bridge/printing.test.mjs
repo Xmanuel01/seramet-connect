@@ -157,8 +157,14 @@ test("semantic emphasis highlights totals and allergy instructions without leaki
   const on = Buffer.from([27, 69, 1]);
   const off = Buffer.from([27, 69, 0]);
   const vertical = Buffer.from([0xb3]);
-  for (const text of ["Merchant", "  TAX INVOICE", " Allergy: no nuts "])
+  for (const text of ["Merchant", " Allergy: no nuts "])
     assert.ok(bytes.includes(Buffer.concat([on, Buffer.from(text), off])), text);
+  // The document title prints bold at double width and height.
+  assert.ok(
+    bytes.includes(
+      Buffer.concat([Buffer.from([29, 33, 0x11]), on, Buffer.from("TAX INVOICE"), off]),
+    ),
+  );
   // Borders stay outside the bold run, so a bold row keeps thin lines. The
   // inner "|" has no rule above it, so it is cell text, not a border.
   assert.ok(
@@ -528,6 +534,7 @@ test("approved document headings print bold in text mode without bolding body li
   ].join("\n");
   const bytes = encodeEscPos(content, { ...profile, paperWidth: "80mm", emphasis: true });
   const on = Buffer.from([27, 69, 1]);
+  const off = Buffer.from([27, 69, 0]);
   const bold = (text) => bytes.includes(Buffer.concat([on, Buffer.from(text)]));
   for (const text of [
     "NEW ORDER",
@@ -548,4 +555,69 @@ test("approved document headings print bold in text mode without bolding body li
         !bytes.includes(Buffer.concat([on, Buffer.from(`       ${text}`)])),
       text,
     );
+  // Only the label of a field is bold, as in the image layout.
+  assert.ok(bytes.includes(Buffer.concat([on, Buffer.from("DATE:"), off, Buffer.from(" 22 Nov")])));
+});
+
+test("text mode prints document titles large and the main invoice and receipt parts bold", () => {
+  const content = [
+    "         MONA SWAHILI RESTAURANT",
+    "                 INVOICE",
+    "INV #0633U                   | DATE:",
+    "CUSTOMER: Uber Eats          | TIME:",
+    "TABLE: 12                    |",
+    "|QTY|ITEM         |UNIT (KES)|TOTAL (KES)|",
+    "                    SUBTOTAL      2,750.00",
+    "GRAND TOTAL                   KES 2,850.00",
+    "                 BALANCE DUE      2,850.00",
+    "PAY WITH M-PESA",
+    "Till No. 4235484",
+    "RECEIPT                           [ PAID ]",
+  ].join("\n");
+  const big = Buffer.from([29, 33, 0x11]);
+  const on = Buffer.from([27, 69, 1]);
+  const off = Buffer.from([27, 69, 0]);
+  const bytes = encodeEscPos(content, { ...profile, paperWidth: "80mm", emphasis: true });
+  // Centred within 42 columns at double width: (42 - 14) / 2 = 14 spaces.
+  assert.ok(
+    bytes.includes(
+      Buffer.concat([Buffer.from(`   ${" ".repeat(14)}`), big, on, Buffer.from("INVOICE")]),
+    ),
+  );
+  // RECEIPT keeps its PAID mark on the right: 42 - 14 - 8 = 20 spaces.
+  assert.ok(
+    bytes.includes(
+      Buffer.concat([
+        big,
+        on,
+        Buffer.from("RECEIPT"),
+        off,
+        Buffer.from([29, 33, 0]),
+        on,
+        Buffer.from(`${" ".repeat(20)}[ PAID ]`),
+      ]),
+    ),
+  );
+  const bold = (text) => bytes.includes(Buffer.concat([on, Buffer.from(text)]));
+  for (const text of [
+    "   INV #0633U",
+    "   TABLE: 12",
+    "QTY",
+    "   GRAND TOTAL",
+    "   PAY WITH M-PESA",
+    "BALANCE DUE",
+  ])
+    assert.ok(
+      bold(text) || bytes.includes(Buffer.concat([on, Buffer.from(`   ${" ".repeat(17)}${text}`)])),
+      text,
+    );
+  assert.ok(bold("CUSTOMER:") && bold("TIME:"));
+  for (const text of ["Till No.", "SUBTOTAL"]) assert.ok(!bold(text) && !bold(`   ${text}`), text);
+  // With emphasis off, nothing is bold or large.
+  const plain = encodeEscPos(content, { ...profile, paperWidth: "80mm", emphasis: false });
+  assert.ok(!plain.includes(on) && !plain.includes(big));
+  // The emulator prints the large title twice as tall as a normal line.
+  const sheet = emulateEscPos(bytes);
+  const normal = emulateEscPos(plain);
+  assert.ok(sheet.heightDots > normal.heightDots);
 });

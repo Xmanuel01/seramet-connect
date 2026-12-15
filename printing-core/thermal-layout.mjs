@@ -1,12 +1,18 @@
-import { renderRichForProfile, validateRichDocument } from "./rich-render.mjs";
+import {
+  IMAGE_MAX_HEIGHT,
+  IMAGE_MAX_WIDTH,
+  renderRichForProfile,
+  validateRichDocument,
+  withLogo,
+} from "./rich-render.mjs";
 
 // Versioned, printer-independent compatibility adapter for the existing ruled
 // templates. Both renderers consume the same authorized business content.
 export const MAX_LAYOUT_ROWS = 512;
 // A receipt logo is a 1-bit image printed centred above the document. 384 dots
 // fits 58mm paper and every 80mm printer; 200 dots is about 25mm tall at 203 dpi.
-export const MAX_LOGO_WIDTH = 384;
-export const MAX_LOGO_HEIGHT = 200;
+export const MAX_LOGO_WIDTH = IMAGE_MAX_WIDTH;
+export const MAX_LOGO_HEIGHT = IMAGE_MAX_HEIGHT;
 export const LOGO_DOCUMENT_TYPES = ["BILL", "RECEIPT", "INVOICE"];
 /** Checks a logo's shape and returns the size of its image bytes. */
 export function validateLogo(logo) {
@@ -142,24 +148,29 @@ export function validateRenderJob(job) {
   );
   // v1: text only. v2: raster from the ruled text layout. v3: raster from the
   // typeset approved document (rich), with the ruled text for text printers.
+  // A v3 logo is drawn into the typeset bitmap above the header (withLogo);
+  // bridges before 3.6.0 refuse it, so the server sends it only to bridges
+  // that report the RICH_LOGO feature.
   const rich = job.v === 3;
   if (
     ![1, 2, 3].includes(job.v) ||
     hasRaster !== job.v >= 2 ||
     (!hasRaster && job.document !== undefined) ||
-    (rich && (job.document !== undefined || job.rich === undefined || job.logo !== undefined)) ||
+    (rich && (job.document !== undefined || job.rich === undefined)) ||
     (!rich && job.rich !== undefined)
   )
     throw new Error("UNSUPPORTED_RENDER_ENVELOPE");
   if (rich) {
     validateRichDocument(job.rich);
+    if (job.logo !== undefined) validateLogo(job.logo);
+    const printed = withLogo(job.rich, job.logo);
     for (const [target, profile] of [
       [job.target, job.profile],
       [job.fallbackTarget, job.fallbackProfile],
     ]) {
       if (!target) continue;
       validateRenderProfile(profile, target.transport);
-      if (profile.renderingMode === "RASTER_ESC_POS") richRasterMetrics(job.rich, profile);
+      if (profile.renderingMode === "RASTER_ESC_POS") richRasterMetrics(printed, profile);
     }
     return;
   }
