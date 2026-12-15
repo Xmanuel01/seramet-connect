@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Martini } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
@@ -38,7 +38,13 @@ export const Route = createFileRoute("/bar")({
 function BarModule() {
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
   if (isAllBranches) {
-    return <AppShell title="Bar"><p className="p-4 text-sm text-muted-foreground">Select a branch to manage its bar orders.</p></AppShell>;
+    return (
+      <AppShell title="Bar">
+        <p className="p-4 text-sm text-muted-foreground">
+          Select a branch to manage its bar orders.
+        </p>
+      </AppShell>
+    );
   }
   return <BarWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}`} />;
 }
@@ -74,10 +80,15 @@ function BarWorkspace() {
   const [history, setHistory] = useState(false);
   const [historyDate, setHistoryDate] = useState("");
   useEffect(() => {
-    const update = () => { if (!document.hidden) setClock(Date.now()); };
+    const update = () => {
+      if (!document.hidden) setClock(Date.now());
+    };
     const timer = window.setInterval(update, 30_000);
     document.addEventListener("visibilitychange", update);
-    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", update); };
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
   }, []);
   const branchRecord = branchRecords.find((item) => item.id === branchId);
   const zone = branchRecord?.timezone ?? timeZone;
@@ -97,10 +108,13 @@ function BarWorkspace() {
     [activeTenantId, branchId, platformState.stations],
   );
 
-  const isBarStation = (station: string) => {
-    const configured = configuredStation(configuredStations, station);
-    return configured ? configured.stationType === "BAR" : normalizeStation(station) === "BAR";
-  };
+  const isBarStation = useCallback(
+    (station: string) => {
+      const configured = configuredStation(configuredStations, station);
+      return configured ? configured.stationType === "BAR" : normalizeStation(station) === "BAR";
+    },
+    [configuredStations],
+  );
   const drinks = useMemo(
     () =>
       menuItems.filter(
@@ -108,7 +122,7 @@ function BarWorkspace() {
           isBarStation(product.productionStation ?? "") &&
           product.branchAvailability?.[branch] !== false,
       ),
-    [branch, menuItems, configuredStations],
+    [branch, menuItems, isBarStation],
   );
 
   const allBarTickets = useMemo(
@@ -119,7 +133,7 @@ function BarWorkspace() {
         .flatMap((order) => buildKitchenTickets(order, configuredStations, menuItems, clock))
         .filter((ticket) => isBarStation(ticket.station))
         .sort((a, b) => b.ageMinutes - a.ageMinutes),
-    [configuredStations, matchesBranch, menuItems, state.orders, clock, history],
+    [configuredStations, matchesBranch, menuItems, state.orders, clock, history, isBarStation],
   );
 
   const barTickets = allBarTickets.filter((ticket) => ticket.state !== "SERVED");
@@ -136,7 +150,7 @@ function BarWorkspace() {
             job.documentType === "BAR_TICKET",
         )
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
-    [printJobs, configuredStations],
+    [printJobs, isBarStation],
   );
 
   const barModuleEnabled = Boolean(profile?.capabilities.BAR_MODULE);
@@ -147,10 +161,12 @@ function BarWorkspace() {
   const canPrintProduction =
     Boolean(profile) && profile?.kitchenMode !== "KDS_ONLY" && profile?.kitchenMode !== undefined;
 
-  const printQueueCount = barJobs.filter((job) =>
+  const activeOrderIds = new Set(barTickets.map((ticket) => ticket.orderId));
+  const activePrintJobs = barJobs.filter((job) => activeOrderIds.has(job.orderId));
+  const printQueueCount = activePrintJobs.filter((job) =>
     ["Queued", "Sending", "Retrying"].includes(job.status),
   ).length;
-  const printFailureCount = barJobs.filter((job) => job.status === "Failed").length;
+  const printFailureCount = activePrintJobs.filter((job) => job.status === "Failed").length;
   const lateCount = barTickets.filter((ticket) => ticketDay(ticket) === today && !closedDays.has(today) && ticket.state !== "READY" && ticket.slaState === "LATE").length;
   const mayOperate = (ticket: KitchenTicket) => canOperate && !closedDays.has(ticketDay(ticket));
   const canReviewPrint = canAccessPath(moduleAccess, "/seramet-printers");
