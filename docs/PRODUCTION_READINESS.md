@@ -39,6 +39,15 @@ KITCHEN ORDER / BAR ORDER print double size and centred, RECEIPT keeps
 "[ PAID ]" on the same line, and nothing wraps or clips. Existing printers saved
 with bold off must be switched on per printer by an administrator.
 
+## PRR-344-NGONG-MENU-DIRECT-LOAD, 2026-12-15, data operation done / follow-up open
+
+- What: at the owner's explicit request, the Mona Swahili Restaurant, Ngong menu (owner-supplied `mona-swahili-seramet-v3-import.csv`, 343 rows) was inserted directly into the production Supabase project (`menu_catalog_items` + `menu_item_branch_settings`) for tenant `b06dee43…` / branch `97cbad34…`. This was done while the manual item form was broken ([KI-344-MANUAL-ITEM-BLANK-PRICE](KNOWN_ISSUES.md)).
+- How: one SQL transaction, guarded to abort if the tenant already had items. Row shapes mirror the import commit in `onboarding-service.ts` (`id = menu-<code>`, minor-unit prices, `onlinePriceMinor` in payload, station ids resolved to the branch's KITCHEN/BAR stations). Every row carries payload `importId = 9a75ecad-d4d9-4569-9400-4e97a3df9d97` and `source = direct-supabase-import:mona-swahili-seramet-v3-import.csv`.
+- Verified after commit: 343 items and 343 branch settings; 199 Kitchen, 143 Bar, 1 non-sellable inventory row (Milk); base-price total 41,992,000 minor units and 155 online prices, both matching the CSV.
+- Gap: this bypassed the app import pipeline, so there is no `setup_import_jobs`/staged rows, setup audit event or station alias row for this load. The CSV has duplicate names under different codes (for example Naan 00103/00244/00040, Coconut Rice 00105/00245) and several items filed in an unexpected category (for example Paloma (Happy Hour) under Mocktails, Cosmopolitan under Happy Hour without the suffix). These were loaded exactly as supplied.
+- Rollback: `DELETE FROM menu_item_branch_settings WHERE tenant_id='b06dee43-522e-48d4-b1f3-5f6dab2f3dbb' AND payload_json LIKE '%9a75ecad-d4d9-4569-9400-4e97a3df9d97%'`, then the same on `menu_catalog_items`, before any orders reference these items.
+- Next step (owner): review the menu in the POS for the Ngong branch and clean up duplicates/categories there. Engineering: decide whether a retroactive audit record is required for direct loads ([#344](https://github.com/Xmanuel01/seramet-connect/issues/344)).
+
 ## Earlier checkpoints
 
 Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.
