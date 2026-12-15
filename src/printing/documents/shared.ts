@@ -16,6 +16,7 @@ import {
 } from "./ruled";
 import type {
   BusinessIdentity,
+  DocumentOrderDetails,
   EtimsStatus,
   MobileMoneyDetails,
   Payment,
@@ -158,7 +159,8 @@ export function computeSaleTotals(
   const serviceCharge = extras.serviceCharge ?? 0;
   const discount = extras.discount ?? 0;
   const charged = toCents(subtotal) + toCents(serviceCharge) - toCents(discount);
-  const vatRate = tax.vatRegistered ? (tax.vatRate ?? 16) : 0;
+  // No guessed rate: a VAT-registered business with no configured rate prints no VAT figure.
+  const vatRate = tax.vatRegistered ? (tax.vatRate ?? 0) : 0;
   const levyRates = tax.levies ?? [];
   if (vatRate === 0 && levyRates.length === 0)
     return { subtotal, serviceCharge, discount, levies: [], total: fromCents(charged) };
@@ -318,4 +320,35 @@ export function itemCount(lines: Array<{ quantity: number }>) {
   const items = lines.reduce((total, line) => total + line.quantity, 0);
   const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
   return `${plural(Number(quantity(items)), "item")} / ${plural(lines.length, "line")}`;
+}
+
+/**
+ * Label/value rows printed under a bill, invoice or receipt number, in a fixed
+ * order. Blank values are dropped, so nothing prints as a placeholder.
+ */
+export function orderDetailRows(
+  table: string | undefined,
+  order: DocumentOrderDetails | undefined,
+  deliverTo?: string,
+): Array<[string, string]> {
+  const rows: Array<[string, string | undefined]> = [
+    ["ORDER", order?.orderNumber],
+    ["TYPE", order?.orderType],
+    ["TABLE", table],
+    ["SERVED BY", order?.servedBy],
+    ["CASHIER", order?.cashier],
+    ["DELIVER TO", deliverTo],
+  ];
+  return rows
+    .map(([label, value]) => [label, clean(value)] as [string, string])
+    .filter(([, value]) => Boolean(value));
+}
+
+/**
+ * The template's footer message, unless it only repeats the standard
+ * "THANK YOU FOR YOUR BUSINESS" line the approved layouts always print.
+ */
+export function extraFooter(footer: string | undefined) {
+  const text = clean(footer);
+  return text.toLowerCase().replace(/[^a-z]/g, "") === "thankyouforyourbusiness" ? "" : text;
 }

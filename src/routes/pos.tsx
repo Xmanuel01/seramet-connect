@@ -4,7 +4,6 @@ import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charg
 import { DeliveryChargeFields } from "@/delivery/DeliveryChargeFields";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
-  CheckCircle2,
   Clock,
   Flame,
   Minus,
@@ -14,6 +13,7 @@ import {
   Wifi,
   WifiOff,
   RefreshCcw,
+  Trash2,
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
@@ -21,6 +21,7 @@ import { OrderIsland, type OrderIslandNotice } from "@/components/app/OrderIslan
 import { PanelResizeHandle } from "@/components/app/PanelResizeHandle";
 import { usePanelWidth } from "@/hooks/use-panel-width";
 import { PosCustomerPicker } from "@/components/app/PosCustomerPicker";
+import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { orderChannelDispatchError } from "@/orders/order-channel-service";
 import { UpcomingScheduledOrders } from "@/components/app/UpcomingScheduledOrders";
 import { branchLocalTimeToIso } from "@/orders/scheduled-orders";
@@ -47,6 +48,7 @@ import { useCrmApi } from "@/crm/use-crm";
 import type { CustomerProfile } from "@/crm/types";
 import { useOperationalMenu } from "@/hooks/use-operational-menu";
 import { posMenuPrice } from "@/lib/pos-menu-pricing";
+import { ruleAmountMinor, vatTotals } from "@/lib/vat-rules";
 import {
   INITIAL_POS_MENU_ITEMS,
   POS_MENU_PAGE_SIZE,
@@ -60,6 +62,7 @@ import {
   nextTransactionRecordId,
   TransactionEngine,
   type OrderDraft,
+  type TransactionLine,
   type TransactionOrder,
 } from "@/lib/transaction-engine";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
@@ -128,17 +131,6 @@ function productInitials(name: string) {
 
 function productImageSource(product: { imageUrl?: string }) {
   return product.imageUrl?.trim() ?? "";
-}
-
-function configuredChargeMinor(
-  basisMinor: number,
-  rule: { rate_bps: number; calculation_mode: "INCLUSIVE" | "EXCLUSIVE" },
-) {
-  const numerator = BigInt(basisMinor) * BigInt(rule.rate_bps);
-  const denominator = BigInt(
-    rule.calculation_mode === "INCLUSIVE" ? 10_000 + rule.rate_bps : 10_000,
-  );
-  return Number((numerator + denominator / 2n) / denominator);
 }
 
 async function digestOrder(order: TransactionOrder) {
@@ -245,6 +237,13 @@ function POS() {
   const kotAcknowledgeRef = useRef<Promise<void>>(Promise.resolve());
   const [orderActionBusy, setOrderActionBusy] = useState(false);
   const [billConfirmOpen, setBillConfirmOpen] = useState(false);
+  const [posVoidTarget, setPosVoidTarget] = useState<{
+    id: string;
+    label: string;
+    lines: TransactionLine[];
+    revision: number;
+    scope: string;
+  } | null>(null);
   const [lines, setLines] = useState<Record<string, number>>(recoveredDraft?.lines ?? {});
   const [recipientName, setRecipientName] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
@@ -260,15 +259,32 @@ function POS() {
   const deliveryHydratedOrderRef = useRef<string | null>(null);
   const [printNotice, setPrintNotice] = useState(IDLE_PRINT_NOTICE);
   const [printNoticeType, setPrintNoticeType] = useState<"idle" | "success" | "warning">("idle");
-  const [printToastOpen, setPrintToastOpen] = useState(false);
+  // Set when an order finishes (held, billed, cleared): that outcome must replace the last notice.
+  const orderOutcomeNoticeRef = useRef(false);
   useEffect(() => {
-    if (printNotice === IDLE_PRINT_NOTICE) return;
-    setPrintToastOpen(true);
-    const timer = window.setTimeout(
-      () => setPrintToastOpen(false),
-      printNoticeType === "warning" ? 12_000 : 5_000,
-    );
-    return () => window.clearTimeout(timer);
+    if (printNotice === IDLE_PRINT_NOTICE || printNotice.includes("loaded. Print routing")) return;
+    const kind = printNoticeType === "idle" ? "info" : printNoticeType;
+    const outcome = orderOutcomeNoticeRef.current;
+    orderOutcomeNoticeRef.current = false;
+    setOrderIsland((current) => {
+      // Keep the definitive order outcome rather than replacing it with routine print progress.
+      // A new operational warning must still be visible.
+      if (
+        !outcome &&
+        kind !== "warning" &&
+        current &&
+        ["placed", "saved", "failed"].includes(current.kind)
+      ) {
+        return current;
+      }
+      return {
+        id: (current?.id ?? 0) + 1,
+        kind,
+        detail: printNotice,
+        linkToPrinters:
+          kind === "warning" && /printer|print routing|bridge|ticket/i.test(printNotice),
+      };
+    });
   }, [printNotice, printNoticeType]);
   const [kitchenNote, setKitchenNote] = useState(recoveredDraft?.kitchenNote ?? "");
   const [itemNotes, setItemNotes] = useState<Record<string, string>>(
@@ -717,29 +733,39 @@ function POS() {
   const orderTable = activeOrder?.table ?? selectedTableNo ?? undefined;
   const activeOrderHasSentLines = Boolean(activeOrder?.lines.some((line) => line.sentAt));
   const channelLocked = activeOrderHasSentLines;
-  const activeOrderKitchenSent = Boolean(
-    activeOrder &&
-    ["SENT_TO_KITCHEN", "IN_PROGRESS", "READY", "SERVED", "BILL_REQUESTED"].includes(
-      activeOrder.status,
-    ),
-  );
   const hasUnsentItems = items.some((line) => line.qty > (sentQuantities[line.p.id] ?? 0));
+  const mayVoidSentItems = Boolean(
+    activeOrder &&
+    activeOrder.paymentStatus === "UNPAID" &&
+    !activeOrder.externalSource &&
+    !billedOrderIds.has(activeOrder.id) &&
+    hasPermission(permissions.ordersCancel) &&
+    backendStatus === "synced" &&
+    !Object.entries(lines).some(([id, qty]) => qty > (sentQuantities[id] ?? 0)) &&
+    activeOrder.lines.every((line) => line.sentAt || line.productionStatus === "CANCELLED") &&
+    !orderActionBusy &&
+    activeMutationCount === 0 &&
+    pendingSyncCount === 0 &&
+    !offlineReplayInProgress,
+  );
+
+  const cancellableSentLines = (productId: string) => {
+    if (!activeOrder || !mayVoidSentItems) return [];
+    const activeLines = activeOrder.lines.filter((line) => line.productionStatus !== "CANCELLED");
+    const candidates = activeLines.filter(
+      (line) =>
+        line.productId === productId && line.sentAt && (line.productionStatus ?? "NEW") === "NEW",
+    );
+    // Never cancel the entire order by accident. Last-item replacement needs an atomic
+    // substitution workflow rather than a void followed by a separate add.
+    return candidates.length < activeLines.length ? candidates : [];
+  };
   // An order is billed once it has been to the kitchen and nothing new is waiting to go.
   const appBooked = activeOrder?.paymentStatus === "PROVIDER_RECEIVABLE";
   const billReady = canPrintBill && !hasUnsentItems && !appBooked;
   const takesAppOrderNumber =
     selectedChannel?.channelType === "MARKETPLACE" && !activeOrder?.externalSource;
-  const workflowState = !activeOrder
-    ? "New"
-    : activeOrder.status === "HELD"
-      ? "Held"
-      : activeOrder.status === "READY" || activeOrder.status === "SERVED"
-        ? "Ready"
-        : activeOrderKitchenSent
-          ? "Kitchen"
-          : "New";
   const subtotalMinor = items.reduce((sum, line) => sum + (line.p.priceMinor ?? 0) * line.qty, 0);
-  const pricingRules = new Map(operationalMenu.pricingRules.map((rule) => [rule.id, rule]));
   // A saved menu shows at once, but orders wait for the current one so no old price is charged.
   const checkingPrices = !operationalMenu.fresh;
   // Items added from a saved menu that the current menu no longer has: kept visible and
@@ -768,17 +794,15 @@ function POS() {
         : missingLines.length
           ? `${missingLines.map((line) => line.name).join(", ")} is no longer on the menu. Remove it first.`
           : null;
-  const taxTotals = items.reduce(
-    (totals, line) => {
-      const rule = line.p.taxRuleId ? pricingRules.get(line.p.taxRuleId) : undefined;
-      if (!rule || rule.rule_type !== "TAX") return totals;
-      const amount = configuredChargeMinor((line.p.priceMinor ?? 0) * line.qty, rule);
-      totals.reported += amount;
-      if (rule.calculation_mode === "EXCLUSIVE") totals.added += amount;
-      return totals;
-    },
-    { reported: 0, added: 0 },
+  // Items with no VAT rule of their own use the business's VAT rule.
+  const vat = vatTotals(
+    items.map((line) => ({
+      taxRuleId: line.p.taxRuleId,
+      amountMinor: (line.p.priceMinor ?? 0) * line.qty,
+    })),
+    operationalMenu.pricingRules,
   );
+  const taxTotals = { reported: vat.reportedMinor, added: vat.addedMinor };
   const serviceBasisMinor = items.reduce(
     (sum, line) =>
       line.p.serviceChargeApplicable ? sum + (line.p.priceMinor ?? 0) * line.qty : sum,
@@ -788,7 +812,7 @@ function POS() {
     .filter((rule) => rule.rule_type === "SERVICE_CHARGE")
     .reduce(
       (totals, rule) => {
-        const amount = configuredChargeMinor(serviceBasisMinor, rule);
+        const amount = ruleAmountMinor(serviceBasisMinor, rule);
         totals.reported += amount;
         if (rule.calculation_mode === "EXCLUSIVE") totals.added += amount;
         return totals;
@@ -1014,6 +1038,7 @@ function POS() {
     setAppOrderNumber("");
     setDueOnDelivery("");
     setAppReadyBy("");
+    orderOutcomeNoticeRef.current = true;
     setPrintNotice(message);
     setPrintNoticeType(noticeType);
   };
@@ -1472,17 +1497,9 @@ function POS() {
       {/* On wide screens the POS fills the space under the top bar exactly, so the order
           panel's buttons stay on screen whatever notices appear above the columns. */}
       <div className="lg:flex lg:h-[calc(100dvh-4rem)] lg:flex-col">
-        <div className="flex flex-col gap-3 border-b border-border bg-card px-4 py-3 sm:flex-row sm:items-center">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="text-[13px] font-extrabold uppercase tracking-[0.14em]">
-              Seramet POS
-            </span>
-            <Status>{workflowState}</Status>
-            <span className="text-[13px] text-muted-foreground">
-              {branch} - {role} {currentUser.name}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-card px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="mr-1 text-[15px] font-semibold tracking-tight">Point of sale</h1>
             <button
               type="button"
               disabled={!selectedChannel?.requiresTable}
@@ -1504,12 +1521,21 @@ function POS() {
             <span className="rounded-md bg-secondary px-2 py-1 text-[12px] font-semibold">
               {selectedChannel?.displayName ?? "No channel configured"}
             </span>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
             <span
               className={cn(
                 "inline-flex items-center gap-1 text-[12px] font-medium",
-                connectivity.health === "online" ? "text-emerald-700" : "text-amber-700",
+                connectivity.health === "online"
+                  ? "text-success"
+                  : connectivity.health === "offline"
+                    ? "text-danger"
+                    : "text-warning",
               )}
+              role="status"
+              aria-live="polite"
               aria-label={`Connection: ${connectivity.label}`}
+              title="Connection and transaction synchronization status"
             >
               {connectivity.health === "online" ? (
                 <Wifi className="h-3.5 w-3.5" />
@@ -1687,7 +1713,17 @@ function POS() {
                         </div>
                         <div className="mt-1 truncate text-[12px] text-muted-foreground">
                           {order.table ? `Table ${order.table}` : order.channel} - {order.customer}{" "}
-                          - {order.lines.length} lines - {formatMoney(order.total)}
+                          ·{" "}
+                          {new Intl.DateTimeFormat(tenant.locale || activeLocale(), {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            timeZone: clockTimeZone,
+                          }).format(new Date(order.createdAt))}
+                          {" · "}
+                          {order.lines
+                            .filter((line) => line.productionStatus !== "CANCELLED")
+                            .reduce((count, line) => count + line.quantity, 0)}{" "}
+                          items · {formatMoney(order.total)}
                         </div>
                       </button>
                     ))}
@@ -2065,8 +2101,19 @@ function POS() {
             <div className="border-b border-border px-4 py-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-[14px] font-bold">Order {currentOrderNumber}</div>
-                  <div className="text-[12px] text-muted-foreground">{orderContextLabel}</div>
+                  <div className="text-[14px] font-bold">{currentOrderNumber}</div>
+                  <div className="text-[12px] text-muted-foreground">
+                    {activeOrder
+                      ? [
+                          activeOrder.table ? `Table ${activeOrder.table}` : activeOrder.customer,
+                          new Intl.DateTimeFormat(tenant.locale || activeLocale(), {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            timeZone: clockTimeZone,
+                          }).format(new Date(activeOrder.createdAt)),
+                        ].join(" · ")
+                      : orderContextLabel}
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <Status>{activeOrder?.status.replaceAll("_", " ") ?? "New"}</Status>
@@ -2091,6 +2138,8 @@ function POS() {
               )}
               {items.map((l) => {
                 const sentQuantity = sentQuantities[l.p.id] ?? 0;
+                const removableSentLines = cancellableSentLines(l.p.id);
+                const removesUnsent = l.qty > sentQuantity;
                 return (
                   <div key={l.p.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 px-4 py-3">
                     <div className="min-w-0">
@@ -2131,6 +2180,44 @@ function POS() {
                       <span className="num w-16 text-right text-[13px] font-bold">
                         {formatMoney(l.p.price * l.qty)}
                       </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${l.p.name}`}
+                        title={
+                          removesUnsent
+                            ? sentQuantity > 0
+                              ? "Remove unsent quantity only"
+                              : "Remove item"
+                            : removableSentLines.length
+                              ? "Remove sent items (reason required)"
+                              : "Sent item locked; use authorized order correction"
+                        }
+                        disabled={orderActionBusy || (!removesUnsent && !removableSentLines.length)}
+                        onClick={() => {
+                          if (!removesUnsent) {
+                            if (!activeOrder || !removableSentLines.length) return;
+                            setPosVoidTarget({
+                              id: activeOrder.id,
+                              label: "order",
+                              lines: removableSentLines,
+                              revision: transactionRevision,
+                              scope: `${activeTenantId}:${branchId}`,
+                            });
+                            return;
+                          }
+                          bump(l.p.id, -(l.qty - sentQuantity));
+                          if (!sentQuantity) {
+                            setItemNotes((current) => {
+                              const next = { ...current };
+                              delete next[l.p.id];
+                              return next;
+                            });
+                          }
+                        }}
+                        className="grid h-7 w-7 place-items-center rounded-md text-danger hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 );
@@ -2145,6 +2232,10 @@ function POS() {
                 className="mb-3 w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-[12px] outline-none focus:border-primary"
               />
               <dl className="space-y-1.5 text-[13px]">
+                <div className="flex justify-between text-muted-foreground">
+                  <dt>Quantity</dt>
+                  <dd className="num">{items.reduce((count, item) => count + item.qty, 0)}</dd>
+                </div>
                 <div className="flex justify-between text-muted-foreground">
                   <dt>Subtotal</dt>
                   <dd className="num">{formatMoney(subtotal)}</dd>
@@ -2162,7 +2253,7 @@ function POS() {
                   <dd className="num">{formatMoney(tax)}</dd>
                 </div>
                 <div className="flex justify-between border-t border-border pt-2 text-[16px] font-bold">
-                  <dt>Total</dt>
+                  <dt>Grand total</dt>
                   <dd className="num">{formatMoney(total)}</dd>
                 </div>
               </dl>
@@ -2214,46 +2305,61 @@ function POS() {
           </aside>
         </div>
         <OrderIsland notice={orderIsland} onDismiss={dismissOrderIsland} />
-        {printToastOpen && printNotice !== IDLE_PRINT_NOTICE && (
-          <div
-            role="status"
-            className={cn(
-              "fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2 rounded-lg border bg-card p-3 text-[12px] shadow-lg",
-              printNoticeType === "warning"
-                ? "border-warning/40"
-                : printNoticeType === "success"
-                  ? "border-success/40"
-                  : "border-border",
-            )}
-          >
-            {printNoticeType === "success" ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-            ) : (
-              <Printer
-                className={cn(
-                  "mt-0.5 h-4 w-4 shrink-0",
-                  printNoticeType === "warning" ? "text-warning" : "text-primary",
-                )}
-              />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="font-semibold text-foreground">{printNotice}</div>
-              {printNoticeType === "warning" && (
-                <Link to="/seramet-printers" className="mt-1 inline-block underline">
-                  Check printers and kitchen routes
-                </Link>
-              )}
-            </div>
-            <button
-              type="button"
-              aria-label="Dismiss"
-              onClick={() => setPrintToastOpen(false)}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              ×
-            </button>
-          </div>
-        )}
+        <VoidOrderDialog
+          key={posVoidTarget?.id ?? "closed"}
+          target={posVoidTarget}
+          itemsOnly
+          onClose={() => setPosVoidTarget(null)}
+          onVoid={async (lineIds, reason) => {
+            if (
+              !posVoidTarget ||
+              !activeOrder ||
+              !mayVoidSentItems ||
+              orderActionRef.current ||
+              posVoidTarget.id !== activeOrder.id ||
+              posVoidTarget.scope !== `${activeTenantId}:${branchId}` ||
+              posVoidTarget.revision !== transactionRevision ||
+              !lineIds?.length ||
+              lineIds.some((id) => !posVoidTarget.lines.some((line) => line.id === id))
+            )
+              throw new Error("Order changed or is unavailable. Reopen it before removing items.");
+            const baseline = orderBaseline.current;
+            if (!baseline || (await digestOrder(activeOrder)) !== baseline.digest)
+              throw new Error("Order changed. Reopen it before removing items.");
+            orderActionRef.current = true;
+            setOrderActionBusy(true);
+            try {
+              const result = await mutateBackendTransaction(
+                "voidOrder",
+                { orderId: activeOrder.id, lineIds, reason },
+                undefined,
+                undefined,
+                posVoidTarget.revision,
+              );
+              if (!result || "offline" in result)
+                throw new Error("Removal not confirmed. Check the saved order before retrying.");
+              const saved = result.state.orders.find((order) => order.id === activeOrder.id);
+              if (!saved || saved.status === "CANCELLED")
+                throw new Error("Check the saved order before continuing.");
+              setLines(
+                saved.lines.reduce<Record<string, number>>((quantities, line) => {
+                  if (line.productId && line.productionStatus !== "CANCELLED")
+                    quantities[line.productId] = (quantities[line.productId] ?? 0) + line.quantity;
+                  return quantities;
+                }, {}),
+              );
+              orderBaseline.current = {
+                revision: result.revision ?? transactionRevision,
+                digest: await digestOrder(saved),
+              };
+              setBaselineEpoch((value) => value + 1);
+              showOrderIsland("success", "Removal recorded · check kitchen cancellation", false);
+            } finally {
+              orderActionRef.current = false;
+              setOrderActionBusy(false);
+            }
+          }}
+        />
         <Dialog open={tablePickerOpen} onOpenChange={setTablePickerOpen}>
           <DialogContent className="max-w-[920px] border-border bg-card">
             <DialogHeader>
@@ -2480,7 +2586,7 @@ function PosClock({ locale, timeZone }: { locale: string; timeZone: string }) {
   );
 }
 
-// Placeholder shown before any action; the status box stays hidden until there is news.
+// Placeholder shown before any action; the notification pill stays hidden until there is news.
 const IDLE_PRINT_NOTICE = "Print routing is running in the background.";
 
 const NO_PRINT_ROUTE = "Kitchen dispatch requires a configured printer/KDS route";

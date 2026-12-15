@@ -8,7 +8,7 @@ import type {
 import type { OrderForPrint, ProductionStation } from "@/lib/seramet-print-service";
 import type { InvoiceComponents } from "@/payments/invoice-components";
 import { majorFromMinor } from "@/payments/money";
-import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
+import { DEVELOPMENT_TENANT_FALLBACK } from "@/platform/pilot-defaults";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
 function productionStation(value?: string): ProductionStation {
@@ -39,7 +39,7 @@ function printedSubtotal(components: InvoiceComponents | undefined, subtotal: nu
 
 function orderTypeFromBilling(row: BillingRecord, orders: TransactionOrder[] = []) {
   const repository = getConfigurationRepository();
-  const tenantId = row.tenantId ?? LOCAL_PILOT_TENANT_ID;
+  const tenantId = row.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
   const order = orders.find((candidate) => row.orderIds.includes(candidate.id));
   const channels = repository.listOrderChannels(tenantId, false);
   const configured = order
@@ -62,6 +62,8 @@ export function billingRecordToPrintOrder(
 ): OrderForPrint {
   const invoicePayments = payments.filter((payment) => payment.invoiceId === row.id);
   const operator = invoicePayments[0]?.cashier ?? "Branch Operator";
+  // The waiter who took the order, when the bill's order is known.
+  const waiter = orders.find((order) => row.orderIds.includes(order.id))?.waiter;
   return {
     orderId: row.orderIds[0] ?? row.id,
     branch: row.branch,
@@ -72,7 +74,7 @@ export function billingRecordToPrintOrder(
     orderType: orderTypeFromBilling(row, orders),
     requestedBy: operator,
     cashier: operator,
-    waiter: operator,
+    waiter: waiter ?? operator,
     createdAt: row.issuedAt,
     customer: row.customer,
     deliveryDetails:

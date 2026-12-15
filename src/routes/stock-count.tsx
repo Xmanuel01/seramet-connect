@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
@@ -227,7 +227,7 @@ function StockCount() {
           return sum;
         }
         const variance = counted - line.expected_quantity_minor;
-        return sum + (variance / 1_000_000) * (line.unit_cost_minor / 100);
+        return sum + (variance / 1_000_000) * toMajor(line.unit_cost_minor);
       }, 0)
     : 0;
 
@@ -409,7 +409,7 @@ function StockCount() {
           label="Selected progress"
           value={detail ? `${locallyCounted}/${detail.lines.length}` : "—"}
         />
-        <Metric label="Posted variance" value={varianceValue / 100} money />
+        <Metric label="Posted variance" value={toMajor(varianceValue)} money />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[320px_1fr]">
@@ -513,7 +513,7 @@ function StockCount() {
                     const valueImpact =
                       variance === null || line.unit_cost_minor === null
                         ? null
-                        : variance * (line.unit_cost_minor / 100);
+                        : variance * toMajor(line.unit_cost_minor);
                     return (
                       <tr key={line.id} className="hover:bg-secondary/50">
                         <TD className="font-semibold">{line.name}</TD>

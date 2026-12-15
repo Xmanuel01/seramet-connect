@@ -2,6 +2,7 @@ import type { SerametEnv } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
+import { loadLiveState } from "@/lib/seramet-repository";
 import {
   closingPolicy,
   currentBusinessDate,
@@ -103,7 +104,9 @@ export async function queueManualDailySummary(
 export async function queueDailySummaryEmails(env: SerametEnv, tenantId: string, now = new Date()) {
   const db = env.SERAMET_DB;
   if (!db) throw new Error("DAILY_SUMMARY_DATABASE_REQUIRED");
-  const state = await new D1AuthoritativeTransactionRepository(db).loadState(tenantId);
+  // Only the closing policies are read here, and the working set always holds them whole: no
+  // need to read the restaurant's whole history every five minutes.
+  const state = await loadLiveState(new D1AuthoritativeTransactionRepository(db), tenantId);
   const branches = getConfigurationRepository().listBranches(tenantId);
   const stamp = now.toISOString();
   let queued = 0;

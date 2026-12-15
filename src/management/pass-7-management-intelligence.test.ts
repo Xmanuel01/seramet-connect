@@ -267,6 +267,59 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
     expect(control.staff[0]).not.toHaveProperty("score");
   });
 
+  it("prices labour from Attendance clock-ins and the monthly pay set on Payroll", async () => {
+    seedDailyFacts(db);
+    // Staff clock in on the Attendance page; the legacy attendance table stays empty.
+    db.sqlite.prepare("DELETE FROM attendance WHERE tenant_id=?").run(tenantId);
+    db.sqlite
+      .prepare("INSERT INTO users(tenant_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)")
+      .run(tenantId, "employee-a", "Clocked employee", iso(), iso());
+    db.sqlite
+      .prepare(
+        `INSERT INTO employee_attendance_sessions
+          (tenant_id,id,user_id,branch_id,business_date,clock_in_at,clock_out_at,clock_in_key,
+           clock_in_source,minutes_late,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,'in-1','SUPERVISOR',5,?,?)`,
+      )
+      .run(
+        tenantId,
+        "session-1",
+        "employee-a",
+        branchId,
+        businessDate,
+        `${businessDate}T06:00:00.000Z`,
+        `${businessDate}T14:00:00.000Z`,
+        iso(),
+        iso(),
+      );
+    // 26,000.00 a month over 26 days of 8 hours: 125.00 an hour, so 8 hours cost 1,000.00.
+    db.sqlite
+      .prepare(
+        `INSERT INTO authoritative_records
+          (tenant_id,entity_type,entity_id,branch_id,status,version,payload_json,created_at,updated_at)
+         VALUES (?,'state:employees','employee-a',?,NULL,1,?,?,?)`,
+      )
+      .run(
+        tenantId,
+        branchId,
+        JSON.stringify({
+          id: "employee-a",
+          netMonthlyPay: 26_000,
+          monthlyWorkDays: 26,
+          standardDailyHours: 8,
+        }),
+        iso(),
+        iso(),
+      );
+    await service.recalculateTenant(branchId, businessDate);
+    const control = await service.controlCentre({ branchId, periodEnd: businessDate });
+    expect(control.staff[0]).toMatchObject({
+      workedMinutes: 480,
+      lateMinutes: 5,
+      labourCostMinor: 100_000,
+    });
+  });
+
   it("calculates supplier lead time, fill rate, rejection and price variance from procurement facts", async () => {
     seedDailyFacts(db);
     seedSupplierFacts(db);

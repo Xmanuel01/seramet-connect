@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci
-      - run: node --test local-print-bridge/printing.test.mjs local-print-bridge/raster.test.mjs local-print-bridge/service.test.mjs
+      - run: node --test local-print-bridge/printing.test.mjs local-print-bridge/raster.test.mjs local-print-bridge/rich.test.mjs local-print-bridge/service.test.mjs
       - run: npx vitest run src/server/printing-api.test.ts src/lib/thermal-print-layout.test.ts src/printing/printer-routing.test.ts --maxWorkers=2
       - run: npm run bridge:build
       - run: node scripts/smoke-print-bridge-exe.mjs

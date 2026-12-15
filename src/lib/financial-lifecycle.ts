@@ -258,6 +258,25 @@ export function financialCloseReadiness(
       issues.push(issue("PENDING_REFUND", refund.id, "Refund has not reached a final state"));
     }
   }
+  for (const refund of state.refunds) {
+    if (refund.branchId !== scope.branchId) continue;
+    if (refund.status === "REQUESTED")
+      issues.push(
+        issue(
+          "PENDING_REFUND",
+          refund.id,
+          `Refund ${refund.id} is waiting for approval or rejection`,
+        ),
+      );
+    if (refund.status === "APPROVED")
+      issues.push(
+        issue(
+          "PENDING_REFUND",
+          refund.id,
+          `Refund ${refund.id} is approved but not paid out yet. Pay it out in Refunds`,
+        ),
+      );
+  }
   for (const journal of operations?.journals ?? []) {
     if (journal.branchId !== scope.branchId || journal.businessDate !== scope.businessDate)
       continue;
