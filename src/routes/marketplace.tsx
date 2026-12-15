@@ -1,10 +1,10 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { AlertTriangle, Check, Clock3, RefreshCw, Store, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
+import { Btn, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
-import { formatMoney } from "@/lib/currency";
+import { formatDateTime, formatMoney } from "@/lib/currency";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { marketplaceProgress } from "@/integrations/marketplace/order-progress";
 import { businessDateForTimestamp } from "@/lib/business-date";
@@ -28,15 +28,13 @@ import { parseMarketplaceConnectionConfig } from "@/integrations/marketplace/typ
 import {
   availabilityLabel,
   orderStage,
-  orderStages,
   prepCountdown,
+  marketplacePreparationLabel,
+  matchesMarketplaceReceiptDate,
   restorationTime,
-  visibleInOperationalDay,
   type AvailabilityDuration,
   type OrderStage,
 } from "@/integrations/marketplace/operations-view";
-import { canAccessPath } from "@/platform/module-access-registry";
-import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
 import { StoreMenuEditor } from "@/components/app/StoreMenuEditor";
 import { MarketplaceDuration } from "@/components/app/MarketplaceDuration";
 import { MarketplacePolicyEditor } from "@/components/app/MarketplacePolicyEditor";
@@ -98,15 +96,12 @@ function MarketplaceControlCentre() {
     currentUser,
     matchesBranch,
     timeZone,
+    branchRecords,
     currency,
     hasPermission,
-    moduleAccess,
     refreshConfiguration,
-    isAllBranches,
   } = useAppContext();
-  const canOpenClosing = canAccessPath(moduleAccess, "/period-close");
-  const engine = useTransactionEngine();
-  const { state, syncFromBackend } = engine;
+  const { state, syncFromBackend } = useTransactionEngine();
   const configuration = useMemo(() => getConfigurationRepository(), []);
   const readProviders = useCallback(
     () => configuration.listProviders().filter((provider) => provider.category === "DELIVERY"),
@@ -131,10 +126,13 @@ function MarketplaceControlCentre() {
   const { store: storeParam, view } = Route.useSearch();
   const store = connections.find((connection) => connection.id === storeParam);
   const [tab, setTab] = useState<
-    "ORDERS" | "STORE_MENU" | "MENU_SYNC" | "STORES" | "HISTORY" | "EXCEPTIONS" | "RECONCILIATION"
+    "ORDERS" | "STORE_MENU" | "MENU_SYNC" | "STORES" | "HISTORY" | "EXCEPTIONS"
   >("ORDERS");
   const history = tab === "HISTORY";
   const [search, setSearch] = useState("");
+  const [receivedFrom, setReceivedFrom] = useState("");
+  const [receivedTo, setReceivedTo] = useState("");
+  const [paymentFilter, setPaymentFilter] = useState("ALL");
   const [now, setNow] = useState(() => new Date());
   const [providerFilter, setProviderFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -217,6 +215,11 @@ function MarketplaceControlCentre() {
     setRejectedOnApp(false);
     setAllMarketplaces(false);
     setStage("All active");
+    setReceivedFrom("");
+    setReceivedTo("");
+    setPaymentFilter("ALL");
+    setStatusFilter("ALL");
+    setSearch("");
     setSelectedItems([]);
     setPrices({});
     setDiagnostics(emptyDiagnostics);
@@ -295,6 +298,12 @@ function MarketplaceControlCentre() {
     setPreviewMenu(null);
   }, [connectionScopeKey, connections, selectedConnectionId]);
 
+  const orderTimeZone = (order: { branchId?: string }) =>
+    branchRecords.find((branch) => branch.id === order.branchId)?.timezone ?? timeZone;
+  const receivedLabel = (order: { branchId?: string; externalSource?: { receivedAt: string } }) =>
+    order.externalSource?.receivedAt
+      ? formatDateTime(order.externalSource.receivedAt, undefined, undefined, orderTimeZone(order))
+      : "Receipt time unavailable";
   const branchOrders = state.orders
     .filter((order) => matchesBranch(order.branchId ?? order.branch))
     .filter((order) => Boolean(order.externalSource))
@@ -318,6 +327,7 @@ function MarketplaceControlCentre() {
         progress: marketplaceProgress(order, diagnostics.outbox),
         source,
         provider,
+        storeName: connection?.displayName ?? "Unlinked store",
         receivable,
         health,
         ageMinutes,
@@ -328,42 +338,68 @@ function MarketplaceControlCentre() {
             ageMinutes >= slaMinutes),
       };
     });
-  const allOrders = branchOrders
+  const filteredOrders = branchOrders
     .filter((order) => providerFilter === "ALL" || order.source.connectionId === providerFilter)
-    .filter((order) => statusFilter === "ALL" || order.progress.progress === statusFilter)
     .filter((order) =>
-      visibleInOperationalDay(
-        order.progress.closed,
+      matchesMarketplaceReceiptDate(
         order.source.receivedAt,
-        now,
-        timeZone,
-        history,
+        receivedFrom,
+        receivedTo,
+        orderTimeZone(order),
       ),
+    )
+    .filter((order) =>
+      paymentFilter === "ALL" || (order.receivable?.status ?? order.paymentStatus) === paymentFilter,
     )
     .filter((order) =>
       `${order.id} ${order.source.externalOrderId} ${order.source.providerDisplayReference ?? ""} ${order.customer}`
         .toLowerCase()
-        .includes(search.toLowerCase()),
-    );
+        .includes(search.trim().toLowerCase()),
+    )
+    .sort((a, b) => b.source.receivedAt.localeCompare(a.source.receivedAt));
 
-  const marketplaceOrders = allOrders.filter((order) => {
-    if (history) return order.progress.closed;
-    return stage === "All active"
-      ? !order.progress.closed
-      : orderStage(order, diagnostics.outbox) === stage;
+  const completedOnCurrentDay = (order: (typeof branchOrders)[number]) =>
+    Boolean(
+      order.source.completedAt &&
+      businessDateForTimestamp(order.source.completedAt, orderTimeZone(order)) ===
+        businessDateForTimestamp(now, orderTimeZone(order)),
+    );
+  const marketplaceOrders = filteredOrders.filter((order) => {
+    if (history) {
+      return (
+        order.progress.closed &&
+        (stage !== "Completed" || completedOnCurrentDay(order)) &&
+        (statusFilter === "ALL" || order.progress.progress === statusFilter)
+      );
+    }
+    return (
+      !order.progress.closed &&
+      (stage === "All active" || orderStage(order, diagnostics.outbox) === stage)
+    );
   });
 
-  const storeOrders = branchOrders.filter(
-    (order) => providerFilter === "ALL" || order.source.connectionId === providerFilter,
-  );
-  const stageCount = (value: OrderStage) =>
-    storeOrders.filter((order) => orderStage(order, diagnostics.outbox) === value).length;
-  const completedToday = storeOrders.filter(
-    (order) =>
-      order.source.completedAt &&
-      businessDateForTimestamp(order.source.completedAt, timeZone) ===
-        businessDateForTimestamp(now, timeZone),
-  ).length;
+  const orderCards: { stage: OrderStage; label: string; count: number }[] = [
+    { stage: "New", label: "New orders", count: 0 },
+    { stage: "Preparing", label: "Preparing", count: 0 },
+    { stage: "Ready", label: "Ready", count: 0 },
+    { stage: "Scheduled", label: "Scheduled", count: 0 },
+    { stage: "Collected", label: "Collected", count: 0 },
+    { stage: "Completed", label: "Completed today", count: 0 },
+  ];
+  for (const order of filteredOrders) {
+    const cardStage = order.progress.closed
+      ? (completedOnCurrentDay(order) ? "Completed" : null)
+      : orderStage(order, diagnostics.outbox);
+    const card = orderCards.find((candidate) => candidate.stage === cardStage);
+    if (card) card.count++;
+  }
+  const selectOrderCard = (next: OrderStage) => {
+    const isSelected = stage === next && (next === "Completed" ? history : !history);
+    setStatusFilter("ALL");
+    setSelectedOrderId("");
+    setTab(next === "Completed" ? "HISTORY" : "ORDERS");
+    setStage(isSelected ? "All active" : next);
+  };
   const openExceptions = diagnostics.deadLetters.filter((letter) => letter.status === "OPEN");
   const selectedProvider = providers.find(
     (provider) => provider.id === selectedConnection?.providerId,
@@ -693,19 +729,15 @@ function MarketplaceControlCentre() {
   return (
     <AppShell
       title={store ? store.displayName : "Marketplace"}
-      subtitle={branchLabel}
       actions={
         <>
-          {hasPermission(permissions.financeView) && canOpenClosing && (
-            <Link
-              to="/period-close"
-              search={{ tab: "daily" }}
-              className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-[13px] font-semibold hover:bg-secondary"
-            >
-              Financial closing
-            </Link>
-          )}
-          <Btn onClick={() => void loadDiagnostics()} disabled={working}>
+          <Btn
+            onClick={() => {
+              void loadDiagnostics();
+              void syncFromBackend();
+            }}
+            disabled={working}
+          >
             <RefreshCw className="h-4 w-4" /> Refresh
           </Btn>
         </>
@@ -760,13 +792,6 @@ function MarketplaceControlCentre() {
           Test mode · sample orders
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Metric label="New orders" value={stageCount("New")} />
-        <Metric label="Preparing" value={stageCount("Preparing")} />
-        <Metric label="Ready" value={stageCount("Ready")} />
-        <Metric label="Completed today" value={completedToday} />
-      </div>
-
       <div className="mt-4 flex gap-1 overflow-x-auto border-b border-border pb-2">
         {(
           [
@@ -776,14 +801,8 @@ function MarketplaceControlCentre() {
             "STORES",
             "HISTORY",
             "EXCEPTIONS",
-            "RECONCILIATION",
           ] as const
         )
-          .filter(
-            (item) =>
-              item !== "RECONCILIATION" ||
-              (hasPermission(permissions.financeView) && !canOpenClosing),
-          )
           .filter((item) => item !== "STORE_MENU" || Boolean(store))
           .map((item) => (
             <button
@@ -804,7 +823,6 @@ function MarketplaceControlCentre() {
                   STORES: "Stores",
                   HISTORY: "History",
                   EXCEPTIONS: "Needs attention",
-                  RECONCILIATION: "Financial closing",
                 }[item]
               }
             </button>
@@ -823,37 +841,26 @@ function MarketplaceControlCentre() {
 
       {(tab === "ORDERS" || tab === "HISTORY") && (
         <>
-          {!history && (
-            <div
-              role="tablist"
-              aria-label="Order stage"
-              className="my-4 flex gap-2 overflow-x-auto pb-2"
-            >
-              {orderStages
-                .filter((value) => value !== "Completed")
-                .map((value) => (
-                  <button
-                    key={value}
-                    role="tab"
-                    aria-selected={stage === value && !history}
-                    onClick={() => {
-                      setStage(value);
-                    }}
-                    className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm ${stage === value && !history ? "border-primary text-primary font-semibold" : "border-transparent text-muted-foreground"}`}
-                  >
-                    {value} (
-                    {
-                      allOrders.filter((order) =>
-                        value === "All active"
-                          ? !order.progress.closed
-                          : orderStage(order, diagnostics.outbox) === value,
-                      ).length
-                    }
-                    )
-                  </button>
-                ))}
-            </div>
-          )}
+          <div className="my-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+            {orderCards.map((card) => {
+              const selected =
+                stage === card.stage && (card.stage === "Completed" ? history : !history);
+              return (
+                <button
+                  key={card.stage}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => selectOrderCard(card.stage)}
+                  className={`min-w-0 rounded-xl border p-3 text-left shadow-card transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/60"}`}
+                >
+                  <div className="text-[11px] font-semibold text-muted-foreground">{card.label}</div>
+                  <div className="num mt-1.5 text-[20px] font-bold leading-none">
+                    {card.count.toLocaleString()}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
           {selectedOrder?.externalSource && (
             <section className="my-4 space-y-3 rounded-xl border border-border bg-card p-4 shadow-card">
               <div className="flex items-center justify-between gap-3">
@@ -867,6 +874,7 @@ function MarketplaceControlCentre() {
               <div className="grid gap-2 sm:grid-cols-3">
                 <Mini label="Customer" value={selectedOrder.customer} />
                 <Mini label="Order total" value={formatMoney(selectedOrder.total)} />
+                <Mini label="Received" value={receivedLabel(selectedOrder)} />
                 <Mini
                   label="Payment"
                   value={
@@ -1079,46 +1087,147 @@ function MarketplaceControlCentre() {
             </section>
           )}
           <div className="my-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            <Select
-              value={providerFilter}
-              onChange={setProviderFilter}
-              options={[
-                { value: "ALL", label: "All stores" },
-                ...connections.map((connection) => ({
-                  value: connection.id,
-                  label: connection.displayName,
-                })),
-              ]}
-            />
-            <Select
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={[
-                "ALL",
-                "Review",
-                "Accepted",
-                "Scheduled",
-                "Kitchen queued",
-                "Preparing",
-                "Ready",
-                "Collected",
-                "Fulfilled",
-                "Cancelled",
-              ].map((value) => ({ value, label: value === "ALL" ? "All statuses" : value }))}
-            />
-            <input
-              aria-label="Search marketplace orders"
-              placeholder="Order reference or customer"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-sm"
-            />
+            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+              Received from
+              <input
+                type="date"
+                value={receivedFrom}
+                onChange={(event) => setReceivedFrom(event.target.value)}
+                className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-[12px] text-foreground"
+              />
+            </label>
+            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+              Received to
+              <input
+                type="date"
+                value={receivedTo}
+                onChange={(event) => setReceivedTo(event.target.value)}
+                className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-[12px] text-foreground"
+              />
+            </label>
+            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+              Payment / settlement
+              <Select
+                value={paymentFilter}
+                onChange={setPaymentFilter}
+                options={[
+                  { value: "ALL", label: "All payments" },
+                  ...Array.from(
+                    new Set(
+                      branchOrders.map((order) => order.receivable?.status ?? order.paymentStatus),
+                    ),
+                  )
+                    .sort()
+                    .map((value) => ({ value, label: value.replaceAll("_", " ") })),
+                ]}
+              />
+            </label>
+            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+              Store
+              <Select
+                value={providerFilter}
+                onChange={setProviderFilter}
+                options={[
+                  { value: "ALL", label: "All stores" },
+                  ...connections.map((connection) => ({
+                    value: connection.id,
+                    label: connection.displayName,
+                  })),
+                ]}
+              />
+            </label>
+            {history && (
+              <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+                Order status
+                <Select
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={[
+                    { value: "ALL", label: "All statuses" },
+                    ...Array.from(
+                      new Set([
+                        "Fulfilled",
+                        "Cancelled",
+                        ...branchOrders
+                          .filter((order) => order.progress.closed)
+                          .map((order) => order.progress.progress),
+                      ]),
+                    )
+                      .sort()
+                      .map((value) => ({ value, label: value })),
+                  ]}
+                />
+              </label>
+            )}
+            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
+              Search orders
+              <input
+                aria-label="Search marketplace orders"
+                type="search"
+                placeholder="Order reference or customer"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-sm"
+              />
+            </label>
+          </div>
+          <div className="mb-3 flex flex-wrap items-center gap-3 text-[12px] text-muted-foreground">
+            <span>
+              {marketplaceOrders.length} orders ·{" "}
+              {receivedFrom || receivedTo ? "Selected receipt dates" : "All receipt dates"}
+            </span>
+            {stage !== "All active" && (
+              <button
+                type="button"
+                className="font-semibold text-primary"
+                onClick={() => {
+                  setStage("All active");
+                  setStatusFilter("ALL");
+                  setSelectedOrderId("");
+                }}
+              >
+                {history ? "All history" : "All active orders"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="font-semibold text-primary"
+              onClick={() => {
+                const today = businessDateForTimestamp(now, timeZone);
+                setReceivedFrom(today);
+                setReceivedTo(today);
+              }}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className="font-semibold text-primary"
+              onClick={() => {
+                setReceivedFrom("");
+                setReceivedTo("");
+                setPaymentFilter("ALL");
+                setProviderFilter(store?.id ?? "ALL");
+                setStatusFilter("ALL");
+                setSearch("");
+                setStage("All active");
+              }}
+            >
+              Clear filters
+            </button>
+            {receivedFrom && receivedTo && receivedFrom > receivedTo && (
+              <span role="alert">Received from must not be after received to.</span>
+            )}
           </div>
           <Panel>
             <PanelHead
-              title={history ? "Order history" : stage === "All active" ? "Active orders" : stage}
-              sub={branchLabel}
-              right={<RefreshCw className="h-4 w-4 text-primary" />}
+              title={
+                history
+                  ? (stage === "Completed" ? "Completed today" : "Order history")
+                  : stage === "All active"
+                    ? "Active orders"
+                    : stage
+              }
             />
             <div className="hidden md:block overflow-x-auto">
               <DataTable
@@ -1126,11 +1235,11 @@ function MarketplaceControlCentre() {
                   "Order",
                   "Customer",
                   { l: "Amount", r: true },
-                  "Received",
+                  "Received date / time",
                   "Preparation",
                   "Status",
-                  "App confirmation",
-                  "Payment",
+                  "Delivery app",
+                  "Settlement",
                   "",
                 ]}
               >
@@ -1142,15 +1251,21 @@ function MarketplaceControlCentre() {
                       </div>
                       <div className="text-[11px] text-muted-foreground">
                         {order.provider?.displayName ?? "Delivery app"} ·{" "}
-                        {connections.find((item) => item.id === order.source.connectionId)
-                          ?.displayName ?? "Store"}
+                        {order.storeName}
                       </div>
                     </TD>
                     <TD>{order.customer}</TD>
                     <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
-                    <TD>{relativeAge(order.ageMinutes)}</TD>
+                    <TD className="num text-muted-foreground">
+                      {receivedLabel(order)}
+                    </TD>
                     <TD className={order.slaWarning ? "font-semibold text-warning" : ""}>
-                      {prepCountdown(order, now)}
+                      {marketplacePreparationLabel(
+                        order,
+                        now,
+                        orderTimeZone(order),
+                        order.progress.closed,
+                      )}
                     </TD>
                     <TD>
                       <Status>{order.progress.progress}</Status>
@@ -1197,11 +1312,17 @@ function MarketplaceControlCentre() {
                     <Status>{order.progress.progress}</Status>
                   </div>
                   <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
-                    <Mini label="App confirmation" value={order.progress.provider} />
+                    <Mini label="Received" value={receivedLabel(order)} />
+                    <Mini label="Delivery app" value={order.progress.provider} />
                     <Mini label="Amount" value={formatMoney(order.total)} />
                     <Mini
-                      label="Prep"
-                      value={prepCountdown(order, now)}
+                      label="Preparation"
+                      value={marketplacePreparationLabel(
+                        order,
+                        now,
+                        orderTimeZone(order),
+                        order.progress.closed,
+                      )}
                       warning={order.slaWarning}
                     />
                     <Mini label="Payment" value={order.receivable?.status ?? order.paymentStatus} />
@@ -1823,17 +1944,6 @@ function MarketplaceControlCentre() {
         </div>
       )}
 
-      {tab === "RECONCILIATION" &&
-        !canOpenClosing &&
-        hasPermission(permissions.financeView) &&
-        (isAllBranches ? (
-          <Panel className="p-4 text-sm text-muted-foreground">
-            Select a branch to review financial closing.
-          </Panel>
-        ) : (
-          <MarketplaceClosing engine={engine} connections={connections} />
-        ))}
-
       {tab === "EXCEPTIONS" && (
         <Panel className="mt-4">
           <PanelHead title="Needs attention" />
@@ -1844,7 +1954,7 @@ function MarketplaceControlCentre() {
                 <ExceptionRow
                   key={`sla-${order.id}`}
                   title={`${order.source.providerDisplayReference ?? order.source.externalOrderId} needs attention`}
-                  detail={`${order.provider?.displayName ?? "Marketplace"} · ${order.ageMinutes} minutes since receipt`}
+                  detail={`${order.provider?.displayName ?? "Marketplace"} · Received ${receivedLabel(order)}`}
                   kind="warning"
                   action={
                     <Btn
@@ -1951,9 +2061,4 @@ function ExceptionRow({
       </div>
     </div>
   );
-}
-function relativeAge(minutes: number) {
-  if (minutes < 1) return "Now";
-  if (minutes < 60) return `${minutes}m ago`;
-  return `${Math.floor(minutes / 60)}h ago`;
 }
