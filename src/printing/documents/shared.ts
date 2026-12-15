@@ -158,7 +158,8 @@ export function computeSaleTotals(
   const serviceCharge = extras.serviceCharge ?? 0;
   const discount = extras.discount ?? 0;
   const charged = toCents(subtotal) + toCents(serviceCharge) - toCents(discount);
-  const vatRate = tax.vatRegistered ? (tax.vatRate ?? 16) : 0;
+  // No guessed rate: a VAT-registered business with no configured rate prints no VAT figure.
+  const vatRate = tax.vatRegistered ? (tax.vatRate ?? 0) : 0;
   const levyRates = tax.levies ?? [];
   if (vatRate === 0 && levyRates.length === 0)
     return { subtotal, serviceCharge, discount, levies: [], total: fromCents(charged) };
