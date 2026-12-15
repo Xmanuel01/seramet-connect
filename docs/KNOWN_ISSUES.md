@@ -89,9 +89,12 @@ message, item count and VAT detail, plus more spacing.
   receipt only (KOT/BOT unchanged); previews in `docs/print-previews/approved`.
   New tests in `approved.test.ts`; `npm test` 212 files / 2093 tests passed.
 - **Not done:** number of guests (covers) is not printed because there is no
-  authoritative field ([TD-006](TECHNICAL_DEBT.md)). The customer bill uses the
-  invoice layout and prints the title "INVOICE"
-  ([approved.ts L391](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/printing/documents/approved.ts#L391),
-  [approved-rich.ts L353](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/printing/documents/approved-rich.ts#L353));
-  needs an owner decision whether a pre-payment bill should read "BILL".
+  authoritative field ([TD-006](TECHNICAL_DEBT.md)).
   Physical print check on 58mm and 80mm outstanding.
+- **Bill title (owner decision, 2026-12-15):** the customer bill used the
+  invoice layout titled "INVOICE"
+  ([approved.ts L391](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/printing/documents/approved.ts#L391),
+  [approved-rich.ts L353](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/printing/documents/approved-rich.ts#L353)).
+  The owner chose "BILL"; bills now print BILL and invoices keep INVOICE, in
+  both text and image forms. Approved references now include `bill-*` next to
+  `invoice-*`.

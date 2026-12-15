@@ -322,6 +322,7 @@ export function invoiceRich(
   input: ApprovedInvoiceInput,
   paper: RichPaper,
   currency: string,
+  kind: "BILL" | "TAX_INVOICE" = "TAX_INVOICE",
 ): RichDocument {
   const paid = input.paid ?? 0;
   const balance = Math.max(0, Math.round((input.totals.total - paid) * 100) / 100);
@@ -376,7 +377,7 @@ export function invoiceRich(
     paper,
     blocks: [
       ...headerBlocks(input.business),
-      centred("title", "INVOICE", 2),
+      centred("title", kind === "BILL" ? "BILL" : "INVOICE", 2),
       infoColumns(
         displayNo("INV", input.invoiceNumber),
         clean(input.customer) || "Walk-in",
@@ -403,7 +404,7 @@ export function invoiceRich(
         : []),
       ...(pay.length ? [breathe(paper), ...pay] : []),
       ...instructions.map((line) => text([run("payText", line)], { pad: 1 })),
-      ...(clean(input.footer) ? [breathe(paper), dashed, ...footerBlocks(input.footer)] : []),
+      ...(extraFooter(input.footer) ? [breathe(paper), dashed, ...footerBlocks(input.footer)] : []),
       { t: "gap", h: paper === "80mm" ? 12 : 8 },
     ],
   };

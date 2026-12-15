@@ -660,12 +660,12 @@ describe("Seramet POS acceptance scenarios", () => {
     );
     const invoice = SerametPrintService.createDocumentJob(profile, order, "INVOICE");
 
-    // The customer bill prints the approved INVOICE layout, with no PAID or UNPAID label.
+    // The customer bill prints the approved invoice layout titled BILL, with no PAID or UNPAID label.
     // The demo profile prints invoices on A4, which keeps the tax-invoice layout.
     expect(profile.templateSettings.INVOICE.width).toBe("A4");
     expect(invoice.content).toContain("TAX INVOICE");
     for (const unpaid of [bill.content]) {
-      expect(unpaid.split("\n").some((line) => line.trim() === "INVOICE")).toBe(true);
+      expect(unpaid.split("\n").some((line) => line.trim() === "BILL")).toBe(true);
       expect(unpaid).not.toMatch(/\bPAID\b/);
       expect(unpaid).not.toContain("RECEIPT");
       expect(unpaid).toMatch(/^GRAND TOTAL\s+KES 2,146\.00$/m);

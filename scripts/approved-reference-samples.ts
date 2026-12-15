@@ -17,7 +17,10 @@ import {
 } from "../src/platform/repositories/configuration-repository";
 
 export type ReferencePaper = "58mm" | "80mm";
-export type ReferenceSample = { name: "kot" | "bot" | "invoice" | "receipt"; job: PrintJob };
+export type ReferenceSample = {
+  name: "kot" | "bot" | "bill" | "invoice" | "receipt";
+  job: PrintJob;
+};
 
 type Line = OrderForPrint["lines"][number];
 const line = (
@@ -141,7 +144,9 @@ export function approvedReferenceSamples(
   return [
     { name: "kot", job: production(kot, "FOOD_KOT") },
     { name: "bot", job: production(bot, "BAR_TICKET") },
-    { name: "invoice", job: SerametPrintService.createDocumentJob(profile, invoice, "BILL") },
+    // The same unpaid order as a bill (before payment) and as an invoice.
+    { name: "bill", job: SerametPrintService.createDocumentJob(profile, invoice, "BILL") },
+    { name: "invoice", job: SerametPrintService.createDocumentJob(profile, invoice, "INVOICE") },
     { name: "receipt", job: SerametPrintService.createDocumentJob(profile, receipt, "RECEIPT") },
   ];
 }

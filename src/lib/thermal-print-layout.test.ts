@@ -65,7 +65,9 @@ describe("ruled thermal document layouts", () => {
           expect(flat).toContain("Method: Cash");
           expect(fixture.content).toContain("THANK YOU FOR YOUR BUSINESS");
         } else {
-          expect(lines.some((line) => line.trim() === "INVOICE")).toBe(true);
+          // Bills (before payment) are titled BILL; invoices keep INVOICE.
+          const title = fixture.documentType === "BILL" ? "BILL" : "INVOICE";
+          expect(lines.some((line) => line.trim() === title)).toBe(true);
           expect(flat).toContain("INV #TEST-ONLY");
           expect(fixture.content).not.toMatch(/Due date/i);
         }

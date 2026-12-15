@@ -421,7 +421,8 @@ export function renderApprovedInvoice(
   const content = compose(width, [
     restaurantHeader(input.business, width),
     solidSeparator(width),
-    centered("INVOICE", width),
+    // A bill is presented before payment; a tax invoice is the issued document.
+    centered(kind === "BILL" ? "BILL" : "INVOICE", width),
     documentInfo(
       width,
       displayNumber("INV", input.invoiceNumber),
@@ -452,7 +453,7 @@ export function renderApprovedInvoice(
     paper: ctx.paper,
     content,
     qrCodes,
-    ...(ctx.paper !== "A4" ? { rich: invoiceRich(input, ctx.paper, code) } : {}),
+    ...(ctx.paper !== "A4" ? { rich: invoiceRich(input, ctx.paper, code, kind) } : {}),
   };
 }
 

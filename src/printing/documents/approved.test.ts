@@ -305,7 +305,8 @@ for (const paper of PAPERS) {
       expect(rows[0]!.trim()).toBe("MONA SWAHILI RESTAURANT");
       expect(flat(invoice)).toContain("Kipro Centre, Westlands, Sports Road, Nairobi");
       expect(invoice).toContain("Tel: +254 719 427 919");
-      expect(rows.some((row) => row.trim() === "INVOICE")).toBe(true);
+      // Before payment the approved invoice layout is titled BILL.
+      expect(rows.some((row) => row.trim() === "BILL")).toBe(true);
       expect(invoice).toMatch(/^INV #0633U\s+\| DATE:$/m);
       expect(invoice).toMatch(/\| 22 Nov 2026$/m);
       expect(invoice).toMatch(/\| 10:24 AM$/m);
