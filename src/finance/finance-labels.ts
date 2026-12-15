@@ -89,7 +89,7 @@ const CLOSE_BLOCKERS: Record<string, { label: string; link: CloseBlockerLink }> 
     link: { to: "/payment-control", search: { tab: "settlements" } },
   },
   PENDING_REFUND: {
-    label: "Refunds waiting for approval",
+    label: "Refunds waiting for approval or payout",
     link: { to: "/payment-control", search: { tab: "refunds" } },
   },
   OPEN_STOCK_COUNT: { label: "Stock counts still open", link: { to: "/stock-count" } },
