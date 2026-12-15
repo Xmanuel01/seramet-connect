@@ -49,6 +49,11 @@ type EditorComponent = {
 };
 
 function Recipes() {
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return <RecipesWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+}
+
+function RecipesWorkspace() {
   const { branchId, branchLabel, branchRecords, currency, hasPermission, isAllBranches } =
     useAppContext();
   const { persistenceMode } = useTransactionEngine();
@@ -62,9 +67,10 @@ function Recipes() {
   const [importOpen, setImportOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
 
   const activeData =
-    control.data.find((entry) => entry.branchId === branchId) ?? control.data[0] ?? null;
+    control.data.find((entry) => entry.branchId === branchId) ?? null;
   const rows = useMemo(
     () =>
       control.data
@@ -97,18 +103,22 @@ function Recipes() {
   });
   const selected =
     rows.find((recipe) => recipe.id === selectedRecipeId) ?? filtered[0] ?? rows[0] ?? null;
-  const averageFoodCost = rows.length
-    ? rows.reduce((sum, recipe) => sum + foodCostPercent(recipe), 0) / rows.length
-    : 0;
-  const belowMargin = rows.filter((recipe) => marginPercent(recipe) < 60).length;
-  const auto86Risks = rows.filter(
-    (recipe) =>
-      recipe.current_version_id && recipe.available_output_quantity_minor <= 3 * QUANTITY_SCALE,
+  const priced = rows.filter((recipe) =>
+    recipe.current_version_id && !recipe.costing_error && Number(recipe.selling_price_minor) > 0,
+  );
+  const averageFoodCost = priced.length
+    ? priced.reduce((sum, recipe) => sum + foodCostPercent(recipe), 0) / priced.length
+    : null;
+  const negativeMargin = priced.filter((recipe) => marginPercent(recipe) < 0).length;
+  const unavailable = rows.filter((recipe) =>
+    recipe.current_version_id && recipe.available_output_quantity_minor <= 0,
   ).length;
   const canManage =
-    authoritative && !isAllBranches && hasPermission(permissions.inventoryCostControlManage);
+    control.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.inventoryCostControlManage);
 
   const run = async (task: () => Promise<unknown>, success: string) => {
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -117,6 +127,7 @@ function Recipes() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Recipe operation failed");
     } finally {
+      actionLock.current = false;
       setBusy(false);
     }
   };
@@ -146,16 +157,14 @@ function Recipes() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric
           label="Costed recipes"
-          value={rows.filter((recipe) => !recipe.costing_error).length}
+          value={rows.filter((recipe) => recipe.current_version_id && !recipe.costing_error).length}
         />
         <Metric
           label="Average food cost"
-          value={averageFoodCost.toFixed(1)}
-          suffix="%"
-          invert={averageFoodCost > 35}
+          value={averageFoodCost === null ? "—" : averageFoodCost.toFixed(1) + "%"}
         />
-        <Metric label="Below target margin" value={belowMargin} />
-        <Metric label="Auto 86 risks" value={auto86Risks} invert />
+        <Metric label="Negative margin" value={negativeMargin} />
+        <Metric label="No available output" value={unavailable} invert />
       </div>
 
       {(notice || control.error || !authoritative || isAllBranches) && (
@@ -223,7 +232,7 @@ function Recipes() {
                       : formatMinor(Number(recipe.selling_price_minor), currency)}
                   </TD>
                   <TD className="num text-right font-semibold">
-                    {recipe.selling_price_minor ? `${margin.toFixed(1)}%` : "—"}
+                    {recipe.selling_price_minor && !recipe.costing_error ? `${margin.toFixed(1)}%` : "—"}
                   </TD>
                   <TD className="num text-right font-semibold">
                     {formatQuantity(recipe.available_output_quantity_minor)}{" "}
@@ -996,10 +1005,10 @@ function foodCostPercent(recipe: RecipeLibraryRow) {
 
 function recipeStatus(recipe: RecipeLibraryRow) {
   if (!recipe.current_version_id || recipe.costing_error) return "Needs review";
-  if (recipe.available_output_quantity_minor <= 0) return "86 risk";
+  if (recipe.available_output_quantity_minor <= 0) return "No available output";
   const margin = marginPercent(recipe);
   if (!recipe.selling_price_minor) return "Unpriced";
-  return margin >= 60 ? "Healthy" : margin >= 50 ? "Attention" : "Critical";
+  return margin < 0 ? "Negative margin" : "Costed";
 }
 
 function formatQuantity(value: number) {
