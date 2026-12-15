@@ -1,3 +1,5 @@
+import type { MenuModifierGroup } from "@/lib/menu-modifier-groups";
+
 export type Product = {
   id: string;
   itemCode?: string;
@@ -20,4 +22,6 @@ export type Product = {
   branchAvailability?: Partial<Record<string, boolean>>;
   branchPrices?: Partial<Record<string, number>>;
   importSource?: "manager" | "menu-import";
+  /** Choices configured on the catalogue item (sizes, sides, extras), with option prices in minor units. */
+  modifierGroups?: MenuModifierGroup[];
 };

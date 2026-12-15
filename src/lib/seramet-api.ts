@@ -546,7 +546,10 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       const branchId = url.searchParams.get("branchId") ?? "";
       if (!branchId) throw new SerametHttpError(400, "Branch is required");
       authorizeBranchRead(actor, actor.tenantId, branchId);
-      const state = await createTransactionRepository(env.SERAMET_DB, env).loadState(
+      // Polled by every open screen: held orders are open records, so the working set has them
+      // all without reading the restaurant's whole history.
+      const state = await loadLiveState(
+        createTransactionRepository(env.SERAMET_DB, env),
         actor.tenantId,
       );
       const orders = state.orders

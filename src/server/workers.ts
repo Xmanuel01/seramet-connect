@@ -364,6 +364,7 @@ export const probedSweepJobTypes = [
 ] as const;
 type SweepJobType = (typeof probedSweepJobTypes)[number];
 type TenantSet = { has(tenantId: string): boolean };
+type SweepCheck = { sql: string; values: unknown[] };
 const everyTenant: TenantSet = { has: () => true };
 
 // Bounds the large records table to active restaurants so the lookup uses its primary key.
@@ -383,18 +384,12 @@ export async function findTenantsWithSweepWork(
   const recentlyChanged = new Date(at.getTime() - 5 * 60_000).toISOString();
   const reminderStart = new Date(at.getTime() + 23 * 3_600_000).toISOString();
   const reminderEnd = new Date(at.getTime() + 25 * 3_600_000).toISOString();
-  const tenants = async (sql: string, values: unknown[] = []) => {
-    const rows = await db
-      .prepare(sql)
-      .bind(...values)
-      .all<{ tenant_id: string }>();
-    return new Set((rows.results ?? []).map((row) => row.tenant_id));
-  };
-  const probes: Record<SweepJobType, () => Promise<TenantSet>> = {
+  const check = (sql: string, values: unknown[] = []) => ({ sql, values });
+  // Each SQL check returns the tenant_id of every restaurant with that work.
+  const checks: Record<Exclude<SweepJobType, "DAILY_SUMMARY_DISPATCH">, SweepCheck> = {
     // Scheduled orders and durable availability timers must run even with no open orders.
-    SCHEDULED_ORDER_RELEASE: () =>
-      tenants(
-        `SELECT DISTINCT tenant_id FROM authoritative_records
+    SCHEDULED_ORDER_RELEASE: check(
+      `SELECT DISTINCT tenant_id FROM authoritative_records
          WHERE ${activeTenantFilter} AND entity_type = 'state:orders' AND status = 'HELD'
            AND payload_json LIKE '%scheduledReleaseAt%'
          UNION SELECT DISTINCT tenant_id FROM provider_mappings
@@ -410,10 +405,9 @@ export async function findTenantsWithSweepWork(
              AND json_extract(metadata_json,'$.metadata.readyTimeOverride.version') <>
                COALESCE(json_extract(metadata_json,'$.metadata.confirmedReadyVersion'),''))
          )`,
-      ),
-    INTEGRATION_OUTBOX_RECOVERY: () =>
-      tenants(
-        `SELECT DISTINCT tenant_id FROM integration_outbox
+    ),
+    INTEGRATION_OUTBOX_RECOVERY: check(
+      `SELECT DISTINCT tenant_id FROM integration_outbox
          WHERE status IN ('PENDING', 'RETRY_PENDING') AND next_attempt_at <= ?
          UNION
          SELECT DISTINCT tenant_id FROM provider_events
@@ -422,28 +416,25 @@ export async function findTenantsWithSweepWork(
            AND event_type IN ('ORDER_CREATED', 'ORDER_UPDATED', 'ORDER_CANCELLED')
            AND received_at >= ?
            AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL`,
-        [now, new Date(at.getTime() - INBOUND_RECOVERY_WINDOW_MS).toISOString()],
-      ),
+      [now, new Date(at.getTime() - INBOUND_RECOVERY_WINDOW_MS).toISOString()],
+    ),
     // M-Pesa prompts the customer hasn't answered yet.
-    PAYMENT_PROMPT_STATUS_CHECK: () =>
-      tenants(
-        `SELECT DISTINCT tenant_id FROM authoritative_records
+    PAYMENT_PROMPT_STATUS_CHECK: check(
+      `SELECT DISTINCT tenant_id FROM authoritative_records
          WHERE ${activeTenantFilter} AND entity_type = 'payments:intents'
            AND status IN ('PENDING','AWAITING_CUSTOMER','PROCESSING')`,
-      ),
-    CRM_CAMPAIGN_DISPATCH: () =>
-      tenants(
-        `SELECT DISTINCT tenant_id FROM campaigns
+    ),
+    CRM_CAMPAIGN_DISPATCH: check(
+      `SELECT DISTINCT tenant_id FROM campaigns
          WHERE status IN ('SCHEDULED','ACTIVE')
            AND (schedule_at IS NULL OR schedule_at <= ?)
            AND (starts_at IS NULL OR starts_at <= ?)
            AND (ends_at IS NULL OR ends_at > ?)`,
-        [now, now, now],
-      ),
+      [now, now, now],
+    ),
     // Anything due to expire, and unpaid deposits (their window is checked by the job).
-    GUEST_LIFECYCLE_MAINTENANCE: () =>
-      tenants(
-        `SELECT tenant_id FROM reservation_holds WHERE status = 'ACTIVE' AND expires_at <= ?
+    GUEST_LIFECYCLE_MAINTENANCE: check(
+      `SELECT tenant_id FROM reservation_holds WHERE status = 'ACTIVE' AND expires_at <= ?
          UNION SELECT tenant_id FROM reservation_capacity_locks
            WHERE owner_type = 'HOLD' AND expires_at IS NOT NULL AND expires_at <= ?
          UNION SELECT tenant_id FROM guest_sessions WHERE status = 'ACTIVE' AND expires_at <= ?
@@ -454,13 +445,12 @@ export async function findTenantsWithSweepWork(
            JOIN reservation_policies p
              ON p.tenant_id = r.tenant_id AND p.branch_id = r.branch_id AND p.active = 1
            WHERE r.status = 'PENDING' AND d.status IN ('REQUIRED','PENDING','FAILED')`,
-        [now, now, now, now],
-      ),
+      [now, now, now, now],
+    ),
     // Due notifications a configured provider can send, or a confirmed reservation that is
     // still missing its confirmation or its reminder.
-    GUEST_NOTIFICATION_DISPATCH: () =>
-      tenants(
-        `SELECT n.tenant_id FROM guest_notification_events n
+    GUEST_NOTIFICATION_DISPATCH: check(
+      `SELECT n.tenant_id FROM guest_notification_events n
          WHERE n.status IN ('QUEUED','FAILED') AND n.scheduled_at <= ?
            AND EXISTS (SELECT 1 FROM communication_provider_configs c
                        WHERE c.tenant_id = n.tenant_id AND c.status = 'CONFIGURED')
@@ -476,45 +466,86 @@ export async function findTenantsWithSweepWork(
                      WHERE e.tenant_id = r.tenant_id
                        AND e.idempotency_key =
                          'reservation-reminder:' || r.id || ':' || r.starts_at)))`,
-        [now, recentlyChanged, reminderStart, reminderEnd, reminderStart],
-      ),
-    // Restaurants with someone chosen to receive the end-of-day summary.
-    DAILY_SUMMARY_DISPATCH: async () => {
-      if (!options.dailySummary) return new Set<string>();
-      const rows = await db
-        .prepare(
-          `SELECT tenant_id, payload_json FROM authoritative_records
-           WHERE ${activeTenantFilter} AND entity_type = 'payments:closingPolicies'`,
-        )
-        .all<{ tenant_id: string; payload_json: string }>();
-      return new Set(
-        (rows.results ?? [])
-          .filter(
-            (row) =>
-              (parsePayload<{ recipientUserIds?: unknown[] }>(row.payload_json).recipientUserIds
-                ?.length ?? 0) > 0,
-          )
-          .map((row) => row.tenant_id),
-      );
-    },
+      [now, recentlyChanged, reminderStart, reminderEnd, reminderStart],
+    ),
   };
-  const entries = await Promise.all(
-    probedSweepJobTypes.map(async (type) => {
-      try {
-        return [type, await probes[type]()] as const;
-      } catch (error) {
-        structuredServerLog({
-          environment: options.environment ?? "production",
-          operation: `worker:sweep-check:${type}`,
-          result: "failed",
-          correlationId: crypto.randomUUID(),
-          metadata: { error: error instanceof Error ? error.message : String(error) },
-        });
-        return [type, everyTenant] as const;
-      }
-    }),
+  // Restaurants with someone chosen to receive the end-of-day summary.
+  const dailySummary = async () => {
+    if (!options.dailySummary) return new Set<string>();
+    const rows = await db
+      .prepare(
+        `SELECT tenant_id, payload_json FROM authoritative_records
+           WHERE ${activeTenantFilter} AND entity_type = 'payments:closingPolicies'`,
+      )
+      .all<{ tenant_id: string; payload_json: string }>();
+    return new Set(
+      (rows.results ?? [])
+        .filter(
+          (row) =>
+            (parsePayload<{ recipientUserIds?: unknown[] }>(row.payload_json).recipientUserIds
+              ?.length ?? 0) > 0,
+        )
+        .map((row) => row.tenant_id),
+    );
+  };
+  const failed = (type: string, error: unknown) =>
+    structuredServerLog({
+      environment: options.environment ?? "production",
+      operation: `worker:sweep-check:${type}`,
+      result: "failed",
+      correlationId: crypto.randomUUID(),
+      metadata: { error: error instanceof Error ? error.message : String(error) },
+    });
+  const work = {} as Record<SweepJobType, TenantSet>;
+  const summary = dailySummary().then(
+    (tenantIds) => {
+      work.DAILY_SUMMARY_DISPATCH = tenantIds;
+    },
+    (error) => {
+      failed("DAILY_SUMMARY_DISPATCH", error);
+      work.DAILY_SUMMARY_DISPATCH = everyTenant;
+    },
   );
-  return Object.fromEntries(entries) as Record<SweepJobType, TenantSet>;
+  const types = Object.keys(checks) as Array<keyof typeof checks>;
+  // Every minute, all checks go to the database as one statement: one Hyperdrive query
+  // instead of one per check (TD-312). Each check keeps its own
+  // conditions; only the round trip is shared.
+  try {
+    const rows = await db
+      .prepare(
+        types
+          .map(
+            (type, index) =>
+              `SELECT '${type}' AS job_type, tenant_id FROM (${checks[type].sql}) AS c${index}`,
+          )
+          .join("\nUNION ALL\n"),
+      )
+      .bind(...types.flatMap((type) => checks[type].values))
+      .all<{ job_type: string; tenant_id: string }>();
+    for (const type of types) work[type] = new Set<string>();
+    for (const row of rows.results ?? [])
+      (work[row.job_type as keyof typeof checks] as Set<string>).add(row.tenant_id);
+  } catch (error) {
+    failed("combined", error);
+    // Run the checks one by one, so one failing check falls back to every restaurant without
+    // costing the others theirs.
+    await Promise.all(
+      types.map(async (type) => {
+        try {
+          const rows = await db
+            .prepare(checks[type].sql)
+            .bind(...checks[type].values)
+            .all<{ tenant_id: string }>();
+          work[type] = new Set((rows.results ?? []).map((row) => row.tenant_id));
+        } catch (error) {
+          failed(type, error);
+          work[type] = everyTenant;
+        }
+      }),
+    );
+  }
+  await summary;
+  return work;
 }
 
 export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
