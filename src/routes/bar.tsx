@@ -106,7 +106,6 @@ function BarModule() {
     [printJobs],
   );
 
-  const barPrinter = profile?.printers.find((printer) => printer.roles.includes("BAR"));
   const barModuleEnabled = Boolean(profile?.capabilities.BAR_MODULE);
   const backendWritable = backendStatus === "synced" || backendStatus === "syncing";
   const canOperate =
@@ -162,11 +161,14 @@ function BarModule() {
 
   return (
     <AppShell title="Bar" subtitle={branchLabel}>
-      {(notice || configurationError || !barModuleEnabled) && (
+      {(notice || configurationError || !barModuleEnabled || !backendWritable) && (
         <div className="mb-4 rounded-md border border-border bg-secondary/60 px-3 py-2 text-[12px] text-muted-foreground">
           {notice ||
-            configurationError ||
-            "The bar screen is off for this branch. Turn it on in Settings → Printers & devices."}
+            (configurationError
+              ? "Bar configuration could not be loaded. Contact your supervisor."
+              : !barModuleEnabled
+                ? "The bar screen is not enabled for this branch. Contact your supervisor."
+                : "Connection unavailable. Order updates are temporarily disabled.")}
         </div>
       )}
 
@@ -182,7 +184,6 @@ function BarModule() {
         <Panel>
           <PanelHead
             title="Bar orders"
-            sub={`Payment-independent drink tickets - backend ${backendStatus}`}
             right={<Martini className="h-4 w-4 text-primary" />}
           />
           <DataTable
@@ -327,59 +328,28 @@ function BarModule() {
         </Panel>
 
         <Panel>
-          <PanelHead title="Bar readiness" />
-          <div className="space-y-3 p-4 text-[13px]">
-            <ReadinessRow label="Bar module" value={barModuleEnabled ? "Enabled" : "Disabled"} />
-            <ReadinessRow label="Backend" value={backendStatus} />
-            <ReadinessRow
-              label="Operate permission"
-              value={hasPermission(permissions.kitchenOperate) ? "Granted" : "Denied"}
-            />
-            <ReadinessRow
-              label="Bar printer"
-              value={barPrinter?.name ?? "No dedicated BAR printer"}
-            />
-            <ReadinessRow
-              label="Printer state"
-              value={barPrinter?.connection ?? "Shared / fallback route"}
-            />
-
-            <div className="pt-2">
-              <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
-                Bar menu
+          <PanelHead title="Bar menu" />
+          <div className="max-h-[440px] space-y-2 overflow-auto p-4">
+            {drinks.map((drink) => (
+              <div
+                key={drink.id}
+                className="flex items-center justify-between gap-3 rounded-md bg-card px-3 py-2 text-[12px]"
+              >
+                <span className="min-w-0 truncate font-semibold">{drink.name}</span>
+                <span className="shrink-0 text-muted-foreground">
+                  {drink.out ? "Unavailable" : `${drink.prep} min`}
+                </span>
               </div>
-              <div className="max-h-[360px] space-y-2 overflow-auto">
-                {drinks.map((drink) => (
-                  <div
-                    key={drink.id}
-                    className="flex items-center justify-between gap-3 rounded-md bg-card px-3 py-2 text-[12px]"
-                  >
-                    <span className="min-w-0 truncate font-semibold">{drink.name}</span>
-                    <span className="shrink-0 text-muted-foreground">
-                      {drink.out ? "86" : `${drink.prep} min`}
-                    </span>
-                  </div>
-                ))}
-                {drinks.length === 0 && (
-                  <div className="rounded-md bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
-                    No menu items are currently routed to BAR for this branch.
-                  </div>
-                )}
+            ))}
+            {drinks.length === 0 && (
+              <div className="rounded-md bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
+                No drinks configured for this branch.
               </div>
-            </div>
+            )}
           </div>
         </Panel>
       </div>
     </AppShell>
-  );
-}
-
-function ReadinessRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary/40 p-3">
-      <span className="font-semibold">{label}</span>
-      <Status>{value}</Status>
-    </div>
   );
 }
 
