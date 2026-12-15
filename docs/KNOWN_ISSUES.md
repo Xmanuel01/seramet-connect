@@ -259,3 +259,39 @@ Inspected at `a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff`. Verified facts unless m
 - **KI-335-uber-fulfilment-resolved** (medium, fix on branch, not deployed). `order.fulfillment_issues.resolved` mapped to UNKNOWN. Branch maps it to ORDER_UPDATED (fetch order, apply through `processIncomingOrderUpdate`) and adds the `ORDER_MODIFICATIONS` capability. Acceptance: sandbox resolution flow updates the held order without duplicating kitchen tickets.
 - **KI-335-uber-order-contract** (P0, open, blocked on Uber). [adapter.ts accept/deny/cancel](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/delivery/uber-eats/adapter.ts) post to `/v1/delivery/order/{id}/accept|deny|cancel` with `ready_for_pickup_time`, `deny_reason`. Current public docs: `POST /v1/eats/orders/{id}/accept_pos_order` and `/deny_pos_order`, `POST /v1/eats/orders/{id}/cancel`. Hypothesis: older or partner-specific API family. Next step: owner obtains Uber's written API/version profile for the app; then migrate or document. Acceptance: accept, deny and cancel succeed on an Uber test store.
 - **KI-335-uber-webhook-secret** (P0/P1, open, owner decision). [adapter.ts verifyUberWebhook](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/delivery/uber-eats/adapter.ts) prefers `webhookSigningSecret` over `clientSecret`; Uber Eats documents the client secret as the HMAC key (Uber Direct uses a separate signing key). If the values differ, every genuine webhook fails. Next step: owner confirms the staging/production values match or removes the extra secret. Acceptance: signed sandbox webhook verifies.
+
+### KI-342-menu-import-scanner, 2026-12-15, high | issue [#342](https://github.com/Xmanuel01/seramet-connect/issues/342)
+
+Observed: menu uploads on production stay on "Checking…" and never reach a preview.
+Expected: the file is scanned, read and previewed within a minute, or a clear reason is shown.
+
+Verified at main `90907ac` with read-only production queries:
+
+- `SETUP_IMPORT_PREPARE` jobs created 11:58 and 14:10 UTC ended `DEAD_LETTER` with
+  `last_error = ENGINE_UNAVAILABLE` about 6 minutes later (three scan attempts).
+  `file_import_state_events` shows `SCAN_FAILED` from `seramet-clamav-production`.
+- The last clean scan was 2026-11-27 (ClamAV 1.4.6). `scanner-worker/` and
+  `src/server/scanner-container-runtime.ts` are unchanged since 2026-11-09, so the cause is
+  outside the code.
+
+**KI-342-app (fixed in the PR for #342, not deployed):**
+
+- `src/onboarding/use-setup-centre.ts` stopped waiting after about 2 minutes, before the scan
+  retries finish, with a message that read like an error. It now waits up to 8 minutes.
+- `queueImportPreparation` in `src/onboarding/onboarding-service.ts` returned the failed job
+  for a re-upload of the same file, so that file could never be retried. A failed attempt now
+  starts a new one; a matching request still resolves to the running attempt, and a different
+  request still cannot reuse the identity.
+- The failure message now says when the security scan could not run, or flagged the file.
+- Acceptance: `pass-8-commercial-productization.test.ts` cases "starts a new attempt when the
+  same file is uploaded after its security scan failed" and "explains why a file could not be
+  prepared"; on production, a re-upload after a scanner failure starts a new job.
+
+**KI-342-scanner (open, owner action):** why the ClamAV container cannot answer is not
+verified. Container logs were not available to this session. Hypotheses, unverified:
+Cloudflare Containers need the Workers Paid plan and the account currently gets Free-plan
+limits (see PRR-312); or the container start (signature update plus load on 1/2 vCPU) now
+exceeds the 85 s request window and the 180 s readiness loop in `scanner-worker/start.sh`.
+Next step: in the Cloudflare dashboard, open Containers → `seramet-file-scanner-production`
+and read the instance logs and the account plan. Acceptance: one menu upload on production
+reaches `SCANNED_CLEAN` and `STAGED`. No upload works until this is resolved.
