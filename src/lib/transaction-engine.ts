@@ -1,3 +1,4 @@
+import { isDispatchedProductionLine } from "@/kitchen/kds-model";
 import { pendingGuestReview } from "@/guest/pending-review";
 import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
 import {
@@ -2491,13 +2492,22 @@ export const TransactionEngine = {
     const targetStatus = status as Exclude<ProductionStatus, "CANCELLED">;
 
     const matchingLines = order.lines.filter(
-      (line) => line.productionStation === station && line.productionStatus !== "CANCELLED",
+      (line) =>
+        line.productionStation === station &&
+        line.productionStatus !== "CANCELLED" &&
+        isDispatchedProductionLine(order, line),
     );
     if (matchingLines.length === 0) {
       throw new Error(`No active production lines exist for station ${station}`);
     }
 
     validateForwardStationTransition(matchingLines, targetStatus);
+    if (
+      matchingLines.every((line) =>
+        productionStatusRank((line.productionStatus ?? "NEW") as Exclude<ProductionStatus, "CANCELLED">) >=
+        productionStatusRank(targetStatus),
+      )
+    ) return state;
 
     const before = order.status;
     const stamp = now();
@@ -2567,7 +2577,8 @@ export const TransactionEngine = {
     if (normalizedReason.length < 4) throw new Error("A rework reason is required");
 
     const matchingLines = order.lines.filter(
-      (line) => line.productionStation === station && line.productionStatus !== "CANCELLED",
+      (line) => line.productionStation === station && line.productionStatus !== "CANCELLED" &&
+        isDispatchedProductionLine(order, line),
     );
     if (matchingLines.length === 0) {
       throw new Error(`No active production lines exist for station ${station}`);
