@@ -1,4 +1,4 @@
-import { activeTableOrders } from "@/lib/service-timing";
+import { activeTableOrders, isCurrentServiceDay } from "@/lib/service-timing";
 import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { Link } from "@tanstack/react-router";
@@ -6,10 +6,12 @@ import { useState } from "react";
 import { AddTableDialog } from "@/components/app/AddTableDialog";
 import { DiningAreaDialog } from "@/components/app/DiningAreaDialog";
 import { EditTableDialog } from "@/components/app/EditTableDialog";
-import { Chips, Panel, Status } from "@/components/app/ui";
+import { Btn, Chips, Panel, Status } from "@/components/app/ui";
 import { permissions } from "@/platform/permissions";
 import { cn } from "@/lib/utils";
 import { useAppContext } from "@/lib/app-context";
+import { useBusinessToday } from "@/hooks/use-business-today";
+import { formatDateTime } from "@/lib/currency";
 
 const stateStyle: Record<string, string> = {
   Available: "border-border bg-card",
@@ -23,18 +25,26 @@ const stateStyle: Record<string, string> = {
 export function TableManagement({
   statuses,
   onChanged,
+  onCloseSession,
 }: {
   statuses:
     | readonly {
         id: string;
         status: string;
+        table_session_id?: string | null;
         opened_at?: string | null;
         booked_at?: string | null;
       }[]
     | undefined;
   onChanged: () => void;
+  onCloseSession?: (id: string) => Promise<void>;
 }) {
-  const { branchId, branchLabel, platformState, hasPermission } = useAppContext();
+  const { branchId, branchLabel, branchRecords, timeZone, platformState, hasPermission } = useAppContext();
+  const branch = branchRecords.find((record) => record.id === branchId);
+  const zone = branch?.timezone ?? timeZone;
+  const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const today = useBusinessToday(cutoff, zone);
+  const currentDay = (value: string) => isCurrentServiceDay(value, today, zone, cutoff);
   const { state } = useTransactionEngine();
   const serviceAreas = platformState.serviceAreas.filter(
     (serviceArea) => serviceArea.branchId === branchId && serviceArea.active,
@@ -51,15 +61,16 @@ export function TableManagement({
         (serviceArea) => serviceArea.id === configuredTable.serviceAreaId,
       );
       const orders = activeTableOrders(state.orders, branchId, configuredTable.code);
-      const liveStatus = orders.length
-        ? "OCCUPIED"
-        : statuses?.find((table) => table.id === configuredTable.id)?.status;
+      const status = statuses?.find((table) => table.id === configuredTable.id);
+      const liveStatus = orders.length ? "OCCUPIED" : status?.status;
+      const openedAt = status?.opened_at ?? orders[0]?.createdAt;
       return {
-        bookedAt: statuses?.find((table) => table.id === configuredTable.id)?.booked_at,
-        openedAt:
-          statuses?.find((table) => table.id === configuredTable.id)?.opened_at ??
-          orders[0]?.createdAt,
-        orders,
+        bookedAt: status?.booked_at && currentDay(status.booked_at) ? status.booked_at : null,
+        openedAt: openedAt && currentDay(openedAt) ? openedAt : null,
+        originalOpenedAt: openedAt,
+        sessionId: status?.table_session_id,
+        previousDay: Boolean(openedAt && !currentDay(openedAt)),
+        orders: orders.filter((order) => currentDay(order.createdAt)),
         id: configuredTable.id,
         serviceAreaId: configuredTable.serviceAreaId ?? null,
         no: configuredTable.code,
@@ -171,6 +182,7 @@ export function TableManagement({
                 </div>
                 <div className="mt-2">
                   <Status>{table.state}</Status>
+                  {table.previousDay && <p className="mt-1 text-[11px] text-warning">Previous-day session · review</p>}
                   <ServiceTimer
                     openedAt={table.openedAt}
                     bookedAt={table.state === "Reserved" ? table.bookedAt : null}
@@ -201,7 +213,16 @@ export function TableManagement({
             </div>
           )}
           {selectedTable && (
-            <div className="mt-3">
+            <div className="mt-3 space-y-2">
+              {selectedTable.originalOpenedAt && (
+                <p className="text-xs text-muted-foreground">Opened {formatDateTime(selectedTable.originalOpenedAt, undefined, undefined, zone)}</p>
+              )}
+              {onCloseSession && selectedTable.sessionId && (
+                <Btn onClick={() => void onCloseSession(selectedTable.sessionId!)}>Clear table</Btn>
+              )}
+              {selectedTable.state === "Occupied" && !selectedTable.sessionId && (
+                <p className="text-xs text-muted-foreground">Resolve open POS orders before releasing this table.</p>
+              )}
               <EditTableDialog
                 key={selectedTable.id}
                 table={{
