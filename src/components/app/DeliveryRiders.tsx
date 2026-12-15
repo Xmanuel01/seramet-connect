@@ -41,19 +41,12 @@ const columns: EnterpriseColumn<Rider>[] = [
 
 const eligibility = [
   "Assigned to the branch",
-  "On the current shift",
   "Clocked in / not marked absent",
-  "Available (not on break)",
-  "Not overloaded",
   "Not on leave or off day",
 ];
 
 const strategies = [
   "Manual dispatcher assignment",
-  "Auto round-robin",
-  "First available",
-  "Least active deliveries",
-  "First rider to accept",
 ];
 
 export function DeliveryRiders({
@@ -136,11 +129,12 @@ export function DeliveryRiders({
             feeRows.find((row) => row.riderId === employee.id)?.payableMinor ?? 0,
             currency,
           );
-      let status = attendance?.clockIn
+      let status = attendance?.clockIn && !attendance.clockOut
         ? activeTasks > 0
           ? "In progress"
           : "Available"
         : "Not clocked in";
+      if (attendance?.clockOut) status = "Clocked out";
       if (attendance?.status === "ABSENT") status = "Absent";
       if (attendance?.status === "ON_LEAVE") status = "On leave";
       if (attendance?.status === "OFF") status = "Off shift";
