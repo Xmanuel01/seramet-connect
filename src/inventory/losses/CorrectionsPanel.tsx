@@ -3,7 +3,7 @@ import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
 import { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export function CorrectionsPanel() {
@@ -80,7 +80,12 @@ export function CorrectionsPanel() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric label="Adjustments" value={rows.length} />
         <Metric label="Awaiting approval" value={pending} invert={pending > 0} />
-        <Metric label="Net approved impact" value={netImpact / 100} money invert={netImpact < 0} />
+        <Metric
+          label="Net approved impact"
+          value={toMajor(netImpact)}
+          money
+          invert={netImpact < 0}
+        />
         <Metric label="Rejected" value={rejected} />
       </div>
 
@@ -114,7 +119,7 @@ export function CorrectionsPanel() {
                 {formatQuantity(row.quantity_minor)} {row.unit_symbol ?? "unit"}
               </TD>
               <TD className="num text-right">
-                {formatMoney(Number(row.estimated_value_minor ?? 0) / 100)}
+                {formatMoney(toMajor(Number(row.estimated_value_minor ?? 0)))}
               </TD>
               <TD className="text-muted-foreground">{row.reason_code}</TD>
               <TD className="num text-muted-foreground">{row.business_date}</TD>
@@ -279,7 +284,7 @@ function AdjustmentForm({
               warehouseId,
               inventoryItemId: itemId,
               quantityMicro: Math.round(Number(quantity) * 1_000_000),
-              ...(unitCost.trim() ? { unitCostMinor: Math.round(Number(unitCost) * 100) } : {}),
+              ...(unitCost.trim() ? { unitCostMinor: toMinor(Number(unitCost)) } : {}),
               reasonCode: reasonCode.trim().toUpperCase(),
               ...(notes.trim() ? { notes: notes.trim() } : {}),
               idempotencyKey: crypto.randomUUID(),
