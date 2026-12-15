@@ -234,7 +234,12 @@ export class PrepService {
     this.require(permissions.productionPlan);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
-    if (row.status === "APPROVED" && row.production_batch_id) return this.serializeTask(row);
+    if (row.status === "APPROVED" && row.production_batch_id) {
+      if (row.production_status !== "PLANNED" || row.warehouse_id !== input.warehouseId)
+        throw transition("Approval differs from the linked production batch; review its status");
+      return this.serializeTask(row);
+    }
+    this.assertRevision(row, input.expectedRevision);
     if (!["RECOMMENDED", "ADJUSTED"].includes(row.status)) {
       throw transition("Cannot approve a prep task in " + row.status + " status");
     }
@@ -305,7 +310,11 @@ export class PrepService {
     this.require(permissions.productionStart);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
-    if (row.status === "STARTED") return this.serializeTask(row);
+    if (row.status === "STARTED") {
+      if (row.production_status !== "IN_PROGRESS") throw transition("Linked production batch requires review");
+      return this.serializeTask(row);
+    }
+    this.assertRevision(row, expectedRevision);
     if (row.status !== "APPROVED" || !row.production_batch_id) {
       throw transition("Only an approved prep task with a production batch can be started");
     }
@@ -355,15 +364,27 @@ export class PrepService {
     assertPositiveInteger(input.actualOutputQuantityMicro, "Actual prep output");
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
-    if (row.status === "COMPLETED") return this.serializeTask(row);
+    if (row.status === "COMPLETED") {
+      if (row.production_status !== "COMPLETED" || Number(row.actual_output_quantity_minor) !== input.actualOutputQuantityMicro)
+        throw transition("Completion differs from the recorded production output; review the batch");
+      return this.serializeTask(row);
+    }
+    this.assertRevision(row, input.expectedRevision);
     if (row.status !== "STARTED" || !row.production_batch_id) {
       throw transition("Only a started prep task can be completed");
     }
 
+    if (row.production_status !== "IN_PROGRESS" && row.production_status !== "COMPLETED")
+      throw transition("Linked production batch is not in progress; review its status");
+    if (row.production_status === "COMPLETED" && Number(row.actual_output_quantity_minor) !== input.actualOutputQuantityMicro)
+      throw transition("Completion differs from the recorded production output; review the batch");
     await this.production.completePlannedProduction(
       row.production_batch_id,
       input.actualOutputQuantityMicro,
     );
+    const posted = await this.recommendation(recommendationId);
+    if (posted.production_status !== "COMPLETED" || Number(posted.actual_output_quantity_minor) !== input.actualOutputQuantityMicro)
+      throw transition("Production output was not confirmed; review the linked batch");
 
     const stamp = new Date().toISOString();
     const updated = await this.db
@@ -389,9 +410,12 @@ export class PrepService {
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
     if (row.status === "DISMISSED") return this.serializeTask(row);
+    this.assertRevision(row, input.expectedRevision);
     if (row.status === "COMPLETED") throw transition("Completed prep cannot be dismissed");
+    if (row.status === "STARTED" || row.production_status === "IN_PROGRESS")
+      throw transition("Started prep requires a documented production loss or completion; it cannot be dismissed");
 
-    if (row.production_batch_id && ["APPROVED", "STARTED"].includes(row.status)) {
+    if (row.production_batch_id && row.status === "APPROVED") {
       await this.production.cancelProduction(row.production_batch_id, input.reason);
     }
 
@@ -663,6 +687,11 @@ export class PrepService {
         permission + " permission is required",
       );
     }
+  }
+
+  private assertRevision(row: PrepRow, expected: number) {
+    if (Number(row.revision) !== expected)
+      throw new ServerOperationError("CONFLICT", 409, "Prep task changed; refresh before continuing");
   }
 
   private assertChanged(changes: number | undefined, message: string) {
