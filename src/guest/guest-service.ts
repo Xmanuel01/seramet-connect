@@ -1276,15 +1276,21 @@ export class GuestExperienceService {
       idempotencyKey: string;
       guestSessionToken?: string | undefined;
     },
+    staff?: { actor: ServerActor; branchId: string },
   ) {
-    const profile = await this.profile(restaurantSlug, branchSlug);
+    if (staff) assertStaffBranch(staff.actor, staff.branchId, permissions.reservationCreate);
+    const profile = staff
+      ? await this.profileByScope(staff.actor.tenantId, staff.branchId, true)
+      : await this.profile(restaurantSlug, branchSlug);
     const policy = await this.reservationPolicy(profile);
     const timing = this.validateReservationTiming(profile, policy, input);
     const replay = await this.db
-      .prepare("SELECT id FROM reservations WHERE tenant_id=? AND idempotency_key=?")
+      .prepare("SELECT id,branch_id FROM reservations WHERE tenant_id=? AND idempotency_key=?")
       .bind(profile.tenantId, input.idempotencyKey)
-      .first<{ id: string }>();
+      .first<{ id: string; branch_id: string }>();
     if (replay) {
+      if (replay.branch_id !== profile.branchId)
+        throw new GuestDomainError("CONFLICT", 409, "Reservation key belongs to another branch");
       const manageToken = await deriveCapabilityToken(
         "rsv",
         this.capabilitySecret,
@@ -1343,11 +1349,11 @@ export class GuestExperienceService {
             sanitizeGuestText(input.areaPreference, 120) ?? null,
             sanitizeGuestText(input.notes) ?? null,
             status,
-            guestSession ? guestSession.channel_code : "PUBLIC_RESERVATION",
+            staff ? "STAFF" : guestSession ? guestSession.channel_code : "PUBLIC_RESERVATION",
             confirmationState,
             manageHash,
             input.idempotencyKey,
-            guestSession ? `guest:${guestSession.id}` : "guest:anonymous",
+            staff?.actor.id ?? (guestSession ? `guest:${guestSession.id}` : "guest:anonymous"),
             stamp,
             stamp,
           ),
@@ -1362,7 +1368,7 @@ export class GuestExperienceService {
             crypto.randomUUID(),
             profile.branchId,
             reservationId,
-            guestSession ? `guest:${guestSession.id}` : "guest:anonymous",
+            staff?.actor.id ?? (guestSession ? `guest:${guestSession.id}` : "guest:anonymous"),
             JSON.stringify({ status, partySize: input.partySize }),
             stamp,
           ),
@@ -1382,7 +1388,7 @@ export class GuestExperienceService {
               reservationId,
               tableId,
               candidate.combinationId ?? null,
-              "guest-allocation",
+              staff?.actor.id ?? "guest-allocation",
               stamp,
             ),
         );
@@ -1732,8 +1738,23 @@ export class GuestExperienceService {
       areaPreference?: string | undefined;
       guestSessionToken?: string | undefined;
     },
+    staff?: { actor: ServerActor; branchId: string; entryId: string },
   ) {
-    const profile = await this.profile(restaurantSlug, branchSlug);
+    if (staff) assertStaffBranch(staff.actor, staff.branchId, permissions.waitlistManage);
+    const profile = staff
+      ? await this.profileByScope(staff.actor.tenantId, staff.branchId, true)
+      : await this.profile(restaurantSlug, branchSlug);
+    if (staff) {
+      const existing = await this.db
+        .prepare("SELECT branch_id,status,estimated_wait_minutes FROM waitlist_entries WHERE tenant_id=? AND id=?")
+        .bind(profile.tenantId, staff.entryId)
+        .first<{ branch_id: string; status: string; estimated_wait_minutes: number }>();
+      if (existing) {
+        if (existing.branch_id !== profile.branchId)
+          throw new GuestDomainError("CONFLICT", 409, "Waitlist key belongs to another branch");
+        return { id: staff.entryId, status: existing.status, estimatedWaitMinutes: existing.estimated_wait_minutes };
+      }
+    }
     const session = input.guestSessionToken ? await this.session(input.guestSessionToken) : null;
     if (session && session.branch_id !== profile.branchId) {
       throw new GuestDomainError("FORBIDDEN", 403, "Guest session belongs to another branch");
@@ -1754,7 +1775,7 @@ export class GuestExperienceService {
       180,
       Math.ceil(((waiting?.count ?? 0) + 1) / Math.max(1, tableCount?.count ?? 1)) * 20,
     );
-    const id = crypto.randomUUID();
+    const id = staff?.entryId ?? crypto.randomUUID();
     const stamp = new Date().toISOString();
     await this.db.batch([
       this.db
@@ -1776,7 +1797,7 @@ export class GuestExperienceService {
           sanitizeGuestText(input.areaPreference, 120) ?? null,
           estimate,
           stamp,
-          session ? `guest:${session.id}` : "guest:anonymous",
+          staff?.actor.id ?? (session ? `guest:${session.id}` : "guest:anonymous"),
           stamp,
         ),
       this.db
@@ -1790,7 +1811,7 @@ export class GuestExperienceService {
           crypto.randomUUID(),
           profile.branchId,
           id,
-          session ? `guest:${session.id}` : "guest:anonymous",
+          staff?.actor.id ?? (session ? `guest:${session.id}` : "guest:anonymous"),
           stamp,
         ),
     ]);
@@ -3423,14 +3444,14 @@ export class GuestExperienceService {
     await hydrateTenantConfiguration(this.db, {}, tenantId);
   }
 
-  private async profileByScope(tenantId: string, branchId: string) {
+  private async profileByScope(tenantId: string, branchId: string, staff = false) {
     const row = await this.db
       .prepare(
         `SELECT p.*,b.name AS branch_name,b.timezone,b.business_day_cutoff_minutes
        FROM public_branch_profiles p JOIN branches b ON b.tenant_id=p.tenant_id AND b.id=p.branch_id
-       WHERE p.tenant_id=? AND p.branch_id=? AND p.publicly_enabled=1`,
+       WHERE p.tenant_id=? AND p.branch_id=? AND b.active=1 AND (p.publicly_enabled=1 OR ?=1)`,
       )
-      .bind(tenantId, branchId)
+      .bind(tenantId, branchId, staff ? 1 : 0)
       .first<Row>();
     if (!row) throw new GuestDomainError("NOT_FOUND", 404, "Public branch was not found");
     await this.useTenant(tenantId);
