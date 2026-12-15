@@ -664,7 +664,7 @@ export function applyServerMutation(
       if (order.branchId !== actor.branchId)
         throw new Error("Switch to the delivery's original branch first");
       const configuration = getConfigurationRepository();
-      const channel = configuration.listOrderChannels(actor.tenantId, true).find(
+      const channel = configuration.listOrderChannels(actor.tenantId, false).find(
         (item) => [item.id, item.code, item.displayName].includes(order.channel),
       );
       if (resolveDeliveryFulfilment(order, channel) !== "OWN_DELIVERY")
@@ -1108,6 +1108,9 @@ export function applyServerMutation(
             row.code === collectedOrder?.channel ||
             row.displayName === collectedOrder?.channel,
         );
+      if (!collectedOrder || resolveDeliveryFulfilment(collectedOrder, collectedChannel) !== "OWN_DELIVERY" || !obligation.riderId || ["CANCELLED", "REFUNDED"].includes(collectedOrder.status)) {
+        throw new Error("An eligible restaurant delivery with a verified assigned rider is required");
+      }
       if (!ridersCarryCash(collectedChannel)) {
         throw new Error(
           "Riders do not carry money on this channel. Record the payment on the invoice instead.",
@@ -1444,6 +1447,18 @@ export function applyServerMutation(
       if (!["CASH_DRAWER", "MOBILE_MONEY_TILL", "BANK", "OTHER"].includes(toHolder)) {
         throw new Error("Unsupported custody remittance destination");
       }
+      const obligation = state.paymentOperations?.custodyObligations.find(
+        (item) => item.id === String(requested["obligationId"] ?? "") && item.tenantId === actor.tenantId,
+      );
+      const account = state.paymentOperations?.accounts.find(
+        (item) => item.id === String(requested["destinationAccountId"] ?? "") && item.tenantId === actor.tenantId,
+      );
+      const accountType = toHolder === "CASH_DRAWER" ? "CASH" : toHolder === "MOBILE_MONEY_TILL" ? "MOBILE_MONEY" : toHolder === "BANK" ? "BANK" : null;
+      const tender = toHolder === "CASH_DRAWER" ? "CASH" : toHolder === "MOBILE_MONEY_TILL" ? "MOBILE_MONEY" : "BANK";
+      if (!obligation || obligation.branchId !== actor.branchId || !obligation.riderId || ["CANCELLED", "DISPUTED", "REMITTED"].includes(obligation.status) || !account?.active || !accountType || account.type !== accountType || account.currency !== obligation.currency || (account.branchId && account.branchId !== obligation.branchId) || account.id === obligation.custodyAccountId || String(requested["tender"] ?? "CASH").toUpperCase() !== tender)
+        throw new Error("Select a valid receiving account for this rider and branch");
+      if (tender !== "CASH" && !String(requested["reference"] ?? "").trim())
+        throw new Error("A transaction reference is required for non-cash handover");
       return custodyLedger.recordRemittance(state, {
         tenantId: actor.tenantId,
         obligationId: String(requested["obligationId"] ?? ""),
