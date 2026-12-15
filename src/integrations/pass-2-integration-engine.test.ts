@@ -108,6 +108,7 @@ function fixture(
     unmappedItemPolicy?: string;
     acceptancePolicy?: string;
     retry?: RetryService;
+    catalog?: typeof products;
   } = {},
 ) {
   const state = createDefaultDemoPlatformState();
@@ -173,7 +174,7 @@ function fixture(
         "secret://test/delivery": { webhookSecret: "test-signature" },
       }),
       retry,
-      catalog: async () => products,
+      catalog: async () => options.catalog ?? products,
     },
   );
   const now = new Date().toISOString();
@@ -609,7 +610,7 @@ describe("Pass 2 acceptance A-V", () => {
     const preparing = TransactionEngine.setProductionStationStatus(
       f.transactions.state,
       created.id,
-      "MAIN KITCHEN",
+      "KITCHEN",
       "PREPARING",
       "Chef",
     );
@@ -1596,6 +1597,41 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(f.transactions.state.orders[0]?.lines[0]?.itemNote).toContain("Extra gravy");
   });
 
+  it("sends each marketplace item to its menu station, like the till", async () => {
+    const f = fixture(
+      {},
+      {
+        catalog: [
+          {
+            id: internalItemId,
+            name: "Passion Juice",
+            category: "Drinks",
+            price: 300,
+            prep: 3,
+            productionStation: "BAR",
+            importSource: "menu-import",
+          },
+        ],
+      },
+    );
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    expect(f.transactions.state.orders[0]?.lines[0]).toMatchObject({
+      productionStation: "BAR",
+      category: "Drinks",
+    });
+  });
+
+  it("sends a marketplace item missing from the menu to the branch kitchen", async () => {
+    const f = fixture({}, { catalog: [] });
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    expect(f.transactions.state.orders[0]?.lines[0]).toMatchObject({
+      productionStation: "KITCHEN",
+      category: "External order",
+    });
+  });
+
   it("J-K. queues READY only after every production station is ready", async () => {
     const f = fixture();
     await f.ready;
@@ -1613,7 +1649,7 @@ describe("Pass 3 marketplace acceptance", () => {
     const kitchenPreparing = TransactionEngine.setProductionStationStatus(
       previous,
       previous.orders[0]!.id,
-      "MAIN KITCHEN",
+      "KITCHEN",
       "PREPARING",
       "Chef",
     );
@@ -1626,7 +1662,7 @@ describe("Pass 3 marketplace acceptance", () => {
     const kitchenReady = TransactionEngine.setProductionStationStatus(
       billed,
       billed.orders[0]!.id,
-      "MAIN KITCHEN",
+      "KITCHEN",
       "READY",
       "Chef",
     );
