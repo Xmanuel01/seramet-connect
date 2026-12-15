@@ -259,13 +259,22 @@ function POS() {
   const deliveryHydratedOrderRef = useRef<string | null>(null);
   const [printNotice, setPrintNotice] = useState(IDLE_PRINT_NOTICE);
   const [printNoticeType, setPrintNoticeType] = useState<"idle" | "success" | "warning">("idle");
+  // Set when an order finishes (held, billed, cleared): that outcome must replace the last notice.
+  const orderOutcomeNoticeRef = useRef(false);
   useEffect(() => {
     if (printNotice === IDLE_PRINT_NOTICE || printNotice.includes("loaded. Print routing")) return;
     const kind = printNoticeType === "idle" ? "info" : printNoticeType;
+    const outcome = orderOutcomeNoticeRef.current;
+    orderOutcomeNoticeRef.current = false;
     setOrderIsland((current) => {
       // Keep the definitive order outcome rather than replacing it with routine print progress.
       // A new operational warning must still be visible.
-      if (kind !== "warning" && current && ["placed", "saved", "failed"].includes(current.kind)) {
+      if (
+        !outcome &&
+        kind !== "warning" &&
+        current &&
+        ["placed", "saved", "failed"].includes(current.kind)
+      ) {
         return current;
       }
       return {
@@ -1029,6 +1038,7 @@ function POS() {
     setAppOrderNumber("");
     setDueOnDelivery("");
     setAppReadyBy("");
+    orderOutcomeNoticeRef.current = true;
     setPrintNotice(message);
     setPrintNoticeType(noticeType);
   };
