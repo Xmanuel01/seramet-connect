@@ -89,6 +89,44 @@ describe("enterprise module access registry", () => {
     expect(canAccessPath(branchProfile([permissions.staffManage]), "/attendance")).toBe(true);
   });
 
+  it("allows refund-request-only cashiers without granting finance or approval access", () => {
+    const granted = [permissions.paymentsRefundRequest];
+    const profile = branchProfile(granted);
+    expect(canAccessPath(profile, "/refunds")).toBe(true);
+    expect(canAccessPath(profile, "/returns")).toBe(true);
+    expect(moduleDecision(profile, "refunds")?.actions.CREATE).toBe(true);
+    expect(moduleDecision(profile, "refunds")?.actions.APPROVE).toBe(false);
+    for (const path of ["/finance", "/payment-control", "/reconciliation", "/period-close"])
+      expect(canAccessPath(profile, path)).toBe(false);
+    const groups = getVisibleNavGroups("Cashier", "Westlands", granted, DEMO_TENANT_ID, profile);
+    expect(groups.find((group) => group.group === "Sales")?.items.map((item) => item.to)).toContain(
+      "/refunds",
+    );
+    expect(groups.some((group) => group.group === "Finance")).toBe(false);
+  });
+
+  it("allows approval-only staff but denies payment-view-only staff refund access", () => {
+    const approver = branchProfile([permissions.paymentsRefundApprove]);
+    expect(canAccessPath(approver, "/refunds")).toBe(true);
+    expect(moduleDecision(approver, "refunds")?.actions.CREATE).toBe(false);
+    expect(moduleDecision(approver, "refunds")?.actions.APPROVE).toBe(true);
+    expect(canAccessPath(branchProfile([permissions.paymentsView]), "/refunds")).toBe(false);
+    expect(canAccessPath(branchProfile([]), "/refunds")).toBe(false);
+  });
+
+  it.each(["payments", "refunds"] as const)("preserves %s module deny policy", (key) => {
+    const profile = buildModuleAccessProfile({
+      permissions: [permissions.paymentsRefundRequest, permissions.paymentsRefundApprove],
+      organizationalScopes: ["BRANCH"],
+      entitlements: [],
+      entitlementsEnforced: false,
+      policies: { [key]: "DENY" },
+    });
+    expect(canAccessPath(profile, "/refunds")).toBe(false);
+    expect(canAccessPath(profile, "/returns")).toBe(false);
+    expect(moduleDecision(profile, "refunds")?.actions.APPROVE).toBe(false);
+  });
+
   it("keeps view, create, edit, approval and sensitive invoice authority separate", () => {
     const profile = branchProfile([permissions.invoicesView]);
     const invoice = moduleDecision(profile, "invoices")!;
