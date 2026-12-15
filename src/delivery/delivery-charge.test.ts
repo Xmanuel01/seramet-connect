@@ -89,6 +89,42 @@ beforeEach(() => {
 afterEach(() => setConfigurationRepositoryForTests());
 
 describe("channel-configured rider delivery", () => {
+  it("rejects unverified riders and skipped delivery transitions at the server boundary", () => {
+    const state = applyServerMutation(
+      createEmptyTransactionState(tenantId),
+      "holdOrder",
+      { draft: draft() },
+      actor,
+    );
+    const orderId = state.orders[0]!.id;
+    expect(() =>
+      applyServerMutation(state, "assignDeliveryRider", { orderId, rider: "Unknown rider" }, actor),
+    ).toThrow(/active rider/);
+    expect(() =>
+      applyServerMutation(state, "setDeliveryStatus", { orderId, status: "DELIVERED" }, actor),
+    ).toThrow(/transition/);
+    const assigned = TransactionEngine.assignDeliveryRider(state, orderId, "Test Rider", actor.name);
+    expect(() =>
+      applyServerMutation(assigned, "setDeliveryStatus", { orderId, status: "PICKED_UP" }, actor),
+    ).toThrow(/not ready/);
+    assigned.orders[0]!.status = "READY";
+    const picked = applyServerMutation(
+      assigned, "setDeliveryStatus", { orderId, status: "PICKED_UP" }, actor,
+    );
+    const out = applyServerMutation(
+      picked, "setDeliveryStatus", { orderId, status: "OUT_FOR_DELIVERY" }, actor,
+    );
+    const delivered = applyServerMutation(
+      out, "setDeliveryStatus", { orderId, status: "DELIVERED" }, actor,
+    );
+    expect(delivered.orders[0]!.delivery?.status).toBe("DELIVERED");
+    expect(delivered.orders[0]!.paymentStatus).toBe("UNPAID");
+    expect(() =>
+      applyServerMutation(delivered, "setDeliveryStatus", { orderId, status: "ASSIGNED" }, actor),
+    ).toThrow(/transition/);
+    expect(applyServerMutation(delivered, "setDeliveryStatus", { orderId, status: "DELIVERED" }, actor)).toEqual(delivered);
+  });
+
   it("enables amount entry without provider names and preserves settings when toggled", () => {
     const original = withRiderDelivery(undefined, true);
     const disabled = withRiderDelivery(
