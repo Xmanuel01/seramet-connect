@@ -105,7 +105,8 @@ function PendingInvoices() {
       );
     });
   const value = rows.reduce((sum, bill) => sum + bill.total - bill.paid, 0);
-  const oldest = rows.filter((bill) => bill.paid < bill.total).map(billBusinessDate).sort()[0] ?? "None";
+  const oldest =
+    rows.filter((bill) => bill.paid < bill.total).map(billBusinessDate).sort()[0] ?? "None";
   const paidCount = rows.filter((bill) => bill.paymentStatus === "PAID").length;
 
   const settlementLabel = (invoice: BillingRecord) => {
@@ -150,6 +151,10 @@ function PendingInvoices() {
 
   const openSettle = (invoice: BillingRecord) => {
     if (!canCollect || inFlight.current) return;
+    if (invoice.branchId && invoice.branchId !== branchId) {
+      setWarning("Switch to the invoice’s original branch before collecting payment.");
+      return;
+    }
     if (invoice.paymentStatus === "PROVIDER_RECEIVABLE" || appOrderBalance(state, invoice.id)) {
       setWarning("Use Invoices to collect customer payments or reconcile marketplace payouts in Finance.");
       return;
@@ -174,7 +179,8 @@ function PendingInvoices() {
   };
 
   const confirmedInvoice = (result: Awaited<ReturnType<typeof mutate>>, invoice: BillingRecord) => {
-    if (scopeRef.current !== scope) throw new Error("Branch changed. Verify payment in the original branch.");
+    if (scopeRef.current !== scope)
+      throw new Error("Branch changed. Verify payment in the original branch.");
     const saved = result?.state?.bills.find((bill) => bill.id === invoice.id);
     if (!saved || (result && "offline" in result && result.offline))
       throw new Error("Payment not confirmed. Verify the invoice before retrying.");
@@ -262,7 +268,8 @@ function PendingInvoices() {
     }
     if (disposition === "CONFIRMED") {
       if (saved.paymentStatus === "PAID") setReceiptPrompt(saved);
-      else setWarning(`Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`);
+      else
+        setWarning(`Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`);
     } else if (disposition === "AWAITING_VERIFICATION") {
       setWarning("Reference saved. It's marked paid once checked.");
     } else if (disposition === "ON_ACCOUNT") {
@@ -302,11 +309,17 @@ function PendingInvoices() {
       {server.error && (
         <div className="mt-4 rounded-md border border-warning/30 bg-warning-soft p-3 text-sm text-warning">
           {server.error} Showing available local records.{" "}
-          <button type="button" onClick={server.refresh} className="underline">Retry</button>
+          <button type="button" onClick={server.refresh} className="underline">
+            Retry
+          </button>
         </div>
       )}
-      {!periodDate && (
-        <p className="mt-3 text-xs text-muted-foreground">All dates shows records currently loaded on this terminal. Select a date to retrieve server history.</p>
+      {(server.hasMore || !periodDate) && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          {server.hasMore
+            ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+            : "All dates shows records currently loaded on this terminal. Select a date to retrieve server history."}
+        </p>
       )}
       <Panel className="mt-4">
         <PanelHead
@@ -383,7 +396,10 @@ function PendingInvoices() {
           )}
         </DataTable>
       </Panel>
-      <Dialog open={!!settleInvoice} onOpenChange={(open) => !open && !inFlight.current && setSettleInvoice(null)}>
+      <Dialog
+        open={!!settleInvoice}
+        onOpenChange={(open) => !open && !inFlight.current && setSettleInvoice(null)}
+      >
         <DialogContent className="max-w-[560px] border-border bg-card">
           <DialogHeader>
             <DialogTitle>Settle pending invoice</DialogTitle>
@@ -481,7 +497,9 @@ function PendingInvoices() {
                 </div>
               )}
               <div className="flex justify-end gap-2 border-t border-border pt-4">
-                <Btn disabled={settling} onClick={() => setSettleInvoice(null)}>Cancel</Btn>
+                <Btn disabled={settling} onClick={() => setSettleInvoice(null)}>
+                  Cancel
+                </Btn>
                 <Btn variant="primary" disabled={settling || !canCollect} onClick={confirmSettlement}>
                   {settlementMethod === "PENDING" ? "Keep pending" : "Settle invoice"}
                 </Btn>
