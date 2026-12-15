@@ -1,3 +1,4 @@
+import { payOutRefund } from "@/payments/refund-payout";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { custodyObligationForOrder, resolveDeliveryFulfilment } from "@/delivery/delivery-model";
 import { commandTargetIds } from "@/lib/command-rebase";
@@ -821,6 +822,11 @@ export function applyServerMutation(
     }
     case "approveRefund":
       return TransactionEngine.approveRefund(state, String(input["refundId"]), actor.name);
+    case "payOutRefund":
+      return payOutRefund(state, actor, {
+        refundId: String(input["refundId"] ?? ""),
+        ...(typeof input["reference"] === "string" ? { reference: input["reference"] } : {}),
+      });
     case "rejectRefund":
       return TransactionEngine.rejectRefund(
         state,

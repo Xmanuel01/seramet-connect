@@ -21,6 +21,15 @@ type RecordByKind = {
   REPLAY: IntegrationReplay;
 };
 
+/** Statuses an inbound order event can be left in when it still needs an attempt. */
+export const INBOUND_RECOVERY_STATUSES: string[] = ["RETRY_PENDING", "RECEIVED", "PROCESSING"];
+/** Marketplace order webhooks; the only inbound events the runtime retries itself. */
+export const INBOUND_RECOVERY_EVENT_TYPES: string[] = [
+  "ORDER_CREATED",
+  "ORDER_UPDATED",
+  "ORDER_CANCELLED",
+];
+
 export type IntegrationRepository = {
   migrate(): Promise<void>;
   appendEvent(event: IntegrationEvent): Promise<void>;
@@ -39,6 +48,16 @@ export type IntegrationRepository = {
     id: string,
     update: Partial<Omit<IntegrationEvent, "id" | "tenantId" | "payload" | "createdAt">>,
   ): Promise<IntegrationEvent>;
+  /**
+   * Inbound order events received at or after `since` that may still need an attempt
+   * (RETRY_PENDING, or RECEIVED/PROCESSING from a worker that stopped), oldest first. Replays
+   * are left out. Not capped by the general event listing limit.
+   */
+  listInboundRecoveryEvents(
+    tenantId: string,
+    since: string,
+    limit: number,
+  ): Promise<IntegrationEvent[]>;
   getIdempotency(
     tenantId: string,
     connectionId: string,
@@ -53,6 +72,15 @@ export type IntegrationRepository = {
     key: string,
     result: unknown,
   ): Promise<void>;
+  /**
+   * Compare-and-set on a claimed key: writes `next` only while the stored record is still
+   * `expected` (same event, status and update time). Lets exactly one caller retry an event
+   * whose earlier attempt failed or was abandoned.
+   */
+  replaceIdempotency(
+    expected: IntegrationIdempotencyRecord,
+    next: IntegrationIdempotencyRecord,
+  ): Promise<boolean>;
   upsertMapping(mapping: ExternalResourceMapping): Promise<void>;
   replaceMapping(
     expected: ExternalResourceMapping,
@@ -154,6 +182,19 @@ class MemoryIntegrationRepository implements IntegrationRepository {
     this.records.EVENT.set(key(tenantId, id), next);
     return clone(next);
   }
+  async listInboundRecoveryEvents(tenantId: string, since: string, limit: number) {
+    return this.list("EVENT", tenantId)
+      .filter(
+        (row) =>
+          row.direction === "INBOUND" &&
+          INBOUND_RECOVERY_STATUSES.includes(row.status) &&
+          INBOUND_RECOVERY_EVENT_TYPES.includes(row.eventType) &&
+          !row.responseMetadata?.["replayOf"] &&
+          row.receivedAt >= since,
+      )
+      .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
+      .slice(0, limit);
+  }
   async getIdempotency(tenantId: string, connectionId: string, idempotencyKey: string) {
     const id = `${connectionId}:${idempotencyKey}`;
     return clone(this.records.IDEMPOTENCY.get(key(tenantId, id)) ?? null);
@@ -181,6 +222,19 @@ class MemoryIntegrationRepository implements IntegrationRepository {
       result: clone(result),
       updatedAt: new Date().toISOString(),
     });
+  }
+  async replaceIdempotency(
+    expected: IntegrationIdempotencyRecord,
+    next: IntegrationIdempotencyRecord,
+  ) {
+    const recordKey = key(expected.tenantId, expected.id);
+    const current = this.records.IDEMPOTENCY.get(recordKey);
+    if (!current || !sameIdempotencyClaim(current, expected)) return false;
+    this.records.IDEMPOTENCY.set(
+      recordKey,
+      clone({ ...next, id: expected.id, tenantId: expected.tenantId }),
+    );
+    return true;
   }
   async upsertMapping(mapping: ExternalResourceMapping) {
     this.records.MAPPING.set(key(mapping.tenantId, mapping.id), clone(mapping));
@@ -506,6 +560,28 @@ class D1IntegrationRepository implements IntegrationRepository {
       .run();
     return next;
   }
+  async listInboundRecoveryEvents(tenantId: string, since: string, limit: number) {
+    await this.migrate();
+    const statuses = INBOUND_RECOVERY_STATUSES.map(() => "?").join(", ");
+    const types = INBOUND_RECOVERY_EVENT_TYPES.map(() => "?").join(", ");
+    const result = await this.db
+      .prepare(
+        `SELECT payload_json FROM provider_events
+         WHERE tenant_id = ? AND direction = 'INBOUND' AND status IN (${statuses})
+           AND event_type IN (${types}) AND received_at >= ?
+           AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL
+         ORDER BY received_at ASC LIMIT ?`,
+      )
+      .bind(
+        tenantId,
+        ...INBOUND_RECOVERY_STATUSES,
+        ...INBOUND_RECOVERY_EVENT_TYPES,
+        since,
+        Math.max(1, Math.min(500, limit)),
+      )
+      .all<{ payload_json: string }>();
+    return (result.results ?? []).map((row) => JSON.parse(row.payload_json) as IntegrationEvent);
+  }
   async getIdempotency(tenantId: string, connectionId: string, idempotencyKey: string) {
     return this.get("IDEMPOTENCY", tenantId, `${connectionId}:${idempotencyKey}`);
   }
@@ -540,6 +616,35 @@ class D1IntegrationRepository implements IntegrationRepository {
       result,
       updatedAt: new Date().toISOString(),
     });
+  }
+  async replaceIdempotency(
+    expected: IntegrationIdempotencyRecord,
+    next: IntegrationIdempotencyRecord,
+  ) {
+    await this.migrate();
+    const row = await this.db
+      .prepare(
+        "SELECT payload_json FROM integration_runtime_records WHERE tenant_id = ? AND kind = 'IDEMPOTENCY' AND id = ?",
+      )
+      .bind(expected.tenantId, expected.id)
+      .first<{ payload_json: string }>();
+    if (!row) return false;
+    const current = JSON.parse(row.payload_json) as IntegrationIdempotencyRecord;
+    if (!sameIdempotencyClaim(current, expected)) return false;
+    // The stored text is the compare value, so two callers cannot both win the same claim.
+    const result = await this.db
+      .prepare(
+        "UPDATE integration_runtime_records SET payload_json = ?, updated_at = ? WHERE tenant_id = ? AND kind = 'IDEMPOTENCY' AND id = ? AND payload_json = ?",
+      )
+      .bind(
+        JSON.stringify({ ...next, id: expected.id, tenantId: expected.tenantId }),
+        new Date().toISOString(),
+        expected.tenantId,
+        expected.id,
+        row.payload_json,
+      )
+      .run();
+    return result.meta?.changes === 1;
   }
   async upsertMapping(mapping: ExternalResourceMapping) {
     await this.migrate();
@@ -876,4 +981,15 @@ function assertRuntimeIdentifier(value: string) {
     "created_at",
   ]);
   if (!allowed.has(value)) throw new Error("Unsafe runtime database identifier");
+}
+
+function sameIdempotencyClaim(
+  current: IntegrationIdempotencyRecord,
+  expected: IntegrationIdempotencyRecord,
+) {
+  return (
+    current.eventId === expected.eventId &&
+    current.status === expected.status &&
+    current.updatedAt === expected.updatedAt
+  );
 }

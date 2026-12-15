@@ -322,6 +322,24 @@ describe("frequent sweeps write a job only when there is work", () => {
     expect(await jobs(idle)).toEqual([]);
   });
 
+  it("asks the database three times on an idle minute", async () => {
+    let statements = 0;
+    const counting: D1Database = {
+      ...db,
+      prepare: (sql: string) => {
+        statements += 1;
+        return db.prepare(sql);
+      },
+      batch: (list) => db.batch(list),
+      exec: (sql) => db.exec(sql),
+    } as D1Database;
+    await scheduleDurableWork({ ...env, SERAMET_DB: counting }, at);
+    // Active restaurants, every sweep check in one statement, and the due-job lookup. Each
+    // statement is a Hyperdrive query and this runs 1,440 times a day; the checks used to be
+    // six statements (TD-312).
+    expect(statements).toBe(3);
+  });
+
   it("falls back to every restaurant when a check fails", async () => {
     const failing: D1Database = {
       ...db,
