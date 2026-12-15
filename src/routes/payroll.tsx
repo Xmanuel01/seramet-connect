@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, RefreshCcw } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, TD, TH } from "@/components/app/ui";
-import { formatMoney } from "@/lib/currency";
+import { activeCurrency, formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { getSerametAccessToken } from "@/lib/access-token";
 import type { PayrollAttendanceRow } from "@/server/payroll-attendance";
+import { majorFromMinor, minorDigits, parseMajorAmount } from "@/payments/money";
 
 export const Route = createFileRoute("/payroll")({
   head: () => ({
@@ -60,6 +61,8 @@ function Payroll() {
   scopeRef.current = scope;
   const canEditPay = !isAllBranches && hasPermission("payroll.manage");
   const branchName = branchRecords.find((branch) => branch.id === branchId)?.name ?? branchId;
+  const currency = activeCurrency();
+  const digits = minorDigits(currency);
 
   const load = useCallback(async () => {
     if (isAllBranches) return;
@@ -108,11 +111,18 @@ function Payroll() {
       1,
       (pay?.monthlyWorkDays ?? 26) * (pay?.standardDailyHours ?? 8) * 60,
     );
-    const lateDeduction = Math.min(
-      basePay,
-      Math.round((basePay / workingMinutes) * employee.lateMinutes * 100) / 100,
+    // Worked out in the currency's smallest unit, so whole-unit currencies stay whole.
+    const baseMinor = parseMajorAmount(basePay, currency);
+    const deductionMinor = Math.min(
+      baseMinor,
+      Math.round((baseMinor * employee.lateMinutes) / workingMinutes),
     );
-    return { ...employee, basePay, lateDeduction, netPay: basePay - lateDeduction };
+    return {
+      ...employee,
+      basePay,
+      lateDeduction: majorFromMinor(deductionMinor, currency),
+      netPay: majorFromMinor(baseMinor - deductionMinor, currency),
+    };
   });
   const total = (key: "basePay" | "lateDeduction" | "netPay") =>
     rows.reduce((sum, row) => sum + row[key], 0);
@@ -120,12 +130,17 @@ function Payroll() {
   const savePay = async (row: PayrollRow, value: string) => {
     if (savingRef.current || !canEditPay) return;
     const nextPay = Number(value);
+    const pattern = digits ? new RegExp(`^\\d+(?:\\.\\d{1,${digits}})?$`) : /^\d+$/;
     if (
-      !/^\d+(?:\.\d{1,2})?$/.test(value) ||
+      !pattern.test(value) ||
       !Number.isFinite(nextPay) ||
-      !Number.isSafeInteger(Math.round(nextPay * 100))
+      !Number.isSafeInteger(Math.round(nextPay * 10 ** digits))
     ) {
-      setNotice("Enter the monthly pay as a number, with at most two decimal places.");
+      setNotice(
+        digits
+          ? `Enter the monthly pay as a number, with at most ${digits} decimal places.`
+          : `Enter the monthly pay as a whole number of ${currency}.`,
+      );
       return;
     }
     if (nextPay === row.basePay) return;
@@ -179,9 +194,9 @@ function Payroll() {
         String(row.daysWorked),
         (row.workedMinutes / 60).toFixed(2),
         String(row.lateMinutes),
-        row.basePay.toFixed(2),
-        row.lateDeduction.toFixed(2),
-        row.netPay.toFixed(2),
+        row.basePay.toFixed(digits),
+        row.lateDeduction.toFixed(digits),
+        row.netPay.toFixed(digits),
       ]),
     ]
       .map((line) => line.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","))

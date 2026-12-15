@@ -936,9 +936,13 @@ export class PaymentOrchestrator {
         description: `Refund ${input.providerReference}`,
         postedBy: input.actor,
         lines: [
-          journalLine(receivableAccount(method), refund.amountMinor, 0, refund.currency, {
-            role: "refunds",
-          }),
+          journalLine(
+            method.refundAccountId ?? receivableAccount(method),
+            refund.amountMinor,
+            0,
+            refund.currency,
+            { role: "refunds" },
+          ),
           journalLine(collectionAccount(method), 0, refund.amountMinor, refund.currency, {
             role: "payment-account",
           }),

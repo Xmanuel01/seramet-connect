@@ -17,7 +17,11 @@ import type { ServerActor } from "@/lib/seramet-auth";
 import { emptyPaymentOperationsState } from "@/payments/payment-state";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
-import { isTillPayout, tillPayoutJournalStatements } from "@/server/database/till-payout-ledger";
+import {
+  drawerVarianceJournalStatements,
+  isTillPayout,
+  tillPayoutJournalStatements,
+} from "@/server/database/till-payout-ledger";
 import type { RealtimeEvent } from "@/server/realtime";
 import { notifyRealtimeHub, type RealtimeHubNamespace } from "@/server/realtime-hub";
 import { authoritativeBusinessDate } from "@/server/business-date";
@@ -1373,6 +1377,39 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         tenantId,
         currency: tenant.default_currency,
         movements: newPayouts,
+        branches: branchByReference,
+        actorId: input.actor.id,
+        correlationId: input.correlationId,
+        stamp,
+      })),
+    );
+    // A drawer counted short or over is booked once, when its count is first finalised.
+    const finalDrawerStatuses = ["CLOSED", "APPROVED"];
+    statements.push(
+      ...(await drawerVarianceJournalStatements(this.db, {
+        tenantId,
+        currency: tenant.default_currency,
+        drawers: changed
+          .filter(
+            (entity) =>
+              entity.entityType === "payments:drawerSessions" &&
+              !finalDrawerStatuses.includes(
+                currentByKey.get(`${entity.entityType}:${entity.entityId}`)?.status ?? "",
+              ),
+          )
+          .map((entity) => parseObject(entity.payloadJson))
+          .filter((payload) => finalDrawerStatuses.includes(stringValue(payload["status"]) ?? ""))
+          .map((payload) => ({
+            id: stringValue(payload["id"]) ?? "",
+            branchId: stringValue(payload["branchId"]) ?? "",
+            varianceMinor: numberValue(payload["varianceMinor"]) ?? 0,
+            currency: stringValue(payload["baseCurrency"]) ?? tenant.default_currency,
+            closedAt: stringValue(payload["closedAt"]) ?? stamp,
+            reason:
+              stringValue(payload["varianceReason"]) ??
+              stringValue(payload["approvalReason"]) ??
+              "",
+          })),
         branches: branchByReference,
         actorId: input.actor.id,
         correlationId: input.correlationId,
