@@ -1,8 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Download, Printer, QrCode, RefreshCw } from "lucide-react";
 import QRCode from "qrcode";
-import { useEffect, useRef, useState } from "react";
-import { formatDateTime } from "@/lib/currency";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
 import { useCrmApi, useCrmQuery } from "@/crm/use-crm";
@@ -36,13 +35,12 @@ type IssuedQr = {
 export const Route = createFileRoute("/qr-management")({ component: QrManagement });
 
 function QrManagement() {
-  const { activeTenantId, branchId, currentUser } = useAppContext();
-  return <QrWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}`} />;
+  const { activeTenantId, branchId } = useAppContext();
+  return <QrWorkspace key={`${activeTenantId}:${branchId}`} />;
 }
 
 function QrWorkspace() {
-  const { branchId, branchLabel, branchRecords, timeZone, isAllBranches, hasPermission } = useAppContext();
-  const zone = branchRecords.find((branch) => branch.id === branchId)?.timezone ?? timeZone;
+  const { branchId, branchLabel, isAllBranches, hasPermission } = useAppContext();
   const enabled = !isAllBranches && hasPermission(permissions.qrManage);
   const { command } = useCrmApi();
   const query = useCrmQuery<{ tokens: QrRow[] }>(
@@ -58,11 +56,6 @@ function QrWorkspace() {
   const [issued, setIssued] = useState<IssuedQr | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
-  const usablePreview = enabled && !busy && issued &&
-    query.status === "ready" &&
-    query.data?.tokens.some((row) => row.id === issued.id && row.status === "ACTIVE" &&
-      (!row.expires_at || Date.parse(row.expires_at) > Date.now()));
 
   useEffect(() => {
     if (!tableId && host.data?.tables[0]) setTableId(host.data.tables[0].id);
@@ -70,23 +63,18 @@ function QrWorkspace() {
 
   const rotate = async () => {
     const table = host.data?.tables.find((candidate) => candidate.id === tableId);
-    if (!table || !enabled || inFlight.current || host.status !== "ready") return;
-    inFlight.current = true;
+    if (!table || !enabled || busy || host.status !== "ready") return;
     setBusy(true);
-    setIssued(null);
     setNotice("");
     try {
       const response = await command<{ qr: Omit<IssuedQr, "tableCode" | "dataUrl"> }>(
         "/api/seramet/guest-admin/qr/rotate",
         { branchId, tableId, mode },
       );
-      const destination = new URL(response.qr.guestPath, window.location.origin);
-      if (destination.origin !== window.location.origin || !destination.pathname.startsWith("/guest/"))
-        throw new Error("Unexpected guest QR destination. Refresh the QR history before retrying.");
-      const absoluteUrl = destination.toString();
+      const absoluteUrl = new URL(response.qr.guestPath, window.location.origin).toString();
       const dataUrl = await QRCode.toDataURL(absoluteUrl, {
         width: 640,
-        margin: 4,
+        margin: 2,
         errorCorrectionLevel: "H",
         color: { dark: "#17231f", light: "#ffffff" },
       });
@@ -95,16 +83,12 @@ function QrWorkspace() {
       await query.refresh();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : "QR could not be generated");
-      await query.refresh();
     } finally {
-      inFlight.current = false;
       setBusy(false);
     }
   };
 
   const disable = async (id: string) => {
-    if (!enabled || inFlight.current) return;
-    inFlight.current = true;
     setBusy(true);
     try {
       await command(
@@ -112,20 +96,17 @@ function QrWorkspace() {
         undefined,
         "DELETE",
       );
-      setIssued((current) => current?.id === id ? null : current);
       setNotice("QR disabled. Scans of that code no longer open a guest session.");
       await query.refresh();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : "QR could not be disabled");
-      await query.refresh();
     } finally {
-      inFlight.current = false;
       setBusy(false);
     }
   };
 
   const download = () => {
-    if (!usablePreview || !issued?.dataUrl) return;
+    if (!issued?.dataUrl) return;
     const link = document.createElement("a");
     link.href = issued.dataUrl;
     link.download = `table-${issued.tableCode}-qr.png`;
@@ -219,11 +200,11 @@ function QrWorkspace() {
             right={
               issued && (
                 <div className="flex gap-1">
-                  <Btn onClick={download} disabled={!usablePreview}>
+                  <Btn onClick={download}>
                     <Download className="h-4 w-4" />
                     Download
                   </Btn>
-                  <Btn onClick={() => { if (usablePreview) window.print(); }} disabled={!usablePreview}>
+                  <Btn onClick={() => window.print()}>
                     <Printer className="h-4 w-4" />
                     Print
                   </Btn>
@@ -232,7 +213,7 @@ function QrWorkspace() {
             }
           />
           <div className="flex min-h-[360px] items-center justify-center p-6">
-            {issued?.dataUrl && usablePreview ? (
+            {issued?.dataUrl ? (
               <div className="text-center print:fixed print:inset-0 print:flex print:items-center print:justify-center">
                 <p className="text-2xl font-bold">
                   {issued.mode === "ORDERING_ENABLED" || issued.mode === "ORDER_AND_PAY"
@@ -271,11 +252,8 @@ function QrWorkspace() {
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     Version {row.version} · ending {row.token_last_four}
                   </p>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    Created {formatDateTime(row.created_at, undefined, undefined, zone)}
-                  </p>
                 </div>
-                <Status>{row.status === "ACTIVE" && row.expires_at && Date.parse(row.expires_at) <= Date.now() ? "EXPIRED" : row.status}</Status>
+                <Status>{row.status}</Status>
               </div>
               <p className="mt-3 text-[11px]">{row.mode.replaceAll("_", " ")}</p>
               {row.status === "ACTIVE" && (

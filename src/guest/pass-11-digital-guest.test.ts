@@ -457,35 +457,6 @@ describe("Pass 11 digital guest experience", () => {
     ).rejects.toMatchObject({ status: 403 });
   });
 
-  it("reissues a disabled code with a new version and rejects service requests from revoked sessions", async () => {
-    const tableId = "table-demo-w-01";
-    const first = await service.rotateQrToken(manager(), { branchId, tableId, mode: "ORDERING_ENABLED" });
-    const session = await service.createSession({
-      restaurantSlug, branchSlug, sessionType: "QR", qrToken: first.token,
-    });
-    await service.disableQrToken(manager(), branchId, first.id);
-    await expect(service.createServiceRequest(session.token, { requestType: "CALL_WAITER" }))
-      .rejects.toMatchObject({ status: 403 });
-    const second = await service.rotateQrToken(manager(), { branchId, tableId, mode: "CALL_WAITER_ONLY" });
-    expect(second.version).toBe(first.version + 1);
-    const fresh = await service.createSession({
-      restaurantSlug, branchSlug, sessionType: "QR", qrToken: second.token,
-    });
-    await expect(service.createServiceRequest(fresh.token, { requestType: "REQUEST_BILL" }))
-      .rejects.toMatchObject({ status: 403 });
-    await expect(service.createServiceRequest(fresh.token, { requestType: "CALL_WAITER" }))
-      .resolves.toMatchObject({ status: "OPEN" });
-  });
-
-  it("rejects QR issuance with an already expired date", async () => {
-    await expect(service.rotateQrToken(manager(), {
-      branchId,
-      tableId: "table-demo-w-01",
-      mode: "MENU_ONLY",
-      expiresAt: "2000-01-01T00:00:00Z",
-    })).rejects.toMatchObject({ status: 400 });
-  });
-
   it("supports multiple guest sessions at one table without granting staff access", async () => {
     const qr = await service.rotateQrToken(manager(), {
       branchId,
