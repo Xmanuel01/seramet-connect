@@ -31,12 +31,17 @@ export const Route = createFileRoute("/kitchen-analytics")({
 });
 
 function KitchenAnalytics() {
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return <KitchenAnalyticsWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+}
+
+function KitchenAnalyticsWorkspace() {
   const { branchLabel, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const [periodDays, setPeriodDays] = useState<KitchenAnalyticsPeriod>(7);
   const analytics = useKitchenAnalytics(authoritative && !isAllBranches, periodDays);
-  const overview = analytics.overview;
+  const overview = analytics.overview?.periodDays === periodDays ? analytics.overview : null;
 
   return (
     <AppShell
@@ -118,7 +123,7 @@ function KitchenAnalytics() {
               />
               <div className="grid grid-cols-2 gap-3 p-4">
                 <Info label="Tasks" value={overview.prep.taskCount} />
-                <Info label="Completion" value={overview.prep.taskCount ? percentage(overview.prep.completionBps) + "%" : "—"} />
+                <Info label="Completion" value={overview.prep.taskCount > overview.prep.dismissedCount ? percentage(overview.prep.completionBps) + "%" : "—"} />
                 <Info label="Started" value={overview.prep.startedCount} />
                 <Info label="Approved" value={overview.prep.approvedCount} />
                 <Info label="Awaiting approval" value={overview.prep.awaitingApprovalCount} />
@@ -141,7 +146,7 @@ function KitchenAnalytics() {
                   value={formatBps(overview.production.averageYieldVarianceBps)}
                 />
                 <Info
-                  label="Below target >5%"
+                  label="Yield more than 5% below plan"
                   value={overview.production.belowTargetCount}
                   warning={overview.production.belowTargetCount > 0}
                 />
