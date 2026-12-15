@@ -767,16 +767,17 @@ export function applyServerMutation(
         ...requested,
         requestedBy: actor.name,
         requestedById: actor.id,
-      });
+      }, actor.role);
     }
     case "approveRefund":
-      return TransactionEngine.approveRefund(state, String(input["refundId"]), actor.name);
+      return TransactionEngine.approveRefund(state, String(input["refundId"]), actor.name, actor);
     case "rejectRefund":
       return TransactionEngine.rejectRefund(
         state,
         String(input["refundId"]),
         actor.name,
         String(input["reason"] ?? ""),
+        actor,
       );
     case "importExternalTransaction":
       return TransactionEngine.importExternalTransaction(
