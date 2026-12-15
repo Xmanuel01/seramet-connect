@@ -44,7 +44,10 @@ export function TableManagement({
   const zone = branch?.timezone ?? timeZone;
   const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
   const today = useBusinessToday(cutoff, zone);
-  const currentDay = (value: string) => isCurrentServiceDay(value, today, zone, cutoff);
+  const dayClosed = (state.paymentOperations?.dayCloses ?? []).some(
+    (day) => day.branchId === branchId && day.businessDate === today && day.status === "CLOSED",
+  );
+  const currentDay = (value: string) => !dayClosed && isCurrentServiceDay(value, today, zone, cutoff);
   const { state } = useTransactionEngine();
   const serviceAreas = platformState.serviceAreas.filter(
     (serviceArea) => serviceArea.branchId === branchId && serviceArea.active,
