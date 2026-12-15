@@ -75,7 +75,7 @@ export class PrepService {
     private readonly actor: ServerActor,
     private readonly atomicScope = false,
   ) {
-    this.production = new InventoryIntelligenceService(db, actor);
+    this.production = new InventoryIntelligenceService(db, actor, atomicScope);
   }
 
   private atomic<T>(operation: (service: PrepService) => Promise<T>): Promise<T> {
