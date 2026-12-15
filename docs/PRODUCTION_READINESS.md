@@ -109,3 +109,7 @@ Source: external production audit and fact-check (2026-12-13), mapped in [PRODUC
 - **PRR-AUDIT-RESTORE** — record Supabase recovery points/PITR and R2 versioning, then one rehearsal per [PRODUCTION_BACKUP_RESTORE_RUNBOOK.md](PRODUCTION_BACKUP_RESTORE_RUNBOOK.md).
 - **PRR-AUDIT-METRICS** — one normal trading week of Cloudflare request, CPU, queue backlog and DLQ figures as a baseline.
 - **PRR-AUDIT-AUTH-TOGGLE** — enable leaked-password protection in Supabase Auth.
+
+## PRR-335-uber-contract — blocked (2026-12-15, P0)
+
+Uber Eats must not take live orders until: Uber confirms the order API family/version and scopes approved for the Seramet app (KI-335-uber-order-contract); the webhook HMAC secret is confirmed (KI-335-uber-webhook-secret); and an Uber test store passes webhook → fetch → accept/deny → cancel, modifier menu publish, and fulfilment resolution. Uber's going-live guide also requires a monitored pilot store before expanding. Owner: Xmanuel01. Tracking: [#335](https://github.com/Xmanuel01/seramet-connect/issues/335).

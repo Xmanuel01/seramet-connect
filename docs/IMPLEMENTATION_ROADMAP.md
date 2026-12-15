@@ -31,3 +31,10 @@ Workflow: Backlog → Approved → In progress → Review → Validated → Depl
 2026-12-13: #290, #291 and the dedicated HC-001 through HC-011 corrections are
 authorized for protected integration, not exemption from exact-candidate approval.
 Use the [readiness matrix](PRP_PILOT_MATRIX.md) for evidence, blockers and pilot sign-off.
+
+2026-12-15, Uber Eats ([#335](https://github.com/Xmanuel01/seramet-connect/issues/335)): deferred work after the code-only fixes —
+(a) merchant provisioning: `authorization_code` + `eats.pos_provisioning`, store discovery, `POST /v1/eats/stores/{id}/pos_data`, persisted store binding replacing manual `externalStoreId`;
+(b) Reporting API reconciliation with `eats.report` (client credentials) so payouts, refunds and chargebacks settle against Uber reports, not order totals;
+(c) create MODIFIER_GROUP/MODIFIER mappings after a confirmed publish and show per-group changes in the menu preview;
+(d) stable category ids from catalogue ids instead of name slugs;
+(e) token cache shared across Worker isolates. Each needs its own scoped PR and Uber sandbox evidence.
