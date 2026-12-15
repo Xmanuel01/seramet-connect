@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { BookOpen, Copy, Pencil, RefreshCw, Send } from "lucide-react";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -29,8 +29,8 @@ function Cookbook() {
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const cookbook = useCookbook(authoritative && !isAllBranches);
-  const canManage = hasPermission(permissions.cookbookManage) && !isAllBranches;
-  const canPublish = hasPermission(permissions.cookbookPublish) && !isAllBranches;
+  const canManage = authoritative && hasPermission(permissions.cookbookManage) && !isAllBranches;
+  const canPublish = authoritative && hasPermission(permissions.cookbookPublish) && !isAllBranches;
   const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<CookbookRecipe | null>(null);
@@ -161,6 +161,7 @@ function Cookbook() {
             {!recipes.length && (
               <div className="p-8 text-center text-[12px] text-muted-foreground">
                 {cookbook.status === "loading" ? "Loading cookbook…" : "No recipes found."}
+                {cookbook.status === "ready" && !cookbook.recipes.length && <div className="mt-2"><Link to="/recipes" className="text-primary underline">Create or import recipes</Link></div>}
               </div>
             )}
           </div>

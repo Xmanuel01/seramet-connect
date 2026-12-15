@@ -92,6 +92,7 @@ export type PrepLibrary = {
   branchId: string;
   businessDate: string;
   tasks: PrepTask[];
+  recipes?: Array<{ id: string; name: string; yield_unit_symbol: string | null }>;
   warehouses: PrepWarehouse[];
   stations: PrepStation[];
   generatedAt: string;

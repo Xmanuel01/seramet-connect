@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Martini } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
@@ -13,6 +13,7 @@ import type { OrderForPrint, PrintJob, ProductionStation } from "@/lib/seramet-p
 import type { TransactionOrder } from "@/lib/transaction-engine";
 import {
   buildKitchenTickets,
+  configuredStation,
   nextForwardKitchenState,
   shouldShowKitchenOrder,
   type KitchenTicket,
@@ -73,14 +74,19 @@ function BarModule() {
     [activeTenantId, branchId, platformState.stations],
   );
 
+  const isBarStation = useCallback((value: string) => {
+    const station = configuredStation(configuredStations, value);
+    return station ? station.stationType === "BAR" || station.stationType === "COFFEE" : normalizeStation(value) === "BAR";
+  }, [configuredStations]);
+
   const drinks = useMemo(
     () =>
       menuItems.filter(
         (product) =>
-          normalizeStation(product.productionStation ?? "") === "BAR" &&
+          isBarStation(product.productionStation ?? "") &&
           product.branchAvailability?.[branch] !== false,
       ),
-    [branch, menuItems],
+    [branch, menuItems, isBarStation],
   );
 
   const barTickets = useMemo(
@@ -89,9 +95,9 @@ function BarModule() {
         .filter((order) => matchesBranch(order.branchId ?? order.branch))
         .filter(shouldShowKitchenOrder)
         .flatMap((order) => buildKitchenTickets(order, configuredStations, menuItems))
-        .filter((ticket) => normalizeStation(ticket.station) === "BAR" && ticket.state !== "SERVED")
+        .filter((ticket) => isBarStation(ticket.station) && ticket.state !== "SERVED")
         .sort((a, b) => b.ageMinutes - a.ageMinutes),
-    [configuredStations, matchesBranch, menuItems, state.orders],
+    [configuredStations, matchesBranch, menuItems, state.orders, isBarStation],
   );
 
   const barJobs = useMemo(
@@ -99,11 +105,11 @@ function BarModule() {
       printJobs
         .filter(
           (job) =>
-            normalizeStation(job.productionStation ?? "") === "BAR" ||
+            isBarStation(job.productionStation ?? "") ||
             job.documentType === "BAR_TICKET",
         )
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
-    [printJobs],
+    [printJobs, isBarStation],
   );
 
   const barPrinter = profile?.printers.find((printer) => printer.roles.includes("BAR"));

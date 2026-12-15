@@ -39,3 +39,12 @@ export const prepDismissSchema = z
     reason: z.string().trim().min(3).max(500),
   })
   .strict();
+
+export const prepCreateSchema = z.object({
+  branchId: id,
+  recipeId: id,
+  targetQuantityMicro: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  stationId: id.nullable().optional(),
+  dueAt: z.string().datetime().nullable().optional(),
+  reason: z.string().trim().min(3).max(500),
+}).strict();

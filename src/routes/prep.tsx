@@ -1,10 +1,11 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   CheckCircle2,
   ChefHat,
   ClipboardList,
   Pencil,
   Play,
+  Plus,
   Printer,
   RefreshCw,
   ShieldCheck,
@@ -40,11 +41,12 @@ export const Route = createFileRoute("/prep")({
 });
 
 function Prep() {
-  const { branchLabel, hasPermission, isAllBranches } = useAppContext();
+  const { branchId, branchLabel, hasPermission, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const prep = usePrep(authoritative && !isAllBranches);
   const [notice, setNotice] = useState("");
+  const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [detail, setDetail] = useState<PrepTask | null>(null);
   const [adjusting, setAdjusting] = useState<PrepTask | null>(null);
@@ -102,10 +104,12 @@ function Prep() {
           >
             <RefreshCw className="h-4 w-4" /> Refresh
           </Btn>
+          <Btn variant="primary" disabled={!canPlan || busy} onClick={() => setCreating(true)}>
+            <Plus className="h-4 w-4" /> New prep
+          </Btn>
           <Btn
-            variant="primary"
             disabled={!canPlan || busy}
-            onClick={() => void run(() => prep.regenerate(), "Prep list updated.")}
+            onClick={() => void run(() => prep.regenerate(), "Prep regeneration requested. Refresh to check the updated list.")}
           >
             <RefreshCw className="h-4 w-4" /> Regenerate
           </Btn>
@@ -185,10 +189,23 @@ function Prep() {
             <ClipboardList className="mx-auto h-10 w-10 text-muted-foreground" />
             <div className="mt-3 text-sm font-semibold">No prep recommendations for today</div>
             <div className="mt-1 text-[12px] text-muted-foreground">
-              Suggestions appear once you have recipes and sales.
+              Create a manual prep task or regenerate suggestions after configuring production recipes. <Link to="/recipes" className="text-primary underline">Configure recipes</Link>.
             </div>
           </div>
         </Panel>
+      )}
+
+      {creating && (
+        <ManualPrepDialog
+          recipes={prep.data?.recipes ?? []}
+          stations={prep.data?.stations ?? []}
+          busy={busy}
+          onClose={() => setCreating(false)}
+          onSubmit={(body) => void run(async () => {
+            await prep.command("/api/seramet/prep/create", { branchId, ...body });
+            setCreating(false);
+          }, "Prep task created. Publish its Cookbook method before approval.")}
+        />
       )}
 
       {detail ? <PrepDetail task={detail} onClose={() => setDetail(null)} /> : null}
@@ -943,3 +960,43 @@ const inputClass =
   "h-10 w-full rounded-md border border-border bg-card px-3 text-[13px] text-foreground outline-none focus:border-primary";
 const textareaClass =
   "w-full rounded-md border border-border bg-card px-3 py-2 text-[13px] text-foreground outline-none focus:border-primary";
+
+function ManualPrepDialog({recipes,stations,busy,onClose,onSubmit}: {
+  recipes: NonNullable<PrepLibrary["recipes"]>;
+  stations: PrepStation[];
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (body: {recipeId:string;targetQuantityMicro:number;stationId:string|null;dueAt:string|null;reason:string}) => void;
+}) {
+  const [recipeId,setRecipeId] = useState(recipes[0]?.id ?? "");
+  const [quantity,setQuantity] = useState("");
+  const [stationId,setStationId] = useState("");
+  const [due,setDue] = useState("");
+  const [reason,setReason] = useState("");
+  const recipe = recipes.find(row => row.id === recipeId);
+  const micro = toMicro(quantity);
+  const valid = Boolean(recipe && Number.isSafeInteger(micro) && micro > 0 && reason.trim().length >= 3 && (!due || Number.isFinite(Date.parse(due))));
+  const fieldClass = "h-10 w-full rounded-md border border-border bg-background px-3 text-sm";
+  return <Dialog open onOpenChange={open => {if (!open && !busy) onClose();}}>
+    <DialogContent className="max-w-lg">
+      <DialogHeader><DialogTitle>New prep task</DialogTitle></DialogHeader>
+      {!recipes.length ? <div className="space-y-3 text-sm">
+        <p>No active production recipes are configured for this branch.</p>
+        <Link to="/recipes" className="text-primary underline">Configure a production recipe</Link>
+      </div> : <form className="space-y-3" onSubmit={event => {
+        event.preventDefault();
+        if (valid && !busy) onSubmit({recipeId,targetQuantityMicro:micro,stationId:stationId || null,dueAt:due ? new Date(due).toISOString() : null,reason:reason.trim()});
+      }}>
+        <Field label="Production recipe"><select className={fieldClass} value={recipeId} onChange={event => setRecipeId(event.target.value)}>
+          {recipes.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </select></Field>
+        <Field label={"Target output (" + (recipe?.yield_unit_symbol ?? "recipe unit") + ")"}><input className={fieldClass} type="number" min="0.000001" step="0.000001" value={quantity} onChange={event => setQuantity(event.target.value)} required /></Field>
+        <Field label="Station (optional)"><select className={fieldClass} value={stationId} onChange={event => setStationId(event.target.value)}><option value="">Unassigned</option>{stations.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+        <Field label="Due at (optional, device time)"><input className={fieldClass} type="datetime-local" value={due} onChange={event => setDue(event.target.value)} /></Field>
+        <Field label="Reason"><input className={fieldClass} value={reason} maxLength={500} onChange={event => setReason(event.target.value)} required /></Field>
+        <p className="text-xs text-muted-foreground">One prep task per recipe per business day. For additional batches, use Production. Stock changes only on production completion.</p>
+        <div className="flex justify-end gap-2"><Btn type="button" disabled={busy} onClick={onClose}>Cancel</Btn><Btn type="submit" variant="primary" disabled={!valid || busy}>Create prep</Btn></div>
+      </form>}
+    </DialogContent>
+  </Dialog>;
+}

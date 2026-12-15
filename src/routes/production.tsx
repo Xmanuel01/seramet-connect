@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { CheckCircle2, Factory, Play, Plus, Printer, RefreshCw, XCircle } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
@@ -54,7 +54,7 @@ function Production() {
     () => new Map(branchRecords.map((branch) => [branch.id, branch.name])),
     [branchRecords],
   );
-  const activeData = control.data.find((row) => row.branchId === branchId) ?? control.data[0];
+  const activeData = control.data.find((row) => row.branchId === branchId);
   const rows = useMemo(
     () =>
       control.data
@@ -69,25 +69,18 @@ function Production() {
     return businessDate === row.business_date && row.status !== "CANCELLED";
   });
   const completedToday = todayRows.filter((row) => row.status === "COMPLETED");
-  const plannedToday = completedToday.reduce((sum, row) => sum + row.planned_quantity_minor, 0);
-  const actualToday = completedToday.reduce(
-    (sum, row) => sum + Number(row.actual_output_quantity_minor ?? 0),
-    0,
-  );
-  const weightedVariance =
-    plannedToday > 0 ? ((actualToday - plannedToday) / plannedToday) * 100 : 0;
+  const measured = completedToday.filter(row => row.yield_variance_bps != null);
+  const meanVariance = measured.length
+    ? measured.reduce((sum, row) => sum + Number(row.yield_variance_bps), 0) / measured.length / 100
+    : null;
   const outputValueMinor = completedToday.reduce(
     (sum, row) => sum + Number(row.output_value_minor ?? 0),
     0,
   );
   const inProgress = rows.filter((row) => row.status === "IN_PROGRESS").length;
 
-  const canPlan =
-    authoritative &&
-    !isAllBranches &&
-    hasPermission(permissions.productionPlan) &&
-    Boolean(activeData?.production.recipes.length) &&
-    Boolean(activeData?.production.warehouses.length);
+  const canPlan = authoritative && !isAllBranches && hasPermission(permissions.productionPlan);
+  const readyToPlan = control.status === "ready" && Boolean(activeData?.production.recipes.length) && Boolean(activeData?.production.warehouses.length);
   const canStart = authoritative && hasPermission(permissions.productionStart);
   const canComplete = authoritative && hasPermission(permissions.productionComplete);
   const canCancel = authoritative && hasPermission(permissions.productionAdjust);
@@ -137,9 +130,8 @@ function Production() {
         <Metric label="Runs today" value={todayRows.length} />
         <Metric label="Output value" value={Math.round(outputValueMinor / 100)} money />
         <Metric
-          label="Yield variance"
-          value={Number.isFinite(weightedVariance) ? weightedVariance.toFixed(1) : "0.0"}
-          suffix="%"
+          label="Avg batch yield variance"
+          value={meanVariance === null ? "—" : meanVariance.toFixed(1) + "%"}
         />
         <Metric label="Runs in progress" value={inProgress} />
       </div>
@@ -265,8 +257,23 @@ function Production() {
         </DataTable>
       </Panel>
 
+      {planOpen && !readyToPlan && (
+        <Dialog open onOpenChange={setPlanOpen}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader><DialogTitle>Production setup</DialogTitle></DialogHeader>
+            <div className="space-y-3 text-sm">
+              {control.status !== "ready" ? <p>{control.error || "Production setup is loading. Refresh the page if this persists."}</p> : <>
+                {!activeData?.production.recipes.length && <p>Create an active recipe linked to a prepared inventory item. <Link to="/recipes" className="text-primary underline">Configure recipes</Link></p>}
+                {!activeData?.production.warehouses.length && <p>Configure an active warehouse for this branch. <Link to="/warehouses" className="text-primary underline">Configure warehouses</Link></p>}
+              </>}
+              <Btn onClick={() => {void control.refresh();}}>Refresh setup</Btn>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       <PlanProductionDialog
-        open={planOpen}
+        key={branchId + ":" + String(planOpen)}
+        open={planOpen && readyToPlan}
         busy={busy}
         recipes={activeData?.production.recipes ?? []}
         warehouses={activeData?.production.warehouses ?? []}
@@ -371,7 +378,9 @@ function PlanProductionDialog({
     }
   };
 
-  const resolvedWarehouse = warehouseId || recipe?.default_warehouse_id || warehouses[0]?.id || "";
+  const resolvedWarehouse = warehouses.find(row => row.id === warehouseId)?.id
+    ?? warehouses.find(row => row.id === recipe?.default_warehouse_id)?.id
+    ?? warehouses[0]?.id ?? "";
   const valid = Boolean(recipe && resolvedWarehouse && Number(resolvedQuantity) > 0);
 
   return (

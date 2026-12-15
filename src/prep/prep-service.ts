@@ -81,7 +81,7 @@ export class PrepService {
     this.require(permissions.productionView);
     authorizeBranchRead(this.actor, this.actor.tenantId, branchId);
 
-    const [rows, warehouses, stations] = await Promise.all([
+    const [rows, warehouses, stations, recipes] = await Promise.all([
       this.db
         .prepare(
           "SELECT p.id,p.branch_id,p.business_date,p.recipe_id,r.name AS recipe_name," +
@@ -122,6 +122,13 @@ export class PrepService {
         )
         .bind(this.actor.tenantId, branchId)
         .all<Record<string, unknown>>(),
+      this.db.prepare(
+        "SELECT r.id,r.name,u.symbol AS yield_unit_symbol FROM recipes r" +
+        " JOIN recipe_versions rv ON rv.tenant_id=r.tenant_id AND rv.id=r.current_version_id AND rv.active=1" +
+        " JOIN inventory_items i ON i.tenant_id=r.tenant_id AND i.id=r.production_item_id AND i.active=1" +
+        " LEFT JOIN unit_definitions u ON u.tenant_id=rv.tenant_id AND u.id=rv.yield_unit_id" +
+        " WHERE r.tenant_id=? AND r.active=1 AND (r.branch_override_id IS NULL OR r.branch_override_id=?) ORDER BY r.name",
+      ).bind(this.actor.tenantId, branchId).all<Record<string, unknown>>(),
     ]);
 
     const tasks = [];
@@ -130,10 +137,46 @@ export class PrepService {
       branchId,
       businessDate,
       tasks,
+      recipes: recipes.results ?? [],
       warehouses: warehouses.results ?? [],
       stations: stations.results ?? [],
       generatedAt: new Date().toISOString(),
     };
+  }
+
+  async createManual(branchId: string, businessDate: string, input: {
+    recipeId: string; targetQuantityMicro: number; stationId?: string | null;
+    dueAt?: string | null; reason: string;
+  }) {
+    this.require(permissions.productionPlan);
+    authorizeBranchRead(this.actor, this.actor.tenantId, branchId);
+    assertPositiveInteger(input.targetQuantityMicro, "Prep target");
+    await this.assertStation(branchId, input.stationId ?? null);
+    const recipe = await this.db.prepare(
+      "SELECT r.current_version_id,r.production_item_id FROM recipes r" +
+      " JOIN recipe_versions rv ON rv.tenant_id=r.tenant_id AND rv.id=r.current_version_id AND rv.active=1" +
+      " JOIN inventory_items i ON i.tenant_id=r.tenant_id AND i.id=r.production_item_id AND i.active=1" +
+      " WHERE r.tenant_id=? AND r.id=? AND r.active=1 AND (r.branch_override_id IS NULL OR r.branch_override_id=?)",
+    ).bind(this.actor.tenantId, input.recipeId, branchId)
+      .first<{ current_version_id: string; production_item_id: string }>();
+    if (!recipe) throw new ServerOperationError("VALIDATION_FAILED", 404, "Select an active production recipe for this branch");
+    const id = "prep:" + branchId + ":" + businessDate + ":" + input.recipeId;
+    const stamp = new Date().toISOString();
+    const inserted = await this.db.prepare(
+      "INSERT INTO production_prep_recommendations" +
+      " (tenant_id,id,branch_id,business_date,recipe_id,recipe_version_id,output_item_id," +
+      "forecast_required_minor,prepared_available_minor,safety_buffer_minor,recommended_batch_minor," +
+      "target_quantity_minor,due_at,station_id,status,quality,explanation_json,adjustment_reason,generated_at,updated_at)" +
+      " VALUES (?,?,?,?,?,?,?,0,0,0,?,?,?,?,'ADJUSTED','INSUFFICIENT_DATA',?,?,?,?)" +
+      " ON CONFLICT(tenant_id,branch_id,business_date,recipe_id) DO NOTHING",
+    ).bind(this.actor.tenantId,id,branchId,businessDate,input.recipeId,recipe.current_version_id,
+      recipe.production_item_id,input.targetQuantityMicro,input.targetQuantityMicro,input.dueAt ?? null,
+      input.stationId ?? null,JSON.stringify({demandSource:"MANUAL"}),input.reason,stamp,stamp).run();
+    if (Number(inserted.meta?.changes ?? 0) !== 1) {
+      throw new ServerOperationError("CONFLICT",409,"A prep task already exists for this recipe today. Adjust the existing task or use Production for another run.");
+    }
+    await this.audit("PREP_RECOMMENDATION_CREATED",id,branchId,stamp,{source:"MANUAL",targetQuantityMicro:input.targetQuantityMicro,reason:input.reason});
+    return this.serializeTask(await this.recommendation(id));
   }
 
   async adjust(

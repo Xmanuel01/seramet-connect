@@ -95,21 +95,17 @@ function KitchenAnalytics() {
             <Metric label="Tickets" value={overview.summary.ticketCount} />
             <Metric
               label="Completed"
-              value={percentage(overview.summary.completionBps)}
-              suffix="%"
+              value={overview.summary.ticketCount ? percentage(overview.summary.completionBps) + "%" : "—"}
             />
             <Metric label="Late tickets" value={overview.summary.lateCount} />
             <Metric
               label="Late rate"
-              value={percentage(overview.summary.lateBps)}
-              suffix="%"
-              invert={overview.summary.lateBps > 1_000}
+              value={overview.summary.ticketCount ? percentage(overview.summary.lateBps) + "%" : "—"}
             />
             <Metric label="Average prep" value={formatDuration(overview.summary.averagePrepMs)} />
             <Metric
               label="Cookbook coverage"
-              value={percentage(overview.cookbook.coverageBps)}
-              suffix="%"
+              value={overview.cookbook.recipeCount ? percentage(overview.cookbook.coverageBps) + "%" : "—"}
               invert={overview.cookbook.missingCount > 0}
             />
           </div>
@@ -122,7 +118,7 @@ function KitchenAnalytics() {
               />
               <div className="grid grid-cols-2 gap-3 p-4">
                 <Info label="Tasks" value={overview.prep.taskCount} />
-                <Info label="Completion" value={percentage(overview.prep.completionBps) + "%"} />
+                <Info label="Completion" value={overview.prep.taskCount ? percentage(overview.prep.completionBps) + "%" : "—"} />
                 <Info label="Started" value={overview.prep.startedCount} />
                 <Info label="Approved" value={overview.prep.approvedCount} />
                 <Info label="Awaiting approval" value={overview.prep.awaitingApprovalCount} />
@@ -165,7 +161,7 @@ function KitchenAnalytics() {
                   value={overview.cookbook.missingCount}
                   warning={overview.cookbook.missingCount > 0}
                 />
-                <Info label="Coverage" value={percentage(overview.cookbook.coverageBps) + "%"} />
+                <Info label="Coverage" value={overview.cookbook.recipeCount ? percentage(overview.cookbook.coverageBps) + "%" : "—"} />
               </div>
             </Panel>
           </div>

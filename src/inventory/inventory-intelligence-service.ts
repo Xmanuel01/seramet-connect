@@ -9279,7 +9279,8 @@ export class InventoryIntelligenceService {
                explanation_json=excluded.explanation_json,generated_at=excluded.generated_at,
                updated_at=excluded.updated_at,
                status=CASE WHEN production_prep_recommendations.status IN ('APPROVED','ADJUSTED','STARTED','COMPLETED')
-                 THEN production_prep_recommendations.status ELSE 'RECOMMENDED' END`,
+                 THEN production_prep_recommendations.status ELSE 'RECOMMENDED' END
+             WHERE production_prep_recommendations.status='RECOMMENDED'`,
           )
           .bind(
             this.actor.tenantId,

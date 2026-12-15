@@ -35,7 +35,7 @@ function RequisitionEntry() {
 }
 
 function Requisitions() {
-  const { branchId, branchLabel } = useAppContext();
+  const { branchId, branchLabel, isAllBranches, hasPermission } = useAppContext();
   const { persistenceMode, backendStatus } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
@@ -113,7 +113,7 @@ function Requisitions() {
           </Btn>
           <Btn
             variant="primary"
-            disabled={!authoritative || busy}
+            disabled={!authoritative || busy || isAllBranches || !hasPermission(permissions.procurementRequisitionCreate)}
             onClick={() => setCreateOpen(true)}
           >
             <Plus className="h-4 w-4" /> New requisition
@@ -244,7 +244,7 @@ function Requisitions() {
                   )}
                   <Btn
                     variant="primary"
-                    disabled={!authoritative || busy || selected.status !== "SUBMITTED"}
+                    disabled={!authoritative || busy || isAllBranches || !hasPermission(permissions.procurementRequisitionApprove) || selected.status !== "SUBMITTED"}
                     onClick={() => setApproveOpen(true)}
                   >
                     <ClipboardCheck className="h-4 w-4" /> Approve
