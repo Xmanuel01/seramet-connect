@@ -684,8 +684,11 @@ export function useSetupCentre() {
         );
       }
       let importId = submitted.job.result?.importId;
-      for (let attempt = 0; !importId && attempt < 120; attempt += 1) {
-        await delay(1_000);
+      // The security scan retries for a few minutes before it gives up, so wait for its
+      // answer instead of reporting a file that is still being checked as stuck.
+      const waitUntil = Date.now() + 8 * 60_000;
+      for (let attempt = 0; !importId && Date.now() < waitUntil; attempt += 1) {
+        await delay(attempt < 10 ? 1_000 : 3_000);
         const status = await get<{
           job: { status: string; result?: { importId?: string }; error?: string };
         }>(`/api/seramet/setup/imports/jobs/${encodeURIComponent(submitted.job.jobId)}`);
@@ -695,7 +698,9 @@ export function useSetupCentre() {
         importId = status.job.result?.importId;
       }
       if (!importId)
-        throw new Error("File preparation is still running; inspect the queued import later");
+        throw new Error(
+          "Your file is still being checked. Nothing has been imported yet; it will appear under recent imports when it is ready.",
+        );
       return (
         await get<{ preview: ImportPreview }>(
           `/api/seramet/setup/imports/${encodeURIComponent(importId)}`,
