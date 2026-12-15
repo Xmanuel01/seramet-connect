@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { CheckCircle2, Factory, Play, Plus, Printer, RefreshCw, XCircle } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { DataTable } from "@/components/app/Tabs";
@@ -32,6 +32,11 @@ export const Route = createFileRoute("/production")({
 });
 
 function Production() {
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return <ProductionWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+}
+
+function ProductionWorkspace() {
   const {
     branchId,
     branchLabel,
@@ -49,6 +54,8 @@ function Production() {
   const [cancellation, setCancellation] = useState<ProductionBatchRow | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
+  const planIntent = useRef("");
 
   const branchNames = useMemo(
     () => new Map(branchRecords.map((branch) => [branch.id, branch.name])),
@@ -81,11 +88,13 @@ function Production() {
 
   const canPlan = authoritative && !isAllBranches && hasPermission(permissions.productionPlan);
   const readyToPlan = control.status === "ready" && Boolean(activeData?.production.recipes.length) && Boolean(activeData?.production.warehouses.length);
-  const canStart = authoritative && !isAllBranches && hasPermission(permissions.productionStart);
-  const canComplete = authoritative && !isAllBranches && hasPermission(permissions.productionComplete);
-  const canCancel = authoritative && !isAllBranches && hasPermission(permissions.productionAdjust);
+  const canStart = control.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionStart);
+  const canComplete = control.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionComplete);
+  const canCancel = control.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionAdjust);
 
   const run = async (operation: () => Promise<unknown>, success: string) => {
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -94,6 +103,7 @@ function Production() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Production operation failed");
     } finally {
+      actionLock.current = false;
       setBusy(false);
     }
   };
@@ -120,7 +130,10 @@ function Production() {
           <Btn disabled={!authoritative || busy} onClick={() => void control.refresh()}>
             <RefreshCw className="h-4 w-4" /> Refresh
           </Btn>
-          <Btn variant="primary" disabled={!canPlan || busy} onClick={() => setPlanOpen(true)}>
+          <Btn title={!canPlan ? "Select a branch and use an authorized production planner account" : undefined} variant="primary" disabled={!canPlan || busy} onClick={() => {
+            planIntent.current = crypto.randomUUID();
+            setPlanOpen(true);
+          }}>
             <Plus className="h-4 w-4" /> New production run
           </Btn>
         </>
@@ -149,7 +162,7 @@ function Production() {
       <Panel className="mt-4">
         <PanelHead
           title="Production runs"
-          sub="Stock moves only when a batch is completed"
+          sub="Recent runs (up to 200 per branch) · stock moves on completion"
           right={<Factory className="h-4 w-4 text-primary" />}
         />
         <DataTable
@@ -208,7 +221,12 @@ function Production() {
               </TD>
               <TD>
                 <div className="flex min-w-[150px] flex-wrap gap-2">
-                  {row.status === "PLANNED" && (
+                  {row.linked_prep_id && ["PLANNED", "IN_PROGRESS"].includes(row.status) && (
+                    <Link to="/prep" className="text-[11px] font-semibold text-primary underline">
+                      Manage in Prep
+                    </Link>
+                  )}
+                  {!row.linked_prep_id && row.status === "PLANNED" && (
                     <button
                       type="button"
                       disabled={!canStart || busy}
@@ -218,7 +236,7 @@ function Production() {
                       <Play className="h-3 w-3" /> Start
                     </button>
                   )}
-                  {["PLANNED", "IN_PROGRESS"].includes(row.status) && (
+                  {!row.linked_prep_id && row.status === "IN_PROGRESS" && (
                     <button
                       type="button"
                       disabled={!canComplete || busy}
@@ -287,7 +305,7 @@ function Production() {
               recipeVersionId: draft.recipe.active_version_id,
               outputItemId: draft.recipe.production_item_id,
               plannedQuantityMicro: toMicro(draft.quantity),
-              idempotencyKey: `production-plan:${branchId}:${crypto.randomUUID()}`,
+              idempotencyKey: `production-plan:${branchId}:${planIntent.current}`,
               ...(draft.stationId ? { stationId: draft.stationId } : {}),
             });
             setPlanOpen(false);
