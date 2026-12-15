@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Check, X, Printer } from "lucide-react";
+import { Check, X, Printer, AlertTriangle, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type OrderIslandKind = "placed" | "saved" | "failed";
+export type OrderIslandKind = "placed" | "saved" | "failed" | "success" | "warning" | "info";
 
 export interface OrderIslandNotice {
   /** Bumped for every new result so the same outcome twice still animates again. */
@@ -20,12 +20,18 @@ const TITLES: Record<OrderIslandKind, string> = {
   // "not placed" here, or the order would be entered a second time.
   saved: "Order saved · not printed",
   failed: "Order not placed",
+  success: "Completed",
+  warning: "Attention required",
+  info: "POS update",
 };
 
 const HIDE_AFTER_MS: Record<OrderIslandKind, number> = {
   placed: 2_600,
   saved: 6_000,
   failed: 6_000,
+  success: 3_500,
+  warning: 12_000,
+  info: 3_500,
 };
 
 /**
@@ -57,13 +63,23 @@ export function OrderIsland({
 
   if (!notice) return null;
   const { kind, detail, linkToPrinters } = notice;
-  const Icon = kind === "placed" ? Check : kind === "saved" ? Printer : X;
+  const positive = kind === "placed" || kind === "success";
+  const warning = kind === "saved" || kind === "warning";
+  const Icon = positive
+    ? Check
+    : kind === "saved"
+      ? Printer
+      : kind === "warning"
+        ? AlertTriangle
+        : kind === "info"
+          ? Info
+          : X;
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex justify-center px-3">
       <div
-        role={kind === "placed" ? "status" : "alert"}
-        aria-live={kind === "placed" ? "polite" : "assertive"}
+        role={positive || kind === "info" ? "status" : "alert"}
+        aria-live={positive || kind === "info" ? "polite" : "assertive"}
         onClick={() => setExpanded(false)}
         className={cn(
           "pointer-events-auto flex items-center overflow-hidden rounded-full bg-black text-white",
@@ -76,7 +92,13 @@ export function OrderIsland({
         <span
           className={cn(
             "flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
-            kind === "placed" ? "bg-emerald-500" : kind === "saved" ? "bg-amber-500" : "bg-red-500",
+            positive
+              ? "bg-emerald-500"
+              : warning
+                ? "bg-amber-500"
+                : kind === "info"
+                  ? "bg-slate-500"
+                  : "bg-red-500",
           )}
         >
           <Icon className="h-[18px] w-[18px]" strokeWidth={3} />
