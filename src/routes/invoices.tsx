@@ -483,6 +483,10 @@ function Invoices() {
 
   const openSettle = (invoice: BillingRecord) => {
     if (!canCollect || settlementInFlight.current || !loadedLocally(invoice)) return;
+    if (invoice.branchId && invoice.branchId !== branchId) {
+      setWarning("Switch to the invoice’s original branch before collecting payment.");
+      return;
+    }
     setSettleInvoice(invoice);
     setSettlementMethod(
       settlementService.recommendMethod(activeTenantId, invoice, state)?.id ??
@@ -855,6 +859,13 @@ function Invoices() {
             Retry
           </button>
         </div>
+      )}
+      {(server.hasMore || !periodDate) && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          {server.hasMore
+            ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+            : "All dates shows currently loaded records. Select a date for server history."}
+        </p>
       )}
       <Panel className="mt-4">
         <PanelHead
