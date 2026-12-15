@@ -1,4 +1,5 @@
 import { createIntegrationRuntime } from "@/integrations/runtime/create-runtime";
+import { INBOUND_RECOVERY_WINDOW_MS } from "@/integrations/runtime/integration-runtime";
 import type { SerametEnv } from "@/lib/seramet-auth";
 import type { DurableQueueBatch, DurableQueueMessage } from "@/server/environment";
 import { structuredServerLog } from "@/server/logging";
@@ -407,8 +408,15 @@ export async function findTenantsWithSweepWork(
     ),
     INTEGRATION_OUTBOX_RECOVERY: check(
       `SELECT DISTINCT tenant_id FROM integration_outbox
-         WHERE status IN ('PENDING', 'RETRY_PENDING') AND next_attempt_at <= ?`,
-      [now],
+         WHERE status IN ('PENDING', 'RETRY_PENDING') AND next_attempt_at <= ?
+         UNION
+         SELECT DISTINCT tenant_id FROM provider_events
+         WHERE direction = 'INBOUND'
+           AND status IN ('RETRY_PENDING', 'RECEIVED', 'PROCESSING')
+           AND event_type IN ('ORDER_CREATED', 'ORDER_UPDATED', 'ORDER_CANCELLED')
+           AND received_at >= ?
+           AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL`,
+      [now, new Date(at.getTime() - INBOUND_RECOVERY_WINDOW_MS).toISOString()],
     ),
     // M-Pesa prompts the customer hasn't answered yet.
     PAYMENT_PROMPT_STATUS_CHECK: check(
@@ -841,6 +849,8 @@ async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
     }
     case "INTEGRATION_OUTBOX_RECOVERY":
       await requeueDueOutbox(env, job.tenant_id);
+      // Marketplace orders whose first attempt failed for a temporary reason.
+      await runtime.processDueInboundRetries(job.tenant_id);
       return;
     case "EOD_AGGREGATION":
       await aggregateEod(env, job.tenant_id);
