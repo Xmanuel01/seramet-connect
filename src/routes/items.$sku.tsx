@@ -6,7 +6,7 @@ import { DataTable, Tabs } from "@/components/app/Tabs";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useInventoryItemDetail } from "@/inventory/use-inventory-item-detail";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 
 export const Route = createFileRoute("/items/$sku")({
   head: () => ({
@@ -116,8 +116,8 @@ function ItemDetail() {
         <Metric label="Available" value={`${formatQuantity(availableMicro)} ${unit}`} />
         <Metric label="Reserved" value={`${formatQuantity(reservedMicro)} ${unit}`} />
         <Metric label="PAR target" value={`${formatQuantity(parMicro)} ${unit}`} />
-        <Metric label="Unit cost" value={weightedUnitCostMinor / 100} money />
-        <Metric label="Stock value" value={totalValueMinor / 100} money />
+        <Metric label="Unit cost" value={toMajor(weightedUnitCostMinor)} money />
+        <Metric label="Stock value" value={toMajor(totalValueMinor)} money />
       </div>
 
       <div className="mt-4">
@@ -156,7 +156,7 @@ function ItemDetail() {
                         <TD className="num text-right">
                           {movement.total_cost_minor == null
                             ? "—"
-                            : formatMoney(movement.total_cost_minor / 100)}
+                            : formatMoney(toMajor(movement.total_cost_minor))}
                         </TD>
                         <TD className="num text-muted-foreground">
                           {movement.source_type}:{movement.source_id}
@@ -259,10 +259,10 @@ function ItemDetail() {
                             {formatQuantity(Number(row.target_quantity_minor ?? 0))} {unit}
                           </TD>
                           <TD className="num text-right">
-                            {formatMoney(row.average_unit_cost_minor / 100)}
+                            {formatMoney(toMajor(row.average_unit_cost_minor))}
                           </TD>
                           <TD className="num text-right font-semibold">
-                            {formatMoney(row.total_value_minor / 100)}
+                            {formatMoney(toMajor(row.total_value_minor))}
                           </TD>
                           <TD>
                             <Status>{status}</Status>

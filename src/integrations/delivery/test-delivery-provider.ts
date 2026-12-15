@@ -112,6 +112,10 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
               ? { externalStoreId: payload.storeId ?? payload.order?.externalStoreId }
               : {}),
             payload: payload.order ?? payload,
+            // Like Uber, a notification that only names the order is fetched before processing.
+            ...(!payload.order && ["ORDER_CREATED", "ORDER_UPDATED"].includes(payload.eventType)
+              ? { requiresOrderFetch: true }
+              : {}),
           },
         };
       } catch {

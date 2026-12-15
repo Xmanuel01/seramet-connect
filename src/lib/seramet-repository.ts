@@ -1,3 +1,4 @@
+import { payOutRefund } from "@/payments/refund-payout";
 import { commandTargetIds } from "@/lib/command-rebase";
 import { pendingGuestReview } from "@/guest/pending-review";
 import { commitGuestOrderReview } from "@/guest/order-review";
@@ -771,6 +772,11 @@ export function applyServerMutation(
     }
     case "approveRefund":
       return TransactionEngine.approveRefund(state, String(input["refundId"]), actor.name, actor);
+    case "payOutRefund":
+      return payOutRefund(state, actor, {
+        refundId: String(input["refundId"] ?? ""),
+        ...(typeof input["reference"] === "string" ? { reference: input["reference"] } : {}),
+      });
     case "rejectRefund":
       return TransactionEngine.rejectRefund(
         state,

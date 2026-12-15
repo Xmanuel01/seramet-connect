@@ -20,6 +20,25 @@ def98e01d7b526faac391d52358c35b04f57a829. Check that head independently;
 refresh again if main advances. Require separate approval and successful
 deployment before authenticated marketplace smoke. No live acceptance claimed.
 
+## PRR-330-BRIDGE-ROLLOUT, 2026-12-15, open
+
+Receipt-logo fix (KI-330-RECEIPT-LOGO-RASTER, [#330](https://github.com/Xmanuel01/seramet-connect/issues/330)) bumps the Windows print
+bridge to 3.6.0. Merging to main triggers _Publish Windows Print Bridge_, which
+must succeed before the Printers page download link (now v3.6.0) works. Till
+PCs on 3.5.0 or older keep printing without the logo on image-mode printers
+until updated with the Update button. Acceptance: release `print-bridge-v3.6.0`
+exists with checksum; one 58mm and one 80mm image-mode printer and one
+text-mode printer print a test bill with the logo centred above the header and
+no clipping; a 3.5.0 bridge still prints the same test without the logo. Not
+deployed; no production or physical print claimed.
+
+Bridge 3.6.0 also carries the text-mode bold headings and double-size titles
+(KI-330-SLIP-DETAILS). Acceptance adds: on one 58mm and one 80mm text-mode
+printer with "Bold headings and large titles" ticked, INVOICE / RECEIPT /
+KITCHEN ORDER / BAR ORDER print double size and centred, RECEIPT keeps
+"[ PAID ]" on the same line, and nothing wraps or clips. Existing printers saved
+with bold off must be switched on per printer by an administrator.
+
 ## Earlier checkpoints
 
 Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.
@@ -105,7 +124,47 @@ Source: external production audit and fact-check (2026-12-13), mapped in [PRODUC
 - **PRR-AUDIT-MIGRATION-0040** — apply migration 0040 to production after approval; acceptance: health `schemaVersion` 40, `ok: true`.
 - **PRR-AUDIT-PROVENANCE** — after deploy, `npm run verify:production` passes and records `workerVersion.id` with the matching `buildId`.
 - **PRR-AUDIT-CRON** — confirm the live cron trigger; see TD-009.
-- **PRR-AUDIT-BACKUP-SCHEMA** — decide retention of schema `backup_test_tenants_20261126` (13 MB; no API-role access).
+- **PRR-AUDIT-BACKUP-SCHEMA** — closed 2026-12-14: on the owner's instruction, schema `backup_test_tenants_20261126` (13 MB, 326 tables, no API-role access, no dependents outside its own TOAST storage) was dropped from production; a read-back shows no `backup_%` schema left.
 - **PRR-AUDIT-RESTORE** — record Supabase recovery points/PITR and R2 versioning, then one rehearsal per [PRODUCTION_BACKUP_RESTORE_RUNBOOK.md](PRODUCTION_BACKUP_RESTORE_RUNBOOK.md).
 - **PRR-AUDIT-METRICS** — one normal trading week of Cloudflare request, CPU, queue backlog and DLQ figures as a baseline.
 - **PRR-AUDIT-AUTH-TOGGLE** — enable leaked-password protection in Supabase Auth.
+
+## PRR-335-uber-contract — blocked (2026-12-15, P0)
+
+Uber Eats must not take live orders until: Uber confirms the order API family/version and scopes approved for the Seramet app (KI-335-uber-order-contract); the webhook HMAC secret is confirmed (KI-335-uber-webhook-secret); and an Uber test store passes webhook → fetch → accept/deny → cancel, modifier menu publish, and fulfilment resolution. Uber's going-live guide also requires a monitored pilot store before expanding. Owner: Xmanuel01. Tracking: [#335](https://github.com/Xmanuel01/seramet-connect/issues/335).
+
+## PRR-312-hyperdrive-budget — mitigation deployed, limit risk remains (2026-12-14, updated 2026-12-15, high)
+
+- **Observed:** Cloudflare email: 75% of the daily Hyperdrive query limit (100,000/day, Workers
+  Free plan); queries error once the limit is reached until 00:00 UTC. Production
+  `pg_stat_statements` (read-only) ≈ 99k statements/day for 2 restaurants, mostly background
+  work. Analysis: [RESOURCE_USAGE.md](RESOURCE_USAGE.md); issue
+  [#312](https://github.com/Xmanuel01/seramet-connect/issues/312).
+- **Operational impact:** at the limit every database read and write fails (POS, payments,
+  queue jobs) for the rest of the UTC day. Usage grows with the number of restaurants.
+- **Attempted:** TD-312-config-reload, TD-312-cron-probes and lighter read paths in the PR for
+  #312. Not deployed; no production change made.
+- **Next step:** owner authorizes deployment of the exact candidate under existing release
+  controls; then measure for at least 24 hours with the query in RESOURCE_USAGE.md and record
+  the result here.
+- **Owner decisions:** upgrade to Workers Paid (removes the hard daily cap) or stay on Free with
+  headroom; TD-312-hourly-recalculations and TD-312-summary-dispatch.
+- **Acceptance evidence:** daily Hyperdrive queries (Cloudflare metrics) and runtime statements
+  per day after deploy, compared with the 2026-12-14 baseline.
+- **2026-12-15 update:** PR #313 deployed 05:16 UTC (owner production approval on the PR).
+  Sweep change verified live; settings reloads down to ~13% of statements in a quiet window but
+  burst on every deploy. Business-hours pace is still ~110k statements/day because logged-in
+  traffic grew to ~12–18k requests/day. Evidence and next candidates:
+  [RESOURCE_USAGE.md](RESOURCE_USAGE.md#after-deploy-2026-12-15). Open: owner decision on
+  Workers Paid; confirm whether staging/older Workers and Hyperdrive configs still send
+  queries (account-wide limit).
+
+## PRR-342-file-scanner — blocked (2026-12-15, high)
+
+- Production file scanning fails with `ENGINE_UNAVAILABLE` since at least 11:58 UTC on
+  2026-12-15, so no menu or other file import can complete. Details and evidence:
+  [KI-342](KNOWN_ISSUES.md), issue [#342](https://github.com/Xmanuel01/seramet-connect/issues/342).
+- Blocker: the ClamAV container logs and the Cloudflare plan were not visible to this session.
+- Owner action: check Containers → `seramet-file-scanner-production` logs and whether the
+  account is on Workers Paid (Containers are not available on the Free plan).
+- Acceptance: one production menu upload reaches `SCANNED_CLEAN` and `STAGED`.

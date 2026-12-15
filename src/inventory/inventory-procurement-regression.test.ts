@@ -123,7 +123,21 @@ for (const provider of ["sqlite", "postgres"] as const) {
       expect((await service.listInventory({ branchId: "branch-a" })).items).toHaveLength(1);
       expect(await service.listInventoryCategories("branch-a")).toHaveLength(1);
       expect(await service.listWarehouses("branch-a")).toHaveLength(1);
-      expect(await service.listUnits()).toHaveLength(1);
+      // The restaurant's own KG plus the standard set, with KG scaled against grams.
+      const units = await service.listUnits();
+      expect(units.map((unit) => unit["code"]).sort()).toEqual([
+        "DOZEN",
+        "G",
+        "KG",
+        "L",
+        "ML",
+        "PCS",
+      ]);
+      expect(units.find((unit) => unit["code"] === "KG")).toMatchObject({
+        id: "unit-kg",
+        base_scale_numerator: 1000,
+        base_scale_denominator: 1,
+      });
       expect(await service.listStockCounts("branch-a")).toEqual([]);
       expect(await service.listInventoryAdjustments("branch-a")).toEqual([]);
       expect(await service.listWastageRequests("branch-a")).toEqual([]);

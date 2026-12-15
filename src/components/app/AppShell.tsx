@@ -43,6 +43,8 @@ import {
   type NavItem,
 } from "./nav";
 import { Logo } from "./Logo";
+import { PanelResizeHandle } from "./PanelResizeHandle";
+import { usePanelWidth } from "@/hooks/use-panel-width";
 import { CommandPalette } from "./CommandPalette";
 import { cn } from "@/lib/utils";
 import { useAppContext } from "@/lib/app-context";
@@ -187,6 +189,40 @@ export function AppShell({
   };
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setCollapsed(window.sessionStorage.getItem("seramet.navigation.collapsed") === "true");
+    } catch {
+      // Navigation remains usable when storage is unavailable.
+    }
+  }, []);
+  const toggleNavigation = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.sessionStorage.setItem("seramet.navigation.collapsed", String(next));
+    } catch {
+      // The current page still keeps the preference.
+    }
+  };
+  const navigationPanel = usePanelWidth("seramet.navigation.width", 236, 180, 320);
+  const [flyoutGroup, setFlyoutGroup] = useState<string | null>(null);
+  const flyoutCloseTimer = useRef<number | undefined>(undefined);
+  const hoverOpenedGroup = useRef<string | null>(null);
+  const clearFlyoutTimer = () => window.clearTimeout(flyoutCloseTimer.current);
+  const openFlyout = (group: string) => {
+    clearFlyoutTimer();
+    hoverOpenedGroup.current = group;
+    setFlyoutGroup(group);
+  };
+  const scheduleFlyoutClose = (group: string) => {
+    clearFlyoutTimer();
+    flyoutCloseTimer.current = window.setTimeout(
+      () => setFlyoutGroup((current) => (current === group ? null : current)),
+      220,
+    );
+  };
+  useEffect(() => () => window.clearTimeout(flyoutCloseTimer.current), []);
   const [openNavGroups, setOpenNavGroups] = useState<Set<string>>(
     () => new Set(rememberedNavGroup ? [rememberedNavGroup] : []),
   );
@@ -273,7 +309,26 @@ export function AppShell({
         ),
     }))
     .filter((group) => group.items.length > 0);
+  // Only consolidate the sidebar when the operator can access both existing routes.
+  // Route authorization is unchanged; online-only roles keep their own entry.
+  for (const group of visibleNavGroups) {
+    if (
+      group.items.some((item) => item.to === "/orders") &&
+      group.items.some((item) => item.to === "/online-orders")
+    ) {
+      group.items = group.items
+        .filter((item) => item.to !== "/online-orders")
+        .map((item) =>
+          item.to === "/orders"
+            ? { ...item, activePaths: [...(item.activePaths ?? []), "/online-orders"] }
+            : item,
+        );
+    }
+  }
   const path = useRouterState().location.pathname;
+  useEffect(() => {
+    setFlyoutGroup(null);
+  }, [path]);
   const locationSearch = useRouterState().location.search as Record<string, unknown>;
   const isActive = (item: NavItem, siblings: readonly NavItem[] = []) =>
     navItemIsActive(item, path, locationSearch, siblings);
@@ -548,8 +603,25 @@ export function AppShell({
         }
         const GroupIcon = g.items.find((item) => item.icon)?.icon;
         return (
-          <Popover key={g.group}>
+          <Popover
+            key={g.group}
+            open={flyoutGroup === g.group}
+            onOpenChange={(open) => {
+              clearFlyoutTimer();
+              if (open) hoverOpenedGroup.current = null;
+              setFlyoutGroup((current) => (open ? g.group : current === g.group ? null : current));
+            }}
+          >
             <PopoverTrigger
+              onPointerEnter={(event) => {
+                if (event.pointerType === "mouse") openFlyout(g.group);
+              }}
+              onPointerLeave={(event) => {
+                if (event.pointerType === "mouse") scheduleFlyoutClose(g.group);
+              }}
+              onClick={(event) => {
+                if (event.detail > 0 && flyoutGroup === g.group) event.preventDefault();
+              }}
               title={g.group}
               aria-label={g.group}
               className={cn(
@@ -564,7 +636,17 @@ export function AppShell({
             <PopoverContent
               side="right"
               align="start"
-              className="w-56 border-border bg-card p-1.5 shadow-lg"
+              onPointerEnter={clearFlyoutTimer}
+              onPointerLeave={(event) => {
+                if (event.pointerType === "mouse") scheduleFlyoutClose(g.group);
+              }}
+              onOpenAutoFocus={(event) => {
+                if (hoverOpenedGroup.current === g.group) event.preventDefault();
+              }}
+              onCloseAutoFocus={(event) => {
+                if (hoverOpenedGroup.current === g.group) event.preventDefault();
+              }}
+              className="max-h-[var(--radix-popover-content-available-height)] w-56 overflow-y-auto border-border bg-card p-1.5 shadow-lg"
             >
               <div className="px-2.5 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 {g.group}
@@ -578,6 +660,7 @@ export function AppShell({
                     to={item.to}
                     {...(item.search ? { search: item.search as never } : {})}
                     aria-current={active ? "page" : undefined}
+                    onClick={() => setFlyoutGroup(null)}
                     className={cn(
                       "flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors",
                       item.child && "ml-4 text-[12px]",
@@ -739,17 +822,34 @@ export function AppShell({
       </Sheet>
 
       <aside
-        className={cn(
-          "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-card transition-[width] duration-200 lg:flex",
-          collapsed ? "w-[68px]" : "w-[236px]",
-        )}
+        className="sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-card lg:flex"
+        style={{
+          width: collapsed
+            ? 68
+            : bare
+              ? `min(${navigationPanel.width}px, max(180px, calc(100vw - 700px)))`
+              : navigationPanel.width,
+        }}
       >
+        {!collapsed && (
+          <PanelResizeHandle
+            label="Resize main navigation"
+            side="left"
+            panel={navigationPanel}
+            style={{ left: "100%" }}
+          />
+        )}
         <div className="flex h-16 items-center gap-2 border-b border-border px-4">
           <Logo compact={collapsed} />
         </div>
         {navContent(collapsed)}
         <button
-          onClick={() => setCollapsed((c) => !c)}
+          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+          onClick={() => {
+            clearFlyoutTimer();
+            setFlyoutGroup(null);
+            toggleNavigation();
+          }}
           className="flex items-center gap-2 border-t border-border px-4 py-3 text-xs font-medium text-muted-foreground hover:text-foreground"
         >
           {collapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
@@ -769,34 +869,38 @@ export function AppShell({
             </button>
             <Logo compact />
           </div>
+          {lockedContext && (
+            <div className="flex min-w-0 items-center gap-2" title={lockedContext.companyName}>
+              <Store className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 leading-tight">
+                <div className="truncate text-[13px] font-semibold">{lockedContext.branch}</div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {lockedContext.companyName}
+                </div>
+              </div>
+            </div>
+          )}
           <button
             onClick={() => setPaletteOpen(true)}
-            className="hidden h-9 min-w-0 items-center gap-2 rounded-md border border-border bg-secondary/60 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary md:flex md:w-9 md:flex-none md:justify-center md:px-2.5 xl:max-w-md xl:flex-1 xl:justify-start xl:px-3"
+            aria-label="Search orders, items, people"
+            className={cn(
+              "hidden h-9 min-w-0 items-center gap-2 rounded-md border border-border bg-secondary/60 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary md:flex md:w-9 md:flex-none md:justify-center md:px-2.5",
+              !bare && "xl:max-w-md xl:flex-1 xl:justify-start xl:px-3",
+            )}
           >
             <Search className="h-4 w-4 shrink-0" />
-            <span className="hidden truncate xl:inline">Search orders, items, people...</span>
-            <kbd className="ml-auto hidden shrink-0 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] font-semibold xl:inline">
-              Ctrl K
-            </kbd>
+            {!bare && (
+              <span className="hidden truncate xl:inline">Search orders, items, people...</span>
+            )}
+            {!bare && (
+              <kbd className="ml-auto hidden shrink-0 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] font-semibold xl:inline">
+                Ctrl K
+              </kbd>
+            )}
           </button>
 
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap">
-            {lockedContext ? (
-              <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-left">
-                <UserCog className="hidden h-4 w-4 text-muted-foreground sm:block" />
-                <div className="min-w-0">
-                  <div className="text-[11px] leading-tight text-muted-foreground">
-                    {lockedContext.companyName}
-                  </div>
-                  <div className="truncate text-[13px] font-semibold leading-tight">
-                    {lockedContext.branch}
-                  </div>
-                </div>
-                <span className="hidden rounded-md bg-secondary px-2 py-1 text-[11px] font-semibold text-muted-foreground sm:inline-flex">
-                  {lockedContext.role}
-                </span>
-              </div>
-            ) : (
+            {lockedContext ? null : (
               <>
                 <div className="hidden items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-left lg:flex">
                   <UserCog className="h-4 w-4 text-muted-foreground" />
@@ -1099,12 +1203,15 @@ export function AppShell({
             >
               <HelpCircle className="h-[18px] w-[18px] text-muted-foreground" />
             </button>
-            <div className="ml-1 hidden items-center gap-2 sm:flex">
+            <div
+              className="ml-1 hidden min-w-0 items-center gap-2 sm:flex"
+              title={`${operatorName} · ${lockedContext?.role ?? role}`}
+            >
               <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">
                 {operatorInitials}
               </div>
-              <div className="hidden leading-tight xl:block">
-                <div className="text-[13px] font-semibold">{operatorName}</div>
+              <div className={cn("hidden min-w-0 leading-tight xl:block", bare && "lg:block")}>
+                <div className="max-w-32 truncate text-[13px] font-semibold">{operatorName}</div>
                 <div className="text-[11px] text-muted-foreground">
                   {lockedContext?.role ?? role}
                 </div>

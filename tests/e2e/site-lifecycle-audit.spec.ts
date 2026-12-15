@@ -392,7 +392,7 @@ test("staff account creation through sale and supervisor business-day close", as
       await cashier.reload();
       await cashier
         .getByRole("row")
-        .filter({ hasText: `Invoice ${bill.id.replace(/^(?:BILL|INV)-/, "")}` })
+        .filter({ hasText: `INV-${bill.id.replace(/^(?:BILL|INV)-/, "")}` })
         .getByRole("button", { name: "Settle", exact: true })
         .click();
       await cashier.getByRole("dialog").getByRole("button", { name: "Cash", exact: true }).click();
@@ -442,7 +442,10 @@ test("staff account creation through sale and supervisor business-day close", as
     await dialog.getByRole("button", { name: "Review confirmation", exact: true }).click();
     await dialog.getByRole("button", { name: "Confirm & Close Business Day", exact: true }).click();
     await expect(
-      manager.getByRole("region", { name: "Daily closing", exact: true }).getByRole("status"),
+      manager
+        .getByRole("region", { name: "Daily closing", exact: true })
+        .getByRole("status")
+        .filter({ hasText: "Day closed" }),
     ).toBeVisible();
     current = await snapshot();
     expect(
@@ -548,7 +551,7 @@ test("Sales subviews and authoritative table setup", async ({ browser }) => {
     await page.goto(path);
     await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
     if (path === "/marketplace")
-      for (const label of ["ORDERS", "MENU SYNC", "EXCEPTIONS"]) {
+      for (const label of ["Orders", "Menu", "Stores", "History", "Needs attention"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
         evidence.push({ path, subview: label });
       }

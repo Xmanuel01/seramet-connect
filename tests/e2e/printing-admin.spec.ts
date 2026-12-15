@@ -288,3 +288,80 @@ test("kitchen display follows the saved branch mode without changing other kitch
     await setMode(originalMode ?? "PRINTER_ONLY");
   }
 });
+
+test("two printers claiming the same station show a fix-it warning instead of breaking the page", async ({
+  browser,
+}) => {
+  if (
+    process.env.SERAMET_E2E !== "true" ||
+    process.env.CI !== "true" ||
+    process.env.SERAMET_E2E_BASE_URL
+  )
+    throw new Error("Disposable loopback-only printing acceptance required");
+  const fixture = JSON.parse(readFileSync(resolve(".seramet/e2e-fixture.json"), "utf8"));
+  if (!/^e2e-[a-f0-9-]+$/.test(fixture.tenantId))
+    throw new Error("Disposable printer fixture required");
+  const context = await browser.newContext();
+  const ids = [randomUUID(), randomUUID()];
+  await context.route("**/api/seramet/**", (route) =>
+    route.continue({
+      headers: {
+        ...route.request().headers(),
+        authorization: `Bearer ${fixture.managerAccessToken}`,
+        "x-seramet-tenant-id": fixture.tenantId,
+        "x-seramet-branch-id": fixture.firstBranchId,
+      },
+    }),
+  );
+  const page = await context.newPage();
+  const call = (method: string, path: string, body?: unknown) =>
+    page.evaluate(
+      async ({ method, path, body }) =>
+        (
+          await fetch(path, {
+            method,
+            headers: { "Content-Type": "application/json" },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          })
+        ).status,
+      { method, path, body },
+    );
+  try {
+    await page.goto("/login");
+    await page.evaluate((fixture) => {
+      sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+      localStorage.setItem("seramet.session.tenant-id", fixture.tenantId);
+      localStorage.setItem("seramet.session.user-id", fixture.userId);
+      localStorage.setItem(
+        "seramet.session.branch-scope.v2",
+        JSON.stringify({ type: "BRANCH", branchId: fixture.firstBranchId }),
+      );
+    }, fixture);
+    // The owner's reported setup: a dispatch and a cashier printer both set to print BAR.
+    for (const [index, name] of ["DISPATCH", "CASHIER"].entries())
+      expect(
+        await call("POST", "/api/seramet/printing/printers", {
+          id: ids[index],
+          branchId: fixture.firstBranchId,
+          name,
+          bridgeId: randomUUID(),
+          transport: "TCP",
+          host: "127.0.0.1",
+          roles: ["BAR"],
+          stations: ["BAR"],
+        }),
+      ).toBe(201);
+    await page.goto("/seramet-printers");
+    // The two printers are named in the order the branch lists them, which is not fixed.
+    await expect(page.getByRole("alert")).toContainText(
+      /(DISPATCH and CASHIER|CASHIER and DISPATCH) are both set to print BAR tickets/,
+    );
+    // The page stays usable, so the conflict can be fixed where it is reported.
+    await expect(page.getByRole("button", { name: "Add printer", exact: true })).toBeVisible();
+    await expect(page.getByText("This page didn't load")).toHaveCount(0);
+  } finally {
+    for (const id of ids)
+      await call("DELETE", `/api/seramet/printing/printers/${id}`).catch(() => undefined);
+    await context.close().catch(() => undefined);
+  }
+});

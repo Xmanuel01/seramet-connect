@@ -3,7 +3,7 @@ import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
 import { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 
 export function ReorderLevelsPanel() {
   const { persistenceMode } = useTransactionEngine();
@@ -68,7 +68,7 @@ export function ReorderLevelsPanel() {
         <Metric label="Stock positions" value={rows.length} />
         <Metric label="Below target" value={belowPar} invert={belowPar > 0} />
         <Metric label="Critical" value={critical} invert={critical > 0} />
-        <Metric label="Suggested order value" value={suggestedValue / 100} money />
+        <Metric label="Suggested order value" value={toMajor(suggestedValue)} money />
       </div>
 
       <Panel className="mt-4">
@@ -121,7 +121,7 @@ export function ReorderLevelsPanel() {
                   {quantity(row.suggested_quantity_minor)}
                 </TD>
                 <TD className="num text-right">
-                  {formatMoney(Number(row.suggested_value_minor ?? 0) / 100)}
+                  {formatMoney(toMajor(Number(row.suggested_value_minor ?? 0)))}
                 </TD>
                 <TD className="text-muted-foreground">{row.preferred_supplier_name ?? "-"}</TD>
                 <TD className="text-muted-foreground">{row.recommendation_mode}</TD>

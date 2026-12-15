@@ -10,6 +10,7 @@ import type {
   ProviderWebhookRequest,
 } from "@/integrations/types";
 import type { IntegrationConnection, ProviderDefinition } from "@/platform/types";
+import { minorDigits } from "@/payments/money";
 
 const uberApiBaseUrls = {
   SANDBOX: "https://test-api.uber.com",
@@ -52,6 +53,9 @@ export const uberEatsDefinition: ProviderDefinition = {
     "SYNC_AVAILABILITY",
     "WEBHOOK_CONFIRMATION",
     "ORDER_READY_NOTIFICATION",
+    // Uber sends order.fulfillment_issues.resolved after a customer accepts a changed cart; the
+    // updated order is fetched and applied through the shared order-modification path.
+    "ORDER_MODIFICATIONS",
   ],
   configurationSchema: {
     externalStoreId: { type: "string" },
@@ -314,7 +318,7 @@ export function createUberEatsAdapter(
               `/v2/eats/stores/${encodeURIComponent(menu.storeId)}/menus`,
               accessToken,
               "PUT",
-              serializeUberMenu(menu, minorUnitFactor(context.connection)),
+              serializeUberMenu(menu),
             ),
           )
         : Promise.resolve(failure("NOT_CONFIGURED", "Uber execution context is required")),
@@ -348,7 +352,9 @@ export function createUberEatsAdapter(
           `/v2/eats/stores/${encodeURIComponent(requiredStoreId(context.connection))}/menus/items/${encodeURIComponent(item.externalItemId)}`,
           accessToken,
           "POST",
-          { price_info: { price: toMinorUnits(item.price, context.connection) } },
+          {
+            price_info: { price: Math.round(item.price * currencyMinorUnitFactor(item.currency)) },
+          },
         ),
       ),
   };
@@ -439,8 +445,13 @@ function normalizeUberOrder(
   const cart = arrayAt(order, "cart", "items") ?? arrayAt(order, "items");
   if (!id || !storeId || !cart)
     return Promise.resolve(failure("VALIDATION", "Uber order details are incomplete"));
+  // Uber sends every amount in the smallest unit of the order's ISO 4217 currency, so the currency
+  // decides how amounts are read. An order without one is refused rather than guessed.
+  const currency = stringAt(order, "payment", "charges", "total", "currency_code")?.toUpperCase();
+  if (!currency || !/^[A-Z]{3}$/.test(currency))
+    return Promise.resolve(failure("VALIDATION", "Uber order total has no currency"));
 
-  const factor = minorUnitFactor(connection);
+  const factor = currencyMinorUnitFactor(currency);
   const items = cart.map((entry, index) => normalizeUberItem(entry, index, factor));
   const itemsTotal = items.reduce((sum, item) => sum + item.total, 0);
   const subtotal =
@@ -514,7 +525,6 @@ function normalizeUberOrder(
     (Boolean(uberReadyAt) &&
       Number.isFinite(placedAt) &&
       Date.parse(uberReadyAt!) - placedAt >= scheduledReadyLeadMs);
-  const currency = stringAt(order, "payment", "charges", "total", "currency_code") ?? "KES";
 
   return Promise.resolve({
     ok: true,
@@ -618,8 +628,10 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
       },
     );
   });
+  const publishedInternalId = stringAt(item, "external_data");
   return {
-    externalItemId: stringAt(item, "id") ?? stringAt(item, "external_data") ?? `unmapped-${index}`,
+    externalItemId: stringAt(item, "id") ?? publishedInternalId ?? `unmapped-${index}`,
+    ...(publishedInternalId ? { publishedInternalId } : {}),
     name: stringAt(item, "title") ?? stringAt(item, "name") ?? "External item",
     quantity,
     unitPrice,
@@ -629,14 +641,21 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
   };
 }
 
-export function serializeUberMenu(menu: NormalizedMarketplaceMenu, factor = 100) {
+export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
+  const factor = currencyMinorUnitFactor(menu.currency);
   const locale = menu.locale.replace("-", "_").toLowerCase();
   const translated = (value: string) => ({ translations: { [locale]: value } });
   const categoryId = (internalId: string) =>
     menu.categories.find((category) => category.internalId === internalId)?.externalId ??
     internalId;
-  const itemId = (internalId: string) =>
-    menu.items.find((item) => item.internalId === internalId)?.externalId ?? internalId;
+  // Must match the id menu sync stores in the ITEM mapping (externalId ?? sku ?? internalId),
+  // otherwise orders for published items come back with ids nothing maps.
+  const publishedItemId = (item: NormalizedMarketplaceMenu["items"][number]) =>
+    item.externalId ?? item.sku ?? item.internalId;
+  const itemId = (internalId: string) => {
+    const item = menu.items.find((entry) => entry.internalId === internalId);
+    return item ? publishedItemId(item) : internalId;
+  };
   const modifierGroupId = (internalId: string) =>
     menu.modifierGroups.find((group) => group.internalId === internalId)?.externalId ?? internalId;
   const modifierItems = menu.modifierGroups.flatMap((group) =>
@@ -674,7 +693,7 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu, factor = 100)
     })),
     items: [
       ...menu.items.map((item) => ({
-        id: item.externalId ?? item.internalId,
+        id: publishedItemId(item),
         external_data: item.internalId,
         title: translated(item.name),
         ...(item.description ? { description: translated(item.description) } : {}),
@@ -776,6 +795,7 @@ function uberEventType(value: string) {
     return "ORDER_CREATED" as const;
   if (value === "orders.cancel" || value === "orders.failure") return "ORDER_CANCELLED" as const;
   if (value === "orders.release") return "ORDER_RELEASED" as const;
+  if (value === "order.fulfillment_issues.resolved") return "ORDER_UPDATED" as const;
   if (value === "store.provisioned") return "STORE_CONNECTED" as const;
   if (value === "store.deprovisioned") return "STORE_DISCONNECTED" as const;
   if (value === "store.status.changed") return "STORE_STATUS_CHANGED" as const;
@@ -838,12 +858,9 @@ function requiredStoreId(connection: IntegrationConnection) {
   if (!value) throw new Error("Uber externalStoreId is required");
   return value;
 }
-function minorUnitFactor(connection: IntegrationConnection) {
-  const value = Number(connection.configuration["currencyMinorUnitFactor"] ?? 100);
-  return Number.isFinite(value) && value > 0 ? value : 100;
-}
-function toMinorUnits(value: number, connection: IntegrationConnection) {
-  return Math.round(value * minorUnitFactor(connection));
+/** Uber amounts are in the smallest unit of the ISO 4217 currency: 100 for KES or USD, 1 for UGX. */
+function currencyMinorUnitFactor(currency: string) {
+  return 10 ** minorDigits(currency);
 }
 function recordValue(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)

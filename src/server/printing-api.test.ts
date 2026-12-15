@@ -17,6 +17,7 @@ import { printerConfigurationSchema } from "@/printing/printer-configuration";
 import { createEmptyTransactionState } from "@/lib/transaction-engine";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import { loadTenantConfigurationState } from "@/server/database/authoritative-configuration";
+import { validateRenderJob } from "../../printing-core/thermal-layout.mjs";
 
 vi.mock("@/lib/seramet-auth", async (original) => ({
   ...(await original<object>()),
@@ -981,6 +982,60 @@ it("saves company and branch receipt logos, prints the branch one on bills and r
   ]);
 });
 
+it("prints the logo on typeset (image-mode) receipts for bridges that report RICH_LOGO", async () => {
+  // Regression: v3 typeset receipts used to drop the saved logo on every image printer.
+  await handlePrintingApi(
+    logoRequest("PUT", { scope: "BRANCH", logo: sampleLogo }),
+    env(),
+    repository,
+  );
+  const raster = {
+    command: "GS_V_0",
+    printableWidthDots: 576,
+    dpi: 203,
+    maxBandHeight: 128,
+    maxHeightDots: 8192,
+    maxBytes: 524288,
+  };
+  const printer = (
+    await (await handlePrintingApi(
+      request("printers", { ...configuration(), renderingMode: "RASTER_ESC_POS", raster }),
+      env(),
+      repository,
+    ))!.json()
+  ).printer;
+  const authorize = async (testKind: string, bridgeFeatures?: string[]) =>
+    JSON.parse(
+      Buffer.from(
+        (
+          await (await handlePrintingApi(
+            request("authorize", {
+              printerId: printer.id,
+              documentType: "TEST",
+              recordId: crypto.randomUUID(),
+              testKind,
+              ...(bridgeFeatures ? { bridgeFeatures } : {}),
+            }),
+            env(),
+            repository,
+          ))!.json()
+        ).authorization.payload,
+        "base64url",
+      ).toString("utf8"),
+    );
+  const current = await authorize("RECEIPT", ["RICH_LOGO"]);
+  expect(current.v).toBe(3);
+  expect(current.logo).toEqual(sampleLogo);
+  // The signed envelope is one the bridge accepts and prints.
+  expect(() => validateRenderJob(current)).not.toThrow();
+  // Older bridges refuse a v3 logo, so they still get the receipt without it.
+  const older = await authorize("RECEIPT");
+  expect(older.v).toBe(3);
+  expect(older.logo).toBeUndefined();
+  // Kitchen tickets never carry the logo.
+  expect((await authorize("FOOD_KOT", ["RICH_LOGO"])).logo).toBeUndefined();
+});
+
 it("keeps logos out of settings snapshots and refuses bad images and missing rights", async () => {
   await expect(
     handlePrintingApi(
@@ -1011,6 +1066,55 @@ it("keeps logos out of settings snapshots and refuses bad images and missing rig
   // Anyone who can open the Printers page can see the current logo.
   const seen = await (await handlePrintingApi(logoRequest("GET"), env(), repository))!.json();
   expect(seen.branch).toMatchObject(sampleLogo);
+});
+
+it("saves how customers pay the branch by M-Pesa for its receipts, with an audit record", async () => {
+  const put = (body: unknown) =>
+    handlePrintingApi(
+      new Request("http://localhost/api/seramet/printing/receipt-payment", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env(),
+      repository,
+    );
+  const metadata = async () => {
+    const row = await db
+      .prepare("SELECT payload_json FROM branches WHERE tenant_id=? AND id=?")
+      .bind(actor.tenantId, branchId)
+      .first<{ payload_json: string }>();
+    return JSON.parse(row!.payload_json).metadata ?? {};
+  };
+  const saved = await put({ method: "PAYBILL", number: "247247", accountNumber: "MONA-01" });
+  expect(saved!.status).toBe(200);
+  expect((await metadata()).receiptPayment).toEqual({
+    method: "PAYBILL",
+    number: "247247",
+    accountNumber: "MONA-01",
+  });
+  expect((await put({ method: "POCHI", number: "254712345678" }))!.status).toBe(200);
+  expect((await metadata()).receiptPayment).toEqual({ method: "POCHI", number: "0712 345 678" });
+  const audit = await db
+    .prepare("SELECT COUNT(*) n FROM audit_events WHERE action='RECEIPT_PAYMENT_SET'")
+    .first<{ n: number }>();
+  expect(audit!.n).toBe(2);
+
+  await expect(put({ method: "TILL", number: "12" })).rejects.toMatchObject({
+    status: 400,
+    message: "Enter the till number: 5 to 7 digits.",
+  });
+  await expect(put({ method: "CARD" })).rejects.toMatchObject({ status: 400 });
+  await expect(
+    put({ branchId: crypto.randomUUID(), method: "TILL", number: "4235484" }),
+  ).rejects.toMatchObject({ status: 403 });
+  // Removing it leaves the branch's other settings alone.
+  expect((await put({ method: "NONE" }))!.status).toBe(200);
+  expect((await metadata()).receiptPayment).toBeUndefined();
+  actor.permissions = [permissions.settingsHardwareView];
+  await expect(put({ method: "TILL", number: "4235484" })).rejects.toMatchObject({
+    status: 403,
+  });
 });
 
 it("saves how kitchen orders reach the kitchen for the manager's branch, with an audit record", async () => {
