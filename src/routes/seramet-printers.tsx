@@ -4,6 +4,7 @@ import { Activity, Printer } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { PrinterAdministration } from "@/components/app/PrinterAdministration";
 import { ReceiptLogoPanel } from "@/components/app/ReceiptLogoPanel";
+import type { PrintableReceiptLogo } from "@/lib/receipt-logo";
 import { KitchenModeChooser } from "@/components/app/KitchenModeChooser";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { KitchenPrintBypassPanel } from "@/components/app/KitchenPrintBypassPanel";
@@ -125,6 +126,8 @@ function SerametPrinters() {
     printers: [],
   });
   const [notice, setNotice] = useState("");
+  // The logo the signed-in branch prints; previews of other branches show none.
+  const [receiptLogo, setReceiptLogo] = useState<PrintableReceiptLogo | undefined>();
   const [kotRecoveryBusy, setKotRecoveryBusy] = useState(false);
   const kotActionRef = useRef(false);
   const [kotRecoveryReason, setKotRecoveryReason] = useState("");
@@ -678,7 +681,10 @@ function SerametPrinters() {
         </div>
       </Panel>
 
-      <ReceiptLogoPanel businessName={profile.printIdentity.businessName} />
+      <ReceiptLogoPanel
+        businessName={profile.printIdentity.businessName}
+        onInUseChange={setReceiptLogo}
+      />
 
       <details className="mb-4 rounded-lg border border-border bg-card">
         <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
@@ -702,7 +708,10 @@ function SerametPrinters() {
               </p>
               {customerPreviews?.[template.documentType]?.rich ? (
                 <div className="mt-3 max-h-96 overflow-auto">
-                  <RichDocumentPreview document={customerPreviews[template.documentType].rich!} />
+                  <RichDocumentPreview
+                    document={customerPreviews[template.documentType].rich!}
+                    logo={branch === activeBranch ? receiptLogo : undefined}
+                  />
                 </div>
               ) : (
                 <pre className="mt-3 max-h-56 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-[10px] leading-none text-foreground">

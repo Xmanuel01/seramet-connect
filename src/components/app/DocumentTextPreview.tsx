@@ -1,20 +1,32 @@
 import { useEffect, useRef, useState } from "react";
 import { solidRules } from "../../../printing-core/solid-rules.mjs";
-import { renderRichDocument, type RichDocument } from "../../../printing-core/rich-render.mjs";
+import {
+  renderRichDocument,
+  withLogo,
+  type RichDocument,
+  type RichLogo,
+} from "../../../printing-core/rich-render.mjs";
 
 const PREVIEW_DOTS = { "80mm": 576, "58mm": 384 } as const;
 
 /**
  * The approved typeset document, drawn from the same bitmap the print bridge
- * sends to an image-mode printer, one dot per pixel.
+ * sends to an image-mode printer, one dot per pixel. A receipt logo is composed
+ * the way the bridge composes it, so the preview shows it where it prints.
  */
-export function RichDocumentPreview({ document }: { document: RichDocument }) {
+export function RichDocumentPreview({
+  document,
+  logo,
+}: {
+  document: RichDocument;
+  logo?: RichLogo;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const element = canvas.current;
     const context = element?.getContext("2d");
     if (!element || !context) return;
-    const bitmap = renderRichDocument(document, PREVIEW_DOTS[document.paper]);
+    const bitmap = renderRichDocument(withLogo(document, logo), PREVIEW_DOTS[document.paper]);
     element.width = bitmap.width;
     element.height = bitmap.height;
     const image = context.createImageData(bitmap.width, bitmap.height);
@@ -27,7 +39,7 @@ export function RichDocumentPreview({ document }: { document: RichDocument }) {
         image.data[i + 3] = 255;
       }
     context.putImageData(image, 0, 0);
-  }, [document]);
+  }, [document, logo]);
   return (
     <div className="min-w-0 w-full" data-testid="document-preview">
       <canvas
