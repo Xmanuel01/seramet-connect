@@ -109,6 +109,7 @@ export class InventoryIntelligenceService {
   constructor(
     private readonly db: D1Database,
     private readonly actor: ServerActor,
+    private readonly prepLifecycle = false,
   ) {}
 
   private async assertActiveProcurementWarehouse(branchId: string, warehouseId: string) {
@@ -3085,9 +3086,13 @@ export class InventoryIntelligenceService {
   private async productionBatchForAction(batchId: string) {
     const batch = await this.db
       .prepare(
-        `SELECT id,branch_id,warehouse_id,recipe_version_id,planned_quantity_minor,
-                output_item_id,status,business_date,yield_variance_bps
-           FROM production_batches WHERE tenant_id=? AND id=?`,
+        `SELECT b.id,b.branch_id,b.warehouse_id,b.recipe_version_id,b.planned_quantity_minor,
+                b.output_item_id,b.status,b.business_date,b.yield_variance_bps,
+                p.id AS linked_prep_id
+           FROM production_batches b
+           LEFT JOIN production_prep_recommendations p
+             ON p.tenant_id=b.tenant_id AND p.production_batch_id=b.id
+           WHERE b.tenant_id=? AND b.id=?`,
       )
       .bind(this.actor.tenantId, batchId)
       .first<{
@@ -3100,9 +3105,16 @@ export class InventoryIntelligenceService {
         status: string;
         business_date: string;
         yield_variance_bps: number | null;
+        linked_prep_id: string | null;
       }>();
     if (!batch)
       throw new ServerOperationError("VALIDATION_FAILED", 404, "Production batch not found");
+    if (batch.linked_prep_id && !this.prepLifecycle)
+      throw new ServerOperationError(
+        "INVALID_STATE_TRANSITION",
+        409,
+        "This batch is linked to Prep. Update it from the Prep list to keep both records consistent.",
+      );
     return batch;
   }
 
