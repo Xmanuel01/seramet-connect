@@ -86,6 +86,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
   const zone = branch?.timezone ?? timeZone;
   const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
   const today = useBusinessToday(cutoff, zone);
+
   const stamp = (value: string) => formatDateTime(value, undefined, undefined, zone);
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
   const scopeRef = useRef(scope);
@@ -93,6 +94,9 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
   const [askReason, reasonDialog] = useReasonPrompt();
   const { command } = useCrmApi();
   const { state } = useTransactionEngine();
+  const dayClosed = (state.paymentOperations?.dayCloses ?? []).some(
+    (day) => day.branchId === branchId && day.businessDate === today && day.status === "CLOSED",
+  );
   const [businessDate, setBusinessDate] = useState("");
   const path = `/api/seramet/guest-admin/host?branchId=${encodeURIComponent(branchId)}${businessDate ? `&businessDate=${encodeURIComponent(businessDate)}` : ""}`;
   const query = useCrmQuery<HostResponse>(path);
@@ -400,9 +404,9 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
                     {table.area ?? "Dining"} · {table.seats} seats
                   </p>
                   <ServiceTimer
-                    openedAt={table.opened_at && isCurrentServiceDay(table.opened_at, today, zone, cutoff) ? table.opened_at : null}
-                    bookedAt={table.status === "RESERVED" && table.booked_at && isCurrentServiceDay(table.booked_at, today, zone, cutoff) ? table.booked_at : null}
-                    orders={activeTableOrders(state.orders, branchId, table.code).filter((order) => isCurrentServiceDay(order.createdAt, today, zone, cutoff))}
+                    openedAt={!dayClosed && table.opened_at && isCurrentServiceDay(table.opened_at, today, zone, cutoff) ? table.opened_at : null}
+                    bookedAt={!dayClosed && table.status === "RESERVED" && table.booked_at && isCurrentServiceDay(table.booked_at, today, zone, cutoff) ? table.booked_at : null}
+                    orders={dayClosed ? [] : activeTableOrders(state.orders, branchId, table.code).filter((order) => isCurrentServiceDay(order.createdAt, today, zone, cutoff))}
                   />
                   {table.opened_at && <p className="mt-1 text-[11px] text-muted-foreground">Opened {stamp(table.opened_at)}</p>}
                   {table.opened_at && !isCurrentServiceDay(table.opened_at, today, zone, cutoff) && <p className="text-[11px] text-warning">Previous-day session · review before clearing</p>}
