@@ -214,6 +214,58 @@ describe("authoritative invoice recognition", () => {
     ).toEqual({ source_type: "POS_INVOICE", source_id: "invoice-1", status: "POSTED" });
   });
 
+  it("stores the invoice's lines with each line's share of tax", async () => {
+    const state = createEmptyTransactionState(tenantId);
+    state.bills.push({
+      ...invoice(),
+      orderIds: ["order-1"],
+      lines: [
+        {
+          id: "l1",
+          productId: "menu-chapati",
+          name: "Chapati",
+          category: "Sides",
+          quantity: 2,
+          unitPrice: 30,
+        },
+        {
+          id: "l2",
+          productId: "menu-tea",
+          name: "Tea",
+          category: "Drinks",
+          quantity: 1,
+          unitPrice: 40,
+        },
+      ],
+    });
+    await repo.saveState(state, actor, "Issue invoice with lines");
+    const lines = await db
+      .prepare(
+        `SELECT id,order_id,description,quantity_minor,amount_minor,tax_minor,payload_json
+         FROM invoice_lines WHERE tenant_id=? AND invoice_id=? ORDER BY id`,
+      )
+      .bind(tenantId, "invoice-1")
+      .all<{
+        id: string;
+        order_id: string;
+        description: string;
+        quantity_minor: number;
+        amount_minor: number;
+        tax_minor: number;
+        payload_json: string;
+      }>();
+    const rows = lines.results ?? [];
+    expect(rows.map((row) => [row.id, row.order_id, row.description])).toEqual([
+      ["invoice-1:l1", "order-1", "Chapati"],
+      ["invoice-1:l2", "order-1", "Tea"],
+    ]);
+    expect(rows[0]!.quantity_minor).toBe(2_000_000);
+    // Net sales 10,000 and tax 1,400 split across the lines exactly.
+    expect(rows.reduce((sum, row) => sum + row.amount_minor - row.tax_minor, 0)).toBe(10000);
+    expect(rows.reduce((sum, row) => sum + row.tax_minor, 0)).toBe(1400);
+    expect(JSON.parse(rows[1]!.payload_json)).toMatchObject({ productId: "menu-tea" });
+  });
+
   it("collects disposable cash through the existing orchestrator without recognizing revenue twice", async () => {
     let state = await issued();
     const orchestrator = new PaymentOrchestrator();
