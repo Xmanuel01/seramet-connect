@@ -83,6 +83,48 @@ Pre-deploy baseline (2026-12-14 17:50:56 UTC): `runtime_statements` 2,949,625,
 slower than job claims, and runtime statements per day fall accordingly. Cloudflare's own
 Hyperdrive metrics for the configuration show the daily query count directly.
 
+## After deploy (2026-12-15)
+
+PR #313 merged and deployed 05:15–05:16 UTC (merge `3928b3f`); PR #337 deployed on top at
+09:21. Read-only `pg_stat_statements` samples:
+
+| Window (UTC) | Statements | Pace      | Settings reloads | Logged-in requests | Notes                                |
+| ------------ | ---------- | --------- | ---------------- | ------------------ | ------------------------------------ |
+| 08:57–09:08  | 971        | ~132k/day | 12               | n/a                | morning traffic                      |
+| 09:08–09:19  | 828        | ~110k/day | 4 (≈13%)         | 44                 | fairest post-deploy window           |
+| 09:19–09:26  | 2,270      | burst     | 34               | ~160               | includes the 09:21 deploy of PR #337 |
+
+Verified:
+
+- The combined sweep query runs once a minute (`combined_probe` count grew by one per minute
+  after 05:16), so the cron change is live.
+- Settings reloads fell from about a third of statements to about 13% in a quiet window, but
+  they still burst after every deploy and when traffic spikes: each new Worker instance starts
+  with an empty in-memory cache.
+- User traffic has grown: logged-in requests ran at roughly 12–18k/day this morning against
+  ~900/day on the 33-day average. Each costs about 5–6 statements of identity, revision and
+  schema checks before any page work, so request volume now drives most usage.
+- At business-hours pace the account is still around or above 100,000 statements/day.
+- Every statement counts toward the limit, cached or not, including `BEGIN`/`COMMIT`
+  ([Cloudflare pricing FAQ](https://developers.cloudflare.com/hyperdrive/platform/pricing/)).
+  The limit is per account: the account also has the `seramet-staging` and
+  `xmanuel01-seramet-connect` Workers and two more Hyperdrive configs
+  (`seramet-staging-db`, and `seramet-production-db` pointing at a database outside the
+  "Seramet POS" project). Whether they still send queries was not verified (needs the
+  per-config Hyperdrive metrics in the Cloudflare dashboard).
+
+Not verified: the exact daily count Cloudflare enforces (only visible in Cloudflare's Hyperdrive
+metrics), and how much of each day falls in busy hours.
+
+Next code candidates (not started; each needs its own design and tests):
+
+1. Share the loaded configuration across Worker instances (for example the Workers Cache API
+   keyed by restaurant and configuration revision) so a cold instance skips the ~26-statement
+   reload. It holds users and roles, so it needs a security review and an architecture
+   decision.
+2. Cut per-request identity overhead (session, identity facts, configuration revision and the
+   per-minute schema check are separate statements).
+
 ## Open items (owner decisions)
 
 See TD-312-hourly-recalculations, TD-312-summary-dispatch and PRR-312-hyperdrive-budget in the
@@ -97,5 +139,9 @@ registers. In short:
 2. The end-of-day summary check runs a job every 5 minutes for a restaurant with recipients,
    though a send is due once a day per branch. Deciding "due" inside the sweep would remove
    ~280 jobs/day per such restaurant.
-3. The Free plan's 100,000/day limit is shared by everything; usage scales with restaurant
-   count. Upgrading to Workers Paid removes the hard daily cap. That is a billing decision.
+3. The Free plan's 100,000/day limit is shared by everything in the account; usage scales with
+   restaurants and their traffic. Post-deploy samples are still near or above the limit in
+   business hours, so upgrading to Workers Paid (no daily query cap) is the only change that
+   removes the outage risk outright. That is a billing decision.
+4. Confirm whether the staging Worker, the older `xmanuel01-seramet-connect` Worker and the
+   unused Hyperdrive configs still send queries, and retire what is not needed.
