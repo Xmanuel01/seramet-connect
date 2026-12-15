@@ -8,6 +8,7 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { getSerametAccessToken } from "@/lib/access-token";
 import type { PayrollAttendanceRow } from "@/server/payroll-attendance";
+import { PayrollRunPanel } from "@/finance/PayrollRunPanel";
 import { majorFromMinor, minorDigits, parseMajorAmount } from "@/payments/money";
 
 export const Route = createFileRoute("/payroll")({
@@ -241,16 +242,16 @@ function Payroll() {
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Metric label="Employees" value={rows.length} />
-            <Metric label="Monthly pay" value={Math.round(total("basePay"))} money />
+            <Metric label="Monthly pay" value={total("basePay")} money />
             <Metric
               label="Late deductions"
-              value={Math.round(total("lateDeduction"))}
+              value={total("lateDeduction")}
               money
               invert={total("lateDeduction") > 0}
             />
             <Metric
               label="Net pay"
-              value={Math.round(total("netPay"))}
+              value={total("netPay")}
               money
               info="Monthly pay less late minutes at each employee's per-minute rate (26 days of 8 hours). Taxes and statutory deductions aren't included."
             />
@@ -334,6 +335,12 @@ function Payroll() {
               </tbody>
             </table>
           </Panel>
+          <PayrollRunPanel
+            key={`${activeTenantId}:${branchId}:${month}`}
+            month={month}
+            staff={rows.map((row) => ({ id: row.id, name: row.name }))}
+            canManage={canEditPay}
+          />
         </>
       )}
     </AppShell>

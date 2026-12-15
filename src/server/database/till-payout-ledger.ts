@@ -43,7 +43,7 @@ export function isTillPayout(movement: { type?: unknown; paymentTransactionId?: 
   );
 }
 
-type MappedAccount = {
+export type MappedAccount = {
   mapping_key: string;
   scope_key: string;
   account_id: string;
@@ -53,14 +53,15 @@ type MappedAccount = {
   branch_id: string | null;
 };
 
-const refuse = (message: string) => new ServerOperationError("VALIDATION_FAILED", 409, message);
+export const refuse = (message: string) =>
+  new ServerOperationError("VALIDATION_FAILED", 409, message);
 
 /**
  * The approved account mapped for a key at the branch, falling back to the restaurant-wide
  * mapping. The account must be active, of an allowed type, in the restaurant currency and
  * either restaurant-wide or this branch's own.
  */
-function resolveMapping(
+export function resolveMapping(
   rows: readonly MappedAccount[],
   input: { key: string; branchId: string; currency: string; types: readonly string[] },
 ) {
@@ -77,7 +78,7 @@ function resolveMapping(
     (chosen.branch_id !== null && chosen.branch_id !== input.branchId)
   ) {
     throw refuse(
-      `The account mapped for ${input.key === "CASH" ? "cash" : input.key === TILL_PAYOUT_MAPPING_KEY ? "till payouts" : "cash over and short"} cannot take this entry; fix it in Setup Centre`,
+      `The account mapped for ${input.key.toLowerCase().replaceAll("_", " ")} cannot take this entry; fix it in Setup Centre`,
     );
   }
   return chosen.account_id;
@@ -203,7 +204,7 @@ export async function tillPayoutJournalStatements(
  * insert: if someone maps the account at the same moment, the unique key aborts this whole
  * batch and the payout is retried against the mapping they chose.
  */
-type StandardAccount = {
+export type StandardAccount = {
   code: string;
   name: string;
   accountType: string;
@@ -224,7 +225,7 @@ async function tillPayoutAccountStatements(
   });
 }
 
-async function standardAccountStatements(
+export async function standardAccountStatements(
   db: D1Database,
   input: { tenantId: string; currency: string; actorId: string; stamp: string },
   spec: StandardAccount,

@@ -87,6 +87,7 @@ import { readWorkerVersion } from "@/server/deployment-identity";
 import { handlePrepApi } from "@/server/prep-api";
 import { handleManagementApi } from "@/server/management-api";
 import { handleFinanceApi } from "@/server/finance-api";
+import { handleBooksApi } from "@/server/books-api";
 import { handleDocumentsApi } from "@/server/documents-api";
 import { handleDailyClosingApi } from "@/server/daily-closing-api";
 import { handleDocumentEmailApi } from "@/server/document-email-api";
@@ -349,6 +350,8 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
     if (prepResponse) return prepResponse;
     const managementResponse = await handleManagementApi(request, env);
     if (managementResponse) return managementResponse;
+    const booksResponse = await handleBooksApi(request, env);
+    if (booksResponse) return booksResponse;
     const financeResponse = await handleFinanceApi(request, env);
     if (financeResponse) return financeResponse;
     const documentsResponse = await handleDocumentsApi(request, env);
@@ -1026,6 +1029,28 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       );
       return json(result.body, result.status);
     }
+    // The database refuses entries dated in a closed day or month; say so plainly.
+    const raw = error instanceof Error ? error.message : String(error);
+    if (raw.includes("PERIOD_CLOSED"))
+      return json(
+        {
+          ok: false,
+          code: "PERIOD_CLOSED",
+          message:
+            "That month's books are closed. Date this in an open month, or ask finance to reopen the month with a reason.",
+        },
+        409,
+      );
+    if (raw.includes("BUSINESS_DATE_CLOSED"))
+      return json(
+        {
+          ok: false,
+          code: "BUSINESS_DATE_CLOSED",
+          message:
+            "That business day is closed. Record this on an open day, or reopen the day with a reason.",
+        },
+        409,
+      );
     console.error(error);
     return json({ ok: false, message: "Seramet API failure" }, 500);
   }

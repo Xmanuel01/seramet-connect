@@ -22,6 +22,9 @@ import { FinancialLedgerService } from "@/finance/financial-ledger-service";
 import { DocumentListService } from "@/server/documents-api";
 import { balanceSheet, profitAndLoss } from "@/finance/StatementsPage";
 import { SerametPrintService } from "@/lib/seramet-print-service";
+import { PeriodCloseService } from "@/finance/period-close-service";
+import { PayrollLedgerService } from "@/finance/payroll-ledger-service";
+import { postedJournalStatements } from "@/server/database/posted-journal";
 import { receiptRecordToPrintOrder } from "@/lib/print-order-adapter";
 
 // A whole trading day through the same server commands the till sends, with ledger posting
@@ -399,4 +402,158 @@ describe("a full trading month", () => {
       30,
     );
   }, 240_000);
+});
+
+describe("closing a month with payroll", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("books payroll and advances, closes the month, locks it and reopens it with a reason", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const exec = (sql: string, ...values: unknown[]) =>
+      db
+        .prepare(sql)
+        .bind(...values)
+        .run();
+    // A cook on 30,000.00 a month, with the cash and clearing accounts Setup Centre maps.
+    await exec(
+      "INSERT INTO users (tenant_id,id,name,active,payload_json,created_at,updated_at) VALUES (?,?,'Amina Cook',1,'{}',?,?)",
+      tenantId,
+      "cook-1",
+      "2026-10-01T00:00:00Z",
+      "2026-10-01T00:00:00Z",
+    );
+    await exec(
+      "INSERT INTO user_branches (tenant_id,user_id,branch_id) VALUES (?,?,?)",
+      tenantId,
+      "cook-1",
+      branchId,
+    );
+    await exec(
+      "INSERT INTO user_primary_branches (tenant_id,user_id,branch_id,assigned_at) VALUES (?,?,?,?)",
+      tenantId,
+      "cook-1",
+      branchId,
+      "2026-10-01T00:00:00Z",
+    );
+    tradeOn("2026-11-03");
+    await run("setEmployeeNetPay", {
+      employeeId: "cook-1",
+      netMonthlyPay: 30_000,
+      name: "Amina Cook",
+      branchId,
+      branch: branchId,
+    });
+    for (const date of ["2026-11-03", "2026-11-04"]) {
+      tradeOn(date);
+      await issue(invoice(`n-${date}`, 500_000));
+      const drawer = await openDrawer(100_000);
+      await payCash(`n-${date}`, 500_000);
+      await closeDay(drawer);
+    }
+    const payroll = new PayrollLedgerService(db, actor);
+    const months = new PeriodCloseService(db, actor);
+
+    // A 5,000.00 cash advance on the 10th.
+    tradeOn("2026-11-10");
+    await payroll.advance(
+      branchId,
+      {
+        userId: "cook-1",
+        amountMinor: 500_000,
+        source: "CASH",
+        reference: "",
+        reason: "School fees",
+        requestKey: "advance-0001",
+      },
+      "corr-advance",
+    );
+    expect(await accountMinor("account-standard-1250")).toBe(500_000);
+
+    // The month cannot close before it ends.
+    tradeOn("2026-11-20");
+    const early = await months.review(branchId, "2026-11");
+    expect(early.checks.map((check) => check.code)).toContain("MONTH_NOT_ENDED");
+
+    // On 1 December: payroll must be approved before the month closes.
+    tradeOn("2026-12-01");
+    const pending = await months.review(branchId, "2026-11");
+    expect(pending.canClose).toBe(false);
+    expect(pending.checks.map((check) => check.code)).toEqual(["PAYROLL_NOT_APPROVED"]);
+    await expect(months.close(branchId, "2026-11", true)).rejects.toThrow(/payroll/i);
+
+    const approved = await payroll.approve(branchId, "2026-11", "corr-payroll");
+    expect(approved.run).toMatchObject({
+      status: "APPROVED",
+      grossMinor: 3_000_000,
+      advancesMinor: 500_000,
+      netMinor: 2_500_000,
+    });
+    // Approving twice books nothing more.
+    await payroll.approve(branchId, "2026-11", "corr-payroll-2");
+    expect(await accountMinor("account-standard-6400")).toBe(3_000_000);
+    expect(await accountMinor("account-standard-1250")).toBe(0);
+    expect(await accountMinor("account-standard-2200")).toBe(-2_500_000);
+
+    const ready = await months.review(branchId, "2026-11");
+    expect(ready.checks.filter((check) => check.blocking)).toEqual([]);
+    expect(ready.checks.map((check) => check.code)).toContain("PAYROLL_NOT_PAID");
+    const closed = await months.close(branchId, "2026-11", true);
+    expect(closed.record).toMatchObject({ status: "CLOSED" });
+    // Sales 10,000.00 less wages 30,000.00.
+    expect(closed.record!.snapshot).toMatchObject({
+      incomeMinor: 1_000_000,
+      expenseMinor: 3_000_000,
+      netResultMinor: -2_000_000,
+      closedDays: 2,
+    });
+
+    // Nothing more can be booked into November, and its days stay closed.
+    await expect(
+      db.batch(
+        postedJournalStatements(db, {
+          tenantId,
+          id: "late-entry",
+          branchId,
+          sourceType: "MANUAL",
+          sourceId: "late",
+          businessDate: "2026-11-15",
+          description: "Late entry",
+          correlationId: "late",
+          currency: "KES",
+          payload: {},
+          stamp: new Date().toISOString(),
+          lines: [
+            { accountId: "drawer-cash", debitMinor: 100, creditMinor: 0 },
+            { accountId: "revenue", debitMinor: 0, creditMinor: 100 },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/PERIOD_CLOSED/);
+    const novemberDay = (await repo.loadState(tenantId)).paymentOperations!.dayCloses.find(
+      (day) => day.businessDate === "2026-11-03",
+    )!;
+    await expect(
+      run("reopenDay", { dayCloseId: novemberDay.id, reason: "Recount the drawer" }),
+    ).rejects.toThrow();
+
+    // Wages paid by M-Pesa in December clear what November owes.
+    const paid = await payroll.pay(
+      branchId,
+      "2026-11",
+      { source: "PAYMENT_CLEARING", reference: "SKL4XYZ" },
+      "corr-pay",
+    );
+    expect(paid.run).toMatchObject({ status: "PAID", paymentReference: "SKL4XYZ" });
+    expect(await accountMinor("account-standard-2200")).toBe(0);
+    expect(await accountMinor("clearing")).toBe(-2_500_000);
+
+    // Reopening needs a reason and lets November take entries again.
+    await expect(months.reopen(branchId, "2026-11", "")).rejects.toThrow(/why/);
+    const reopened = await months.reopen(branchId, "2026-11", "Supplier bill arrived late");
+    expect(reopened.record).toMatchObject({
+      status: "REOPENED",
+      reopenReason: "Supplier bill arrived late",
+    });
+    expect(reopened.record!.history.map((row) => row.action)).toEqual(["CLOSED", "REOPENED"]);
+  });
 });

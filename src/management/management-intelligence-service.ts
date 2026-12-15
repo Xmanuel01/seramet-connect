@@ -1225,13 +1225,24 @@ export class ManagementIntelligenceService {
   }
 
   private async calculateStaff(branch: BranchRow, businessDate: string): Promise<StaffMetric[]> {
-    const [attendance, orders] = await Promise.all([
+    const [legacyAttendance, clockIns, orders] = await Promise.all([
       this.db
         .prepare(
           `SELECT a.employee_id,a.clock_in_at,a.clock_out_at,a.payload_json,
                   e.payload_json AS employee_payload,e.employee_number
            FROM attendance a JOIN employees e ON e.tenant_id=a.tenant_id AND e.id=a.employee_id
            WHERE a.tenant_id=? AND a.branch_id=? AND a.business_date=?`,
+        )
+        .bind(this.actor.tenantId, branch.id, businessDate)
+        .all<JsonRow>(),
+      // Staff clock in and out on the Attendance page; those sessions are the shifts worked.
+      this.db
+        .prepare(
+          `SELECT s.user_id AS employee_id,s.clock_in_at,s.clock_out_at,s.minutes_late,
+                  u.name AS employee_name,u.employee_code AS employee_number
+           FROM employee_attendance_sessions s
+           JOIN users u ON u.tenant_id=s.tenant_id AND u.id=s.user_id
+           WHERE s.tenant_id=? AND s.branch_id=? AND s.business_date=?`,
         )
         .bind(this.actor.tenantId, branch.id, businessDate)
         .all<JsonRow>(),
@@ -1242,6 +1253,19 @@ export class ManagementIntelligenceService {
         .bind(this.actor.tenantId, branch.id, businessDate)
         .all<JsonRow>(),
     ]);
+    const attendance = {
+      results: [
+        ...(legacyAttendance.results ?? []),
+        ...(clockIns.results ?? []).map((row) => ({
+          employee_id: row.employee_id,
+          clock_in_at: row.clock_in_at,
+          clock_out_at: row.clock_out_at,
+          payload_json: JSON.stringify({ lateMinutes: Number(row.minutes_late ?? 0) }),
+          employee_payload: JSON.stringify({ name: row.employee_name }),
+          employee_number: row.employee_number,
+        })),
+      ] as JsonRow[],
+    };
     // Payroll keeps each person's monthly pay with the audited staff records. Without an
     // hourly rate on the employee, a worked minute costs monthly pay / scheduled minutes.
     const payRecords =
