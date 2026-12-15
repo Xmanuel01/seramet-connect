@@ -105,7 +105,7 @@ Source: external production audit and fact-check (2026-12-13), mapped in [PRODUC
 - **PRR-AUDIT-MIGRATION-0040** — apply migration 0040 to production after approval; acceptance: health `schemaVersion` 40, `ok: true`.
 - **PRR-AUDIT-PROVENANCE** — after deploy, `npm run verify:production` passes and records `workerVersion.id` with the matching `buildId`.
 - **PRR-AUDIT-CRON** — confirm the live cron trigger; see TD-009.
-- **PRR-AUDIT-BACKUP-SCHEMA** — decide retention of schema `backup_test_tenants_20261126` (13 MB; no API-role access).
+- **PRR-AUDIT-BACKUP-SCHEMA** — closed 2026-12-14: on the owner's instruction, schema `backup_test_tenants_20261126` (13 MB, 326 tables, no API-role access, no dependents outside its own TOAST storage) was dropped from production; a read-back shows no `backup_%` schema left.
 - **PRR-AUDIT-RESTORE** — record Supabase recovery points/PITR and R2 versioning, then one rehearsal per [PRODUCTION_BACKUP_RESTORE_RUNBOOK.md](PRODUCTION_BACKUP_RESTORE_RUNBOOK.md).
 - **PRR-AUDIT-METRICS** — one normal trading week of Cloudflare request, CPU, queue backlog and DLQ figures as a baseline.
 - **PRR-AUDIT-AUTH-TOGGLE** — enable leaked-password protection in Supabase Auth.
