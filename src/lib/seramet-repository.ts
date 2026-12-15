@@ -763,11 +763,11 @@ export function applyServerMutation(
     }
     case "requestRefund": {
       const requested = input["input"] as Parameters<typeof TransactionEngine.requestRefund>[1];
-      return TransactionEngine.requestRefund(state, {
-        ...requested,
-        requestedBy: actor.name,
-        requestedById: actor.id,
-      }, actor.role);
+      return TransactionEngine.requestRefund(
+        state,
+        { ...requested, requestedBy: actor.name, requestedById: actor.id },
+        actor.role,
+      );
     }
     case "approveRefund":
       return TransactionEngine.approveRefund(state, String(input["refundId"]), actor.name, actor);
