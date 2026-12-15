@@ -1,7 +1,12 @@
 import { FONT } from "./font-5x8.mjs";
 import { rasterMetrics, validateRenderJob } from "../printing-core/thermal-layout.mjs";
 import { encodeEscPos, finishCommands, logoCommands } from "./escpos-encoder.mjs";
-import { renderRichForProfile, richBands } from "../printing-core/rich-render.mjs";
+import {
+  fitLogoForPaper,
+  renderRichForProfile,
+  richBands,
+  withLogo,
+} from "../printing-core/rich-render.mjs";
 
 // Bounded bands, never a full-page pixel allocation. Adjacent GS v 0 bands
 // contain no text line-feed commands, so table borders meet across band seams.
@@ -50,8 +55,9 @@ export function* rasterBands(layout, profile) {
 }
 export function encodePrintDocument(job, profile = job.profile) {
   validateRenderJob(job);
-  // The server only attaches a logo to bills, receipts and invoices.
-  const logo = job.logo ? logoCommands(job.logo) : undefined;
+  // The server only attaches a logo to bills, receipts and invoices. It is
+  // capped per paper width so a 58mm receipt is not dominated by it.
+  const logo = job.logo ? logoCommands(fitLogoForPaper(job.logo, profile.paperWidth)) : undefined;
   if (profile.renderingMode !== "RASTER_ESC_POS") {
     const text = encodeEscPos(job.content, profile);
     // The image prints as soon as it arrives; the document's own ESC @ after it
@@ -59,10 +65,14 @@ export function encodePrintDocument(job, profile = job.profile) {
     return logo ? Buffer.concat([Buffer.from([27, 64]), logo, text]) : text;
   }
   const chunks = [Buffer.from([27, 64, 27, 97, 0])];
-  if (logo) chunks.push(logo);
-  // v3: the approved document typeset into one bitmap, sent in GS v 0 bands.
+  // v3: the approved document typeset into one bitmap, with the logo drawn
+  // into it above the header, sent in GS v 0 bands. v2 sends the logo first.
+  if (logo && !job.rich) chunks.push(logo);
   const bands = job.rich
-    ? richBands(renderRichForProfile(job.rich, profile.raster), profile.raster.maxBandHeight)
+    ? richBands(
+        renderRichForProfile(withLogo(job.rich, job.logo), profile.raster),
+        profile.raster.maxBandHeight,
+      )
     : rasterBands(job.document, profile);
   for (const b of bands) {
     const stride = b.width / 8;

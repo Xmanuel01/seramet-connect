@@ -38,20 +38,61 @@ const DEFAULT_SPACING = [ESC, 0x32];
 // only: raster layouts keep printing-core's isStrongLine, which the server and
 // every installed bridge must agree on for the document integrity check.
 const APPROVED_HEADINGS =
-  /^(INVOICE|GENERAL INSTRUCTIONS|END OF (KITCHEN|BAR) ORDER|PAYMENT DETAILS|eTIMS VERIFY|THANK YOU FOR YOUR BUSINESS|RECEIPT\s+\[ PAID \]|(NEW ORDER|ADDED ITEMS|CANCELLED)\s+(KITCHEN|BAR))$/;
+  /^(INVOICE|BILL|GENERAL INSTRUCTIONS|END OF (KITCHEN|BAR) ORDER|PAYMENT DETAILS|PAY WITH M-PESA|SCAN TO PAY WITH M-PESA|SCU INFORMATION|eTIMS (VERIFY|PENDING)|eTIMS SANDBOX - NOT A VALID TAX RECEIPT|DO NOT PREPARE THESE ITEMS|THANK YOU FOR YOUR BUSINESS|RECEIPT(\s+\[ PAID \])?|(NEW ORDER|ADDED ITEMS|CANCELLED|REPRINT)\s+(KITCHEN|BAR))$/;
 
 export function isStrongText(line, index) {
   const text = line.trim();
   return (
     index === 0 ||
     APPROVED_HEADINGS.test(text) ||
-    /^(ORDER #|GRAND TOTAL\s)/.test(text) ||
+    /^(ORDER #|GRAND TOTAL\s|BALANCE DUE\s|(INV|RCPT) #)/.test(text) ||
+    /^TABLE: /.test(text) ||
     /^\d+(\.\d+)? x \S/.test(line) ||
+    // The item table's column headings.
+    /^\|\s*QTY\s*\|/.test(line) ||
     /^(BILL|RECEIPT|TAX INVOICE|PAID|DUPLICATE COPY)$/.test(line.trim()) ||
     /^(KITCHEN ORDER|BAR ORDER|KDS ORDER|KOT #|BAR #)/.test(line.trim()) ||
     /^\|\s*TOTAL\s*\|/.test(line) ||
     /SPECIAL REQUEST|ALLERG(?:Y|EN|IC)|REPRINT/.test(line.toUpperCase())
   );
+}
+
+// Document titles printed at double width and height (GS ! 0x11), as the
+// image layout prints them larger than the body.
+const TITLES = /^(INVOICE|BILL|TAX INVOICE|RECEIPT|KITCHEN ORDER|BAR ORDER)$/;
+const DOUBLE = [GS, 0x21, 0x11];
+const SINGLE = [GS, 0x21, 0x00];
+
+/**
+ * A title line ("INVOICE" centred, or "RECEIPT ... [ PAID ]") laid out at
+ * double size within the same paper width, or null for any other line.
+ */
+export function titleLine(line, columns) {
+  const text = line.trim();
+  const spread = /^(RECEIPT)(\s+)(\[ PAID \])$/.exec(line);
+  if (spread) {
+    const gap = columns - spread[1].length * 2 - spread[3].length;
+    return gap > 0 ? { before: "", title: spread[1], after: " ".repeat(gap) + spread[3] } : null;
+  }
+  if (!TITLES.test(text) || text.length * 2 > columns) return null;
+  const centred = line.startsWith(" ");
+  const before = centred ? " ".repeat(Math.floor((columns - text.length * 2) / 2)) : "";
+  return { before, title: text, after: "" };
+}
+
+/** Upper-case field labels ("CUSTOMER:", "| DATE:") as separate runs, so they print bold. */
+const LABEL = /(^ *|\| )([A-Z][A-Z .]{0,22}:)(?= |$)/g;
+export function labelRuns(text) {
+  const runs = [];
+  let at = 0;
+  for (const match of text.matchAll(LABEL)) {
+    const start = match.index + match[1].length;
+    if (start > at) runs.push({ text: text.slice(at, start), bold: false });
+    runs.push({ text: match[2], bold: true });
+    at = start + match[2].length;
+  }
+  if (at < text.length) runs.push({ text: text.slice(at), bold: false });
+  return runs.length ? runs : [{ text, bold: false }];
 }
 
 /**
@@ -123,6 +164,23 @@ export function encodeEscPos(content, profile) {
     // Emphasis is chosen from the sanitized ASCII, never from embedded control
     // codes, and covers text only so bold rows keep the same thin borders.
     const strong = profile.emphasis && isStrongText(line.ascii, index);
+    const title = profile.emphasis && !line.ruled ? titleLine(line.ascii, columns) : null;
+    if (title) {
+      buffers.push(
+        Buffer.from(indent + title.before, "ascii"),
+        Buffer.from([...DOUBLE, ESC, 0x45, 1]),
+        Buffer.from(title.title, "ascii"),
+        Buffer.from([ESC, 0x45, 0, ...SINGLE]),
+      );
+      if (title.after)
+        buffers.push(
+          Buffer.from([ESC, 0x45, 1]),
+          Buffer.from(title.after, "ascii"),
+          Buffer.from([ESC, 0x45, 0]),
+        );
+      buffers.push(Buffer.from("\n", "ascii"));
+      continue;
+    }
     const runs = line.text.match(/[─-╿]+|[^─-╿]+/g) ?? [""];
     // The indent joins the first text run, so it never splits a line in two.
     if (indent) {
@@ -138,6 +196,17 @@ export function encodeEscPos(content, profile) {
           Buffer.from(run, "ascii"),
           Buffer.from([ESC, 0x45, 0]),
         );
+      } else if (profile.emphasis && !line.ruled) {
+        for (const part of labelRuns(run))
+          buffers.push(
+            ...(part.bold
+              ? [
+                  Buffer.from([ESC, 0x45, 1]),
+                  Buffer.from(part.text, "ascii"),
+                  Buffer.from([ESC, 0x45, 0]),
+                ]
+              : [Buffer.from(part.text, "ascii")]),
+          );
       } else {
         buffers.push(Buffer.from(run, "ascii"));
       }

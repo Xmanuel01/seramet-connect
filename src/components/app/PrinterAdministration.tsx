@@ -74,7 +74,8 @@ function blank(branchId: string): PrinterConfiguration {
     paperWidth: "80mm",
     encoding: "ascii",
     cutter: "full",
-    emphasis: false,
+    // Bold headings and large titles use standard ESC/POS commands (ESC E, GS !).
+    emphasis: true,
     roles: ["BILL", "RECEIPT"],
     stations: [],
     copies: 1,
@@ -994,7 +995,7 @@ export function PrinterAdministration() {
                     checked={draft.emphasis}
                     onChange={(e) => setDraft({ ...draft, emphasis: e.target.checked })}
                   />
-                  Bold heading
+                  Bold headings and large titles
                 </label>
                 {draft.renderingMode === "RASTER_ESC_POS" && draft.raster && (
                   <details className="sm:col-span-2">
