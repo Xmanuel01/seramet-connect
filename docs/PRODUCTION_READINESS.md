@@ -114,7 +114,7 @@ Source: external production audit and fact-check (2026-12-13), mapped in [PRODUC
 
 Uber Eats must not take live orders until: Uber confirms the order API family/version and scopes approved for the Seramet app (KI-335-uber-order-contract); the webhook HMAC secret is confirmed (KI-335-uber-webhook-secret); and an Uber test store passes webhook → fetch → accept/deny → cancel, modifier menu publish, and fulfilment resolution. Uber's going-live guide also requires a monitored pilot store before expanding. Owner: Xmanuel01. Tracking: [#335](https://github.com/Xmanuel01/seramet-connect/issues/335).
 
-## PRR-312-hyperdrive-budget — mitigation in PR, verification pending (2026-12-14, high)
+## PRR-312-hyperdrive-budget — mitigation deployed, limit risk remains (2026-12-14, updated 2026-12-15, high)
 
 - **Observed:** Cloudflare email: 75% of the daily Hyperdrive query limit (100,000/day, Workers
   Free plan); queries error once the limit is reached until 00:00 UTC. Production
@@ -132,3 +132,10 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
   headroom; TD-312-hourly-recalculations and TD-312-summary-dispatch.
 - **Acceptance evidence:** daily Hyperdrive queries (Cloudflare metrics) and runtime statements
   per day after deploy, compared with the 2026-12-14 baseline.
+- **2026-12-15 update:** PR #313 deployed 05:16 UTC (owner production approval on the PR).
+  Sweep change verified live; settings reloads down to ~13% of statements in a quiet window but
+  burst on every deploy. Business-hours pace is still ~110k statements/day because logged-in
+  traffic grew to ~12–18k requests/day. Evidence and next candidates:
+  [RESOURCE_USAGE.md](RESOURCE_USAGE.md#after-deploy-2026-12-15). Open: owner decision on
+  Workers Paid; confirm whether staging/older Workers and Hyperdrive configs still send
+  queries (account-wide limit).
