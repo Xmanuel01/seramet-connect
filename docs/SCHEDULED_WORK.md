@@ -21,7 +21,8 @@ dead-letter queue.
 
 ## Why the idle cost is small
 
-- Before writing anything, `findTenantsWithSweepWork` runs one probe per job type. A restaurant
+- Before writing anything, `findTenantsWithSweepWork` runs one probe per job type, all sent as a
+  single statement (one Hyperdrive query per tick; TD-312-cron-probes). A restaurant
   with nothing due gets **no job row and no queue message**
   (tested in [sweep-work.test.ts](../src/server/sweep-work.test.ts),
   "writes no job row for a restaurant with nothing to do").
