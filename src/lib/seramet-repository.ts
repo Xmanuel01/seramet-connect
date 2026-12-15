@@ -1,3 +1,5 @@
+import { businessDateForTimestamp } from "@/lib/business-date";
+import { custodyObligationForOrder, resolveDeliveryFulfilment } from "@/delivery/delivery-model";
 import { commandTargetIds } from "@/lib/command-rebase";
 import { pendingGuestReview } from "@/guest/pending-review";
 import { commitGuestOrderReview } from "@/guest/order-review";
@@ -653,30 +655,78 @@ export function applyServerMutation(
         },
         actor.name,
       );
-    case "assignDeliveryRider": {
-      const orderId = String(input["orderId"]);
-      const riderName = String(input["rider"]).trim();
-      const assigned = TransactionEngine.assignDeliveryRider(state, orderId, riderName, actor.name);
-      const rider = assigned.employees.find(
-        (candidate) =>
-          candidate.tenantId === actor.tenantId &&
-          candidate.role === "Rider" &&
-          candidate.name === riderName,
+    case "assignDeliveryRider":
+    case "setDeliveryStatus": {
+      const orderId = String(input["orderId"] ?? "");
+      const order = state.orders.find((item) => item.id === orderId);
+      if (!order?.delivery || (order.tenantId && order.tenantId !== actor.tenantId))
+        throw new Error("Delivery order not found");
+      if (order.branchId !== actor.branchId)
+        throw new Error("Switch to the delivery's original branch first");
+      const configuration = getConfigurationRepository();
+      const channel = configuration.listOrderChannels(actor.tenantId, true).find(
+        (item) => [item.id, item.code, item.displayName].includes(order.channel),
       );
-      return custodyLedger.assignRider(assigned, {
-        tenantId: actor.tenantId,
-        orderId,
-        ...(rider?.id ? { riderId: rider.id } : {}),
-        riderName,
-      });
-    }
-    case "setDeliveryStatus":
+      if (resolveDeliveryFulfilment(order, channel) !== "OWN_DELIVERY")
+        throw new Error("Only restaurant-managed deliveries may be updated here");
+      if (["CANCELLED", "REFUNDED"].includes(order.status))
+        throw new Error("This delivery has been cancelled or refunded");
+      const current = order.delivery.status;
+      if (action === "assignDeliveryRider") {
+        if (!["UNASSIGNED", "ASSIGNED"].includes(current))
+          throw new Error("Rider cannot be changed after pickup");
+        const riderName = String(input["rider"] ?? "").trim();
+        const candidates = state.employees.filter(
+          (candidate) =>
+            candidate.tenantId === actor.tenantId &&
+            candidate.branchId === order.branchId &&
+            candidate.active &&
+            candidate.role === "Rider" &&
+            candidate.name === riderName,
+        );
+        if (candidates.length !== 1)
+          throw new Error("Choose an unambiguous active rider from this branch");
+        const rider = candidates[0]!;
+        const branch = configuration.getBranch(actor.tenantId, actor.branchId);
+        const today = businessDateForTimestamp(new Date(), branch.timezone, 0);
+        const attendance = state.attendanceRecords.find(
+          (record) => record.employeeId === rider.id && record.date === today,
+        );
+        if (!attendance?.clockIn || attendance.clockOut ||
+          ["ABSENT", "ON_LEAVE", "OFF"].includes(attendance.status))
+          throw new Error("Rider must be clocked in and eligible");
+        const obligation = custodyObligationForOrder(state, order);
+        const hasRiderFunds = state.paymentOperations?.custodyMovements.some(
+          (movement) => movement.obligationId === obligation?.id &&
+            movement.type === "CUSTOMER_COLLECTION" && movement.toHolder === "RIDER",
+        );
+        if (hasRiderFunds) throw new Error("Rider cannot be changed after collecting customer funds");
+        if (current === "ASSIGNED" && order.delivery.rider === riderName &&
+          (!obligation || obligation.riderId === rider.id)) return state;
+        const assigned = TransactionEngine.assignDeliveryRider(state, orderId, riderName, actor.name);
+        return custodyLedger.assignRider(assigned, {
+          tenantId: actor.tenantId, orderId, riderId: rider.id, riderName,
+        });
+      }
+      const status = String(input["status"] ?? "");
+      if (status === current) return state;
+      if (!order.delivery.rider?.trim() ||
+        !((current === "ASSIGNED" && status === "PICKED_UP") ||
+          (current === "PICKED_UP" && status === "OUT_FOR_DELIVERY") ||
+          (current === "OUT_FOR_DELIVERY" && status === "DELIVERED")))
+        throw new Error("Invalid delivery status transition");
+      if (status === "PICKED_UP") {
+        const lines = order.lines.filter((line) => line.productionStatus !== "CANCELLED");
+        const ready = ["READY", "SERVED"].includes(order.status) ||
+          (order.status === "PAID" && lines.length > 0 &&
+            lines.every((line) => ["READY", "SERVED"].includes(line.productionStatus ?? "")));
+        if (!ready) throw new Error("Order is not ready for pickup");
+      }
       return TransactionEngine.setDeliveryStatus(
-        state,
-        String(input["orderId"]),
-        String(input["status"]) as Parameters<typeof TransactionEngine.setDeliveryStatus>[2],
-        actor.name,
+        state, orderId,
+        status as Parameters<typeof TransactionEngine.setDeliveryStatus>[2], actor.name,
       );
+    }
     case "releaseHeldOrder":
       return TransactionEngine.releaseHeldOrder(state, String(input["orderId"]), actor.name);
     case "createOpenBill":
