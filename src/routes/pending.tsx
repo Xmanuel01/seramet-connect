@@ -1,6 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { permissions } from "@/platform/permissions";
+import { mergeDocuments, useDocumentList } from "@/lib/use-document-list";
+import { appOrderBalance } from "@/payments/app-order-balance";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable, SearchInput } from "@/components/app/Tabs";
@@ -14,7 +17,7 @@ import {
 import { formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatFilterDate, todayInputValue } from "@/lib/date-filters";
+import { formatFilterDate } from "@/lib/date-filters";
 import { type BillingRecord } from "@/lib/transaction-engine";
 import { SettlementService, settlementReferenceLabel } from "@/payments/settlement-service";
 import { getSerametAccessToken } from "@/lib/access-token";
@@ -34,7 +37,7 @@ export const Route = createFileRoute("/pending")({
 });
 
 function PendingInvoices() {
-  const [periodDate, setPeriodDate] = useState(() => todayInputValue());
+  const [periodDate, setPeriodDate] = useState("");
   const [statusFilter, setStatusFilter] = useState<"Pending" | "Unpaid" | "Paid" | "All">(
     "Pending",
   );
@@ -45,6 +48,8 @@ function PendingInvoices() {
   const [settlementAmount, setSettlementAmount] = useState(0);
   const [receiptPrompt, setReceiptPrompt] = useState<BillingRecord | null>(null);
   const [warning, setWarning] = useState("");
+  const [settling, setSettling] = useState(false);
+  const inFlight = useRef(false);
   const {
     activeTenantId,
     branch,
@@ -54,9 +59,20 @@ function PendingInvoices() {
     currentUser,
     isAllBranches,
     matchesBranch,
+    hasPermission,
     timeZone,
   } = useAppContext();
   const { state, mutate, syncFromBackend } = useTransactionEngine();
+  const canCollect = hasPermission(permissions.paymentsCollect);
+  const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  useEffect(() => {
+    setSettleInvoice(null);
+    setReceiptPrompt(null);
+    setWarning("");
+  }, [scope]);
+  const server = useDocumentList("invoices", periodDate, { status: "all" });
   const settlementService = new SettlementService();
   const settlementMethods = settlementService.listMethods(activeTenantId);
   const selectedSettlementMethod = settlementMethods.find(
@@ -71,16 +87,16 @@ function PendingInvoices() {
       Number(record?.metadata["businessDayCutoffMinutes"] ?? 0),
     );
   };
-  const rows = state.bills
+  const rows = mergeDocuments(server.rows, state.bills)
     .filter((bill) => matchesBranch(bill.branchId ?? bill.branch))
     .filter((bill) => !["VOID", "MERGED", "SPLIT"].includes(bill.status))
     .filter((bill) => !periodDate || billBusinessDate(bill) === periodDate)
     .filter((bill) => {
       if (statusFilter === "Paid") return bill.paymentStatus === "PAID";
       if (statusFilter === "Unpaid")
-        return bill.paymentStatus === "UNPAID" && bill.status !== "PENDING";
+        return ["UNPAID", "PARTIAL"].includes(bill.paymentStatus) && bill.status !== "PENDING";
       if (statusFilter === "Pending")
-        return bill.status === "PENDING" || bill.paymentStatus === "UNPAID";
+        return bill.paid < bill.total && ["UNPAID", "PARTIAL"].includes(bill.paymentStatus);
       return (
         bill.status === "PENDING" ||
         bill.paymentStatus === "UNPAID" ||
@@ -89,7 +105,8 @@ function PendingInvoices() {
       );
     });
   const value = rows.reduce((sum, bill) => sum + bill.total - bill.paid, 0);
-  const oldest = rows.at(-1) ? billBusinessDate(rows.at(-1)!) : "None";
+  const oldest =
+    rows.filter((bill) => bill.paid < bill.total).map(billBusinessDate).sort()[0] ?? "None";
   const paidCount = rows.filter((bill) => bill.paymentStatus === "PAID").length;
 
   const settlementLabel = (invoice: BillingRecord) => {
@@ -133,6 +150,19 @@ function PendingInvoices() {
   };
 
   const openSettle = (invoice: BillingRecord) => {
+    if (!canCollect || inFlight.current) return;
+    if (invoice.branchId && invoice.branchId !== branchId) {
+      setWarning("Switch to the invoice’s original branch before collecting payment.");
+      return;
+    }
+    if (invoice.paymentStatus === "PROVIDER_RECEIVABLE" || appOrderBalance(state, invoice.id)) {
+      setWarning("Use Invoices to collect customer payments or reconcile marketplace payouts in Finance.");
+      return;
+    }
+    if (!state.bills.some((bill) => bill.id === invoice.id)) {
+      setWarning("Invoice details are still loading. Refresh before collecting payment.");
+      return;
+    }
     if (invoice.paymentStatus === "PAID") {
       setWarning(`${invoice.id} is already paid.`);
       return;
@@ -148,18 +178,31 @@ function PendingInvoices() {
     setSettlementCustomerPhone("");
   };
 
-  const confirmSettlement = async () => {
+  const confirmedInvoice = (result: Awaited<ReturnType<typeof mutate>>, invoice: BillingRecord) => {
+    if (scopeRef.current !== scope)
+      throw new Error("Branch changed. Verify payment in the original branch.");
+    const saved = result?.state?.bills.find((bill) => bill.id === invoice.id);
+    if (!saved || (result && "offline" in result && result.offline))
+      throw new Error("Payment not confirmed. Verify the invoice before retrying.");
+    return saved;
+  };
+  const performSettlement = async () => {
     if (!settleInvoice) return;
     if (settlementMethod === "PENDING") {
-      await mutate("markBillPending", { invoiceId: settleInvoice.id, module: "Pending" });
+      const result = await mutate("markBillPending", { invoiceId: settleInvoice.id, module: "Pending" });
+      confirmedInvoice(result, settleInvoice);
       setSettleInvoice(null);
       return;
     }
-    if (settlementAmount <= 0) {
+    if (!Number.isFinite(settlementAmount) || settlementAmount <= 0) {
       setWarning("Enter a settlement amount before settling.");
       return;
     }
     const amount = Math.min(settlementAmount, settleInvoice.total - settleInvoice.paid);
+    if (!selectedSettlementMethod || amount <= 0) {
+      setWarning("Choose a valid payment method and outstanding amount.");
+      return;
+    }
     const disposition = selectedSettlementMethod
       ? settlementService.disposition(selectedSettlementMethod)
       : undefined;
@@ -189,7 +232,7 @@ function PendingInvoices() {
             ...(settlementCustomerPhone.trim()
               ? { customerPhone: settlementCustomerPhone.trim() }
               : {}),
-            idempotencyKey: `pending:${settleInvoice.id}:${selectedSettlementMethod.id}:${amount}`,
+            idempotencyKey: `invoice:${settleInvoice.id}:${selectedSettlementMethod.id}:${amount}`,
           }),
         },
       );
@@ -199,12 +242,14 @@ function PendingInvoices() {
         return;
       }
       await syncFromBackend();
+      if (scopeRef.current !== scope) return;
       setWarning("Payment request sent. The invoice stays open until the payment is confirmed.");
       setSettleInvoice(null);
       return;
     }
+    let saved: BillingRecord;
     try {
-      await mutate("settleInvoice", {
+      const result = await mutate("settleInvoice", {
         input: {
           tenantId: activeTenantId,
           invoiceId: settleInvoice.id,
@@ -214,18 +259,39 @@ function PendingInvoices() {
           cashier: currentUser.name,
         },
       });
-    } catch (error) {
-      setWarning(error instanceof Error ? error.message : "Settlement could not be recorded.");
+      saved = confirmedInvoice(result, settleInvoice);
+    } catch {
+      if (scopeRef.current !== scope) return;
+      setSettleInvoice(null);
+      setWarning("Payment not confirmed. Verify the invoice before retrying.");
       return;
     }
     if (disposition === "CONFIRMED") {
-      setReceiptPrompt(settleInvoice);
+      if (saved.paymentStatus === "PAID") setReceiptPrompt(saved);
+      else
+        setWarning(`Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`);
     } else if (disposition === "AWAITING_VERIFICATION") {
       setWarning("Reference saved. It's marked paid once checked.");
     } else if (disposition === "ON_ACCOUNT") {
       setWarning("Added to the customer's account.");
     }
     setSettleInvoice(null);
+  };
+
+  const confirmSettlement = async () => {
+    if (!canCollect || !settleInvoice || inFlight.current) return;
+    inFlight.current = true;
+    setSettling(true);
+    try {
+      await performSettlement();
+    } catch {
+      if (scopeRef.current !== scope) return;
+      setSettleInvoice(null);
+      setWarning("Payment not confirmed. Verify the invoice before retrying.");
+    } finally {
+      inFlight.current = false;
+      setSettling(false);
+    }
   };
 
   return (
@@ -240,6 +306,21 @@ function PendingInvoices() {
         <Metric label="Paid in view" value={paidCount} />
         <Metric label="Branch scope" value={isAllBranches ? "All" : branch} />
       </div>
+      {server.error && (
+        <div className="mt-4 rounded-md border border-warning/30 bg-warning-soft p-3 text-sm text-warning">
+          {server.error} Showing available local records.{" "}
+          <button type="button" onClick={server.refresh} className="underline">
+            Retry
+          </button>
+        </div>
+      )}
+      {(server.hasMore || !periodDate) && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          {server.hasMore
+            ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+            : "All dates shows records currently loaded on this terminal. Select a date to retrieve server history."}
+        </p>
+      )}
       <Panel className="mt-4">
         <PanelHead
           title="Pending settlements"
@@ -299,7 +380,7 @@ function PendingInvoices() {
               </TD>
               <TD>
                 {row.paymentStatus !== "PAID" ? (
-                  <Btn onClick={() => openSettle(row)}>Settle</Btn>
+                  <Btn disabled={!canCollect || settling} onClick={() => openSettle(row)}>Settle</Btn>
                 ) : (
                   <Status>Paid</Status>
                 )}
@@ -315,7 +396,10 @@ function PendingInvoices() {
           )}
         </DataTable>
       </Panel>
-      <Dialog open={!!settleInvoice} onOpenChange={(open) => !open && setSettleInvoice(null)}>
+      <Dialog
+        open={!!settleInvoice}
+        onOpenChange={(open) => !open && !inFlight.current && setSettleInvoice(null)}
+      >
         <DialogContent className="max-w-[560px] border-border bg-card">
           <DialogHeader>
             <DialogTitle>Settle pending invoice</DialogTitle>
@@ -413,8 +497,10 @@ function PendingInvoices() {
                 </div>
               )}
               <div className="flex justify-end gap-2 border-t border-border pt-4">
-                <Btn onClick={() => setSettleInvoice(null)}>Cancel</Btn>
-                <Btn variant="primary" onClick={confirmSettlement}>
+                <Btn disabled={settling} onClick={() => setSettleInvoice(null)}>
+                  Cancel
+                </Btn>
+                <Btn variant="primary" disabled={settling || !canCollect} onClick={confirmSettlement}>
                   {settlementMethod === "PENDING" ? "Keep pending" : "Settle invoice"}
                 </Btn>
               </div>
