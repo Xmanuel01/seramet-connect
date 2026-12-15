@@ -76,13 +76,25 @@ export function RefundsWorkspace() {
     )
     .filter((row) => statusFilter === "All" || humanize(row.status) === statusFilter)
     .filter((row) => !periodDate || refundDate(row) === periodDate)
-    .filter((row) => [row.id, row.receiptId, row.invoiceId, row.requestedBy].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())))
+    .filter((row) =>
+      [row.id, row.receiptId, row.invoiceId, row.requestedBy].some((value) =>
+        value?.toLowerCase().includes(search.trim().toLowerCase()),
+      ),
+    )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const selected = rows.find((row) => row.id === selectedId);
   const mayApprove = (row: (typeof rows)[number] | undefined) =>
-    canApprove && row?.status === "REQUESTED" && !!row.requestedById && row.requestedById !== currentUser.id;
+    canApprove &&
+    row?.status === "REQUESTED" &&
+    !!row.requestedById &&
+    row.requestedById !== currentUser.id;
   const stamp = (value: string, row: (typeof rows)[number]) =>
-    formatDateTime(value, undefined, undefined, branchRecords.find((item) => item.id === row.branchId)?.timezone ?? timeZone);
+    formatDateTime(
+      value,
+      undefined,
+      undefined,
+      branchRecords.find((item) => item.id === row.branchId)?.timezone ?? timeZone,
+    );
   const receipts = state.receipts.filter(
     (row) =>
       matchesBranch(row.branchId ?? row.branch) &&
@@ -227,7 +239,11 @@ export function RefundsWorkspace() {
           {notice}
         </p>
       )}
-      <p className="text-xs text-muted-foreground">Approval is not a payout. This workspace currently records requests and decisions; it does not send or confirm money returned to a customer. History and totals reflect records loaded on this terminal.</p>
+      <p className="text-xs text-muted-foreground">
+        Approval is not a payout. This workspace currently records requests and decisions; it does
+        not send or confirm money returned to a customer. History and totals reflect records loaded
+        on this terminal.
+      </p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         <Metric label="Requests" value={rows.length} />
         <Metric
@@ -244,7 +260,14 @@ export function RefundsWorkspace() {
         <Panel>
           <PanelHead title="Refund requests" />
           <div className="space-y-2 border-b border-border p-3">
-            <input type="search" aria-label="Search refunds" placeholder="Refund, receipt, invoice or employee" value={search} onChange={(event) => setSearch(event.target.value)} className="h-9 w-full rounded-md border border-border bg-card px-3 text-sm" />
+            <input
+              type="search"
+              aria-label="Search refunds"
+              placeholder="Refund, receipt, invoice or employee"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="h-9 w-full rounded-md border border-border bg-card px-3 text-sm"
+            />
             <Chips
               items={[
                 {
@@ -271,7 +294,15 @@ export function RefundsWorkspace() {
             />
           </div>
           <DataTable
-            cols={["Refund", "Receipt", "Invoice", "Requested at", "Method", { l: "Amount", r: true }, "Status"]}
+            cols={[
+              "Refund",
+              "Receipt",
+              "Invoice",
+              "Requested at",
+              "Method",
+              { l: "Amount", r: true },
+              "Status",
+            ]}
           >
             {rows.map((row) => (
               <tr key={row.id}>
@@ -329,8 +360,12 @@ export function RefundsWorkspace() {
                 <dt>Approval</dt>
                 <dd>{selected.approvedBy ?? "Not approved"}</dd>
                 {selected.approvedAt && <dd>{stamp(selected.approvedAt, selected)}</dd>}
-                {selected.status === "REQUESTED" && canApprove && !mayApprove(selected) && <dd className="text-warning">A different verified employee must approve this refund.</dd>}
-                {selected.status === "APPROVED" && <dd className="text-warning">Approved · payout not confirmed</dd>}
+                {selected.status === "REQUESTED" && canApprove && !mayApprove(selected) && (
+                  <dd className="text-warning">A different verified employee must approve this refund.</dd>
+                )}
+                {selected.status === "APPROVED" && (
+                  <dd className="text-warning">Approved · payout not confirmed</dd>
+                )}
               </div>
               {selected.rejectionReason && (
                 <div>
