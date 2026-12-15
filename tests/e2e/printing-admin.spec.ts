@@ -352,8 +352,9 @@ test("two printers claiming the same station show a fix-it warning instead of br
         }),
       ).toBe(201);
     await page.goto("/seramet-printers");
+    // The two printers are named in the order the branch lists them, which is not fixed.
     await expect(page.getByRole("alert")).toContainText(
-      "DISPATCH and CASHIER are both set to print BAR tickets",
+      /(DISPATCH and CASHIER|CASHIER and DISPATCH) are both set to print BAR tickets/,
     );
     // The page stays usable, so the conflict can be fixed where it is reported.
     await expect(page.getByRole("button", { name: "Add printer", exact: true })).toBeVisible();
