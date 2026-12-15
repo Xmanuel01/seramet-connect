@@ -5,6 +5,7 @@ import { AppShell } from "@/components/app/AppShell";
 import { PrinterAdministration } from "@/components/app/PrinterAdministration";
 import { ReceiptLogoPanel } from "@/components/app/ReceiptLogoPanel";
 import { KitchenModeChooser } from "@/components/app/KitchenModeChooser";
+import { ReceiptPaymentDetails } from "@/components/app/ReceiptPaymentDetails";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { KitchenPrintBypassPanel } from "@/components/app/KitchenPrintBypassPanel";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
@@ -604,6 +605,16 @@ function SerametPrinters() {
           </div>
         </Panel>
       )}
+
+      <Panel className="mb-4">
+        <PanelHead title="M-Pesa details on receipts" />
+        <div className="p-4">
+          <ReceiptPaymentDetails
+            key={`${activeTenantId}:${selectedBranchId}`}
+            selectedBranchId={selectedBranchId}
+          />
+        </div>
+      </Panel>
 
       <Panel className="mb-4">
         <PanelHead title="What prints where" />

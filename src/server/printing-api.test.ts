@@ -1013,6 +1013,55 @@ it("keeps logos out of settings snapshots and refuses bad images and missing rig
   expect(seen.branch).toMatchObject(sampleLogo);
 });
 
+it("saves how customers pay the branch by M-Pesa for its receipts, with an audit record", async () => {
+  const put = (body: unknown) =>
+    handlePrintingApi(
+      new Request("http://localhost/api/seramet/printing/receipt-payment", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env(),
+      repository,
+    );
+  const metadata = async () => {
+    const row = await db
+      .prepare("SELECT payload_json FROM branches WHERE tenant_id=? AND id=?")
+      .bind(actor.tenantId, branchId)
+      .first<{ payload_json: string }>();
+    return JSON.parse(row!.payload_json).metadata ?? {};
+  };
+  const saved = await put({ method: "PAYBILL", number: "247247", accountNumber: "MONA-01" });
+  expect(saved!.status).toBe(200);
+  expect((await metadata()).receiptPayment).toEqual({
+    method: "PAYBILL",
+    number: "247247",
+    accountNumber: "MONA-01",
+  });
+  expect((await put({ method: "POCHI", number: "254712345678" }))!.status).toBe(200);
+  expect((await metadata()).receiptPayment).toEqual({ method: "POCHI", number: "0712 345 678" });
+  const audit = await db
+    .prepare("SELECT COUNT(*) n FROM audit_events WHERE action='RECEIPT_PAYMENT_SET'")
+    .first<{ n: number }>();
+  expect(audit!.n).toBe(2);
+
+  await expect(put({ method: "TILL", number: "12" })).rejects.toMatchObject({
+    status: 400,
+    message: "Enter the till number: 5 to 7 digits.",
+  });
+  await expect(put({ method: "CARD" })).rejects.toMatchObject({ status: 400 });
+  await expect(
+    put({ branchId: crypto.randomUUID(), method: "TILL", number: "4235484" }),
+  ).rejects.toMatchObject({ status: 403 });
+  // Removing it leaves the branch's other settings alone.
+  expect((await put({ method: "NONE" }))!.status).toBe(200);
+  expect((await metadata()).receiptPayment).toBeUndefined();
+  actor.permissions = [permissions.settingsHardwareView];
+  await expect(put({ method: "TILL", number: "4235484" })).rejects.toMatchObject({
+    status: 403,
+  });
+});
+
 it("saves how kitchen orders reach the kitchen for the manager's branch, with an audit record", async () => {
   const put = (body: unknown) =>
     handlePrintingApi(

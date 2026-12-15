@@ -78,6 +78,8 @@ export type BranchPrintIdentity = {
   email: string;
   pin: string;
   tillNumber: string;
+  /** M-Pesa payment lines for the header: till, paybill and account, or Pochi la Biashara. */
+  payTo?: string[];
   bankName: string;
   bankAccountName: string;
   bankAccountNumber: string;
@@ -1312,6 +1314,7 @@ function renderApprovedCustomerDocument(
     name: set(brand) ?? identity.businessName,
     ...(set(identity.address) ? { address: set(identity.address) } : {}),
     ...(set(identity.phone) ? { phone: set(identity.phone) } : {}),
+    ...(identity.payTo?.length ? { payTo: identity.payTo } : {}),
   };
   const issued = approvedDateTime(order.createdAt, identity.timeZone);
   const lines = order.lines.map((line) => ({
@@ -1413,9 +1416,15 @@ function renderApprovedCustomerDocument(
   const bank = [identity.bankName, identity.bankAccountName, identity.bankAccountNumber]
     .map(set)
     .filter((value): value is string => Boolean(value));
-  // Instructions that only repeat the till printed above are dropped.
+  // Instructions that only repeat the till, or the M-Pesa details in the header, are dropped.
+  const headerNumbers = (identity.payTo ?? []).flatMap(
+    (line) => line.match(/\d[\d ]{3,}\d/g) ?? [],
+  );
   const instructions = identity.paymentInstructions.filter(
-    (line) => set(line) && !(till && line.includes(till)),
+    (line) =>
+      set(line) &&
+      !(till && line.includes(till)) &&
+      !headerNumbers.some((number) => line.includes(number)),
   );
   const deliverTo = (order.deliveryDetails ?? [])
     .map((detail) =>

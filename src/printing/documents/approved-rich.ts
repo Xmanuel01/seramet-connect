@@ -164,6 +164,11 @@ function headerBlocks(business: DocumentBusiness, pin?: string): RichBlock[] {
     ...(clean(business.phone)
       ? [text([raw("phone", `\u260e ${clean(business.phone)}`)], { align: "center", pad: 1 })]
       : []),
+    // How to pay this branch by M-Pesa, set per branch on the Printers page.
+    ...(business.payTo ?? [])
+      .map(clean)
+      .filter(Boolean)
+      .map((line) => centred("address", line, 1)),
     // A KRA eTIMS receipt shows the supplier's PIN (TIS specification, Article 3).
     ...(clean(pin) ? [centred("address", `PIN: ${clean(pin)}`, 1)] : []),
     { t: "rule", style: "solid", weight: "heavy", pad: 8 },
@@ -302,10 +307,14 @@ export function invoiceRich(
   const payload = clean(input.mpesa?.qrPayload);
   const issued = input.mpesa?.qrModules;
   const modules = issued?.length ? issued : payload ? qrModules(payload) : undefined;
+  // The header already names the till or paybill when the branch has set it.
+  const named = Boolean(input.business.payTo?.length);
   const details: RichBlock[] = [
-    ...(till ? [text([raw("payText", "Till No. "), run("payText", till)], { pad: 3 })] : []),
-    ...(paybill ? [field("Paybill", paybill, "payText", "payText")] : []),
-    ...(paybill && clean(input.mpesa?.account)
+    ...(till && !named
+      ? [text([raw("payText", "Till No. "), run("payText", till)], { pad: 3 })]
+      : []),
+    ...(paybill && !named ? [field("Paybill", paybill, "payText", "payText")] : []),
+    ...(paybill && !named && clean(input.mpesa?.account)
       ? [field("Account", clean(input.mpesa?.account), "payText", "payText")]
       : []),
     field("Amount", `${currency} ${money(balance)}`, "payText", "payText"),
