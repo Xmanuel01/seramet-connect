@@ -209,13 +209,19 @@ describe("per-restaurant configuration cache", () => {
       for (const call of tenantB.configurationQueries()) expect(call.values).toEqual(["tenant-b"]);
       expect(tenantB.configurationQueries().length).toBeGreaterThan(0);
 
-      // Even with no change, a copy is refreshed after five minutes.
+      // With no change, a copy loaded minutes ago is still used: queue jobs run minutes apart
+      // and must not each reload the configuration.
       const refreshed = await hydrateTenantConfiguration(
         recordingPool(sqlite, "server-a").db,
         {},
         "tenant-a",
       );
       now.mockReturnValue(1_060_000 + 5 * 60_000 + 1);
+      const later = recordingPool(sqlite, "server-a");
+      expect(await hydrateTenantConfiguration(later.db, {}, "tenant-a")).toBe(refreshed);
+      expect(later.configurationQueries()).toEqual([]);
+      // It is still refreshed after an hour, in case configuration changed outside the API.
+      now.mockReturnValue(1_060_000 + 60 * 60_000 + 1);
       expect(
         await hydrateTenantConfiguration(recordingPool(sqlite, "server-a").db, {}, "tenant-a"),
       ).not.toBe(refreshed);

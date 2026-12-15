@@ -1,3 +1,4 @@
+import { readReceiptPayment, receiptPaymentLines } from "@/printing/receipt-payment";
 import type {
   BranchCapability,
   BranchHardwareProfile,
@@ -129,7 +130,12 @@ export function getConfiguredBranchHardwareProfile(
     tenantId: resolved.tenantId,
     branchId: branch.id,
     branch: branch.name,
-    printIdentity: toPrintIdentity(identity, branch.name, branch.timezone ?? tenant.timezone),
+    printIdentity: toPrintIdentity(
+      identity,
+      branch.name,
+      branch.timezone ?? tenant.timezone,
+      branch.metadata,
+    ),
     posTerminals,
     kitchenMode,
     capabilities,
@@ -208,7 +214,12 @@ function buildEnrolledProfile(tenantId: string, branchId: string): BranchHardwar
     branchId,
     branch: branch.name,
     printIdentity: {
-      ...toPrintIdentity(identity, branch.name, branch.timezone ?? tenant.timezone),
+      ...toPrintIdentity(
+        identity,
+        branch.name,
+        branch.timezone ?? tenant.timezone,
+        branch.metadata,
+      ),
       locale: tenant.locale,
     },
     kitchenMode: readKitchenMode(branch.metadata["kitchenMode"]),
@@ -571,11 +582,23 @@ function toPrintIdentity(
   identity: BusinessDocumentIdentity,
   branchName: string,
   timeZone: string,
+  branchMetadata: Record<string, unknown> = {},
 ): BranchPrintIdentity {
   const payment =
     identity.metadata["payment"] && typeof identity.metadata["payment"] === "object"
       ? (identity.metadata["payment"] as Record<string, unknown>)
       : {};
+  // The branch's own M-Pesa details (set on the Printers page) win over an older document
+  // identity till; either way they print under the address and phone.
+  const receiptPayment = readReceiptPayment(branchMetadata);
+  const legacyTill = String(payment["tillNumber"] ?? "").trim();
+  const tillNumber =
+    receiptPayment?.method === "TILL" ? receiptPayment.number : receiptPayment ? "" : legacyTill;
+  const payTo = receiptPayment
+    ? receiptPaymentLines(receiptPayment)
+    : legacyTill
+      ? receiptPaymentLines({ method: "TILL", number: legacyTill })
+      : [];
   return {
     businessName: identity.businessName,
     currency: identity.currency,
@@ -585,7 +608,8 @@ function toPrintIdentity(
     phone: identity.phone,
     email: identity.email,
     pin: identity.taxNumber,
-    tillNumber: String(payment["tillNumber"] ?? ""),
+    tillNumber,
+    payTo,
     bankName: String(payment["bankName"] ?? ""),
     bankAccountName: String(payment["bankAccountName"] ?? ""),
     bankAccountNumber: String(payment["bankAccountNumber"] ?? ""),

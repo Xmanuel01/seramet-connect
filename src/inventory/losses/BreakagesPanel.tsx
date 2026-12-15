@@ -3,7 +3,7 @@ import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
 import { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export function BreakagesPanel() {
@@ -80,7 +80,7 @@ export function BreakagesPanel() {
         <Metric label="Awaiting approval" value={pending} invert={pending > 0} />
         <Metric
           label="Approved value"
-          value={approvedValue / 100}
+          value={toMajor(approvedValue)}
           money
           invert={approvedValue > 0}
         />
@@ -110,7 +110,7 @@ export function BreakagesPanel() {
               </TD>
               <TD className="text-muted-foreground">{row.reason_code ?? "-"}</TD>
               <TD className="num text-right font-semibold">
-                {formatMoney(Number(row.estimated_value_minor ?? 0) / 100)}
+                {formatMoney(toMajor(Number(row.estimated_value_minor ?? 0)))}
               </TD>
               <TD>
                 <Status>{row.status}</Status>
@@ -278,7 +278,7 @@ function BreakageForm({
               quantityMicro: Math.round(Number(quantity) * 1_000_000),
               unitLabel: unitLabel.trim(),
               reasonCode: reasonCode.trim().toUpperCase(),
-              estimatedValueMinor: Math.round(Number(value) * 100),
+              estimatedValueMinor: toMinor(Number(value)),
               ...(notes.trim() ? { notes: notes.trim() } : {}),
               idempotencyKey: crypto.randomUUID(),
             })

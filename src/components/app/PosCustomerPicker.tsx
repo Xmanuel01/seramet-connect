@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { X } from "lucide-react";
 import { customerCreatePayload, customerSearchPath } from "@/crm/customer-360-model";
 import type { PosCustomerIdentity } from "@/crm/pos-customer-link";
 import type { CustomerSummary } from "@/crm/types";
@@ -45,6 +46,7 @@ export function PosCustomerPicker({
   const [searchRevision, setSearchRevision] = useState(0);
   const [submitted, setSubmitted] = useState<string | null>(null);
   const lookupRef = useRef<AbortController | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const scope = activeTenantId + ":" + branchId;
   const [resultScope, setResultScope] = useState(scope);
@@ -95,6 +97,19 @@ export function PosCustomerPicker({
     setAdding(false);
   };
 
+  const closeLookup = () => {
+    if (saving) return;
+    lookupRef.current?.abort();
+    setOpen(false);
+    setQuery("");
+    setSubmitted(null);
+    setResults([]);
+    setStatus("idle");
+    setMessage("");
+    setAdding(false);
+    triggerRef.current?.focus();
+  };
+
   const startAdding = () => {
     const term = (submitted ?? query).trim();
     // A search for a number is most likely a phone; anything else, a name.
@@ -141,6 +156,12 @@ export function PosCustomerPicker({
 
   return (
     <div
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open && !saving) {
+          event.stopPropagation();
+          closeLookup();
+        }
+      }}
       className={
         compact
           ? "relative text-[12px]"
@@ -176,7 +197,9 @@ export function PosCustomerPicker({
           <button
             type="button"
             disabled={disabled || !canSearch}
-            onClick={() => setOpen((current) => !current)}
+            ref={triggerRef}
+            aria-expanded={open}
+            onClick={() => (open ? closeLookup() : setOpen(true))}
             className="rounded-md border border-border px-3 py-1.5 font-semibold disabled:opacity-50"
           >
             {open ? "Close lookup" : "Find customer"}
@@ -201,6 +224,18 @@ export function PosCustomerPicker({
               : "mt-3 border-t border-border pt-3"
           }
         >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="font-semibold">Find customer</span>
+            <button
+              type="button"
+              aria-label="Close customer lookup"
+              disabled={saving}
+              onClick={closeLookup}
+              className="rounded-md p-1 text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
           <form onSubmit={search} className="flex gap-2">
             <input
               type="search"

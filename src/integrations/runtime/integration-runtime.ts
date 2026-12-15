@@ -23,6 +23,7 @@ import type {
   ExternalResourceMapping,
   IntegrationDeadLetter,
   IntegrationEvent,
+  IntegrationIdempotencyRecord,
   IntegrationReplay,
   OrderAcceptancePolicy,
   UnmappedItemPolicy,
@@ -359,63 +360,342 @@ export class IntegrationRuntime {
       idempotencyKey,
       eventId,
     );
-    if (!claimed.claimed) {
+    const newEvent = (id: string): IntegrationEvent => {
+      const now = new Date().toISOString();
       return {
-        accepted: true,
-        duplicate: true,
-        eventId: claimed.record.eventId,
-        result: claimed.record.result,
+        id,
+        tenantId: envelope.tenantId,
+        ...(connection.branchId ? { branchId: connection.branchId } : {}),
+        connectionId: connection.id,
+        providerId: connection.providerId,
+        direction: "INBOUND",
+        eventType: parsed.eventType,
+        ...(parsed.providerEventId ? { providerEventId: parsed.providerEventId } : {}),
+        ...(parsed.externalResourceId ? { externalResourceId: parsed.externalResourceId } : {}),
+        correlationId: envelope.headers["x-correlation-id"] ?? crypto.randomUUID(),
+        idempotencyKey,
+        payload: redactSensitive(parsed.payload),
+        payloadHash,
+        receivedAt: now,
+        status: "RECEIVED",
+        attemptCount: 0,
+        ...(parsed.requiresOrderFetch ? { requiresOrderFetch: true } : {}),
+        createdAt: now,
       };
+    };
+    if (!claimed.claimed) {
+      // A redelivery after a failed or abandoned attempt runs that same event again; anything
+      // else (finished, dead-lettered, still running or not yet due) is a true duplicate.
+      const taken = await this.reclaimInboundEvent(
+        envelope.tenantId,
+        connection,
+        claimed.record,
+        parsed.eventType,
+      );
+      if (!taken) {
+        return {
+          accepted: true,
+          duplicate: true,
+          eventId: claimed.record.eventId,
+          result: claimed.record.result,
+        };
+      }
+      let event = taken.event;
+      if (!event) {
+        // The claim was saved but its event never was; record it now under the claimed id.
+        event = newEvent(taken.record.eventId);
+        await this.events.append(event);
+      }
+      return this.runInboundEvent(
+        event,
+        parsed,
+        connection,
+        adapter,
+        credentials,
+        idempotencyKey,
+        taken.record.updatedAt,
+      );
     }
 
-    const now = new Date().toISOString();
-    const event: IntegrationEvent = {
-      id: eventId,
-      tenantId: envelope.tenantId,
-      ...(connection.branchId ? { branchId: connection.branchId } : {}),
-      connectionId: connection.id,
-      providerId: connection.providerId,
-      direction: "INBOUND",
-      eventType: parsed.eventType,
-      ...(parsed.providerEventId ? { providerEventId: parsed.providerEventId } : {}),
-      ...(parsed.externalResourceId ? { externalResourceId: parsed.externalResourceId } : {}),
-      correlationId: envelope.headers["x-correlation-id"] ?? crypto.randomUUID(),
-      idempotencyKey,
-      payload: redactSensitive(parsed.payload),
-      payloadHash,
-      receivedAt: now,
-      status: "RECEIVED",
-      attemptCount: 0,
-      createdAt: now,
-    };
+    const event = newEvent(eventId);
     await this.events.append(event);
+    return this.runInboundEvent(
+      event,
+      parsed,
+      connection,
+      adapter,
+      credentials,
+      idempotencyKey,
+      claimed.record.updatedAt,
+    );
+  }
+
+  /**
+   * Runs one attempt of an inbound event. A temporary failure (provider timeout, rate limit,
+   * database briefly unavailable) is retried with backoff, by the provider's redelivery or by
+   * `processDueInboundRetries`, and is dead-lettered only after `INBOUND_MAX_ATTEMPTS`. A
+   * permanent failure (validation, mapping) is dead-lettered at once with its reason.
+   * `claimToken` is the update time of the idempotency claim this attempt holds; it fences the
+   * attempt's failure handling if a later attempt has taken the event over.
+   */
+  private async runInboundEvent(
+    event: IntegrationEvent,
+    parsed: ParsedProviderEvent,
+    connection: IntegrationConnection,
+    adapter: ProviderAdapter,
+    credentials: Record<string, string>,
+    idempotencyKey: string,
+    claimToken: string,
+  ) {
+    let result: unknown;
     try {
-      const result = await this.processEvent(event, parsed, connection, adapter, credentials);
-      await this.idempotency.complete(envelope.tenantId, connection.id, idempotencyKey, result);
-      await this.dependencies.health.recordSuccess(connection, true);
-      return { accepted: true, duplicate: false, eventId, result };
+      result = await this.processEvent(event, parsed, connection, adapter, credentials);
+      await this.idempotency.complete(event.tenantId, connection.id, idempotencyKey, result);
     } catch (error) {
-      const normalized = normalizeIntegrationError(error);
-      const status =
-        normalized instanceof MappingError
-          ? "MAPPING_REQUIRED"
-          : normalized.retryable
-            ? "RETRY_PENDING"
-            : "FAILED";
+      throw await this.failInboundAttempt(event, connection, idempotencyKey, claimToken, error);
+    }
+    // The order is in; bookkeeping below must not turn that into a retry.
+    await this.dependencies.health.recordSuccess(connection, true).catch(() => undefined);
+    if (event.attemptCount > 0)
+      await this.resolveDeadLettersFor(
+        event.tenantId,
+        connection.id,
+        event.id,
+        "system:integration-retry",
+        `Processed on attempt ${event.attemptCount + 1}`,
+      ).catch(() => undefined);
+    return { accepted: true, duplicate: false, eventId: event.id, result };
+  }
+
+  /**
+   * Records a failed attempt: schedules the next try with backoff, or dead-letters the event.
+   * Returns the normalized error for the caller to throw.
+   */
+  private async failInboundAttempt(
+    event: IntegrationEvent,
+    connection: IntegrationConnection,
+    idempotencyKey: string,
+    claimToken: string,
+    error: unknown,
+  ) {
+    const normalized = normalizeIntegrationError(error);
+    const attempt = event.attemptCount + 1;
+    // Marketplace order events get bounded retries; other webhooks (payments) keep their own
+    // provider-driven handling unchanged.
+    const managedRetry = inboundOrderEventTypes.includes(event.eventType);
+    if (managedRetry) {
+      const current = await this.dependencies.repository.getIdempotency(
+        event.tenantId,
+        connection.id,
+        idempotencyKey,
+      );
+      // A newer attempt took this event over after the lease ran out; its outcome counts.
+      if (current && (current.eventId !== event.id || current.updatedAt !== claimToken))
+        return normalized;
+    }
+    const retry = normalized.retryable && (!managedRetry || attempt < INBOUND_MAX_ATTEMPTS);
+    if (retry) {
       await this.events.updateStatus(event.tenantId, event.id, {
-        status,
+        status: "RETRY_PENDING",
         lastError: normalized.message,
-        attemptCount: 1,
+        attemptCount: attempt,
+        nextAttemptAt: managedRetry
+          ? new Date(
+              Date.now() + inboundRetryDelayMs(attempt, normalized.retryAfterMs),
+            ).toISOString()
+          : undefined,
       });
-      await this.dependencies.health.recordFailure(
+      if (managedRetry)
+        await this.releaseInboundClaim(
+          event.tenantId,
+          connection.id,
+          idempotencyKey,
+          event.id,
+          claimToken,
+        );
+    } else {
+      await this.deadLetterEvent(
+        event,
+        normalized.retryable
+          ? `${normalized.message} (gave up after ${attempt} attempts)`
+          : normalized.message,
+        attempt,
+      );
+    }
+    await this.dependencies.health
+      .recordFailure(
         connection,
         normalized.message,
         normalized.retryAfterMs
           ? new Date(Date.now() + normalized.retryAfterMs).toISOString()
           : undefined,
+      )
+      .catch(() => undefined);
+    return normalized;
+  }
+
+  /** Marks this attempt's claim as failed so the next redelivery or retry sweep may take it. */
+  private async releaseInboundClaim(
+    tenantId: string,
+    connectionId: string,
+    idempotencyKey: string,
+    eventId: string,
+    claimToken: string,
+  ) {
+    const current = await this.dependencies.repository.getIdempotency(
+      tenantId,
+      connectionId,
+      idempotencyKey,
+    );
+    if (
+      !current ||
+      current.eventId !== eventId ||
+      current.status !== "PROCESSING" ||
+      current.updatedAt !== claimToken
+    )
+      return;
+    await this.dependencies.repository.replaceIdempotency(current, {
+      ...current,
+      status: "FAILED",
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Takes over an inbound order event whose earlier attempt failed temporarily and is now due,
+   * or whose worker stopped mid-attempt (claim held past the lease). Only one caller can win.
+   * `event` is null when the claim was saved but its event never was; the caller records it.
+   */
+  private async reclaimInboundEvent(
+    tenantId: string,
+    connection: IntegrationConnection,
+    record: IntegrationIdempotencyRecord,
+    deliveredEventType?: string,
+  ): Promise<{ event: IntegrationEvent | null; record: IntegrationIdempotencyRecord } | null> {
+    if (record.status === "COMPLETED") return null;
+    const now = Date.now();
+    const leaseExpired = now - Date.parse(record.updatedAt) > INBOUND_CLAIM_LEASE_MS;
+    const event = await this.events.get(tenantId, record.eventId);
+    if (!event) {
+      if (!deliveredEventType || !inboundOrderEventTypes.includes(deliveredEventType)) return null;
+      if (record.status !== "FAILED" && !leaseExpired) return null;
+    } else {
+      if (event.connectionId !== connection.id || !inboundOrderEventTypes.includes(event.eventType))
+        return null;
+      const due =
+        event.status === "RETRY_PENDING" &&
+        record.status === "FAILED" &&
+        (!event.nextAttemptAt || Date.parse(event.nextAttemptAt) <= now);
+      const abandoned =
+        ["RECEIVED", "PROCESSING", "RETRY_PENDING"].includes(event.status) &&
+        record.status === "PROCESSING" &&
+        leaseExpired &&
+        (!event.nextAttemptAt || Date.parse(event.nextAttemptAt) <= now);
+      if (!due && !abandoned) return null;
+    }
+    const next: IntegrationIdempotencyRecord = {
+      ...record,
+      status: "PROCESSING",
+      updatedAt: new Date(Math.max(now, Date.parse(record.updatedAt) + 1)).toISOString(),
+    };
+    const won = await this.dependencies.repository.replaceIdempotency(record, next);
+    return won ? { event, record: next } : null;
+  }
+
+  /**
+   * Retries inbound order events that failed temporarily, or whose worker stopped mid-attempt,
+   * and that the provider has not redelivered, once each is due. Run every minute by the
+   * integration recovery job. Events older than `INBOUND_RECOVERY_WINDOW_MS` are left for staff.
+   */
+  async processDueInboundRetries(tenantId: string, limit = 25) {
+    const now = Date.now();
+    const candidates = await this.dependencies.repository.listInboundRecoveryEvents(
+      tenantId,
+      new Date(now - INBOUND_RECOVERY_WINDOW_MS).toISOString(),
+      Math.max(1, Math.min(100, limit)) * 4,
+    );
+    const due = candidates
+      .filter(
+        (event) =>
+          Boolean(event.idempotencyKey) &&
+          (!event.nextAttemptAt || Date.parse(event.nextAttemptAt) <= now),
+      )
+      .slice(0, Math.max(1, Math.min(100, limit)));
+    const results: Array<{ eventId: string; status: "PROCESSED" | "FAILED" | "SKIPPED" }> = [];
+    for (const event of due) {
+      const connection = this.dependencies.configuration
+        .listConnections(tenantId)
+        .find((item) => item.id === event.connectionId);
+      if (!connection || connection.status === "DISABLED") {
+        results.push({ eventId: event.id, status: "SKIPPED" });
+        continue;
+      }
+      const record = await this.dependencies.repository.getIdempotency(
+        tenantId,
+        connection.id,
+        event.idempotencyKey!,
       );
-      if (!normalized.retryable) await this.deadLetterEvent(event, normalized.message, 1);
-      throw normalized;
+      if (!record || record.eventId !== event.id) {
+        results.push({ eventId: event.id, status: "SKIPPED" });
+        continue;
+      }
+      const taken = await this.reclaimInboundEvent(tenantId, connection, record);
+      if (!taken?.event) {
+        results.push({ eventId: event.id, status: "SKIPPED" });
+        continue;
+      }
+      try {
+        let adapter: ProviderAdapter;
+        let credentials: Record<string, string>;
+        try {
+          adapter = this.dependencies.registry.resolve(connection);
+          credentials = await this.resolveCredentials(connection);
+        } catch (error) {
+          // Setup failures count as attempts too, so they back off and end in a dead letter.
+          throw await this.failInboundAttempt(
+            taken.event,
+            connection,
+            event.idempotencyKey!,
+            taken.record.updatedAt,
+            error,
+          );
+        }
+        await this.runInboundEvent(
+          taken.event,
+          storedOrderEvent(taken.event, adapter),
+          connection,
+          adapter,
+          credentials,
+          event.idempotencyKey!,
+          taken.record.updatedAt,
+        );
+        results.push({ eventId: event.id, status: "PROCESSED" });
+      } catch {
+        results.push({ eventId: event.id, status: "FAILED" });
+      }
+    }
+    return { processed: results.length, results };
+  }
+
+  /** Closes open dead letters raised for one event once its order has gone through. */
+  private async resolveDeadLettersFor(
+    tenantId: string,
+    connectionId: string,
+    sourceId: string,
+    actorId: string,
+    reason: string,
+  ) {
+    for (const letter of await this.dependencies.repository.listDeadLetters(
+      tenantId,
+      connectionId,
+    )) {
+      if (letter.sourceId === sourceId && letter.status === "OPEN")
+        await this.dependencies.repository.updateDeadLetter(tenantId, letter.id, {
+          status: "RESOLVED",
+          resolvedAt: new Date().toISOString(),
+          resolvedBy: actorId,
+          resolutionReason: reason,
+        });
     }
   }
 
@@ -1890,13 +2170,21 @@ export class IntegrationRuntime {
           original.externalResourceId,
         )
       : null;
-    if (!existingMapping) {
-      const parsed: ParsedProviderEvent = {
-        eventType: original.eventType as ParsedProviderEvent["eventType"],
-        ...(original.providerEventId ? { providerEventId: original.providerEventId } : {}),
-        ...(original.externalResourceId ? { externalResourceId: original.externalResourceId } : {}),
-        payload: original.payload,
-      };
+    // An update or cancellation applies to an order that is already imported, so it always runs.
+    const alreadyApplied =
+      existingMapping && !["ORDER_UPDATED", "ORDER_CANCELLED"].includes(original.eventType);
+    if (!alreadyApplied) {
+      // Order webhooks usually only name the order, so a replay fetches it again.
+      const parsed: ParsedProviderEvent = inboundOrderEventTypes.includes(original.eventType)
+        ? storedOrderEvent(original, adapter)
+        : {
+            eventType: original.eventType as ParsedProviderEvent["eventType"],
+            ...(original.providerEventId ? { providerEventId: original.providerEventId } : {}),
+            ...(original.externalResourceId
+              ? { externalResourceId: original.externalResourceId }
+              : {}),
+            payload: original.payload,
+          };
       try {
         await this.processEvent(
           replayEvent,
@@ -1906,6 +2194,13 @@ export class IntegrationRuntime {
           await this.resolveCredentials(connection),
         );
         resultStatus = "PROCESSED";
+        await this.resolveDeadLettersFor(
+          tenantId,
+          connection.id,
+          original.id,
+          actorId,
+          `Replayed successfully as event ${replayId}`,
+        );
       } catch (error) {
         resultStatus = normalizeIntegrationError(error).retryable ? "RETRY_PENDING" : "FAILED";
         await this.events.updateStatus(tenantId, replayId, {
@@ -1919,6 +2214,13 @@ export class IntegrationRuntime {
         processedAt: now,
         responseMetadata: { replayOf: original.id, reason: "Resource was already processed" },
       });
+      await this.resolveDeadLettersFor(
+        tenantId,
+        connection.id,
+        original.id,
+        actorId,
+        "The order was already imported",
+      );
     }
     const replay: IntegrationReplay = {
       id: crypto.randomUUID(),
@@ -2817,7 +3119,7 @@ export class IntegrationRuntime {
     order.branchId = store.branchId;
     const marketplaceConfig = parseMarketplaceConnectionConfig(connection.configuration);
     const unmappedPolicy = asUnmappedPolicy(marketplaceConfig.unmappedItemPolicy);
-    const mappedItems = await this.mapItems(event.tenantId, connection.id, order);
+    const mappedItems = await this.mapItems(event.tenantId, connection.id, order, store.branchId);
     const acceptancePolicy = asAcceptancePolicy(marketplaceConfig.acceptancePolicy);
     const channel = this.resolveChannel(event.tenantId, connection, order.channelId);
     const branch = this.dependencies.configuration.getBranch(event.tenantId, store.branchId);
@@ -2842,8 +3144,8 @@ export class IntegrationRuntime {
       branch.active &&
       connection.status !== "DEGRADED" &&
       connection.status !== "RATE_LIMITED";
-    if (acceptancePolicy !== "MANUAL" && !validForAcceptance)
-      throw new MappingError("Order is not eligible for automatic acceptance");
+    // An order that cannot be accepted automatically is held for staff to decide, never dropped.
+    const automaticAcceptanceBlocked = acceptancePolicy !== "MANUAL" && !validForAcceptance;
     const state = await this.dependencies.transactions.loadState(event.tenantId);
     const lines: TransactionLine[] = mappedItems.map((item, index) => {
       const itemNote = [
@@ -2893,7 +3195,9 @@ export class IntegrationRuntime {
       throw new IntegrationValidationError("Scheduled marketplace orders are disabled");
     }
     const requiresReview =
-      (missingRequired && unmappedPolicy === "MANAGER_REVIEW") || invalidScheduledTime;
+      (missingRequired && unmappedPolicy === "MANAGER_REVIEW") ||
+      invalidScheduledTime ||
+      automaticAcceptanceBlocked;
     const shouldAutoAccept = acceptancePolicy !== "MANUAL" && !requiresReview;
     const holdForSchedule = Boolean(schedule?.hold);
     const fulfilmentType =
@@ -3061,13 +3365,31 @@ export class IntegrationRuntime {
     };
   }
 
-  private async mapItems(tenantId: string, connectionId: string, order: NormalizedExternalOrder) {
+  private async mapItems(
+    tenantId: string,
+    connectionId: string,
+    order: NormalizedExternalOrder,
+    branchId?: string,
+  ) {
+    // Items Seramet published carry their Seramet product id back (Uber `external_data`). It is
+    // used only when no mapping exists and the id names a live product of this branch.
+    let catalogIds: Set<string> | undefined;
+    const catalogProduct = async (id: string | undefined) => {
+      if (!id || !branchId) return undefined;
+      // A failed lookup throws (and is retried) rather than reading as an empty catalog,
+      // which would reject a valid order as unmapped.
+      catalogIds ??= new Set(
+        (await this.dependencies.catalog(tenantId, branchId)).map((product) => product.id),
+      );
+      return catalogIds.has(id) ? id : undefined;
+    };
     return Promise.all(
       order.items.map(async (item) => ({
         ...item,
         internalItemId:
           item.internalItemId ??
-          (await this.mappings.resolveInternalItem(tenantId, connectionId, item.externalItemId)),
+          (await this.mappings.resolveInternalItem(tenantId, connectionId, item.externalItemId)) ??
+          (await catalogProduct(item.publishedInternalId)),
         modifiers: await Promise.all(
           item.modifiers.map(async (modifier) => ({
             ...modifier,
@@ -3119,7 +3441,12 @@ export class IntegrationRuntime {
       normalized.value.providerOrderId,
     );
     if (!mapping) throw new MappingError("Updated provider order is not mapped to Seramet");
-    const mappedItems = await this.mapItems(event.tenantId, connection.id, normalized.value);
+    const mappedItems = await this.mapItems(
+      event.tenantId,
+      connection.id,
+      normalized.value,
+      mapping.branchId,
+    );
     if (
       mappedItems.some(
         (item) =>
@@ -3888,11 +4215,8 @@ export class IntegrationRuntime {
   }
 
   private async deadLetterEvent(event: IntegrationEvent, error: string, attemptCount: number) {
-    await this.events.updateStatus(event.tenantId, event.id, {
-      status: "DEAD_LETTER",
-      lastError: error,
-      attemptCount,
-    });
+    // The letter is written first: if the status write then fails, the event is still
+    // recoverable and staff can already see the failure.
     const letter: IntegrationDeadLetter = {
       id: crypto.randomUUID(),
       tenantId: event.tenantId,
@@ -3909,7 +4233,60 @@ export class IntegrationRuntime {
       createdAt: new Date().toISOString(),
     };
     await this.dependencies.repository.appendDeadLetter(letter);
+    await this.events.updateStatus(event.tenantId, event.id, {
+      status: "DEAD_LETTER",
+      lastError: error,
+      attemptCount,
+    });
   }
+}
+
+/** Attempts for one inbound event before a temporary failure is dead-lettered. */
+export const INBOUND_MAX_ATTEMPTS = 5;
+/**
+ * A claim not finished within this time is treated as abandoned (worker stopped mid-attempt).
+ * It is far longer than one attempt can run in a Worker. If an attempt ever did outlive it, the
+ * database's unique index on (connection, external order id) still stops a second POS order,
+ * and the stale attempt's failure handling is fenced by its claim token.
+ */
+export const INBOUND_CLAIM_LEASE_MS = 5 * 60_000;
+/** The recovery sweep leaves inbound events older than this to staff replay. */
+export const INBOUND_RECOVERY_WINDOW_MS = 24 * 60 * 60_000;
+const inboundOrderEventTypes: string[] = ["ORDER_CREATED", "ORDER_UPDATED", "ORDER_CANCELLED"];
+
+/**
+ * Backoff for inbound retries: 30 s, 1, 2 and 4 minutes. Marketplaces cancel an order nobody
+ * accepts within minutes, so every retry lands well inside that window. A provider's
+ * Retry-After is always honoured in full.
+ */
+export function inboundRetryDelayMs(attempt: number, retryAfterMs?: number) {
+  const backoff = Math.min(4 * 60_000, 30_000 * 2 ** Math.max(0, attempt - 1));
+  return Math.max(backoff, retryAfterMs ?? 0);
+}
+
+/** Rebuilds a stored order event so a retry or replay runs exactly as the webhook did. */
+function storedOrderEvent(event: IntegrationEvent, adapter: ProviderAdapter): ParsedProviderEvent {
+  const payload =
+    event.payload && typeof event.payload === "object"
+      ? (event.payload as Record<string, unknown>)
+      : {};
+  const carriesOrder =
+    (typeof payload["order"] === "object" && payload["order"] !== null) ||
+    Array.isArray(payload["items"]) ||
+    Array.isArray(payload["cart"]);
+  const requiresOrderFetch =
+    event.requiresOrderFetch ??
+    (["ORDER_CREATED", "ORDER_UPDATED"].includes(event.eventType) &&
+      Boolean(adapter.getOrder) &&
+      Boolean(event.externalResourceId) &&
+      !carriesOrder);
+  return {
+    eventType: event.eventType as ParsedProviderEvent["eventType"],
+    ...(event.providerEventId ? { providerEventId: event.providerEventId } : {}),
+    ...(event.externalResourceId ? { externalResourceId: event.externalResourceId } : {}),
+    payload: event.payload,
+    ...(requiresOrderFetch ? { requiresOrderFetch: true } : {}),
+  };
 }
 
 function resultToError(result: Exclude<ProviderOperationResult, { ok: true }>) {

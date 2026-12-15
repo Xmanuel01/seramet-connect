@@ -13,7 +13,7 @@ import {
   useInventoryControlCentre,
 } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
-import { formatNumber, formatMoney } from "@/lib/currency";
+import { formatNumber, formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 
 type SuppliersView = "list" | "performance";
@@ -200,7 +200,7 @@ function SupplierList() {
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric label="Suppliers" value={suppliers.length} />
-        <Metric label="Outstanding" value={Math.round(outstandingMinor / 100)} money />
+        <Metric label="Outstanding" value={Math.round(toMajor(outstandingMinor))} money />
         <Metric label="Purchase orders" value={purchaseOrders} />
         <Metric label="Linked items" value={supplierItems.length} />
       </div>
@@ -235,7 +235,7 @@ function SupplierList() {
                   {Number(supplier.order_count) === 1 ? "" : "s"}
                 </div>
                 <div className="num mt-1 text-[12px] font-semibold">
-                  {formatMoney(Number(supplier.ordered_minor) / 100)} purchased
+                  {formatMoney(toMajor(Number(supplier.ordered_minor)))} purchased
                 </div>
               </button>
             ))}
@@ -281,7 +281,7 @@ function SupplierList() {
                   label="Minimum order"
                   value={
                     Number(selected.minimum_order_minor) > 0
-                      ? formatMoney(Number(selected.minimum_order_minor) / 100)
+                      ? formatMoney(toMajor(Number(selected.minimum_order_minor)))
                       : "Not set"
                   }
                 />
@@ -301,12 +301,12 @@ function SupplierList() {
               <div className="grid gap-3 border-b border-border p-4 sm:grid-cols-3">
                 <Metric
                   label="Purchase value"
-                  value={Math.round(Number(selected.ordered_minor) / 100)}
+                  value={Math.round(toMajor(Number(selected.ordered_minor)))}
                   money
                 />
                 <Metric
                   label="Outstanding"
-                  value={Math.round(Number(selected.outstanding_minor) / 100)}
+                  value={Math.round(toMajor(Number(selected.outstanding_minor)))}
                   money
                   invert={Number(selected.outstanding_minor) > 0}
                 />
@@ -346,7 +346,7 @@ function SupplierList() {
                           <TD className="num text-right">
                             {row.contract_price_minor === null
                               ? "—"
-                              : formatMoney(Number(row.contract_price_minor) / 100)}
+                              : formatMoney(toMajor(Number(row.contract_price_minor)))}
                           </TD>
                           <TD className="num text-right">
                             {row.minimum_quantity_minor === null
@@ -475,7 +475,7 @@ function CreateSupplierDialog({
     setSupplierCurrency(supplier?.currency || currency);
     setPaymentTerms(String(Number(supplier?.payment_terms_days ?? 0)));
     setLeadTime(String(Number(supplier?.lead_time_days ?? 0)));
-    setMinimumOrder(String(Number(supplier?.minimum_order_minor ?? 0) / 100));
+    setMinimumOrder(String(toMajor(Number(supplier?.minimum_order_minor ?? 0))));
   }, [currency, open, supplier]);
 
   const valid =
@@ -499,7 +499,7 @@ function CreateSupplierDialog({
       currency: supplierCurrency.trim().toUpperCase(),
       paymentTermsDays: Math.round(Number(paymentTerms)),
       leadTimeDays: Math.round(Number(leadTime)),
-      minimumOrderMinor: Math.round(Number(minimumOrder) * 100),
+      minimumOrderMinor: toMinor(Number(minimumOrder)),
     });
   };
 
@@ -729,7 +729,7 @@ function LinkSupplierItemDialog({
                 inventoryItemId: item!.id,
                 purchaseUnitId: item!.purchase_unit_id!,
                 ...(supplierSku.trim() ? { supplierSku: supplierSku.trim() } : {}),
-                contractPriceMinor: Math.round(Number(contractPrice) * 100),
+                contractPriceMinor: toMinor(Number(contractPrice)),
                 minimumQuantityMicro: Math.round(Number(minimumQuantity) * 1_000_000),
                 ...(leadTimeDays.trim() ? { leadTimeDays: Math.round(Number(leadTimeDays)) } : {}),
                 preferred,

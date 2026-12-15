@@ -14,8 +14,15 @@ import { centered, clean, compose, money, quantity, spread, table, wrap } from "
 import type { Column } from "./ruled";
 import type { LoyaltyDetails } from "./front-of-house";
 import { invoiceRich, orderTicketRich, receiptRich } from "./approved-rich";
-import { currency as currencyCode, lineAmount, widthOf } from "./shared";
+import {
+  currency as currencyCode,
+  lineAmount,
+  orderDetailRows,
+  extraFooter,
+  widthOf,
+} from "./shared";
 import type {
+  DocumentOrderDetails,
   EtimsStatus,
   Payment,
   PrintContext,
@@ -81,14 +88,17 @@ export interface DocumentBusiness {
   name: string;
   address?: string;
   phone?: string;
+  /** How to pay this branch by M-Pesa (till, paybill and account, or Pochi la Biashara). */
+  payTo?: readonly string[];
 }
 
-/** Restaurant name, address and contact number, centred. Never the M-Pesa till. */
+/** Restaurant name, address, contact number and M-Pesa payment details, centred. */
 function restaurantHeader(business: DocumentBusiness, width: number, pin?: string): string[] {
   return [
     ...centered(clean(business.name).toUpperCase(), width),
     ...centered(business.address, width),
     ...centered(clean(business.phone) ? `Tel: ${clean(business.phone)}` : undefined, width),
+    ...(business.payTo ?? []).flatMap((line) => centered(clean(line) || undefined, width)),
     // A KRA eTIMS receipt shows the supplier's PIN (TIS specification, Article 3).
     ...centered(clean(pin) ? `PIN: ${clean(pin)}` : undefined, width),
   ];
@@ -283,6 +293,11 @@ export interface DocumentTotals {
   serviceCharge?: number;
   discount?: number;
   total: number;
+  /**
+   * The grand total less the recorded VAT, worked out by the till from its own
+   * figures. Printed only when prices include VAT, so the guest sees both.
+   */
+  totalExclVat?: number;
 }
 
 function amountRows(width: number, rows: Array<[string, string] | false | undefined>) {
@@ -311,7 +326,19 @@ function totalsBlock(width: number, totals: DocumentTotals, ctx: PrintContext): 
     solidSeparator(width),
     ...spread("GRAND TOTAL", `${code} ${money(totals.total)}`, width),
     solidSeparator(width),
+    ...(totals.totalExclVat !== undefined
+      ? amountRows(width, [
+          ["TOTAL EXCL. VAT", money(totals.totalExclVat)],
+          [totals.vatLabel ?? "VAT", money(totals.vat ?? 0)],
+        ])
+      : []),
   ];
+}
+
+/** The template's footer message, centred above the closing line. */
+function footerLines(footer: string | undefined, width: number) {
+  const text = extraFooter(footer);
+  return text ? ["", ...centered(text, width)] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -340,6 +367,9 @@ export interface ApprovedInvoiceInput {
   table?: string;
   /** Delivery recipient line(s), only for delivery orders. */
   deliverTo?: string;
+  order?: DocumentOrderDetails;
+  /** Message from the document template, printed at the foot. */
+  footer?: string;
   lines: SaleLine[];
   totals: DocumentTotals;
   /** Payments already recorded against the invoice. */
@@ -376,9 +406,16 @@ export function renderApprovedInvoice(
     hasMpesa && balance > 0
       ? [
           ...wrap(payload ? "SCAN TO PAY WITH M-PESA" : "PAY WITH M-PESA", width),
-          ...labelled("Till No.", till, width).map((line) => line.replace("Till No.:", "Till No.")),
-          ...labelled("Paybill", paybill, width),
-          ...(paybill ? labelled("Account", input.mpesa?.account, width) : []),
+          // The header already names the till or paybill when the branch has set it.
+          ...(input.business.payTo?.length
+            ? []
+            : [
+                ...labelled("Till No.", till, width).map((line) =>
+                  line.replace("Till No.:", "Till No."),
+                ),
+                ...labelled("Paybill", paybill, width),
+                ...(paybill ? labelled("Account", input.mpesa?.account, width) : []),
+              ]),
           ...labelled("Amount", `${code} ${money(balance)}`, width),
           // Honest fallback: no QR is printed unless the integration supplied a real one.
           ...(payload ? [] : wrap("Dynamic QR payment unavailable.", width)),
@@ -395,21 +432,23 @@ export function renderApprovedInvoice(
       clean(input.customer) || "Walk-in",
       input.date,
       input.time,
-      [
-        clean(input.table) && `TABLE: ${clean(input.table)}`,
-        clean(input.deliverTo) && `DELIVER TO: ${clean(input.deliverTo)}`,
-      ].filter((line): line is string => Boolean(line)),
+      orderDetailRows(input.table, input.order, input.deliverTo).map(
+        ([label, value]) => `${label}: ${value}`,
+      ),
     ),
+    [""],
     dashedSeparator(width),
     approvedItemsTable(width, input.lines, ctx),
+    [""],
     totalsBlock(width, input.totals, ctx),
     paid > 0 &&
       amountRows(width, [
         ["AMOUNT PAID", money(paid)],
         ["BALANCE DUE", money(balance)],
       ]),
-    mpesa.length > 0 && mpesa,
+    mpesa.length > 0 && ["", ...mpesa],
     balance > 0 && instructions.length > 0 && instructions.flatMap((line) => wrap(line, width)),
+    footerLines(input.footer, width),
   ]);
   return {
     kind,
@@ -430,6 +469,9 @@ export interface ApprovedReceiptInput {
   time: string;
   customer?: string;
   table?: string;
+  order?: DocumentOrderDetails;
+  /** Message from the document template, printed above the thank-you line. */
+  footer?: string;
   lines: SaleLine[];
   totals: DocumentTotals;
   /** Payments recorded on the transaction, as tendered. */
@@ -505,11 +547,14 @@ export function renderApprovedReceipt(
       clean(input.customer) || "Walk-in",
       input.date,
       input.time,
-      clean(input.table) ? [`TABLE: ${clean(input.table)}`] : [],
+      orderDetailRows(input.table, input.order).map(([label, value]) => `${label}: ${value}`),
     ),
+    [""],
     dashedSeparator(width),
     approvedItemsTable(width, input.lines, ctx),
+    [""],
     totalsBlock(width, input.totals, ctx),
+    [""],
     sideBySide
       ? besideEachOther(payments, fiscal, width, etimsWidth)
       : [...payments, ...(fiscal.length ? [dashedSeparator(width), ...fiscal] : [])],
@@ -525,6 +570,7 @@ export function renderApprovedReceipt(
     ],
     solidSeparator(width),
     centered("THANK YOU FOR YOUR BUSINESS", width),
+    centered(extraFooter(input.footer) || undefined, width),
   ]);
   return {
     kind: "RECEIPT",

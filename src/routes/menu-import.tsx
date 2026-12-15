@@ -567,10 +567,13 @@ function MenuImport() {
     setSourceFile(file);
     setImportOpen(true);
     setBusy(true);
-    setNotice("");
+    setNoticeTone("warning");
+    setNotice("Checking your file for viruses, then reading it. This can take a few minutes.");
     try {
       await runPreview(file);
+      setNotice("");
     } catch (cause) {
+      setNoticeTone("warning");
       setNotice(cause instanceof Error ? cause.message : "The menu file could not be validated");
     } finally {
       setBusy(false);

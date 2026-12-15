@@ -8,6 +8,21 @@ describe("POS connectivity and synchronization display", () => {
     expect(syncActivityLabel("synced", 0, 0)).toBeNull();
   });
 
+  it("distinguishes reconnecting, active saves and verified online operation", () => {
+    expect(connectionPresentation("reconnecting")).toMatchObject({
+      label: "Reconnecting",
+      health: "connecting",
+    });
+    expect(connectionPresentation("syncing")).toMatchObject({
+      label: "Online",
+      health: "online",
+    });
+    expect(connectionPresentation("offline")).toMatchObject({
+      label: "Offline",
+      health: "offline",
+    });
+  });
+
   it("shows offline work separately even when the connection is healthy", () => {
     expect(connectionPresentation("synced").label).toBe("Online");
     expect(syncActivityLabel("synced", 0, 3)).toBe("3 offline commands pending");
