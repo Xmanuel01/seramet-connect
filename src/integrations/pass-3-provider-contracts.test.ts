@@ -515,7 +515,7 @@ describe("Pass 3 Uber Eats official contract", () => {
       ],
       metadata: {},
     };
-    expect(serializeUberMenu(menu, 100)).toMatchObject({
+    expect(serializeUberMenu(menu)).toMatchObject({
       menus: [{ category_ids: ["uber-category-1"] }],
       categories: [{ entities: [{ id: "uber-item-1", type: "ITEM" }] }],
       items: [
@@ -729,6 +729,88 @@ describe("scheduled orders from the apps", () => {
       uberConnection,
     );
     expect(normalized.ok && normalized.value.scheduledReadyAt).toBe("2026-08-29T14:30:00+03:00");
+  });
+
+  it("refuses an Uber order whose total has no currency instead of assuming one", async () => {
+    const order = structuredClone(uberOrderFixture);
+    const total: { amount: number; currency_code?: string } = order.payment.charges.total;
+    delete total.currency_code;
+    expect(await uber.normalizeIncomingOrder!(order, uberConnection)).toMatchObject({
+      ok: false,
+      code: "VALIDATION",
+      retryable: false,
+    });
+  });
+
+  it("reads Uber amounts in the smallest unit of the order's own currency", async () => {
+    // UGX has no minor unit, so 3000 is UGX 3,000; a fixed factor of 100 would make it UGX 30.
+    const toUgx = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(toUgx);
+      if (!value || typeof value !== "object") return value;
+      const row = Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([key, entry]) => [key, toUgx(entry)]),
+      );
+      if (row["currency_code"] === "KES") {
+        row["currency_code"] = "UGX";
+        row["amount"] = Number(row["amount"]) / 100;
+      }
+      return row;
+    };
+    const normalized = await uber.normalizeIncomingOrder!(toUgx(uberOrderFixture), uberConnection);
+    expect(normalized).toMatchObject({
+      ok: true,
+      value: { currency: "UGX", pricing: { subtotal: 3000, total: 3000 } },
+    });
+  });
+
+  it("applies Uber's fulfilment-issue resolution as an order update fetched from Uber", async () => {
+    const rawBody = new TextEncoder().encode(
+      JSON.stringify({
+        event_type: "order.fulfillment_issues.resolved",
+        event_id: "event-fulfilment-1",
+        meta: { resource_id: "uber-order-1", user_id: "uber-store-1" },
+      }),
+    );
+    expect(uber.definition.capabilities).toContain("ORDER_MODIFICATIONS");
+    expect(
+      await uber.parseWebhook!({
+        rawBody,
+        headers: {},
+        connection: uberConnection,
+        credentials: {},
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        eventType: "ORDER_UPDATED",
+        externalResourceId: "uber-order-1",
+        requiresOrderFetch: true,
+      },
+    });
+  });
+
+  it("prices an Uber menu in the minor unit of the menu currency", () => {
+    const menu: NormalizedMarketplaceMenu = {
+      storeId: "uber-store-1",
+      currency: "UGX",
+      locale: "en-UG",
+      menus: [{ internalId: "menu-1", name: "Main", categoryIds: ["category-1"] }],
+      categories: [{ internalId: "category-1", name: "Mains", itemIds: ["item-1"], metadata: {} }],
+      items: [
+        {
+          internalId: "item-1",
+          name: "Rolex",
+          price: 5000,
+          available: true,
+          categoryIds: ["category-1"],
+          modifierGroupIds: [],
+          metadata: {},
+        },
+      ],
+      modifierGroups: [],
+      metadata: {},
+    };
+    expect(serializeUberMenu(menu).items).toMatchObject([{ price_info: { price: 5000 } }]);
   });
 
   it("reads a Glovo pre-order's promised delivery time", async () => {
