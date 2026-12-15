@@ -47,6 +47,7 @@ import { useCrmApi } from "@/crm/use-crm";
 import type { CustomerProfile } from "@/crm/types";
 import { useOperationalMenu } from "@/hooks/use-operational-menu";
 import { posMenuPrice } from "@/lib/pos-menu-pricing";
+import { ruleAmountMinor, vatTotals } from "@/lib/vat-rules";
 import {
   INITIAL_POS_MENU_ITEMS,
   POS_MENU_PAGE_SIZE,
@@ -128,17 +129,6 @@ function productInitials(name: string) {
 
 function productImageSource(product: { imageUrl?: string }) {
   return product.imageUrl?.trim() ?? "";
-}
-
-function configuredChargeMinor(
-  basisMinor: number,
-  rule: { rate_bps: number; calculation_mode: "INCLUSIVE" | "EXCLUSIVE" },
-) {
-  const numerator = BigInt(basisMinor) * BigInt(rule.rate_bps);
-  const denominator = BigInt(
-    rule.calculation_mode === "INCLUSIVE" ? 10_000 + rule.rate_bps : 10_000,
-  );
-  return Number((numerator + denominator / 2n) / denominator);
 }
 
 async function digestOrder(order: TransactionOrder) {
@@ -739,7 +729,6 @@ function POS() {
           ? "Kitchen"
           : "New";
   const subtotalMinor = items.reduce((sum, line) => sum + (line.p.priceMinor ?? 0) * line.qty, 0);
-  const pricingRules = new Map(operationalMenu.pricingRules.map((rule) => [rule.id, rule]));
   // A saved menu shows at once, but orders wait for the current one so no old price is charged.
   const checkingPrices = !operationalMenu.fresh;
   // Items added from a saved menu that the current menu no longer has: kept visible and
@@ -768,17 +757,15 @@ function POS() {
         : missingLines.length
           ? `${missingLines.map((line) => line.name).join(", ")} is no longer on the menu. Remove it first.`
           : null;
-  const taxTotals = items.reduce(
-    (totals, line) => {
-      const rule = line.p.taxRuleId ? pricingRules.get(line.p.taxRuleId) : undefined;
-      if (!rule || rule.rule_type !== "TAX") return totals;
-      const amount = configuredChargeMinor((line.p.priceMinor ?? 0) * line.qty, rule);
-      totals.reported += amount;
-      if (rule.calculation_mode === "EXCLUSIVE") totals.added += amount;
-      return totals;
-    },
-    { reported: 0, added: 0 },
+  // Items with no VAT rule of their own use the business's VAT rule.
+  const vat = vatTotals(
+    items.map((line) => ({
+      taxRuleId: line.p.taxRuleId,
+      amountMinor: (line.p.priceMinor ?? 0) * line.qty,
+    })),
+    operationalMenu.pricingRules,
   );
+  const taxTotals = { reported: vat.reportedMinor, added: vat.addedMinor };
   const serviceBasisMinor = items.reduce(
     (sum, line) =>
       line.p.serviceChargeApplicable ? sum + (line.p.priceMinor ?? 0) * line.qty : sum,
@@ -788,7 +775,7 @@ function POS() {
     .filter((rule) => rule.rule_type === "SERVICE_CHARGE")
     .reduce(
       (totals, rule) => {
-        const amount = configuredChargeMinor(serviceBasisMinor, rule);
+        const amount = ruleAmountMinor(serviceBasisMinor, rule);
         totals.reported += amount;
         if (rule.calculation_mode === "EXCLUSIVE") totals.added += amount;
         return totals;

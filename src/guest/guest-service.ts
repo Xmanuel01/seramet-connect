@@ -33,6 +33,7 @@ import type {
   ReservationStatus,
 } from "@/guest/types";
 import { GuestDomainError } from "@/guest/types";
+import { vatRuleFor, vatTotals } from "@/lib/vat-rules";
 
 type Row = Record<string, unknown>;
 type CaptureEvents = (previous: TransactionState, next: TransactionState) => Promise<unknown>;
@@ -3301,20 +3302,31 @@ export class GuestExperienceService {
       });
       discountMinor = validation.discountMinor;
     }
-    const taxRules = await this.activePricingRules(
+    const pricing = await this.activePricingRules(
       profile,
       lines.map((line) => line.itemId),
     );
     const discountedSubtotal = Math.max(0, subtotalMinor - discountMinor);
-    const tax = calculateRules(
-      discountedSubtotal,
-      taxRules.filter((rule) => rule.rule_type === "TAX"),
+    // Items with no VAT rule of their own use the business's VAT rule.
+    const tax = vatTotalsOrRangeError(
+      lines.map((line) => ({
+        taxRuleId: pricing.itemRuleIds.get(line.itemId),
+        amountMinor: line.lineTotalMinor,
+      })),
+      pricing.rules,
+      discountMinor,
+    );
+    const serviceRules = pricing.rules.filter((rule) => rule.rule_type === "SERVICE_CHARGE");
+    const usedTaxRuleIds = new Set(
+      lines
+        .map((line) => vatRuleFor(pricing.itemRuleIds.get(line.itemId), pricing.rules)?.id)
+        .filter((id): id is string => !!id),
+    );
+    const taxRules = pricing.rules.filter(
+      (rule) => rule.rule_type === "SERVICE_CHARGE" || usedTaxRuleIds.has(rule.id),
     );
     const serviceBasis = lines.reduce((sum, line) => sum + line.lineTotalMinor, 0);
-    const service = calculateRules(
-      serviceBasis,
-      taxRules.filter((rule) => rule.rule_type === "SERVICE_CHARGE"),
-    );
+    const service = calculateRules(serviceBasis, serviceRules);
     let deliveryChargeMinor = 0;
     if (cart.serviceMode === "DIRECT_DELIVERY") {
       if (!cart.deliveryZoneId)
@@ -3371,7 +3383,8 @@ export class GuestExperienceService {
   }
 
   private async activePricingRules(profile: ProfileScope, itemIds: string[]) {
-    if (!itemIds.length) return [];
+    if (!itemIds.length) return { rules: [], itemRuleIds: new Map<string, string>() };
+    const now = new Date().toISOString();
     const rows = await this.db
       .prepare(
         `SELECT id,code,rule_type,rate_bps,calculation_mode
@@ -3380,7 +3393,7 @@ export class GuestExperienceService {
          AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)
        ORDER BY CASE WHEN branch_id IS NULL THEN 1 ELSE 0 END,id`,
       )
-      .bind(profile.tenantId, profile.branchId, new Date().toISOString(), new Date().toISOString())
+      .bind(profile.tenantId, profile.branchId, now, now)
       .all<{
         id: string;
         code: string;
@@ -3390,15 +3403,17 @@ export class GuestExperienceService {
       }>();
     const configuredItemRules = await this.db
       .prepare(
-        `SELECT DISTINCT tax_rule_id FROM menu_catalog_items
+        `SELECT id,tax_rule_id FROM menu_catalog_items
        WHERE tenant_id=? AND tax_rule_id IS NOT NULL AND id IN (${itemIds.map(() => "?").join(",")})`,
       )
       .bind(profile.tenantId, ...itemIds)
-      .all<{ tax_rule_id: string }>();
-    const itemRuleIds = new Set((configuredItemRules.results ?? []).map((row) => row.tax_rule_id));
-    return (rows.results ?? []).filter(
-      (rule) => rule.rule_type === "SERVICE_CHARGE" || itemRuleIds.has(rule.id),
-    );
+      .all<{ id: string; tax_rule_id: string }>();
+    return {
+      rules: rows.results ?? [],
+      itemRuleIds: new Map(
+        (configuredItemRules.results ?? []).map((row) => [row.id, row.tax_rule_id]),
+      ),
+    };
   }
 
   private async profile(restaurantSlug: string, branchSlug: string) {
@@ -4105,6 +4120,16 @@ function menuItemFromRow(row: Row, serviceMode?: GuestServiceMode): PublicMenuIt
     dietaryTags: stringArray(payload["dietaryTags"]),
     allergenInformation: stringArray(payload["allergenInformation"]),
   };
+}
+
+function vatTotalsOrRangeError(...args: Parameters<typeof vatTotals>) {
+  try {
+    return vatTotals(...args);
+  } catch (error) {
+    if (error instanceof RangeError)
+      throw new GuestDomainError("VALIDATION_FAILED", 400, "Amount exceeds supported range");
+    throw error;
+  }
 }
 
 function calculateRules(
