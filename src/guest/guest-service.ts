@@ -14,6 +14,7 @@ import { getConfigurationRepository } from "@/platform/repositories/configuratio
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { hydrateTenantConfiguration } from "@/server/database/authoritative-configuration";
 import { authoritativeBusinessDate } from "@/server/business-date";
+import { parseMenuModifierGroups } from "@/lib/menu-modifier-groups";
 import {
   createCapabilityToken,
   deriveCapabilityToken,
@@ -4087,36 +4088,7 @@ function menuItemFromRow(row: Row, serviceMode?: GuestServiceMode): PublicMenuIt
   );
   const configuredAvailable = Number(row["available"]) === 1;
   const channelAvailable = !serviceMode || channel[serviceMode] !== false;
-  const rawGroups = Array.isArray(payload["modifierGroups"]) ? payload["modifierGroups"] : [];
-  const modifierGroups = rawGroups
-    .filter((group): group is Row =>
-      Boolean(group && typeof group === "object" && !Array.isArray(group)),
-    )
-    .map((group) => {
-      const options = Array.isArray(group["options"]) ? group["options"] : [];
-      const normalizedOptions = options
-        .filter((option): option is Row =>
-          Boolean(option && typeof option === "object" && !Array.isArray(option)),
-        )
-        .map((option) => ({
-          id: String(option["id"] ?? ""),
-          name: String(option["name"] ?? "Option"),
-          priceMinor: safeInteger(option["priceMinor"]),
-          available: option["available"] !== false,
-        }))
-        .filter((option) => option.id);
-      const minimum = safeInteger(group["minimum"]);
-      const maximum = Math.max(minimum, safeInteger(group["maximum"] ?? normalizedOptions.length));
-      return {
-        id: String(group["id"] ?? ""),
-        name: String(group["name"] ?? "Options"),
-        required: minimum > 0,
-        minimum,
-        maximum,
-        options: normalizedOptions,
-      };
-    })
-    .filter((group) => group.id);
+  const modifierGroups = parseMenuModifierGroups(payload);
   return {
     id: String(row["id"]),
     code: String(row["code"]),

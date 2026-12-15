@@ -36,3 +36,14 @@ before closing the entries.
 ## New entry template
 
 ID; module; priority; status; inspected SHA; exact path/lines; current value; classification (business policy, technical constant, mock, safety invariant); impact; proposed remediation; acceptance tests; issue/PR; owner; validation/deployment evidence.
+
+## Uber Eats adapter | 2026-12-15 | issue [#335](https://github.com/Xmanuel01/seramet-connect/issues/335)
+
+Inspected at `a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff` against current public Uber docs (money fields are integer amounts in the ISO 4217 currency's smallest unit).
+
+| ID | Priority / status | Evidence | Current behavior | Remediation and acceptance |
+| --- | --- | --- | --- | --- |
+| HC-335-uber-currency-default | High / Review (fix on branch `fix/uber-eats-audit-code-fixes`) | [adapter.ts L517](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/delivery/uber-eats/adapter.ts#L517) | Order with no total `currency_code` became KES. Classification: business assumption. | Branch refuses the order (VALIDATION). Test: pass-3 "refuses an Uber order whose total has no currency". Not live-verified. |
+| HC-335-uber-minor-unit | High / Review (same branch) | [adapter.ts L841–847](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/delivery/uber-eats/adapter.ts#L841-L847), [types.ts L241](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/marketplace/types.ts#L241) | Fixed ×100 (or connection override) for order reads, menu upload and price updates. | Branch derives factor from the order/menu/item currency via `minorDigits`; the connection's `currencyMinorUnitFactor` is no longer read by Uber (still parsed in config; remove or document in a follow-up). Tests: UGX order and UGX menu cases. |
+| HC-335-uber-scheduled-heuristic | Medium / Open, blocked | [adapter.ts L430, L511–516](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/delivery/uber-eats/adapter.ts#L430) | Ready time ≥ 60 min after placement marks an order scheduled. | Not changed: v2 Get Order documents no scheduled field and `orders.scheduled.notification` applies only to API v1.0.0 stores, so the rule may be the only v2 signal. Blocker: Uber confirmation of how scheduled orders appear for this app's API version. Acceptance: sandbox scheduled and long-prep orders classified correctly. Owner: Xmanuel01. |
+| HC-335-uber-suspend-sentinel | Low / Review | [adapter.ts L649, L683](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/delivery/uber-eats/adapter.ts#L649) | Unavailable items suspended until 4102444799 (2099-12-31). | Valid per Uber (any future time suspends); name the constant or use a known restore time. |
