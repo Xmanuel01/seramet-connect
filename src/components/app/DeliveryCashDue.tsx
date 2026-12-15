@@ -149,7 +149,7 @@ export function DeliveryCashDue({
         confirmed.remittedMinor < current.obligation.remittedMinor + amountMinor ||
         (result && "offline" in result && result.offline)
       ) {
-        throw new Error("Handover not saved. Refresh and try again.");
+        throw new Error("Handover not confirmed. Verify the recorded movement before retrying.");
       }
       setNotice("Rider handover recorded.");
       setSelected("");
@@ -300,7 +300,7 @@ export function DeliveryCashDue({
         )}
       </Panel>
       <Panel>
-        <PanelHead title="Handover history" />
+        <PanelHead title="Handover history" sub={`Showing ${Math.min(handovers.length, 50)} of ${handovers.length} loaded handovers`} />
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>
@@ -313,7 +313,7 @@ export function DeliveryCashDue({
               </tr>
             </thead>
             <tbody>
-              {handovers.slice(0, 50).map((movement) => (
+              {[...handovers].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, 50).map((movement) => (
                 <tr key={movement.id}>
                   <TD>{movement.orderId}</TD>
                   <TD>{movement.riderName ?? "Rider not identified"}</TD>
