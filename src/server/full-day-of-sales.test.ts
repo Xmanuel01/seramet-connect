@@ -1,0 +1,643 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import type { ServerActor } from "@/lib/seramet-auth";
+import type { TransactionState } from "@/lib/transaction-engine";
+import { allPermissionCodes, permissions } from "@/platform/permissions";
+import { setConfigurationRepositoryForTests } from "@/platform/repositories/configuration-repository";
+import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
+import {
+  createMigratedTestDatabase,
+  type SqliteD1TestDatabase,
+} from "@/server/database/sqlite-test-adapter";
+import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
+import { businessDateForTimestamp } from "@/lib/business-date";
+
+// A whole trading day at one branch, through the same server commands the till, kitchen
+// screen, Invoices, Payments and Period Close send: open the drawer, take dine-in, takeaway
+// and delivery orders, cook them, bill them, take cash (with change), M-Pesa, card and a
+// split payment, cancel one order, move cash in and out of the drawer, refund a sale, and
+// close the business day. The closing figures must match what was actually sold and taken.
+
+let db: SqliteD1TestDatabase;
+let repo: D1AuthoritativeTransactionRepository;
+let businessDate = "";
+let command = 0;
+const tenantId = `day-${randomUUID()}`;
+const branchId = "day-branch";
+
+const base = {
+  tenantId,
+  branchId,
+  branch: branchId,
+  roleIds: [] as string[],
+  assignedBranchIds: [branchId],
+  assignedBranches: [{ id: branchId, name: branchId }],
+  branchScope: { type: "BRANCH" as const, branchId },
+};
+const cashier: ServerActor = {
+  ...base,
+  id: "day-cashier",
+  name: "Brian Cashier",
+  role: "Cashier",
+  permissions: [
+    permissions.ordersCreate,
+    permissions.ordersUpdate,
+    permissions.paymentsCollect,
+    permissions.invoicesManage,
+    permissions.cashOpen,
+    permissions.cashAdjust,
+    permissions.paymentsRefundRequest,
+  ].filter(Boolean),
+};
+const chef: ServerActor = {
+  ...base,
+  id: "day-chef",
+  name: "Grace Chef",
+  role: "Chef",
+  permissions: [permissions.ordersUpdate].filter(Boolean),
+};
+const supervisor: ServerActor = {
+  ...base,
+  id: "day-supervisor",
+  name: "Peter Supervisor",
+  role: "Manager",
+  permissions: [...allPermissionCodes],
+};
+
+async function run(actor: ServerActor, action: string, payload: unknown) {
+  command += 1;
+  const result = await repo.commitMutation({
+    actor,
+    action,
+    payload,
+    idempotencyKey: `day-${command}`,
+    requestHash: `day-hash-${command}`,
+    correlationId: `day-correlation-${command}`,
+  });
+  return result.state;
+}
+
+const line = (name: string, unitPrice: number, quantity: number, station = "KITCHEN") => ({
+  id: `line-${name}-${randomUUID()}`,
+  productId: `product-${name}`,
+  name,
+  category: "Food",
+  quantity,
+  unitPrice,
+  productionStation: station,
+});
+
+function draft(
+  channel: string,
+  lines: TransactionState["orders"][number]["lines"],
+  customer = "Walk-in",
+) {
+  return { tenantId, branchId, branch: branchId, customer, channel, cashier: cashier.id, lines };
+}
+
+/** Till: Place Order (saves the order and sends it to the kitchen). */
+async function placeOrder(channel: string, lines: ReturnType<typeof line>[]) {
+  const before = (await repo.loadState(tenantId)).orders.map((order) => order.id);
+  const state = await run(cashier, "upsertAndSendKitchen", { draft: draft(channel, lines) });
+  return state.orders.find((order) => !before.includes(order.id))!;
+}
+
+/** Kitchen screen: Start, Ready, Served on every station of the order. */
+async function cook(orderId: string) {
+  const order = (await repo.loadState(tenantId)).orders.find((row) => row.id === orderId)!;
+  const stations = [...new Set(order.lines.map((row) => row.productionStation!))];
+  for (const station of stations)
+    for (const status of ["IN_PROGRESS", "READY"])
+      await run(chef, "setProductionStationStatus", { orderId, station, status });
+  await run(chef, "markOrderServed", { orderId });
+}
+
+/** Till: Bill (moves the order to Invoices as unpaid). */
+async function bill(orderId: string) {
+  const state = await repo.loadState(tenantId);
+  const order = state.orders.find((row) => row.id === orderId)!;
+  const next = await run(cashier, "requestBillWithDraft", {
+    orderId,
+    draft: draft(order.channel, order.lines, order.customer),
+  });
+  return next.bills.find((row) => row.orderIds.includes(orderId))!;
+}
+
+/** Invoices: Settle with one method. Amount in major units, as the dialog sends it. */
+function settle(invoiceId: string, paymentMethodId: string, amount: number, reference?: string) {
+  return run(cashier, "settleInvoice", {
+    input: {
+      tenantId,
+      invoiceId,
+      paymentMethodId,
+      amount,
+      ...(reference ? { reference } : {}),
+      cashier: "name typed in the browser",
+    },
+  });
+}
+
+const minor = (major: number) => Math.round(major * 100);
+const drawerOf = (state: TransactionState) =>
+  state.paymentOperations!.drawerSessions.find((row) => row.branchId === branchId)!;
+
+beforeEach(async () => {
+  db = createMigratedTestDatabase();
+  command = 0;
+  const stamp = new Date().toISOString();
+  businessDate = businessDateForTimestamp(stamp, "Africa/Nairobi", 240);
+  const exec = (sql: string, ...values: unknown[]) =>
+    db
+      .prepare(sql)
+      .bind(...values)
+      .run();
+  await exec(
+    "INSERT INTO tenants (id,slug,legal_name,trading_name,default_currency,timezone,locale,active,payload_json,created_at,updated_at) VALUES (?,?,?,?,'KES','Africa/Nairobi','en-KE',1,'{}',?,?)",
+    tenantId,
+    tenantId,
+    "Day Grill",
+    "Day Grill",
+    stamp,
+    stamp,
+  );
+  await exec(
+    "INSERT INTO branches (tenant_id,id,code,name,timezone,business_day_cutoff_minutes,active,payload_json) VALUES (?,?,?,?,'Africa/Nairobi',240,1,'{}')",
+    tenantId,
+    branchId,
+    "WEST",
+    "Westlands",
+  );
+  for (const user of [cashier, chef, supervisor])
+    await exec(
+      "INSERT INTO users (tenant_id,id,name,active,payload_json,created_at,updated_at) VALUES (?,?,?,1,'{}',?,?)",
+      tenantId,
+      user.id,
+      user.name,
+      stamp,
+      stamp,
+    );
+  // A small chart of accounts, mapped and approved the way Setup Centre leaves it.
+  for (const [key, id, type] of [
+    ["CUSTOMER_RECEIVABLE", "receivable", "ASSET"],
+    ["SALES_REVENUE", "revenue", "INCOME"],
+    ["TAX_PAYABLE", "vat", "LIABILITY"],
+    ["SERVICE_CHARGE", "service", "INCOME"],
+    ["CASH", "drawer-cash", "CASH"],
+    ["PAYMENT_CLEARING", "clearing", "ASSET"],
+  ] as const) {
+    await exec(
+      "INSERT INTO accounts (tenant_id,id,code,name,account_type,currency,active,payload_json) VALUES (?,?,?,?,?,'KES',1,'{}')",
+      tenantId,
+      id,
+      id,
+      id,
+      type,
+    );
+    await exec(
+      "INSERT INTO setup_account_mappings (tenant_id,id,scope_key,mapping_key,requirement,account_id,status,finance_signoff_status,updated_by,updated_at) VALUES (?,?,'TENANT',?,'REQUIRED',?,'CONFIGURED','APPROVED',?,?)",
+      tenantId,
+      key,
+      key,
+      id,
+      supervisor.id,
+      stamp,
+    );
+  }
+  const methods = [
+    { id: "cash", code: "CASH", displayName: "Cash", category: "CASH", requiresReference: false },
+    {
+      id: "mpesa",
+      code: "MPESA",
+      displayName: "M-Pesa",
+      category: "DIGITAL_WALLET",
+      requiresReference: true,
+    },
+    { id: "card", code: "CARD", displayName: "Card", category: "CARD", requiresReference: true },
+  ];
+  for (const [index, method] of methods.entries())
+    await exec(
+      "INSERT INTO payment_methods (tenant_id,id,code,category,active,payload_json) VALUES (?,?,?,?,1,?)",
+      tenantId,
+      method.id,
+      method.code,
+      method.category,
+      JSON.stringify({
+        ...method,
+        tenantId,
+        enabled: true,
+        sortOrder: index + 1,
+        requiresCustomer: false,
+        supportsRefund: true,
+        supportsSplit: true,
+        metadata: {},
+      }),
+    );
+  await hydrateSeededTenantsForTests(db, {});
+  // Ledger posting on, as in production.
+  repo = new D1AuthoritativeTransactionRepository(db, { requireInvoiceLedger: true });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  db?.close();
+  setConfigurationRepositoryForTests();
+});
+
+describe("a full day of sales", () => {
+  it("trades through the day and closes it with totals that match the sales", async () => {
+    // Morning: the cashier counts KES 5,000 into the drawer.
+    let state = await run(cashier, "openPaymentDrawer", {
+      input: {
+        tenantId,
+        branchId,
+        employeeId: cashier.id,
+        openingFloatMinor: 500_000,
+        currency: "KES",
+        deviceId: `${branchId}-POS`,
+        actor: cashier.name,
+      },
+    });
+    expect(drawerOf(state).status).toBe("OPEN");
+
+    // Orders across the channels a branch runs.
+    const takeaway = await placeOrder("TAKEAWAY", [
+      line("Nyama Choma", 1200, 1),
+      line("Passion Juice", 250, 2, "BAR"),
+    ]);
+    const dineIn = await placeOrder("DINE_IN", [
+      line("Chips Masala", 350, 2),
+      line("Bottled Water", 100, 2, "NONE"),
+    ]);
+    const delivery = await placeOrder("DELIVERY", [line("Nyama Choma", 1200, 2)]);
+    const split = await placeOrder("DINE_IN", [line("Pilau", 800, 3)]);
+    const mistake = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    for (const order of [takeaway, dineIn, delivery, split]) await cook(order.id);
+
+    // A wrong order is cancelled with a reason before it is billed.
+    state = await run(supervisor, "cancelOrder", {
+      orderId: mistake.id,
+      input: { reason: "Rung up on the wrong table" },
+    });
+    expect(state.orders.find((row) => row.id === mistake.id)!.status).toBe("CANCELLED");
+
+    // Bills and payments.
+    const takeawayBill = await bill(takeaway.id);
+    const dineInBill = await bill(dineIn.id);
+    const deliveryBill = await bill(delivery.id);
+    const splitBill = await bill(split.id);
+    // Cash with change: the customer hands over more than the bill.
+    state = await settle(takeawayBill.id, "cash", takeawayBill.total + 300);
+    state = await settle(dineInBill.id, "mpesa", dineInBill.total, "QHT4K2LM9X");
+    state = await settle(deliveryBill.id, "card", deliveryBill.total, "AUTH-482913");
+    // One table pays part by M-Pesa and the rest in cash.
+    state = await settle(splitBill.id, "mpesa", 1000, "QHT4K2LM9Y");
+    state = await settle(splitBill.id, "cash", splitBill.total - 1000);
+    for (const id of [takeawayBill.id, dineInBill.id, deliveryBill.id, splitBill.id])
+      expect(state.bills.find((row) => row.id === id)!.paymentStatus).toBe("PAID");
+
+    // Cash in and out of the drawer during the day.
+    const drawerId = drawerOf(state).id;
+    state = await run(cashier, "recordDrawerCashMovement", {
+      drawerSessionId: drawerId,
+      type: "PAID_OUT",
+      amountMinor: 50_000,
+      reason: "Charcoal delivery",
+    });
+    state = await run(cashier, "recordDrawerCashMovement", {
+      drawerSessionId: drawerId,
+      type: "CASH_DROP",
+      amountMinor: 200_000,
+      reason: "Midday safe drop",
+    });
+
+    const cashTaken = takeawayBill.total + (splitBill.total - 1000);
+    const expectedCashMinor = 500_000 + minor(cashTaken) - 50_000 - 200_000;
+    expect(drawerOf(state).expectedCashMinor).toBe(expectedCashMinor);
+
+    // Evening: the supervisor counts the drawer and closes the day on Period Close.
+    state = await run(supervisor, "closeBusinessDay", {
+      businessDate,
+      drawerCounts: [{ drawerSessionId: drawerId, countedByCurrency: { KES: expectedCashMinor } }],
+      confirmed: true,
+    });
+    const day = state.paymentOperations!.dayCloses.find((row) => row.status === "CLOSED")!;
+    const sold = [takeawayBill, dineInBill, deliveryBill, splitBill].reduce(
+      (sum, row) => sum + minor(row.total),
+      0,
+    );
+    expect(day.snapshot!.invoicedMinor).toBe(sold);
+    expect(day.snapshot!.settledMinor).toBe(sold);
+    expect(day.snapshot!.collectedMinor).toBe(sold);
+    expect(day.snapshot!.cashVarianceMinor).toBe(0);
+    const tenders = Object.fromEntries(
+      day.snapshot!.tenders.map((row) => [row.method, row.amountMinor]),
+    );
+    expect(tenders).toMatchObject({
+      CASH: minor(cashTaken),
+      MPESA: minor(dineInBill.total) + 100_000,
+      CARD: minor(deliveryBill.total),
+    });
+  });
+});
+
+describe("the end of the day when things go wrong", () => {
+  async function openDrawer(actor: ServerActor, floatMinor = 100_000) {
+    return run(actor, "openPaymentDrawer", {
+      input: {
+        tenantId,
+        branchId,
+        employeeId: actor.id,
+        openingFloatMinor: floatMinor,
+        currency: "KES",
+        deviceId: `${branchId}-POS`,
+        actor: actor.name,
+      },
+    });
+  }
+
+  async function paidOrder(methodId: string, reference?: string) {
+    const order = await placeOrder("TAKEAWAY", [line("Pilau", 800, 2)]);
+    await cook(order.id);
+    const invoice = await bill(order.id);
+    const state = await settle(invoice.id, methodId, invoice.total, reference);
+    return state.receipts.find((row) => row.invoiceId === invoice.id)!;
+  }
+
+  async function approvedRefund(
+    receipt: TransactionState["receipts"][number],
+    method: string,
+    amount: number,
+  ) {
+    let state = await run(cashier, "requestRefund", {
+      input: {
+        tenantId,
+        branchId,
+        branch: receipt.branch,
+        orderId: receipt.orderId,
+        invoiceId: receipt.invoiceId,
+        receiptId: receipt.id,
+        amount,
+        method,
+        reason: "Dish sent back cold",
+        requestedBy: cashier.name,
+        requestKey: randomUUID(),
+      },
+    });
+    const refund = state.refunds[0]!;
+    state = await run(supervisor, "approveRefund", { refundId: refund.id, branchId });
+    expect(state.refunds[0]!.status).toBe("APPROVED");
+    return refund.id;
+  }
+
+  const closeWith = (drawers: { id: string; expectedCashMinor: number }[]) =>
+    run(supervisor, "closeBusinessDay", {
+      businessDate,
+      drawerCounts: drawers.map((drawer) => ({
+        drawerSessionId: drawer.id,
+        countedByCurrency: { KES: drawer.expectedCashMinor },
+      })),
+      confirmed: true,
+    });
+
+  it("pays a cash refund out of the drawer, counts it, and lets the day close", async () => {
+    await openDrawer(cashier);
+    const receipt = await paidOrder("cash");
+    const refundId = await approvedRefund(receipt, "CASH", 800);
+
+    // Approval alone used to leave the refund stuck: the day could never close again.
+    let state = await repo.loadState(tenantId);
+    await expect(closeWith([drawerOf(state)])).rejects.toThrow(/approved but not paid out yet/);
+
+    state = await run(supervisor, "payOutRefund", { refundId, branchId });
+    const refund = state.refunds.find((row) => row.id === refundId)!;
+    expect(refund).toMatchObject({ status: "COMPLETED", completedBy: supervisor.name });
+    const drawer = drawerOf(state);
+    // Float 1,000 + sale 1,600 - refund 800.
+    expect(drawer.expectedCashMinor).toBe(100_000 + 160_000 - 80_000);
+
+    state = await closeWith([drawer]);
+    const day = state.paymentOperations!.dayCloses.find(
+      (row) => row.businessDate === businessDate,
+    )!;
+    expect(day.status).toBe("CLOSED");
+    expect(day.snapshot).toMatchObject({ refundsMinor: 80_000, cashVarianceMinor: 0 });
+  });
+
+  it("lets a supervisor close a day where two cashiers each took cash", async () => {
+    const second: ServerActor = {
+      ...cashier,
+      id: "day-cashier-2",
+      name: "Second Cashier",
+      permissions: [...cashier.permissions, permissions.cashClose],
+    };
+    await openDrawer(cashier);
+    await openDrawer(second, 50_000);
+    let state = await repo.loadState(tenantId);
+    const [first, other] = [cashier, second].map((actor) =>
+      state.paymentOperations!.drawerSessions.find((drawer) => drawer.employeeId === actor.id)!,
+    );
+    const count = (drawer: typeof first) => ({
+      drawerSessionId: drawer!.id,
+      countedByCurrency: { KES: drawer!.currencyBalances.KES!.expectedCashMinor },
+    });
+
+    await expect(closeWith(state.paymentOperations!.drawerSessions)).rejects.toThrow(
+      /2 cashiers still have open drawers/,
+    );
+    // A cashier still cannot sign off their own count in a supervisor-led branch.
+    await expect(run(second, "closeCashierShift", count(other))).rejects.toThrow(/supervisor-led/);
+
+    state = await run(supervisor, "closeCashierShift", count(other));
+    expect(
+      state.paymentOperations!.drawerSessions.find((drawer) => drawer.id === other!.id)!.status,
+    ).toBe("CLOSED");
+    state = await closeWith(
+      state.paymentOperations!.drawerSessions.filter((drawer) => drawer.id === first!.id),
+    );
+    expect(state.paymentOperations!.dayCloses[0]!.status).toBe("CLOSED");
+    expect(state.paymentOperations!.dayCloses[0]!.snapshot!.dailyReport!.drawers).toHaveLength(2);
+  });
+
+  it("keeps the day open while a served order has no bill", async () => {
+    await openDrawer(cashier);
+    const order = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    await cook(order.id);
+    const state = await repo.loadState(tenantId);
+    await expect(closeWith([drawerOf(state)])).rejects.toThrow(/OPEN_ORDER/);
+  });
+});
+
+describe("voids, split bills, merged bills and late-night sales", () => {
+  async function openDrawer() {
+    return run(cashier, "openPaymentDrawer", {
+      input: {
+        tenantId,
+        branchId,
+        employeeId: cashier.id,
+        openingFloatMinor: 100_000,
+        currency: "KES",
+        deviceId: `${branchId}-POS`,
+        actor: cashier.name,
+      },
+    });
+  }
+  async function closeDay(date = businessDate) {
+    const drawer = drawerOf(await repo.loadState(tenantId));
+    const state = await run(supervisor, "closeBusinessDay", {
+      businessDate: date,
+      drawerCounts: [
+        { drawerSessionId: drawer.id, countedByCurrency: { KES: drawer.expectedCashMinor } },
+      ],
+      confirmed: true,
+    });
+    return state.paymentOperations!.dayCloses.find((row) => row.businessDate === date)!;
+  }
+
+  it("splits one table's bill, takes each part by a different method, and closes", async () => {
+    await openDrawer();
+    const order = await placeOrder("DINE_IN", [line("Pilau", 800, 3)]);
+    await cook(order.id);
+    const invoice = await bill(order.id);
+    let state = await run(cashier, "splitBill", {
+      billId: invoice.id,
+      splits: [
+        { label: "Guest 1", amount: 1000 },
+        { label: "Guest 2", amount: invoice.total - 1000 },
+      ],
+    });
+    const [first, second] = state.bills.filter((row) => row.splitFromBillId === invoice.id);
+    state = await settle(first!.id, "cash", first!.total);
+    // One guest paying does not mark the whole table's order paid.
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PARTIALLY_PAID");
+    state = await settle(second!.id, "mpesa", second!.total, "QHT4K2LM9Z");
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
+
+    const day = await closeDay();
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: minor(invoice.total),
+      settledMinor: minor(invoice.total),
+      collectedMinor: minor(invoice.total),
+      cashVarianceMinor: 0,
+    });
+  });
+
+  it("merges two tables into one bill, and paying it pays both orders", async () => {
+    await openDrawer();
+    const a = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    const b = await placeOrder("DINE_IN", [line("Chips Masala", 350, 2)]);
+    await cook(a.id);
+    await cook(b.id);
+    const [billA, billB] = [await bill(a.id), await bill(b.id)];
+    let state = await run(cashier, "mergeBills", {
+      billIds: [billA.id, billB.id],
+      reason: "Customer requested one bill",
+    });
+    const merged = state.bills.find((row) => row.sourceBillIds?.includes(billA.id))!;
+    expect(merged.total).toBe(billA.total + billB.total);
+    state = await settle(merged.id, "cash", merged.total);
+    // Before the fix only the first order was marked paid, and the day could not close.
+    for (const id of [a.id, b.id])
+      expect(state.orders.find((row) => row.id === id)!.status).toBe("PAID");
+
+    const day = await closeDay();
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: minor(merged.total),
+      collectedMinor: minor(merged.total),
+      cashVarianceMinor: 0,
+    });
+  });
+
+  it("voids items, a whole order and a whole invoice, and the day closes on what was sold", async () => {
+    await openDrawer();
+    const kept = await placeOrder("DINE_IN", [line("Pilau", 800, 1), line("Chips Masala", 350, 2)]);
+    await cook(kept.id);
+    const invoice = await bill(kept.id);
+    const chips = invoice.lines.find((row) => row.name === "Chips Masala")!;
+    // An issued invoice is already in the ledger, so voiding an item replaces it with a
+    // corrected invoice rather than editing its amounts (which the ledger refused).
+    let state = await run(supervisor, "voidOrder", {
+      invoiceId: invoice.id,
+      lineIds: [chips.id],
+      reason: "Chips never came out",
+    });
+    expect(state.bills.find((row) => row.id === invoice.id)!.status).toBe("VOID");
+    const corrected = state.bills.find((row) => row.replacesBillId === invoice.id)!;
+    expect(corrected).toMatchObject({ status: "OPEN", total: 800, paid: 0 });
+    expect(corrected.businessDate).toBe(invoice.businessDate);
+    expect(corrected.lines.map((row) => row.name)).toEqual(["Pilau"]);
+    // A second item void on the corrected invoice works the same way.
+    const second = await placeOrder("DINE_IN", [
+      line("Pilau", 800, 1),
+      line("Soda", 100, 1, "BAR"),
+    ]);
+    await cook(second.id);
+    const secondBill = await bill(second.id);
+    state = await run(supervisor, "voidOrder", {
+      invoiceId: secondBill.id,
+      lineIds: [secondBill.lines.find((row) => row.name === "Soda")!.id],
+      reason: "Soda was warm",
+    });
+    const secondCorrected = state.bills.find((row) => row.replacesBillId === secondBill.id)!;
+    await expect(
+      run(supervisor, "voidOrder", { invoiceId: secondBill.id, reason: "Again" }),
+    ).rejects.toThrow(/already void/);
+    state = await run(supervisor, "voidOrder", {
+      invoiceId: secondCorrected.id,
+      reason: "Guest walked out",
+    });
+    expect(state.orders.find((row) => row.id === second.id)!.status).toBe("CANCELLED");
+
+    state = await settle(corrected.id, "cash", corrected.total);
+    expect(state.orders.find((row) => row.id === kept.id)!.status).toBe("PAID");
+
+    // A whole order voided before it was billed.
+    const unbilled = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    await run(supervisor, "voidOrder", { orderId: unbilled.id, reason: "Wrong table" });
+    // Paid invoices still need a refund, not a void.
+    await expect(
+      run(supervisor, "voidOrder", { invoiceId: corrected.id, reason: "Too late" }),
+    ).rejects.toThrow(/refund/);
+
+    const day = await closeDay();
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: 80_000,
+      settledMinor: 80_000,
+      collectedMinor: 80_000,
+      cashVarianceMinor: 0,
+    });
+  });
+
+  it("files sales made after midnight under the trading day until the 4 AM cutoff", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 9 PM in Nairobi on 14 December.
+    vi.setSystemTime(new Date("2026-12-14T18:00:00.000Z"));
+    await openDrawer();
+    const evening = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    await cook(evening.id);
+    // 1:30 AM on the 15th: the table pays, still on the 14th's trading day.
+    vi.setSystemTime(new Date("2026-12-14T22:30:00.000Z"));
+    const eveningBill = await bill(evening.id);
+    const late = await placeOrder("TAKEAWAY", [line("Chips Masala", 350, 1)]);
+    await cook(late.id);
+    const lateBill = await bill(late.id);
+    await settle(eveningBill.id, "cash", eveningBill.total);
+    let state = await settle(lateBill.id, "cash", lateBill.total);
+    for (const id of [evening.id, late.id])
+      expect(state.orders.find((row) => row.id === id)!.businessDate).toBe("2026-12-14");
+    for (const id of [eveningBill.id, lateBill.id])
+      expect(state.bills.find((row) => row.id === id)!.businessDate).toBe("2026-12-14");
+    expect(state.receipts.every((row) => row.businessDate === "2026-12-14")).toBe(true);
+
+    // 3:45 AM: the supervisor closes the 14th.
+    vi.setSystemTime(new Date("2026-12-15T00:45:00.000Z"));
+    const day = await closeDay("2026-12-14");
+    expect(day.snapshot).toMatchObject({ invoicedMinor: 115_000, collectedMinor: 115_000 });
+
+    // 4:15 AM: a new sale belongs to the 15th.
+    vi.setSystemTime(new Date("2026-12-15T01:15:00.000Z"));
+    await openDrawer();
+    const morning = await placeOrder("TAKEAWAY", [line("Pilau", 800, 1)]);
+    state = await repo.loadState(tenantId);
+    expect(state.orders.find((row) => row.id === morning.id)!.businessDate).toBe("2026-12-15");
+  });
+});
