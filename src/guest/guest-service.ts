@@ -1805,6 +1805,9 @@ export class GuestExperienceService {
     if (!session.table_session_id) {
       throw new GuestDomainError("FORBIDDEN", 403, "A table QR session is required");
     }
+    const mode = await this.qrMode(session);
+    if (mode === "MENU_ONLY" || (mode === "CALL_WAITER_ONLY" && input.requestType !== "CALL_WAITER"))
+      throw new GuestDomainError("FORBIDDEN", 403, "This request is not enabled for this table QR");
     const open = await this.db
       .prepare(
         `SELECT id FROM guest_table_sessions
@@ -2752,6 +2755,15 @@ export class GuestExperienceService {
       )
       .bind(actor.tenantId, input.branchId, input.tableId)
       .first<{ id: string; version: number }>();
+    const latest = await this.db
+      .prepare(
+        "SELECT version FROM table_qr_tokens WHERE tenant_id=? AND branch_id=? AND table_id=? ORDER BY version DESC LIMIT 1",
+      )
+      .bind(actor.tenantId, input.branchId, input.tableId)
+      .first<{ version: number }>();
+    if (input.expiresAt && Date.parse(input.expiresAt) <= Date.now())
+      throw new GuestDomainError("VALIDATION_FAILED", 400, "QR expiration must be in the future");
+    const version = (latest?.version ?? 0) + 1;
     const id = crypto.randomUUID();
     const token = createCapabilityToken("qrc");
     const hash = await hashCapabilityToken(token);
@@ -2788,7 +2800,7 @@ export class GuestExperienceService {
           input.tableId,
           hash,
           token.slice(-4),
-          (active?.version ?? 0) + 1,
+          version,
           input.mode,
           input.expiresAt ?? null,
           actor.id,
@@ -2817,7 +2829,7 @@ export class GuestExperienceService {
       id,
       token,
       mode: input.mode,
-      version: (active?.version ?? 0) + 1,
+      version: version,
       guestPath: `/guest/${encodeURIComponent(profile.restaurantSlug)}/menu?branch=${encodeURIComponent(profile.branchSlug)}&qr=${encodeURIComponent(token)}`,
     };
   }
@@ -3474,8 +3486,10 @@ export class GuestExperienceService {
     const hash = await hashCapabilityToken(token);
     const qr = await this.db
       .prepare(
-        `SELECT id,table_id,mode,status,expires_at FROM table_qr_tokens
-       WHERE tenant_id=? AND branch_id=? AND token_hash=?`,
+        SELECT q.id,q.table_id,q.mode,q.status,q.expires_at FROM table_qr_tokens q
+       JOIN restaurant_tables t ON t.tenant_id=q.tenant_id AND t.branch_id=q.branch_id
+         AND t.id=q.table_id AND t.active=1
+       WHERE q.tenant_id=? AND q.branch_id=? AND q.token_hash=?,
       )
       .bind(profile.tenantId, profile.branchId, hash)
       .first<{
@@ -3498,8 +3512,10 @@ export class GuestExperienceService {
     }
     const qr = await this.db
       .prepare(
-        `SELECT mode,status,expires_at FROM table_qr_tokens
-       WHERE tenant_id=? AND branch_id=? AND id=?`,
+        SELECT q.mode,q.status,q.expires_at FROM table_qr_tokens q
+       JOIN restaurant_tables t ON t.tenant_id=q.tenant_id AND t.branch_id=q.branch_id
+         AND t.id=q.table_id AND t.active=1
+       WHERE q.tenant_id=? AND q.branch_id=? AND q.id=?,
       )
       .bind(session.tenant_id, session.branch_id, session.source_qr_token_id)
       .first<{
