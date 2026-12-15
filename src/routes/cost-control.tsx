@@ -16,7 +16,7 @@ import { DataTable } from "@/components/app/Tabs";
 import { Btn, Chips, Metric, Panel, PanelHead, Segmented, Status, TD } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { formatDate, formatNumber, formatMoney } from "@/lib/currency";
+import { formatDate, formatNumber, formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { branchMetric, useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useOperationalMenu } from "@/hooks/use-operational-menu";
@@ -96,7 +96,7 @@ function CostControl() {
         const unit = branchData.units.find((row) => row.id === item.base_unit_id)?.symbol ?? "unit";
         const existing = grouped.get(item.id);
         const quantity = item.quantity_minor / 1_000_000;
-        const value = item.total_value_minor / 100;
+        const value = toMajor(item.total_value_minor);
         if (existing) {
           const priorValue = existing.costPerUnit * existing.mainStore;
           existing.mainStore += quantity;
@@ -110,7 +110,7 @@ function CostControl() {
           name: item.name,
           category: item.category_id ?? "Uncategorised",
           unit,
-          costPerUnit: item.average_unit_cost_minor / 100,
+          costPerUnit: toMajor(item.average_unit_cost_minor),
           yieldPct: 100,
           par: (item.target_quantity_minor ?? item.reorder_point_minor ?? 0) / 1_000_000,
           mainStore: quantity,
@@ -265,7 +265,7 @@ function CostControl() {
             inventoryItemId: itemResult.item.id,
             movementType: "OPENING",
             quantityBaseMicro: Math.round(material.mainStore * 1_000_000),
-            unitCostMinor: Math.round(material.costPerUnit * 100),
+            unitCostMinor: toMinor(material.costPerUnit),
             sourceType: "ITEM_SETUP",
             sourceId: itemResult.item.id,
             idempotencyKey: `item-opening:${itemResult.item.id}`,
@@ -343,13 +343,13 @@ function CostControl() {
         <Metric label="Ideal food cost" value={idealFoodCostPct.toFixed(1)} suffix="%" />
         <Metric
           label="Cost gap"
-          value={authoritative ? summary.varianceMinor / 100 : actualCost - theoreticalCost}
+          value={authoritative ? toMajor(summary.varianceMinor) : actualCost - theoreticalCost}
           money
           invert
         />
         <Metric
           label="Raw material value"
-          value={authoritative ? summary.inventoryValueMinor / 100 : totalInventoryValue}
+          value={authoritative ? toMajor(summary.inventoryValueMinor) : totalInventoryValue}
           money
         />
       </div>
@@ -583,7 +583,7 @@ function AuthoritativeVarianceView({ rows }: { rows: Array<Record<string, unknow
             <TD className="num text-right">{formatMicro(row["theoretical_quantity_minor"])}</TD>
             <TD className="num text-right">{formatMicro(row["unexplained_quantity_minor"])}</TD>
             <TD className="num text-right font-semibold">
-              {formatMoney(Number(row["variance_value_minor"] ?? 0) / 100)}
+              {formatMoney(toMajor(Number(row["variance_value_minor"] ?? 0)))}
             </TD>
             <TD>
               <Status>{String(row["quality"] ?? "INSUFFICIENT_DATA")}</Status>
