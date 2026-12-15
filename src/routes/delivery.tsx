@@ -38,6 +38,7 @@ type DeliveryTask = {
   deliveryFee: number;
   status: string;
   eta: string;
+  receivedAt: string;
   ownDispatch: boolean;
   fulfilment: DeliveryFulfilment;
   deliveryState: NonNullable<TransactionOrder["delivery"]>["status"] | "PLATFORM";
@@ -138,7 +139,7 @@ function deliveryEta(order: TransactionOrder, status: string) {
   if (["Delivered", "Cancelled", "Refunded"].includes(status)) return "Completed";
   if (order.delivery?.status === "OUT_FOR_DELIVERY") return `${ageMinutes} min since intake`;
   if (order.status === "READY" || order.status === "SERVED")
-    return `Ready ${ageMinutes} min after intake`;
+    return `Ready · ${ageMinutes} min since intake`;
   return `${ageMinutes} min in queue`;
 }
 
@@ -202,7 +203,7 @@ function DeliveryWorkspace() {
     companyPaymentMethods.find((method) => method.id === paymentMethodId)?.category === "CASH";
   const defaultCompanyPaymentMethodId = companyPaymentMethods[0]?.id ?? "";
   const deliveryChannels = repository
-    .listOrderChannels(activeTenantId, true)
+    .listOrderChannels(activeTenantId, false)
     .filter((channel) => !["DINE_IN", "TAKEAWAY", "KIOSK"].includes(channel.channelType));
   const resolveChannel = (value: string) =>
     deliveryChannels.find(
@@ -253,6 +254,7 @@ function DeliveryWorkspace() {
           deliveryFee: order.delivery?.charge?.amountMinor ?? 0,
           status: deliveryStatus(order, ownDispatch),
           eta: deliveryEta(order, deliveryStatus(order, ownDispatch)),
+          receivedAt: order.createdAt,
           ownDispatch,
           fulfilment,
           deliveryState: ownDispatch ? (order.delivery?.status ?? "UNASSIGNED") : "PLATFORM",
@@ -313,7 +315,9 @@ function DeliveryWorkspace() {
           [...dueCurrencies][0] ?? tenant.defaultCurrency,
         );
 
-  const mayMutate = (row: DeliveryTask) => !isAllBranches && row.orderRecord.branchId === branchId && backendStatus === "synced" && !actionLock.current;
+  const mayMutate = (row: DeliveryTask) =>
+    !isAllBranches && row.orderRecord.branchId === branchId &&
+    backendStatus === "synced" && !actionLock.current;
   const assign = async (row: DeliveryTask, riderOverride?: string) => {
     if (
       !canDispatch ||
@@ -349,7 +353,10 @@ function DeliveryWorkspace() {
       setNotice(`${rider} assigned to ${row.orderId}.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Rider assignment failed.");
-    } finally { actionLock.current = false; setBusy(false); }
+    } finally {
+      actionLock.current = false;
+      setBusy(false);
+    }
   };
 
   const move = async (
@@ -368,8 +375,10 @@ function DeliveryWorkspace() {
       )
         throw new Error("Delivery update was not confirmed.");
       if (status === "DELIVERED") setTab("History", row.orderId);
-      const collectionMissing =
-        status === "DELIVERED" && cashDueRemaining(state, row.orderRecord) > 0;
+      const collectionMissing = status === "DELIVERED" && (
+        cashDueRemaining(state, row.orderRecord) > 0 ||
+        (!custodyObligationForOrder(state, row.orderRecord) && row.orderRecord.paymentStatus !== "PAID")
+      );
       setNotice(
         collectionMissing
           ? `${row.orderId} delivered. Record how the customer paid before closing rider accountability.`
@@ -377,7 +386,10 @@ function DeliveryWorkspace() {
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Delivery status update failed.");
-    } finally { actionLock.current = false; setBusy(false); }
+    } finally {
+      actionLock.current = false;
+      setBusy(false);
+    }
   };
 
   const draftFor = (row: DeliveryTask): CollectionDraft =>
@@ -486,7 +498,10 @@ function DeliveryWorkspace() {
       setNotice(
         error instanceof Error ? error.message : "Customer collection could not be recorded.",
       );
-    } finally { actionLock.current = false; setBusy(false); }
+    } finally {
+      actionLock.current = false;
+      setBusy(false);
+    }
   };
 
   const collectionForm = (row: DeliveryTask, draft: CollectionDraft) => (
@@ -766,6 +781,9 @@ function DeliveryWorkspace() {
         </div>
 
         {cashDueRemaining(state, row.orderRecord) > 0 && collectionForm(row, draft)}
+        {!custodyObligationForOrder(state, row.orderRecord) && row.orderRecord.paymentStatus !== "PAID" && (
+          <p className="text-warning">Payment not confirmed. Review the invoice before closing delivery accountability.</p>
+        )}
 
         <p className="text-muted-foreground">
           {row.ridersCarryCash
