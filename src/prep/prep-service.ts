@@ -73,8 +73,20 @@ export class PrepService {
   constructor(
     private readonly db: D1Database,
     private readonly actor: ServerActor,
+    private readonly atomicScope = false,
   ) {
     this.production = new InventoryIntelligenceService(db, actor);
+  }
+
+  private atomic<T>(operation: (service: PrepService) => Promise<T>): Promise<T> {
+    if (!this.db.transaction) {
+      throw new ServerOperationError(
+        "DATABASE_UNAVAILABLE",
+        503,
+        "Prep writes require a transactional database connection",
+      );
+    }
+    return this.db.transaction((database) => operation(new PrepService(database, this.actor, true)));
   }
 
   async library(branchId: string, businessDate: string) {
@@ -147,9 +159,12 @@ export class PrepService {
   async createManual(branchId: string, businessDate: string, input: {
     recipeId: string; targetQuantityMicro: number; stationId?: string | null;
     dueAt?: string | null; reason: string;
-  }) {
+  }): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope) return this.atomic((service) => service.createManual(branchId, businessDate, input));
     this.require(permissions.productionPlan);
     authorizeBranchRead(this.actor, this.actor.tenantId, branchId);
+    if (this.actor.branchId !== branchId)
+      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the prep task’s branch first");
     assertPositiveInteger(input.targetQuantityMicro, "Prep target");
     await this.assertStation(branchId, input.stationId ?? null);
     const recipe = await this.db.prepare(
@@ -188,7 +203,8 @@ export class PrepService {
       dueAt?: string | null;
       reason: string;
     },
-  ) {
+  ): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope) return this.atomic((service) => service.adjust(recommendationId, input));
     this.require(permissions.productionPlan);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
@@ -230,7 +246,8 @@ export class PrepService {
   async approve(
     recommendationId: string,
     input: { expectedRevision: number; warehouseId: string },
-  ) {
+  ): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope) return this.atomic((service) => service.approve(recommendationId, input));
     this.require(permissions.productionPlan);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
@@ -272,30 +289,17 @@ export class PrepService {
       .run();
     this.assertChanged(updated.meta?.changes, "Prep task changed before approval");
 
-    try {
-      await this.production.planProduction({
-        id: batchId,
-        branchId: row.branch_id,
-        warehouseId: input.warehouseId,
-        recipeVersionId: row.recipe_version_id,
-        outputItemId: row.output_item_id,
-        plannedQuantityMicro: quantity,
-        idempotencyKey: "prep-plan:" + recommendationId,
-        businessDate: row.business_date,
-        ...(row.station_id ? { stationId: row.station_id } : {}),
-      });
-    } catch (error) {
-      await this.db
-        .prepare(
-          "UPDATE production_prep_recommendations" +
-            " SET status=?,production_batch_id=NULL,warehouse_id=NULL,approved_by=NULL,approved_at=NULL," +
-            " revision=revision+1,updated_at=? WHERE tenant_id=? AND id=?" +
-            " AND status='APPROVED' AND production_batch_id=?",
-        )
-        .bind(row.status, new Date().toISOString(), this.actor.tenantId, recommendationId, batchId)
-        .run();
-      throw error;
-    }
+    await this.production.planProduction({
+      id: batchId,
+      branchId: row.branch_id,
+      warehouseId: input.warehouseId,
+      recipeVersionId: row.recipe_version_id,
+      outputItemId: row.output_item_id,
+      plannedQuantityMicro: quantity,
+      idempotencyKey: "prep-plan:" + recommendationId,
+      businessDate: row.business_date,
+      ...(row.station_id ? { stationId: row.station_id } : {}),
+    });
 
     await this.audit("PREP_RECOMMENDATION_APPROVED", recommendationId, row.branch_id, stamp, {
       productionBatchId: batchId,
@@ -306,7 +310,8 @@ export class PrepService {
     return this.serializeTask(await this.recommendation(recommendationId));
   }
 
-  async start(recommendationId: string, expectedRevision: number) {
+  async start(recommendationId: string, expectedRevision: number): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope) return this.atomic((service) => service.start(recommendationId, expectedRevision));
     this.require(permissions.productionStart);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
@@ -331,24 +336,7 @@ export class PrepService {
       .run();
     this.assertChanged(updated.meta?.changes, "Prep task changed before it could be started");
 
-    try {
-      await this.production.startProduction(row.production_batch_id);
-    } catch (error) {
-      await this.db
-        .prepare(
-          "UPDATE production_prep_recommendations SET status='APPROVED',started_at=NULL," +
-            " revision=revision+1,updated_at=? WHERE tenant_id=? AND id=?" +
-            " AND status='STARTED' AND production_batch_id=?",
-        )
-        .bind(
-          new Date().toISOString(),
-          this.actor.tenantId,
-          recommendationId,
-          row.production_batch_id,
-        )
-        .run();
-      throw error;
-    }
+    await this.production.startProduction(row.production_batch_id);
 
     await this.audit("PREP_PRODUCTION_STARTED", recommendationId, row.branch_id, stamp, {
       productionBatchId: row.production_batch_id,
@@ -359,7 +347,8 @@ export class PrepService {
   async complete(
     recommendationId: string,
     input: { expectedRevision: number; actualOutputQuantityMicro: number },
-  ) {
+  ): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope) return this.atomic((service) => service.complete(recommendationId, input));
     this.require(permissions.productionComplete);
     assertPositiveInteger(input.actualOutputQuantityMicro, "Actual prep output");
     const row = await this.recommendation(recommendationId);
@@ -405,7 +394,8 @@ export class PrepService {
     return this.serializeTask(await this.recommendation(recommendationId));
   }
 
-  async dismiss(recommendationId: string, input: { expectedRevision: number; reason: string }) {
+  async dismiss(recommendationId: string, input: { expectedRevision: number; reason: string }): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope) return this.atomic((service) => service.dismiss(recommendationId, input));
     this.require(permissions.productionAdjust);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
@@ -627,6 +617,8 @@ export class PrepService {
 
   private authorizeRow(row: PrepRow) {
     authorizeBranchRead(this.actor, this.actor.tenantId, row.branch_id);
+    if (this.actor.branchId !== row.branch_id)
+      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the prep task’s branch first");
   }
 
   private async assertPublishedCookbook(recipeVersionId: string) {
