@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -41,6 +41,11 @@ export const Route = createFileRoute("/prep")({
 });
 
 function Prep() {
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return <PrepWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+}
+
+function PrepWorkspace() {
   const { branchId, branchLabel, hasPermission, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
@@ -48,6 +53,7 @@ function Prep() {
   const [notice, setNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
   const [detail, setDetail] = useState<PrepTask | null>(null);
   const [adjusting, setAdjusting] = useState<PrepTask | null>(null);
   const [approving, setApproving] = useState<PrepTask | null>(null);
@@ -70,13 +76,15 @@ function Prep() {
     return [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right));
   }, [tasks]);
 
-  const canPlan = authoritative && !isAllBranches && hasPermission(permissions.productionPlan);
-  const canStart = authoritative && !isAllBranches && hasPermission(permissions.productionStart);
+  const canPlan = prep.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionPlan);
+  const canStart = prep.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionStart);
   const canComplete =
-    authoritative && !isAllBranches && hasPermission(permissions.productionComplete);
-  const canDismiss = authoritative && !isAllBranches && hasPermission(permissions.productionAdjust);
+    prep.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionComplete);
+  const canDismiss = prep.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionAdjust);
 
   const run = async (operation: () => Promise<unknown>, success: string) => {
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -85,6 +93,7 @@ function Prep() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Prep operation failed");
     } finally {
+      actionLock.current = false;
       setBusy(false);
     }
   };
@@ -183,7 +192,7 @@ function Prep() {
         ))}
       </div>
 
-      {!sections.length && (
+      {!sections.length && prep.status === "ready" && (
         <Panel className="mt-4">
           <div className="p-12 text-center">
             <ClipboardList className="mx-auto h-10 w-10 text-muted-foreground" />
@@ -380,7 +389,7 @@ function PrepTaskCard({
             <CheckCircle2 className="h-3 w-3" /> Complete
           </Action>
         ) : null}
-        {task.status !== "COMPLETED" && task.status !== "DISMISSED" && canDismiss ? (
+        {["RECOMMENDED", "ADJUSTED", "APPROVED"].includes(task.status) && canDismiss ? (
           <Action danger onClick={onDismiss} disabled={busy}>
             <XCircle className="h-3 w-3" /> Dismiss
           </Action>
@@ -515,7 +524,7 @@ function AdjustDialog({
   onClose: () => void;
   onSubmit: (body: Record<string, unknown>) => void;
 }) {
-  const [quantityValue, setQuantityValue] = useState(formatMicro(task.effectiveTargetMicro));
+  const [quantityValue, setQuantityValue] = useState(String(task.effectiveTargetMicro / 1_000_000));
   const [stationId, setStationId] = useState(task.stationId ?? "");
   const [dueAt, setDueAt] = useState(task.dueAt ? toLocalDateTime(task.dueAt) : "");
   const [reason, setReason] = useState(task.adjustmentReason ?? "");
@@ -534,7 +543,7 @@ function AdjustDialog({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Adjust prep · {task.recipeName}</DialogTitle>
@@ -545,7 +554,7 @@ function AdjustDialog({
               className={inputClass}
               type="number"
               min="0.000001"
-              step="0.001"
+              step="0.000001"
               value={quantityValue}
               onChange={(event) => setQuantityValue(event.target.value)}
             />
@@ -610,7 +619,7 @@ function ApproveDialog({
       : (warehouses[0]?.id ?? "");
   const [warehouseId, setWarehouseId] = useState(preferred);
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Approve prep · {task.recipeName}</DialogTitle>
@@ -631,7 +640,7 @@ function ApproveDialog({
             </select>
           </Field>
           <div className="rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
-            Stock moves only when the batch is completed.
+            Stock moves only when the batch is completed. Check ingredient availability before starting.
           </div>
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={onClose}>
@@ -662,9 +671,9 @@ function CompleteDialog({
   onClose: () => void;
   onSubmit: (actualOutputQuantityMicro: number) => void;
 }) {
-  const [actual, setActual] = useState(formatMicro(task.effectiveTargetMicro));
+  const [actual, setActual] = useState(String(task.effectiveTargetMicro / 1_000_000));
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Complete prep · {task.recipeName}</DialogTitle>
@@ -675,13 +684,13 @@ function CompleteDialog({
               className={inputClass}
               type="number"
               min="0.000001"
-              step="0.001"
+              step="0.000001"
               value={actual}
               onChange={(event) => setActual(event.target.value)}
             />
           </Field>
           <div className="rounded-md bg-warning/10 p-3 text-[12px] text-warning">
-            This takes the ingredients out of stock and adds the prepared item.
+            Planned ingredient quantities are deducted and actual output is added. Report any material differences to your supervisor.
           </div>
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={onClose}>
@@ -714,7 +723,7 @@ function DismissDialog({
 }) {
   const [reason, setReason] = useState("");
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Dismiss prep · {task.recipeName}</DialogTitle>
@@ -865,7 +874,8 @@ function formatMicro(value: number) {
 function toMicro(value: string) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-  return Math.round(parsed * 1_000_000);
+  const micro = Math.round(parsed * 1_000_000);
+  return Number.isSafeInteger(micro) && micro > 0 ? micro : 0;
 }
 
 function formatDateTime(value: string) {
