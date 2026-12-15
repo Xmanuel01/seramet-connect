@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { BookOpen, Copy, Pencil, RefreshCw, Send } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,17 +25,23 @@ export const Route = createFileRoute("/cookbook")({
 });
 
 function Cookbook() {
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return <CookbookWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+}
+
+function CookbookWorkspace() {
   const { activeTenantId, branchId, branchLabel, hasPermission, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const cookbook = useCookbook(authoritative && !isAllBranches);
-  const canManage = authoritative && hasPermission(permissions.cookbookManage) && !isAllBranches;
-  const canPublish = authoritative && hasPermission(permissions.cookbookPublish) && !isAllBranches;
+  const canManage = cookbook.status === "ready" && authoritative && hasPermission(permissions.cookbookManage) && !isAllBranches;
+  const canPublish = cookbook.status === "ready" && authoritative && hasPermission(permissions.cookbookPublish) && !isAllBranches;
   const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<CookbookRecipe | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
 
   const recipes = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -66,6 +72,8 @@ function Cookbook() {
     : null;
 
   const run = async (task: () => Promise<unknown>, success: string) => {
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -74,6 +82,7 @@ function Cookbook() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Cookbook operation failed");
     } finally {
+      actionLock.current = false;
       setBusy(false);
     }
   };
