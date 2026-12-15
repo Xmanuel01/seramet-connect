@@ -228,7 +228,9 @@ function Receipts() {
       )}
       {(server.hasMore || !periodDate) && (
         <p className="mt-3 text-xs text-muted-foreground">
-          {server.hasMore ? "This date exceeds the document retrieval limit. Totals may be incomplete." : "All dates shows currently loaded records. Select a date for server history."}
+          {server.hasMore
+            ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+            : "All dates shows currently loaded records. Select a date for server history."}
         </p>
       )}
       {(printNotice || configurationError) && (
