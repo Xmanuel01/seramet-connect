@@ -21,6 +21,42 @@ export function visibleInOperationalDay(
   );
 }
 
+/** Filter on the actual receipt date in the order's branch timezone. Active
+ * backlog remains visible when neither date bound is selected. */
+export function matchesMarketplaceReceiptDate(
+  receivedAt: string,
+  from: string,
+  to: string,
+  timeZone: string,
+) {
+  if (!from && !to) return true;
+  if (!Number.isFinite(Date.parse(receivedAt))) return false;
+  const date = businessDateForTimestamp(receivedAt, timeZone);
+  return (!from || date >= from) && (!to || date <= to);
+}
+
+export function marketplacePreparationLabel(
+  order: TransactionState["orders"][number],
+  now: Date,
+  timeZone: string,
+  closed: boolean,
+) {
+  if (closed) return "Closed";
+  const receivedAt = order.externalSource?.receivedAt;
+  const scheduled = order.externalSource?.scheduledFor;
+  const fromPriorDay =
+    receivedAt &&
+    Number.isFinite(Date.parse(receivedAt)) &&
+    businessDateForTimestamp(receivedAt, timeZone) < businessDateForTimestamp(now, timeZone);
+  // A future or current-day scheduled order received earlier is not stale.
+  const scheduledForTodayOrLater =
+    scheduled &&
+    Number.isFinite(Date.parse(scheduled)) &&
+    businessDateForTimestamp(scheduled, timeZone) >= businessDateForTimestamp(now, timeZone);
+  if (fromPriorDay && !scheduledForTodayOrLater) return "Unresolved from earlier day";
+  return prepCountdown(order, now);
+}
+
 export const orderStages = [
   "All active",
   "New",

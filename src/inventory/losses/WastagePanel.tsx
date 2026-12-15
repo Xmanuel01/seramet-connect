@@ -3,7 +3,7 @@ import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
 import { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export function WastagePanel() {
@@ -82,7 +82,7 @@ export function WastagePanel() {
         <Metric label="Awaiting approval" value={pending} invert={pending > 0} />
         <Metric
           label="Approved waste value"
-          value={approvedValue / 100}
+          value={toMajor(approvedValue)}
           money
           invert={approvedValue > 0}
         />
@@ -118,7 +118,7 @@ export function WastagePanel() {
               </TD>
               <TD className="text-muted-foreground">{row.reason_code ?? "-"}</TD>
               <TD className="num text-right font-semibold">
-                {formatMoney(Number(row.estimated_cost_minor ?? 0) / 100)}
+                {formatMoney(toMajor(Number(row.estimated_cost_minor ?? 0)))}
               </TD>
               <TD className="num text-muted-foreground">{row.business_date ?? "-"}</TD>
               <TD>
@@ -187,7 +187,7 @@ function WastageForm({
 
   const selectedItem = branch?.items.find((row) => row.id === itemId);
   const estimatedCost =
-    Number(quantity || 0) * (Number(selectedItem?.average_unit_cost_minor ?? 0) / 100);
+    Number(quantity || 0) * toMajor(Number(selectedItem?.average_unit_cost_minor ?? 0));
 
   return (
     <Panel className="mb-4">

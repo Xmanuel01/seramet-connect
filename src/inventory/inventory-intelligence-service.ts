@@ -1,4 +1,5 @@
 import { authorizeBranchRead, type ServerActor } from "@/lib/seramet-auth";
+import { ensureStandardUnits } from "@/inventory/standard-units";
 import { permissions } from "@/platform/permissions";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
@@ -1982,6 +1983,7 @@ export class InventoryIntelligenceService {
   async recipeOverview(branchId: string) {
     this.requirePermission(permissions.productionView);
     authorizeBranchRead(this.actor, this.actor.tenantId, branchId);
+    await ensureStandardUnits(this.db, this.actor.tenantId);
     const [recipes, inventoryItems, units, menuItems] = await Promise.all([
       this.db
         .prepare(
@@ -7219,6 +7221,7 @@ export class InventoryIntelligenceService {
 
   async listUnits() {
     this.requirePermission(permissions.inventoryView);
+    await ensureStandardUnits(this.db, this.actor.tenantId);
     const units = await this.db
       .prepare(
         `SELECT id,code,name,symbol,dimension,base_scale_numerator,base_scale_denominator

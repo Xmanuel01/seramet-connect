@@ -89,6 +89,32 @@ describe("CRM route regressions on disposable databases only", () => {
     }
   }, 120_000);
 
+  it("gives a restaurant with no complaint categories the standard set, once", async () => {
+    const db = createDemoFixtureDatabase();
+    try {
+      db.sqlite.prepare("DELETE FROM customer_feedback").run();
+      db.sqlite.prepare("DELETE FROM customer_feedback_categories").run();
+      const crm = new CrmService(db, actor);
+      const first = await crm.listFeedbackCategories();
+      expect(first.map((row) => row.code)).toEqual(
+        expect.arrayContaining(["FOOD", "SERVICE", "WAITING", "BILLING", "OTHER"]),
+      );
+      expect(first).toHaveLength(8);
+      // Reading again adds nothing, and a complaint can be recorded straight away.
+      expect(await crm.listFeedbackCategories()).toHaveLength(8);
+      const recorded = await crm.createFeedback({
+        branchId,
+        categoryId: String(first.find((row) => row.code === "WAITING")!.id),
+        surveyType: "GENERAL",
+        rating: 2,
+        source: "DISPOSABLE_TEST",
+      });
+      expect(recorded.status).toBe("OPEN");
+    } finally {
+      db.close();
+    }
+  });
+
   it("rejects nonexistent/cross-branch complaint orders before writing a case", async () => {
     const db = createDemoFixtureDatabase();
     try {

@@ -1,3 +1,4 @@
+import { minorDigits } from "@/payments/money";
 /**
  * Formats an amount in the business's currency (set per tenant). Whole amounts show no
  * decimals (Ksh 1,000); amounts with cents show the currency's usual decimals ($12.50).
@@ -11,6 +12,16 @@ export function formatMoney(amount: number, currency = activeCurrency(), locale 
     currencyDisplay: "narrowSymbol",
     ...(whole ? { maximumFractionDigits: 0 } : {}),
   }).format(value);
+}
+
+/** A stored minor amount in major units, by the currency's own decimals (UGX has none). */
+export function toMajor(amountMinor: number, currency = activeCurrency()) {
+  return amountMinor / 10 ** minorDigits(currency);
+}
+
+/** A typed major amount as a stored minor amount, by the currency's own decimals. */
+export function toMinor(amountMajor: number, currency = activeCurrency()) {
+  return Math.round(amountMajor * 10 ** minorDigits(currency));
 }
 
 export function activeCurrency() {

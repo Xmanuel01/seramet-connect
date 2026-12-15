@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsedTime, orderTiming } from "./service-timing";
+import { elapsedTime, isCurrentServiceDay, orderTiming } from "./service-timing";
 import type { TransactionOrder } from "./transaction-engine";
 const now = Date.parse("2026-12-12T12:00:00Z");
 const order = {
@@ -34,5 +34,23 @@ describe("service timers", () => {
   it("handles missing and future timestamps without negative durations", () => {
     expect(elapsedTime("invalid", now)).toBeNull();
     expect(elapsedTime("2026-12-12T13:00:00Z", now)).toBe("0:00");
+  });
+});
+
+describe("front of house business day", () => {
+  it("stops prior-day timers without deleting the original record", () => {
+    expect(isCurrentServiceDay("2026-12-14T18:00:00Z", "2026-12-15", "Africa/Nairobi", 0)).toBe(
+      false,
+    );
+  });
+
+  it("honors the branch cutoff across midnight", () => {
+    const timestamp = "2026-12-14T22:30:00Z";
+    expect(isCurrentServiceDay(timestamp, "2026-12-14", "Africa/Nairobi", 120)).toBe(true);
+    expect(isCurrentServiceDay(timestamp, "2026-12-15", "Africa/Nairobi", 0)).toBe(true);
+  });
+
+  it("does not start a timer from an invalid timestamp", () => {
+    expect(isCurrentServiceDay("invalid", "2026-12-15", "Africa/Nairobi", 0)).toBe(false);
   });
 });

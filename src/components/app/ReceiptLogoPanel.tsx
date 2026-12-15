@@ -22,7 +22,14 @@ type SavedLogos = { company?: SavedLogo; branch?: SavedLogo };
  * The logo printed at the top of bills, receipts and invoices. A branch logo,
  * when set, replaces the company logo for that branch.
  */
-export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
+export function ReceiptLogoPanel({
+  businessName,
+  onInUseChange,
+}: {
+  businessName: string;
+  /** The logo this branch prints now, for receipt previews elsewhere on the page. */
+  onInUseChange?: (logo: PrintableReceiptLogo | undefined) => void;
+}) {
   const { activeTenantId, branch, branchId, hasPermission } = useAppContext();
   const mayManage = hasPermission(permissions.settingsHardwareManage);
   const mayManageCompany = mayManage && hasPermission(permissions.settingsOrganisationManage);
@@ -71,6 +78,11 @@ export function ReceiptLogoPanel({ businessName }: { businessName: string }) {
   }, [call]);
 
   const inUse = saved.branch ?? saved.company;
+  useEffect(() => {
+    onInUseChange?.(
+      inUse ? { width: inUse.width, height: inUse.height, data: inUse.data } : undefined,
+    );
+  }, [inUse, onInUseChange]);
   const inUseLabel = saved.branch ? `${branch} logo` : saved.company ? "Company logo" : "No logo";
   const inUseImage = useMemo(() => (inUse ? printableLogoToDataUrl(inUse) : ""), [inUse]);
   const draftImage = useMemo(() => (draft ? printableLogoToDataUrl(draft.logo) : ""), [draft]);

@@ -2,41 +2,40 @@
 Kipro Centre, Westlands, Sports
          Road, Nairobi
      Tel: +254 719 427 919
+      M-Pesa Till: 4235484
 --------------------------------
 RECEIPT                 [ PAID ]
 RCPT #0386S        | DATE:
                    | 22 Nov 2026
 CUSTOMER:          | TIME:
-Walk-in            | 11:36 AM
+Uber Eats          | 11:36 AM
+ORDER: ORD-06551   |
+TYPE: Uber Eats    |
+CASHIER: Emmanuel  |
+O.                 |
+
 - - - - - - - - - - - - - - - -
 +---+--------------+-----------+
 |QTY|ITEM          |TOTAL (KES)|
 +---+--------------+-----------+
-| 2 |Chicken Samosa|     200.00|
-|   |@ 100.00      |           |
+| 2 |Mbuzi Stew +  |   2,300.00|
+|   |Rice          |           |
+|   |@ 1,150.00    |           |
 +---+--------------+-----------+
-| 1 |Eggs          |     250.00|
-|   |@ 250.00      |           |
-+---+--------------+-----------+
-| 1 |Still Water   |     150.00|
-|   |500ml         |           |
+| 3 |Ugali         |     450.00|
 |   |@ 150.00      |           |
 +---+--------------+-----------+
-| 1 |Kenyan Tea /  |     250.00|
-|   |African Tea   |           |
-|   |@ 250.00      |           |
-+---+--------------+-----------+
-| 1 |Toast Plain   |     150.00|
-|   |@ 150.00      |           |
-+---+--------------+-----------+
-            SUBTOTAL    1,000.00
+
+            SUBTOTAL    2,750.00
             VAT (0%)        0.00
+     DELIVERY CHARGE      100.00
 --------------------------------
-GRAND TOTAL         KES 1,000.00
+GRAND TOTAL         KES 2,850.00
 --------------------------------
+
 PAYMENT DETAILS
 Method: M-Pesa
 Reference: TKM3QX81ZP
-Amount Paid: KES 1,000.00
+Amount Paid: KES 2,850.00
 --------------------------------
   THANK YOU FOR YOUR BUSINESS

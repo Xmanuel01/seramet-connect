@@ -4,7 +4,7 @@ import { AppShell } from "@/components/app/AppShell";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 
 export const Route = createFileRoute("/inventory")({
   head: () => ({
@@ -45,7 +45,7 @@ function InventoryOverview() {
         available,
         reorder,
         target,
-        value: item.total_value_minor / 100,
+        value: toMajor(item.total_value_minor),
         status:
           onHand <= 0 ? "Out of stock" : reorder > 0 && onHand <= reorder ? "Low stock" : "Healthy",
       };
@@ -54,7 +54,7 @@ function InventoryOverview() {
 
   const uniqueItemCount = new Set(rows.map((row) => row.id)).size;
   const inventoryValue = control.data.reduce(
-    (sum, row) => sum + row.summary.inventoryValueMinor / 100,
+    (sum, row) => sum + toMajor(row.summary.inventoryValueMinor),
     0,
   );
   const lowStockCount = control.data.reduce((sum, row) => sum + row.summary.lowStockCount, 0);

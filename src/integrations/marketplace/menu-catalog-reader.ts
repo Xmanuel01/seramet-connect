@@ -1,4 +1,5 @@
 import type { Product } from "@/lib/menu-product";
+import { parseMenuModifierGroups } from "@/lib/menu-modifier-groups";
 import { majorFromMinor } from "@/payments/money";
 import type { D1Database } from "@/server/database/d1";
 
@@ -10,6 +11,7 @@ export function createMenuCatalogReader(database?: D1Database): MenuCatalogReade
     const result = await database
       .prepare(
         `SELECT m.id,m.code,m.sku,m.name,m.category_code,m.selling_price_minor,m.currency,
+                m.payload_json,
                 s.code station_code,bs.selling_price_minor branch_price_minor,bs.available
          FROM menu_catalog_items m
          JOIN menu_item_branch_settings bs ON bs.tenant_id=m.tenant_id
@@ -28,21 +30,36 @@ export function createMenuCatalogReader(database?: D1Database): MenuCatalogReade
         category_code: string;
         selling_price_minor: number;
         currency: string;
+        payload_json: string | null;
         station_code: string | null;
         branch_price_minor: number | null;
         available: number | null;
       }>();
-    return (result.results ?? []).map((row) => ({
-      id: row.id,
-      itemCode: row.code,
-      ...(row.sku ? { sku: row.sku } : {}),
-      name: row.name,
-      category: row.category_code.replaceAll("_", " "),
-      price: majorFromMinor(row.branch_price_minor ?? row.selling_price_minor, row.currency),
-      prep: 0,
-      out: row.available === 0,
-      productionStation: row.station_code ?? "NONE",
-      importSource: "menu-import" as const,
-    }));
+    return (result.results ?? []).map((row) => {
+      const modifierGroups = parseMenuModifierGroups(parsePayload(row.payload_json));
+      return {
+        id: row.id,
+        itemCode: row.code,
+        ...(row.sku ? { sku: row.sku } : {}),
+        name: row.name,
+        category: row.category_code.replaceAll("_", " "),
+        price: majorFromMinor(row.branch_price_minor ?? row.selling_price_minor, row.currency),
+        prep: 0,
+        out: row.available === 0,
+        productionStation: row.station_code ?? "NONE",
+        currency: row.currency,
+        importSource: "menu-import" as const,
+        ...(modifierGroups.length ? { modifierGroups } : {}),
+      };
+    });
   };
+}
+
+function parsePayload(value: string | null): unknown {
+  if (!value) return {};
+  try {
+    return JSON.parse(value);
+  } catch {
+    return {};
+  }
 }

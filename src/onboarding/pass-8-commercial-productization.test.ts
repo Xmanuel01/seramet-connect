@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getProviderRegistry } from "@/integrations/provider-registry";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import type { SerametEnv, ServerActor } from "@/lib/seramet-auth";
-import { OnboardingService } from "@/onboarding/onboarding-service";
+import { OnboardingService, preparationFailureMessage } from "@/onboarding/onboarding-service";
 import { InventoryIntelligenceService } from "@/inventory/inventory-intelligence-service";
 import { createManualMenuCsv } from "@/onboarding/manual-menu-item";
 import { menuItemUpdateRequestSchema } from "@/onboarding/schemas";
@@ -395,6 +395,79 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
 
     expect(queuedMessages).toHaveLength(2);
     expect(await rowCount(db, "stored_objects")).toBe(1);
+  });
+
+  it("starts a new attempt when the same file is uploaded after its security scan failed", async () => {
+    const queuedMessages: unknown[] = [];
+    const pipelineEnv: SerametEnv = {
+      ...env,
+      SERAMET_OBJECTS: memoryObjectStore(),
+      SERAMET_SCANNER_EVIDENCE_SECRET: scannerSecret,
+      SERAMET_SCAN_QUEUE: {
+        async send(message) {
+          queuedMessages.push(message);
+        },
+      },
+      SERAMET_WORK_QUEUE: {
+        async send(message) {
+          queuedMessages.push(message);
+        },
+      },
+    };
+    const pipeline = new OnboardingService(db, actor(), pipelineEnv);
+    const request = {
+      targetMode: "SELECTED_BRANCHES" as const,
+      targetBranchIds: [branchId],
+      kind: "MENU" as const,
+      originalName: "retry-after-scan-failure.csv",
+      mimeType: "text/csv",
+      bytes: new TextEncoder().encode(
+        "code,name,category,price,currency\nRETRY-01,Retry meal,MAIN,1250,KES",
+      ),
+      duplicateStrategy: "ERROR" as const,
+      idempotencyKey: "retry-after-scan-failure",
+    };
+    const failScan = (jobId: string) =>
+      db
+        .prepare(
+          "UPDATE worker_jobs SET status='DEAD_LETTER',last_error='ENGINE_UNAVAILABLE' WHERE tenant_id=? AND id=?",
+        )
+        .bind(tenantId, jobId)
+        .run();
+
+    const first = await pipeline.queueImportPreparation(request);
+    await failScan(first.jobId);
+    await expect(pipeline.importPreparationStatus(first.jobId)).resolves.toMatchObject({
+      status: "DEAD_LETTER",
+      error: expect.stringContaining("security scan could not run"),
+    });
+
+    const second = await pipeline.queueImportPreparation(request);
+    expect(second).toMatchObject({ status: "PENDING", duplicate: false });
+    expect(second.jobId).not.toBe(first.jobId);
+    // Repeating the request while the new attempt runs resolves to that attempt.
+    await expect(pipeline.queueImportPreparation(request)).resolves.toMatchObject({
+      jobId: second.jobId,
+      duplicate: true,
+    });
+
+    await failScan(second.jobId);
+    const third = await pipeline.queueImportPreparation(request);
+    expect(new Set([first.jobId, second.jobId, third.jobId]).size).toBe(3);
+    // A failed attempt still cannot be reused for a different request.
+    await expect(
+      pipeline.queueImportPreparation({ ...request, duplicateStrategy: "SKIP" }),
+    ).rejects.toThrow("identity was reused with a different request");
+    expect(await rowCount(db, "stored_objects")).toBe(3);
+  });
+
+  it("explains why a file could not be prepared", () => {
+    expect(preparationFailureMessage("INFECTED")).toContain("flagged this file");
+    expect(preparationFailureMessage("ENGINE_TIMEOUT")).toContain("security scan could not run");
+    expect(preparationFailureMessage("SCANNER_UNAVAILABLE")).toContain(
+      "security scan could not run",
+    );
+    expect(preparationFailureMessage(null)).toContain("could not be prepared");
   });
 
   it("accepts authenticated menu uploads only through the queued quarantine route", async () => {

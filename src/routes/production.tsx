@@ -1,3 +1,4 @@
+import { toMajor } from "@/lib/currency";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { CheckCircle2, Factory, Play, Plus, Printer, RefreshCw, XCircle } from "lucide-react";
@@ -33,7 +34,9 @@ export const Route = createFileRoute("/production")({
 
 function Production() {
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
-  return <ProductionWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+  return (
+    <ProductionWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />
+  );
 }
 
 function ProductionWorkspace() {
@@ -76,7 +79,7 @@ function ProductionWorkspace() {
     return businessDate === row.business_date && row.status !== "CANCELLED";
   });
   const completedToday = todayRows.filter((row) => row.status === "COMPLETED");
-  const measured = completedToday.filter(row => row.yield_variance_bps != null);
+  const measured = completedToday.filter((row) => row.yield_variance_bps != null);
   const meanVariance = measured.length
     ? measured.reduce((sum, row) => sum + Number(row.yield_variance_bps), 0) / measured.length / 100
     : null;
@@ -87,10 +90,25 @@ function ProductionWorkspace() {
   const inProgress = rows.filter((row) => row.status === "IN_PROGRESS").length;
 
   const canPlan = authoritative && !isAllBranches && hasPermission(permissions.productionPlan);
-  const readyToPlan = control.status === "ready" && Boolean(activeData?.production.recipes.length) && Boolean(activeData?.production.warehouses.length);
-  const canStart = control.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionStart);
-  const canComplete = control.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionComplete);
-  const canCancel = control.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.productionAdjust);
+  const readyToPlan =
+    control.status === "ready" &&
+    Boolean(activeData?.production.recipes.length) &&
+    Boolean(activeData?.production.warehouses.length);
+  const canStart =
+    control.status === "ready" &&
+    authoritative &&
+    !isAllBranches &&
+    hasPermission(permissions.productionStart);
+  const canComplete =
+    control.status === "ready" &&
+    authoritative &&
+    !isAllBranches &&
+    hasPermission(permissions.productionComplete);
+  const canCancel =
+    control.status === "ready" &&
+    authoritative &&
+    !isAllBranches &&
+    hasPermission(permissions.productionAdjust);
 
   const run = async (operation: () => Promise<unknown>, success: string) => {
     if (actionLock.current) return;
@@ -130,10 +148,19 @@ function ProductionWorkspace() {
           <Btn disabled={!authoritative || busy} onClick={() => void control.refresh()}>
             <RefreshCw className="h-4 w-4" /> Refresh
           </Btn>
-          <Btn title={!canPlan ? "Select a branch and use an authorized production planner account" : undefined} variant="primary" disabled={!canPlan || busy} onClick={() => {
-            planIntent.current = crypto.randomUUID();
-            setPlanOpen(true);
-          }}>
+          <Btn
+            title={
+              !canPlan
+                ? "Select a branch and use an authorized production planner account"
+                : undefined
+            }
+            variant="primary"
+            disabled={!canPlan || busy}
+            onClick={() => {
+              planIntent.current = crypto.randomUUID();
+              setPlanOpen(true);
+            }}
+          >
             <Plus className="h-4 w-4" /> New production run
           </Btn>
         </>
@@ -141,7 +168,7 @@ function ProductionWorkspace() {
     >
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric label="Runs today" value={todayRows.length} />
-        <Metric label="Output value" value={Math.round(outputValueMinor / 100)} money />
+        <Metric label="Output value" value={Math.round(toMajor(outputValueMinor))} money />
         <Metric
           label="Avg batch yield variance"
           value={meanVariance === null ? "—" : meanVariance.toFixed(1) + "%"}
@@ -278,13 +305,42 @@ function ProductionWorkspace() {
       {planOpen && !readyToPlan && (
         <Dialog open onOpenChange={setPlanOpen}>
           <DialogContent className="max-w-lg">
-            <DialogHeader><DialogTitle>Production setup</DialogTitle></DialogHeader>
+            <DialogHeader>
+              <DialogTitle>Production setup</DialogTitle>
+            </DialogHeader>
             <div className="space-y-3 text-sm">
-              {control.status !== "ready" ? <p>{control.error || "Production setup is loading. Refresh the page if this persists."}</p> : <>
-                {!activeData?.production.recipes.length && <p>Create an active recipe linked to a prepared inventory item. <Link to="/recipes" className="text-primary underline">Configure recipes</Link></p>}
-                {!activeData?.production.warehouses.length && <p>Configure an active warehouse for this branch. <Link to="/warehouses" className="text-primary underline">Configure warehouses</Link></p>}
-              </>}
-              <Btn onClick={() => {void control.refresh();}}>Refresh setup</Btn>
+              {control.status !== "ready" ? (
+                <p>
+                  {control.error ||
+                    "Production setup is loading. Refresh the page if this persists."}
+                </p>
+              ) : (
+                <>
+                  {!activeData?.production.recipes.length && (
+                    <p>
+                      Create an active recipe linked to a prepared inventory item.{" "}
+                      <Link to="/recipes" className="text-primary underline">
+                        Configure recipes
+                      </Link>
+                    </p>
+                  )}
+                  {!activeData?.production.warehouses.length && (
+                    <p>
+                      Configure an active warehouse for this branch.{" "}
+                      <Link to="/warehouses" className="text-primary underline">
+                        Configure warehouses
+                      </Link>
+                    </p>
+                  )}
+                </>
+              )}
+              <Btn
+                onClick={() => {
+                  void control.refresh();
+                }}
+              >
+                Refresh setup
+              </Btn>
             </div>
           </DialogContent>
         </Dialog>
@@ -396,9 +452,11 @@ function PlanProductionDialog({
     }
   };
 
-  const resolvedWarehouse = warehouses.find(row => row.id === warehouseId)?.id
-    ?? warehouses.find(row => row.id === recipe?.default_warehouse_id)?.id
-    ?? warehouses[0]?.id ?? "";
+  const resolvedWarehouse =
+    warehouses.find((row) => row.id === warehouseId)?.id ??
+    warehouses.find((row) => row.id === recipe?.default_warehouse_id)?.id ??
+    warehouses[0]?.id ??
+    "";
   const valid = Boolean(recipe && resolvedWarehouse && Number(resolvedQuantity) > 0);
 
   return (
@@ -651,7 +709,7 @@ function formatMoneyMinor(value: number, currency: string) {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
-  }).format(Number(value) / 100);
+  }).format(toMajor(Number(value), currency));
 }
 
 function formatDateTime(value: string) {

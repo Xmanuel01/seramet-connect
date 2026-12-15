@@ -457,6 +457,17 @@ describe("eTIMS receipt signing (service on the migrated schema)", () => {
     );
   });
 
+  it("signs items with no VAT rule of their own at the business VAT rate", async () => {
+    const { db, deps, calls } = setup();
+    db.sqlite.prepare("UPDATE menu_catalog_items SET tax_rule_id=NULL WHERE id='ugali'").run();
+    await saveEtimsSettings(db, actor, branchId, { ...settings, enabled: false });
+    await initializeEtimsDevice({}, db, actor, branchId, deps);
+    await saveEtimsSettings(db, actor, branchId, { ...settings, enabled: true });
+    await fiscalizeReceipt({}, db, actor, branchId, receipt("E"), deps);
+    // Taxed at 16% (B), not sent as untaxed (D).
+    expect(calls.items).toContain("KE2NTU0000002:B:Ugali");
+  });
+
   it("keeps settings per branch", async () => {
     const { db } = setup();
     await saveEtimsSettings(db, actor, branchId, { ...settings, enabled: false });

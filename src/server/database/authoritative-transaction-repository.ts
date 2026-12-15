@@ -18,7 +18,12 @@ import type { ServerActor } from "@/lib/seramet-auth";
 import { emptyPaymentOperationsState } from "@/payments/payment-state";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
-import { isTillPayout, tillPayoutJournalStatements } from "@/server/database/till-payout-ledger";
+import {
+  drawerVarianceJournalStatements,
+  isTillPayout,
+  tillPayoutJournalStatements,
+} from "@/server/database/till-payout-ledger";
+import { invoiceLineRows } from "@/server/database/invoice-lines";
 import type { RealtimeEvent } from "@/server/realtime";
 import { notifyRealtimeHub, type RealtimeHubNamespace } from "@/server/realtime-hub";
 import { authoritativeBusinessDate } from "@/server/business-date";
@@ -997,6 +1002,34 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
             entity.updatedAt,
           ),
       );
+      // The invoice's lines, replaced whenever the bill changes (splits and merges move lines).
+      // Menu profitability, theoretical stock usage and complaint links read them.
+      statements.push(
+        this.db
+          .prepare("DELETE FROM invoice_lines WHERE tenant_id=? AND invoice_id=?")
+          .bind(tenantId, entity.entityId),
+        ...invoiceLineRows(entity.entityId, payload, tenant.default_currency).map((line) =>
+          this.db
+            .prepare(
+              `INSERT INTO invoice_lines
+                (tenant_id,id,invoice_id,order_id,description,quantity_minor,unit_price_minor,
+                 tax_minor,amount_minor,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?)`,
+            )
+            .bind(
+              tenantId,
+              line.id,
+              entity.entityId,
+              line.orderId,
+              line.description,
+              line.quantityMinor,
+              line.unitPriceMinor,
+              line.taxMinor,
+              line.amountMinor,
+              JSON.stringify(line.payload),
+            ),
+        ),
+      );
       if (posting) statements.push(...posting.statements);
     }
     for (const entity of changed.filter((item) => item.entityType === "payments:transactions")) {
@@ -1412,6 +1445,39 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         tenantId,
         currency: tenant.default_currency,
         movements: newPayouts,
+        branches: branchByReference,
+        actorId: input.actor.id,
+        correlationId: input.correlationId,
+        stamp,
+      })),
+    );
+    // A drawer counted short or over is booked once, when its count is first finalised.
+    const finalDrawerStatuses = ["CLOSED", "APPROVED"];
+    statements.push(
+      ...(await drawerVarianceJournalStatements(this.db, {
+        tenantId,
+        currency: tenant.default_currency,
+        drawers: changed
+          .filter(
+            (entity) =>
+              entity.entityType === "payments:drawerSessions" &&
+              !finalDrawerStatuses.includes(
+                currentByKey.get(`${entity.entityType}:${entity.entityId}`)?.status ?? "",
+              ),
+          )
+          .map((entity) => parseObject(entity.payloadJson))
+          .filter((payload) => finalDrawerStatuses.includes(stringValue(payload["status"]) ?? ""))
+          .map((payload) => ({
+            id: stringValue(payload["id"]) ?? "",
+            branchId: stringValue(payload["branchId"]) ?? "",
+            varianceMinor: numberValue(payload["varianceMinor"]) ?? 0,
+            currency: stringValue(payload["baseCurrency"]) ?? tenant.default_currency,
+            closedAt: stringValue(payload["closedAt"]) ?? stamp,
+            reason:
+              stringValue(payload["varianceReason"]) ??
+              stringValue(payload["approvalReason"]) ??
+              "",
+          })),
         branches: branchByReference,
         actorId: input.actor.id,
         correlationId: input.correlationId,
@@ -2889,7 +2955,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const nestedInvoice = nestedInvoiceId
       ? state.bills.find((candidate) => candidate.id === nestedInvoiceId)
       : undefined;
-    const sourceRefund = ["approveRefund", "rejectRefund"].includes(input.action)
+    const sourceRefund = ["approveRefund", "rejectRefund", "payOutRefund"].includes(input.action)
       ? state.refunds.find((row) => row.id === payload["refundId"])
       : undefined;
     const sourceReceiptId =
@@ -4229,6 +4295,7 @@ const financiallyLockedActions = new Set([
   "requestRefund",
   "approveRefund",
   "rejectRefund",
+  "payOutRefund",
   "recordWastage",
   "approveWastage",
   "recordBreakage",

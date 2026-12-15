@@ -220,10 +220,6 @@ export class PosInvoiceLedger {
       )
       .bind(input.tenantId, input.branchId, input.businessDate)
       .first();
-    if (closed)
-      reject(
-        "The invoice belongs to a closed business period; use an authorized correction workflow",
-      );
     const prior = await this.db
       .prepare("SELECT payload_json FROM invoices WHERE tenant_id=? AND id=?")
       .bind(input.tenantId, input.invoiceId)
@@ -267,9 +263,15 @@ export class PosInvoiceLedger {
       reject("A reversed invoice cannot be reopened for collection");
     if (cancelled && input.payload.paid !== 0)
       reject("A paid invoice requires an authorized refund or credit adjustment");
-    const accounts = previous?.posted ? previous.accounts : await this.accounts(input);
     const post = payable && !previous?.posted;
     const reverse = cancelled && Boolean(previous?.posted) && !previous?.reversed;
+    // A closed day's sales stay as reported. A bill it carried over unpaid can still be
+    // collected later: that changes what was paid, not what the day posted.
+    if (closed && (post || reverse || !previous || cancelled))
+      reject(
+        "The invoice belongs to a closed business period; use an authorized correction workflow",
+      );
+    const accounts = previous?.posted ? previous.accounts : await this.accounts(input);
     const snapshot: LedgerSnapshot = {
       version: 1,
       branchId: input.branchId,

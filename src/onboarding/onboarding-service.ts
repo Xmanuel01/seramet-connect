@@ -1,4 +1,5 @@
 import type { ServerActor, SerametEnv } from "@/lib/seramet-auth";
+import { knownUnitScale, knownUnitScaleSql } from "@/inventory/standard-units";
 import type { ManualMenuItemCreateInput, MenuItemUpdateInput } from "@/onboarding/manual-menu-item";
 import { isCurrentFlow, onboardingStepNumber } from "@/onboarding/onboarding-steps";
 import { parseCsvRows, parseXlsxRows } from "@/lib/menu-import-export";
@@ -1305,25 +1306,43 @@ export class OnboardingService {
         branchId: input.branchId ?? null,
       }),
     );
-    const jobKey = `setup-import-prepare:${input.idempotencyKey}`;
-    const existing = await this.db
+    // The same request resolves to its existing job. Once that job has failed for good (for
+    // example the security scan could not run), uploading the same file again starts a new
+    // attempt instead of returning the failed one forever.
+    const baseJobKey = `setup-import-prepare:${input.idempotencyKey}`;
+    const retryPrefix = `${baseJobKey}:retry:`;
+    const attempts = await this.db
       .prepare(
-        `SELECT id,payload_json,status,result_json,correlation_id FROM worker_jobs
-         WHERE tenant_id=? AND idempotency_key=? AND job_type='SETUP_IMPORT_PREPARE'`,
+        `SELECT id,idempotency_key,payload_json,status,result_json,correlation_id FROM worker_jobs
+         WHERE tenant_id=? AND job_type='SETUP_IMPORT_PREPARE'
+           AND (idempotency_key=? OR substr(idempotency_key,1,?)=?)`,
       )
-      .bind(this.actor.tenantId, jobKey)
-      .first<{
+      .bind(this.actor.tenantId, baseJobKey, retryPrefix.length, retryPrefix)
+      .all<{
         id: string;
+        idempotency_key: string;
         payload_json: string;
         status: string;
         result_json: string;
         correlation_id: string;
       }>();
-    if (existing) {
-      const payload = parseJson<{ requestDigest?: string }>(existing.payload_json, {});
+    const attemptNumber = (key: string) =>
+      key === baseJobKey ? 0 : Number(key.slice(retryPrefix.length)) || 0;
+    const previous = [...(attempts.results ?? [])].sort(
+      (left, right) => attemptNumber(right.idempotency_key) - attemptNumber(left.idempotency_key),
+    );
+    const latest = previous[0];
+    if (latest) {
+      const payload = parseJson<{ requestDigest?: string }>(latest.payload_json, {});
       if (payload.requestDigest !== requestDigest) {
         throw invalidTransition("Import upload identity was reused with a different request");
       }
+    }
+    const existing = latest && !["FAILED", "DEAD_LETTER"].includes(latest.status) ? latest : null;
+    const jobKey = latest
+      ? `${retryPrefix}${attemptNumber(latest.idempotency_key) + 1}`
+      : baseJobKey;
+    if (existing) {
       if (["PENDING", "RETRY_PENDING"].includes(existing.status)) {
         await this.dispatchScanJob(existing.id, existing.correlation_id);
       }
@@ -2547,18 +2566,23 @@ export class OnboardingService {
           "UPDATE setup_imports SET updated_at=? WHERE tenant_id=? AND id=? AND publish_status='PUBLISHING'",
         )
         .bind(stamp, this.actor.tenantId, importId),
-      ...["base", "purchase"].map((unit) =>
-        this.db
+      ...["base", "purchase"].map((unit) => {
+        const scale = knownUnitScaleSql(
+          `json_extract(r.after_json,'$.${unit}UnitCode')`,
+          "json_extract(r.after_json,'$.dimension')",
+        );
+        return this.db
           .prepare(
-            `INSERT INTO unit_definitions (tenant_id,id,code,name,symbol,dimension,active,created_at,updated_at)
+            `INSERT INTO unit_definitions (tenant_id,id,code,name,symbol,dimension,base_scale_numerator,base_scale_denominator,active,created_at,updated_at)
         SELECT r.tenant_id,json_extract(r.after_json,'$.${unit}UnitId'),json_extract(r.after_json,'$.${unit}UnitCode'),
-          json_extract(r.after_json,'$.${unit}UnitCode'),json_extract(r.after_json,'$.${unit}UnitCode'),json_extract(r.after_json,'$.dimension'),1,?,?
+          json_extract(r.after_json,'$.${unit}UnitCode'),json_extract(r.after_json,'$.${unit}UnitCode'),json_extract(r.after_json,'$.dimension'),
+          ${scale.numerator},${scale.denominator},1,?,?
         FROM setup_import_rows r JOIN setup_imports i ON i.tenant_id=r.tenant_id AND i.id=r.import_id
         WHERE r.tenant_id=? AND r.import_id=? AND r.status='COMMITTED' AND i.publish_status='PUBLISHING'
         ON CONFLICT(tenant_id,code) DO NOTHING`,
           )
-          .bind(stamp, stamp, this.actor.tenantId, importId),
-      ),
+          .bind(stamp, stamp, this.actor.tenantId, importId);
+      }),
       this.db
         .prepare(
           `INSERT INTO inventory_items (tenant_id,id,sku,name,unit,active,payload_json,code,description,base_unit_id,purchase_unit_id,
@@ -3139,7 +3163,7 @@ export class OnboardingService {
       updatedAt: job.updated_at,
       ...(job.status === "SUCCEEDED" ? { result: parseJson(job.result_json, {}) } : {}),
       ...(job.status === "FAILED" || job.status === "DEAD_LETTER"
-        ? { error: "File preparation failed; the quarantined file was not parsed" }
+        ? { error: preparationFailureMessage(job.last_error) }
         : {}),
     };
   }
@@ -7287,9 +7311,19 @@ export class OnboardingService {
   private unitStatement(id: string, code: string, name: string, dimension: string, stamp: string) {
     return this.db
       .prepare(
-        `INSERT INTO unit_definitions (tenant_id,id,code,name,symbol,dimension,base_scale_numerator,base_scale_denominator,active,created_at,updated_at) VALUES (?,?,?,?,?,?,1,1,1,?,?) ON CONFLICT(tenant_id,id) DO NOTHING`,
+        `INSERT INTO unit_definitions (tenant_id,id,code,name,symbol,dimension,base_scale_numerator,base_scale_denominator,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(tenant_id,id) DO NOTHING`,
       )
-      .bind(this.actor.tenantId, id, code.toUpperCase(), name, code, dimension, stamp, stamp);
+      .bind(
+        this.actor.tenantId,
+        id,
+        code.toUpperCase(),
+        name,
+        code,
+        dimension,
+        ...(knownUnitScale(code, dimension) ?? [1, 1]),
+        stamp,
+        stamp,
+      );
   }
   private enqueueJobStatement(
     jobType: string,
@@ -8161,4 +8195,15 @@ function randomToken() {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+/** What the person uploading sees when a file could not be prepared. */
+export function preparationFailureMessage(code: string | null) {
+  if (code === "INFECTED") {
+    return "The security scan flagged this file, so it was not imported. Check the file and upload a clean copy.";
+  }
+  if (code && /^(ENGINE_|SCANNER_|CLAIM_)/.test(code)) {
+    return "The security scan could not run, so nothing was imported. Upload the file again in a few minutes.";
+  }
+  return "The file could not be prepared, so nothing was imported. Check the file and upload it again.";
 }
