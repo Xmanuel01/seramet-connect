@@ -2539,11 +2539,12 @@ export class GuestExperienceService {
     assertStaffBranch(actor, input.branchId, permissions.tableManage);
     const session = await this.db
       .prepare(
-        `SELECT id,status FROM guest_table_sessions
-         WHERE tenant_id=? AND branch_id=? AND id=?`,
+        `SELECT s.id,s.status,t.code AS table_code FROM guest_table_sessions s
+         JOIN restaurant_tables t ON t.tenant_id=s.tenant_id AND t.branch_id=s.branch_id AND t.id=s.table_id
+         WHERE s.tenant_id=? AND s.branch_id=? AND s.id=?`,
       )
       .bind(actor.tenantId, input.branchId, input.tableSessionId)
-      .first<{ id: string; status: string }>();
+      .first<{ id: string; status: string; table_code: string }>();
     if (!session) throw new GuestDomainError("NOT_FOUND", 404, "Table session was not found");
     if (session.status === "CLOSED") return { status: "CLOSED" as const, duplicate: true };
     const pending = await this.db
@@ -2564,14 +2565,17 @@ export class GuestExperienceService {
     const tableOrders = state.orders.filter(
       (order) =>
         order.branchId === input.branchId &&
-        order.guestContext?.tableSessionId === input.tableSessionId &&
-        order.status !== "CANCELLED",
+        (order.guestContext?.tableSessionId === input.tableSessionId ||
+          (order.table === session.table_code && !["PAID", "REFUNDED", "CANCELLED"].includes(order.status))) &&
+        !["CANCELLED", "REFUNDED"].includes(order.status),
     );
     const unpaid = tableOrders.some((order) => {
-      const invoice = state.bills.find((candidate) => candidate.orderIds.includes(order.id));
-      return invoice?.paymentStatus !== "PAID";
+      const invoices = state.bills.filter((candidate) =>
+        candidate.orderIds.includes(order.id) && !["VOID", "MERGED", "SPLIT"].includes(candidate.status),
+      );
+      return !invoices.length || invoices.some((invoice) => invoice.paymentStatus !== "PAID");
     });
-    if (unpaid) throw new GuestDomainError("CONFLICT", 409, "Table has an unpaid guest order");
+    if (unpaid) throw new GuestDomainError("CONFLICT", 409, "Table has an unresolved unpaid order");
     const stamp = new Date().toISOString();
     const result = await this.db.batch([
       this.db
