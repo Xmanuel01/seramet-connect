@@ -3804,8 +3804,11 @@ export const TransactionEngine = {
     const next = clone(state);
     const refund = next.refunds.find((item) => item.id === refundId);
     if (!refund) throw new Error("Selected refund was not found");
-    if (refund.status === "APPROVED" &&
-      (actor ? refund.approvedById === actor.id : refund.approvedBy === approvedBy)) return state;
+    if (
+      refund.status === "APPROVED" &&
+      (actor ? refund.approvedById === actor.id : refund.approvedBy === approvedBy)
+    )
+      return state;
     if (actor && (!refund.requestedById || refund.requestedById === actor.id))
       throw new Error("Refund approval requires a verified different employee");
     if (refund.status !== "REQUESTED") throw new Error("Selected refund is not awaiting approval");
