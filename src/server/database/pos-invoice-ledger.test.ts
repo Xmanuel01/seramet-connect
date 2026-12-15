@@ -633,3 +633,93 @@ describe("authoritative invoice recognition", () => {
     },
   );
 });
+
+describe("order station status", () => {
+  it("saves each station's part of an order for kitchen analytics", async () => {
+    for (const code of ["KITCHEN", "BAR"])
+      await db
+        .prepare(
+          "INSERT INTO stations (tenant_id,id,branch_id,code,name,station_type,active,payload_json) VALUES (?,?,?,?,?,?,1,'{}')",
+        )
+        .bind(tenantId, `station-${code}`, branchId, code, code === "BAR" ? "Bar" : "Kitchen", code)
+        .run();
+    const stamp = new Date().toISOString();
+    const line = (id: string, station: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      name: id,
+      category: "Food",
+      quantity: 1,
+      unitPrice: 10,
+      productionStation: station,
+      sentAt: "2026-12-15T10:00:00.000Z",
+      ...extra,
+    });
+    const state = createEmptyTransactionState(tenantId);
+    state.orders.push({
+      id: "order-1",
+      tenantId,
+      branchId,
+      branch: branchId,
+      customer: "Walk-in",
+      channel: "Dine-in",
+      cashier: "Operator",
+      status: "IN_PROGRESS",
+      paymentStatus: "UNPAID",
+      createdAt: stamp,
+      updatedAt: stamp,
+      lines: [
+        line("burger", "KITCHEN", {
+          productionStatus: "READY",
+          productionStartedAt: "2026-12-15T10:02:00.000Z",
+          productionReadyAt: "2026-12-15T10:12:00.000Z",
+        }),
+        line("juice", "bar"),
+        line("water", "NONE"),
+        line("cake", "PASTRY"),
+      ],
+      subtotal: 40,
+      tax: 0,
+      total: 40,
+    });
+    await repo.saveState(state, actor, "Send order to stations");
+    const rows = async () => {
+      const result = await db
+        .prepare(
+          "SELECT station_id,status,payload_json FROM order_station_status WHERE tenant_id=? AND order_id='order-1' ORDER BY station_id",
+        )
+        .bind(tenantId)
+        .all<{ station_id: string; status: string; payload_json: string }>();
+      return (result.results ?? []).map((row) => ({
+        ...row,
+        payload_json: JSON.parse(row.payload_json),
+      }));
+    };
+    expect(await rows()).toEqual([
+      {
+        station_id: "station-BAR",
+        status: "NEW",
+        payload_json: { stationCode: "BAR", lineCount: 1, queuedAt: "2026-12-15T10:00:00.000Z" },
+      },
+      {
+        station_id: "station-KITCHEN",
+        status: "READY",
+        payload_json: {
+          stationCode: "KITCHEN",
+          lineCount: 1,
+          queuedAt: "2026-12-15T10:00:00.000Z",
+          startedAt: "2026-12-15T10:02:00.000Z",
+          readyAt: "2026-12-15T10:12:00.000Z",
+        },
+      },
+    ]);
+
+    const next = await repo.loadState(tenantId);
+    const bar = next.orders[0]!.lines.find((item) => item.id === "juice")!;
+    bar.productionStatus = "CANCELLED";
+    await repo.saveState(next, actor, "Cancel the juice");
+    expect((await rows()).map((row) => [row.station_id, row.status])).toEqual([
+      ["station-BAR", "CANCELLED"],
+      ["station-KITCHEN", "READY"],
+    ]);
+  });
+});
