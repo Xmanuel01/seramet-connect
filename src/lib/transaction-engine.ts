@@ -2492,7 +2492,9 @@ export const TransactionEngine = {
     const targetStatus = status as Exclude<ProductionStatus, "CANCELLED">;
 
     const matchingLines = order.lines.filter(
-      (line) => line.productionStation === station && line.productionStatus !== "CANCELLED" &&
+      (line) =>
+        line.productionStation === station &&
+        line.productionStatus !== "CANCELLED" &&
         isDispatchedProductionLine(order, line),
     );
     if (matchingLines.length === 0) {
@@ -2500,7 +2502,12 @@ export const TransactionEngine = {
     }
 
     validateForwardStationTransition(matchingLines, targetStatus);
-    if (matchingLines.every((line) => productionStatusRank(line.productionStatus ?? "NEW") >= productionStatusRank(targetStatus))) return state;
+    if (
+      matchingLines.every((line) =>
+        productionStatusRank((line.productionStatus ?? "NEW") as Exclude<ProductionStatus, "CANCELLED">) >=
+        productionStatusRank(targetStatus),
+      )
+    ) return state;
 
     const before = order.status;
     const stamp = now();
