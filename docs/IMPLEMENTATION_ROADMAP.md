@@ -38,3 +38,11 @@ Use the [readiness matrix](PRP_PILOT_MATRIX.md) for evidence, blockers and pilot
 (c) create MODIFIER_GROUP/MODIFIER mappings after a confirmed publish and show per-group changes in the menu preview;
 (d) stable category ids from catalogue ids instead of name slugs;
 (e) token cache shared across Worker isolates. Each needs its own scoped PR and Uber sandbox evidence.
+
+## Resource budget follow-ups (#312, 2026-12-14)
+
+Deferred from the Hyperdrive query budget work ([RESOURCE_USAGE.md](RESOURCE_USAGE.md)):
+gate hourly recalculations on change events where the owner approves
+(TD-312-hourly-recalculations); decide summary sends inside the sweep (TD-312-summary-dispatch);
+slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after deploy
+(PRR-312-hyperdrive-budget).
