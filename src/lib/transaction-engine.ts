@@ -660,6 +660,8 @@ export type RefundRecord = {
   requestedById?: string;
   requestKey?: string;
   approvedBy?: string;
+  approvedById?: string;
+  approvedAt?: string;
   status: "REQUESTED" | "APPROVED" | "REJECTED" | "COMPLETED";
   rejectedBy?: string;
   rejectionReason?: string;
@@ -3703,7 +3705,11 @@ export const TransactionEngine = {
     return next;
   },
 
-  requestRefund(state: TransactionState, input: Omit<RefundRecord, "id" | "status" | "createdAt">) {
+  requestRefund(
+    state: TransactionState,
+    input: Omit<RefundRecord, "id" | "status" | "createdAt">,
+    actorRole?: string,
+  ) {
     const receipt = state.receipts.find((item) => item.id === input.receiptId);
     const invoice = state.bills.find((item) => item.id === input.invoiceId);
     if (
@@ -3778,7 +3784,7 @@ export const TransactionEngine = {
     next.refunds.unshift(refund);
     audit(next, {
       actor: input.requestedBy,
-      role: "Cashier",
+      role: actorRole ?? "Unspecified",
       branch: input.branch,
       module: "Refunds",
       action: "Requested refund",
@@ -3789,11 +3795,19 @@ export const TransactionEngine = {
     return next;
   },
 
-  approveRefund(state: TransactionState, refundId: string, approvedBy: string) {
+  approveRefund(
+    state: TransactionState,
+    refundId: string,
+    approvedBy: string,
+    actor?: { id: string; role: string },
+  ) {
     const next = clone(state);
     const refund = next.refunds.find((item) => item.id === refundId);
     if (!refund) throw new Error("Selected refund was not found");
-    if (refund.status === "APPROVED" && refund.approvedBy === approvedBy) return state;
+    if (refund.status === "APPROVED" &&
+      (actor ? refund.approvedById === actor.id : refund.approvedBy === approvedBy)) return state;
+    if (actor && (!refund.requestedById || refund.requestedById === actor.id))
+      throw new Error("Refund approval requires a verified different employee");
     if (refund.status !== "REQUESTED") throw new Error("Selected refund is not awaiting approval");
     const receipt = next.receipts.find((item) => item.id === refund.receiptId);
     const currency = configurationRepository.getTenant(
@@ -3810,9 +3824,11 @@ export const TransactionEngine = {
       throw new Error("The refund source no longer supports this amount");
     refund.status = "APPROVED";
     refund.approvedBy = approvedBy;
+    if (actor) refund.approvedById = actor.id;
+    refund.approvedAt = now();
     audit(next, {
       actor: approvedBy,
-      role: "Branch Manager",
+      role: actor?.role ?? "Unspecified",
       branch: refund.branch,
       module: "Refunds",
       action: "Approved refund",
@@ -3823,7 +3839,13 @@ export const TransactionEngine = {
     return next;
   },
 
-  rejectRefund(state: TransactionState, refundId: string, rejectedBy: string, reason: string) {
+  rejectRefund(
+    state: TransactionState,
+    refundId: string,
+    rejectedBy: string,
+    reason: string,
+    actor?: { id: string; role: string },
+  ) {
     const refund = state.refunds.find((item) => item.id === refundId);
     const explanation = reason?.trim();
     if (!refund) throw new Error("Selected refund was not found");
