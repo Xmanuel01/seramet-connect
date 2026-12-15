@@ -458,7 +458,7 @@ export const movedPaths: Record<string, string> = {
   "/audit-trail": "/enterprise",
   "/leave": "/people",
   "/recruitment": "/people",
-  "/returns": "/payment-control",
+  "/returns": "/refunds",
   "/riders": "/delivery",
 };
 
