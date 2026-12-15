@@ -39,7 +39,9 @@ describe("service timers", () => {
 
 describe("front of house business day", () => {
   it("stops prior-day timers without deleting the original record", () => {
-    expect(isCurrentServiceDay("2026-12-14T18:00:00Z", "2026-12-15", "Africa/Nairobi", 0)).toBe(false);
+    expect(isCurrentServiceDay("2026-12-14T18:00:00Z", "2026-12-15", "Africa/Nairobi", 0)).toBe(
+      false,
+    );
   });
 
   it("honors the branch cutoff across midnight", () => {

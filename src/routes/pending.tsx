@@ -106,7 +106,10 @@ function PendingInvoices() {
     });
   const value = rows.reduce((sum, bill) => sum + bill.total - bill.paid, 0);
   const oldest =
-    rows.filter((bill) => bill.paid < bill.total).map(billBusinessDate).sort()[0] ?? "None";
+    rows
+      .filter((bill) => bill.paid < bill.total)
+      .map(billBusinessDate)
+      .sort()[0] ?? "None";
   const paidCount = rows.filter((bill) => bill.paymentStatus === "PAID").length;
 
   const settlementLabel = (invoice: BillingRecord) => {
@@ -156,7 +159,9 @@ function PendingInvoices() {
       return;
     }
     if (invoice.paymentStatus === "PROVIDER_RECEIVABLE" || appOrderBalance(state, invoice.id)) {
-      setWarning("Use Invoices to collect customer payments or reconcile marketplace payouts in Finance.");
+      setWarning(
+        "Use Invoices to collect customer payments or reconcile marketplace payouts in Finance.",
+      );
       return;
     }
     if (!state.bills.some((bill) => bill.id === invoice.id)) {
@@ -189,7 +194,10 @@ function PendingInvoices() {
   const performSettlement = async () => {
     if (!settleInvoice) return;
     if (settlementMethod === "PENDING") {
-      const result = await mutate("markBillPending", { invoiceId: settleInvoice.id, module: "Pending" });
+      const result = await mutate("markBillPending", {
+        invoiceId: settleInvoice.id,
+        module: "Pending",
+      });
       confirmedInvoice(result, settleInvoice);
       setSettleInvoice(null);
       return;
@@ -269,7 +277,9 @@ function PendingInvoices() {
     if (disposition === "CONFIRMED") {
       if (saved.paymentStatus === "PAID") setReceiptPrompt(saved);
       else
-        setWarning(`Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`);
+        setWarning(
+          `Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`,
+        );
     } else if (disposition === "AWAITING_VERIFICATION") {
       setWarning("Reference saved. It's marked paid once checked.");
     } else if (disposition === "ON_ACCOUNT") {
@@ -380,7 +390,9 @@ function PendingInvoices() {
               </TD>
               <TD>
                 {row.paymentStatus !== "PAID" ? (
-                  <Btn disabled={!canCollect || settling} onClick={() => openSettle(row)}>Settle</Btn>
+                  <Btn disabled={!canCollect || settling} onClick={() => openSettle(row)}>
+                    Settle
+                  </Btn>
                 ) : (
                   <Status>Paid</Status>
                 )}
@@ -500,7 +512,11 @@ function PendingInvoices() {
                 <Btn disabled={settling} onClick={() => setSettleInvoice(null)}>
                   Cancel
                 </Btn>
-                <Btn variant="primary" disabled={settling || !canCollect} onClick={confirmSettlement}>
+                <Btn
+                  variant="primary"
+                  disabled={settling || !canCollect}
+                  onClick={confirmSettlement}
+                >
                   {settlementMethod === "PENDING" ? "Keep pending" : "Settle invoice"}
                 </Btn>
               </div>

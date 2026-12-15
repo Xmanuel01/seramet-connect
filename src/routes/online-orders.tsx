@@ -122,8 +122,17 @@ function OnlineOrders() {
         />
       </div>
       <Panel className="mt-4">
-        <PanelHead title={`Online orders · ${rows.length}`} right={<Wifi className="h-4 w-4 text-primary" />} />
-        <OrderListFilters filters={filters} onChange={setFilters} orders={onlineOrders} today={today} branchLabel={branchLabel} />
+        <PanelHead
+          title={`Online orders · ${rows.length}`}
+          right={<Wifi className="h-4 w-4 text-primary" />}
+        />
+        <OrderListFilters
+          filters={filters}
+          onChange={setFilters}
+          orders={onlineOrders}
+          today={today}
+          branchLabel={branchLabel}
+        />
         <div className="hidden md:block">
           <DataTable
             cols={[
@@ -143,7 +152,9 @@ function OnlineOrders() {
               <tr key={order.id} className="hover:bg-secondary/50">
                 <TD className="num text-muted-foreground">{index + 1}</TD>
                 <TD className="num font-semibold">{order.id}</TD>
-                <TD className="num text-muted-foreground">{formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)}</TD>
+                <TD className="num text-muted-foreground">
+                  {formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)}
+                </TD>
                 <TD>{order.customer}</TD>
                 <TD>{order.partner}</TD>
                 <TD className="num text-right">{orderQuantity(order)}</TD>
@@ -180,7 +191,10 @@ function OnlineOrders() {
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                 <OrderDetail label="Order total" value={formatMoney(order.total)} />
-                <OrderDetail label="Received" value={formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)} />
+                <OrderDetail
+                  label="Received"
+                  value={formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)}
+                />
                 <OrderDetail label="Settlement" value={order.settlement} />
                 <OrderDetail label="Account" value={order.account} />
               </div>

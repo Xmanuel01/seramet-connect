@@ -31,8 +31,14 @@ export function matchesOrderFilters(
     (!filters.status || order.status === filters.status) &&
     (!filters.payment || order.paymentStatus === filters.payment) &&
     (!search ||
-      [order.id, order.customer, order.table, order.delivery?.phone, order.cashier, order.channel]
-        .some((value) => value?.toLocaleLowerCase().includes(search)))
+      [
+        order.id,
+        order.customer,
+        order.table,
+        order.delivery?.phone,
+        order.cashier,
+        order.channel,
+      ].some((value) => value?.toLocaleLowerCase().includes(search)))
   );
 }
 

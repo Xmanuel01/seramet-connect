@@ -49,7 +49,8 @@ export function TableManagement({
   const dayClosed = (state.paymentOperations?.dayCloses ?? []).some(
     (day) => day.branchId === branchId && day.businessDate === today && day.status === "CLOSED",
   );
-  const currentDay = (value: string) => !dayClosed && isCurrentServiceDay(value, today, zone, cutoff);
+  const currentDay = (value: string) =>
+    !dayClosed && isCurrentServiceDay(value, today, zone, cutoff);
   const serviceAreas = platformState.serviceAreas.filter(
     (serviceArea) => serviceArea.branchId === branchId && serviceArea.active,
   );
@@ -186,7 +187,9 @@ export function TableManagement({
                 </div>
                 <div className="mt-2">
                   <Status>{table.state}</Status>
-                  {table.previousDay && <p className="mt-1 text-[11px] text-warning">Previous-day session · review</p>}
+                  {table.previousDay && (
+                    <p className="mt-1 text-[11px] text-warning">Previous-day session · review</p>
+                  )}
                   <ServiceTimer
                     openedAt={table.openedAt}
                     bookedAt={table.state === "Reserved" ? table.bookedAt : null}
@@ -219,13 +222,18 @@ export function TableManagement({
           {selectedTable && (
             <div className="mt-3 space-y-2">
               {selectedTable.originalOpenedAt && (
-                <p className="text-xs text-muted-foreground">Opened {formatDateTime(selectedTable.originalOpenedAt, undefined, undefined, zone)}</p>
+                <p className="text-xs text-muted-foreground">
+                  Opened{" "}
+                  {formatDateTime(selectedTable.originalOpenedAt, undefined, undefined, zone)}
+                </p>
               )}
               {onCloseSession && selectedTable.sessionId && (
                 <Btn onClick={() => void onCloseSession(selectedTable.sessionId!)}>Clear table</Btn>
               )}
               {selectedTable.state === "Occupied" && !selectedTable.sessionId && (
-                <p className="text-xs text-muted-foreground">Resolve open POS orders before releasing this table.</p>
+                <p className="text-xs text-muted-foreground">
+                  Resolve open POS orders before releasing this table.
+                </p>
               )}
               <EditTableDialog
                 key={selectedTable.id}

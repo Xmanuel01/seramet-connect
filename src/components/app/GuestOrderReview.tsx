@@ -134,7 +134,9 @@ function ReviewQueue() {
         >
           <div className="flex items-center gap-2 text-sm font-bold">
             <BellRing className="h-4 w-4" />
-            {error && !orders.length ? "Guest order review unavailable" : `Guest orders · ${orders.length} awaiting review`}
+            {error && !orders.length
+              ? "Guest order review unavailable"
+              : `Guest orders · ${orders.length} awaiting review`}
           </div>
           {error && <p className="mt-1 text-xs text-danger">{error}</p>}
           {notice && <p className="mt-1 text-xs">{notice}</p>}

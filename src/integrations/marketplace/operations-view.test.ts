@@ -13,10 +13,16 @@ import type { TransactionState } from "@/lib/transaction-engine";
 describe("marketplace staff controls", () => {
   it("filters receipt dates inclusively in the restaurant timezone", () => {
     const receipt = "2026-12-14T22:30:00Z";
-    expect(matchesMarketplaceReceiptDate(receipt, "2026-12-15", "2026-12-15", "Africa/Nairobi")).toBe(true);
-    expect(matchesMarketplaceReceiptDate(receipt, "2026-12-14", "2026-12-14", "Africa/Nairobi")).toBe(false);
+    expect(
+      matchesMarketplaceReceiptDate(receipt, "2026-12-15", "2026-12-15", "Africa/Nairobi"),
+    ).toBe(true);
+    expect(
+      matchesMarketplaceReceiptDate(receipt, "2026-12-14", "2026-12-14", "Africa/Nairobi"),
+    ).toBe(false);
     expect(matchesMarketplaceReceiptDate(receipt, "", "", "Africa/Nairobi")).toBe(true);
-    expect(matchesMarketplaceReceiptDate("invalid", "2026-12-14", "", "Africa/Nairobi")).toBe(false);
+    expect(matchesMarketplaceReceiptDate("invalid", "2026-12-14", "", "Africa/Nairobi")).toBe(
+      false,
+    );
   });
 
   it("keeps older unresolved orders visible without displaying growing prep delays", () => {

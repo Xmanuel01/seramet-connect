@@ -18,7 +18,11 @@ export function OrderListFilters({
   branchLabel: string;
 }) {
   const options = (values: string[]) => [...new Set(values)].filter(Boolean).sort();
-  const select = (key: "employee" | "channel" | "status" | "payment", label: string, values: string[]) => (
+  const select = (
+    key: "employee" | "channel" | "status" | "payment",
+    label: string,
+    values: string[],
+  ) => (
     <label className="grid min-w-0 gap-1 text-[11px] font-medium text-muted-foreground">
       {label}
       <select
@@ -41,30 +45,72 @@ export function OrderListFilters({
       <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
           From date
-          <input type="date" className={fieldClass} value={filters.from}
-            onChange={(event) => onChange({ ...filters, from: event.target.value })} />
+          <input
+            type="date"
+            className={fieldClass}
+            value={filters.from}
+            onChange={(event) => onChange({ ...filters, from: event.target.value })}
+          />
         </label>
         <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
           To date
-          <input type="date" className={fieldClass} value={filters.to}
-            onChange={(event) => onChange({ ...filters, to: event.target.value })} />
+          <input
+            type="date"
+            className={fieldClass}
+            value={filters.to}
+            onChange={(event) => onChange({ ...filters, to: event.target.value })}
+          />
         </label>
-        {select("employee", "Employee", orders.map((order) => order.cashier))}
-        {select("channel", "Channel", orders.map((order) => order.channel))}
-        {select("status", "Order status", orders.map((order) => order.status))}
-        {select("payment", "Payment status", orders.map((order) => order.paymentStatus))}
+        {select(
+          "employee",
+          "Employee",
+          orders.map((order) => order.cashier),
+        )}
+        {select(
+          "channel",
+          "Channel",
+          orders.map((order) => order.channel),
+        )}
+        {select(
+          "status",
+          "Order status",
+          orders.map((order) => order.status),
+        )}
+        {select(
+          "payment",
+          "Payment status",
+          orders.map((order) => order.paymentStatus),
+        )}
         <label className="grid min-w-32 flex-1 gap-1 text-[11px] font-medium text-muted-foreground">
           Search orders
-          <input type="search" className={fieldClass} placeholder="Order, customer, phone, table"
+          <input
+            type="search"
+            className={fieldClass}
+            placeholder="Order, customer, phone, table"
             value={filters.search}
-            onChange={(event) => onChange({ ...filters, search: event.target.value })} />
+            onChange={(event) => onChange({ ...filters, search: event.target.value })}
+          />
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
         <span>Scope: {branchLabel}</span>
-        <button type="button" className="font-semibold text-primary" onClick={() => onChange(initialOrderFilters(today))}>Today</button>
-        <button type="button" className="font-semibold text-primary" onClick={() => onChange({ ...initialOrderFilters(today), from: "", to: "" })}>Clear all</button>
-        {filters.from && filters.to && filters.from > filters.to && <span role="alert">From date must not be after to date.</span>}
+        <button
+          type="button"
+          className="font-semibold text-primary"
+          onClick={() => onChange(initialOrderFilters(today))}
+        >
+          Today
+        </button>
+        <button
+          type="button"
+          className="font-semibold text-primary"
+          onClick={() => onChange({ ...initialOrderFilters(today), from: "", to: "" })}
+        >
+          Clear all
+        </button>
+        {filters.from && filters.to && filters.from > filters.to && (
+          <span role="alert">From date must not be after to date.</span>
+        )}
       </div>
     </div>
   );

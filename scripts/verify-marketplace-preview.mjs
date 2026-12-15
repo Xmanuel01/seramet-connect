@@ -99,7 +99,10 @@ try {
   await page.goto(origin + "/marketplace");
   await page.getByText("Local simulation · sample orders · no marketplace requests").waitFor();
   assert.equal(await page.getByRole("link", { name: "Financial closing", exact: true }).count(), 0);
-  assert.equal(await page.getByRole("button", { name: "Financial closing", exact: true }).count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Financial closing", exact: true }).count(),
+    0,
+  );
   await page.getByLabel("Received from", { exact: true }).waitFor();
   await page.getByLabel("Received to", { exact: true }).waitFor();
   await page.goto(origin + "/period-close?tab=daily");

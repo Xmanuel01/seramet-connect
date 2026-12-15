@@ -505,11 +505,22 @@ async function handleGuestAdmin(
     return response({ ok: true, reservation }, 201);
   }
   if (route[0] === "waitlist" && !route[1] && request.method === "POST") {
-    const { branchId: selectedBranch, entryId, ...input } = waitlistSchema
+    const {
+      branchId: selectedBranch,
+      entryId,
+      ...input
+    } = waitlistSchema
       .extend({ branchId: z.string().trim().min(1).max(120), entryId: z.string().uuid() })
       .parse(await readJson(request));
     return response(
-      { ok: true, waitlist: await service.joinWaitlist("", "", input, { actor, branchId: selectedBranch, entryId }) },
+      {
+        ok: true,
+        waitlist: await service.joinWaitlist("", "", input, {
+          actor,
+          branchId: selectedBranch,
+          entryId,
+        }),
+      },
       201,
     );
   }

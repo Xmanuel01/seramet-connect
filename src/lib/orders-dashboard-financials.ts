@@ -34,7 +34,10 @@ export function ordersDashboardFinancials(
   const matchesDate = (date: string | undefined, timestamp: string) => {
     const businessDate =
       date || businessDateForTimestamp(timestamp, timeZone, businessDayCutoffMinutes);
-    return (!periodDate || businessDate >= periodDate) && (!periodEndDate || businessDate <= periodEndDate);
+    return (
+      (!periodDate || businessDate >= periodDate) &&
+      (!periodEndDate || businessDate <= periodEndDate)
+    );
   };
   const amount = (value: number) => parseMajorAmount(value, currency);
 

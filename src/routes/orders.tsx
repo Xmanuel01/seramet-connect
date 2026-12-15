@@ -77,7 +77,9 @@ function Orders() {
     setFilters(initialOrderFilters(currentBusinessDate));
     setSelectedOrders([]);
   }, [branchId, currentBusinessDate]);
-  const branchOrders = state.orders.filter((order) => matchesBranch(order.branchId ?? order.branch));
+  const branchOrders = state.orders.filter((order) =>
+    matchesBranch(order.branchId ?? order.branch),
+  );
   const periodRows = branchOrders.filter((order) => {
     const date = orderBusinessDate(order, branchTimeZone, cutoffMinutes);
     return (!filters.from || date >= filters.from) && (!filters.to || date <= filters.to);
@@ -110,7 +112,18 @@ function Orders() {
       return '"' + safe.replaceAll('"', '""') + '"';
     };
     const records = [
-      ["Order", "Date/time", "Customer/table", "Channel", "Added by", "Quantity", "Total", "Currency", "Payment", "Status"],
+      [
+        "Order",
+        "Date/time",
+        "Customer/table",
+        "Channel",
+        "Added by",
+        "Quantity",
+        "Total",
+        "Currency",
+        "Payment",
+        "Status",
+      ],
       ...rows.map((order) => [
         order.id,
         formatDateTime(order.createdAt, undefined, undefined, branchTimeZone),
@@ -124,7 +137,11 @@ function Orders() {
         order.status,
       ]),
     ];
-    const url = URL.createObjectURL(new Blob(["\uFEFF", records.map((record) => record.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    const url = URL.createObjectURL(
+      new Blob(["\uFEFF", records.map((record) => record.map(cell).join(",")).join("\r\n")], {
+        type: "text/csv;charset=utf-8",
+      }),
+    );
     const link = document.createElement("a");
     link.href = url;
     link.download = "orders.csv";
@@ -225,7 +242,9 @@ function Orders() {
       title="Orders"
       actions={
         <>
-          <Btn onClick={exportOrders} disabled={!rows.length}>Export CSV</Btn>
+          <Btn onClick={exportOrders} disabled={!rows.length}>
+            Export CSV
+          </Btn>
           <Btn onClick={printSelectedBill} disabled={operationBusy || !selectedOrder}>
             Print selected bill
           </Btn>
@@ -305,7 +324,12 @@ function Orders() {
                 <div className="rounded-md bg-secondary/60 px-2 py-1.5">
                   <span className="text-muted-foreground">Created </span>
                   <span className="num font-semibold">
-                    {formatDate(order.createdAt, { dateStyle: "medium" }, undefined, branchTimeZone)}{" "}
+                    {formatDate(
+                      order.createdAt,
+                      { dateStyle: "medium" },
+                      undefined,
+                      branchTimeZone,
+                    )}{" "}
                     {formatTime(
                       order.createdAt,
                       { hour: "2-digit", minute: "2-digit" },
@@ -331,7 +355,9 @@ function Orders() {
                 {showLiveTimer(order) ? (
                   <ServiceTimer orders={[order]} />
                 ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(order.status) ? (
-                  <span className="block text-[11px] text-muted-foreground">Unresolved · timer stopped</span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    Unresolved · timer stopped
+                  </span>
                 ) : null}
                 <Btn onClick={() => setDetailsOrderId(order.id)}>Open</Btn>
               </div>
@@ -381,7 +407,14 @@ function Orders() {
                     </button>
                   </TD>
                   <TD className="num text-muted-foreground">
-                    <div>{formatDate(order.createdAt, { dateStyle: "medium" }, undefined, branchTimeZone)}</div>
+                    <div>
+                      {formatDate(
+                        order.createdAt,
+                        { dateStyle: "medium" },
+                        undefined,
+                        branchTimeZone,
+                      )}
+                    </div>
                     {formatTime(
                       order.createdAt,
                       { hour: "2-digit", minute: "2-digit" },
@@ -400,10 +433,14 @@ function Orders() {
                   <TD>
                     <Status>{order.status}</Status>
                     {showLiveTimer(order) ? (
-                  <ServiceTimer orders={[order]} />
-                ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(order.status) ? (
-                  <span className="block text-[11px] text-muted-foreground">Unresolved · timer stopped</span>
-                ) : null}
+                      <ServiceTimer orders={[order]} />
+                    ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(
+                        order.status,
+                      ) ? (
+                      <span className="block text-[11px] text-muted-foreground">
+                        Unresolved · timer stopped
+                      </span>
+                    ) : null}
                   </TD>
                   <TD className="text-right text-muted-foreground">
                     {order.cancellation ? "Reason given" : ""}

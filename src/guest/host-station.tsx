@@ -81,7 +81,8 @@ const views = [
 
 /** The legacy URLs remain valid bookmarks, but share a single backend-backed workspace. */
 export function HostStation({ view: pathname }: { view: (typeof views)[number]["to"] }) {
-  const { activeTenantId, branchId, branchRecords, currentUser, hasPermission, timeZone } = useAppContext();
+  const { activeTenantId, branchId, branchRecords, currentUser, hasPermission, timeZone } =
+    useAppContext();
   const branch = branchRecords.find((record) => record.id === branchId);
   const zone = branch?.timezone ?? timeZone;
   const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
@@ -206,8 +207,17 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
   const closeTable = async (tableSessionId: string) => {
     if (!canManageTables || closingRef.current || busy) return;
     closingRef.current = true;
-    const reason = await askReason({ title: "Clear table", description: "Close this table session. Unpaid orders must be resolved first.", minLength: 3, suggestions: ["Guests have left", "Completed table service"], confirmLabel: "Clear table" });
-    if (!reason || scopeRef.current !== scope) { closingRef.current = false; return; }
+    const reason = await askReason({
+      title: "Clear table",
+      description: "Close this table session. Unpaid orders must be resolved first.",
+      minLength: 3,
+      suggestions: ["Guests have left", "Completed table service"],
+      confirmLabel: "Clear table",
+    });
+    if (!reason || scopeRef.current !== scope) {
+      closingRef.current = false;
+      return;
+    }
     setBusy(tableSessionId);
     try {
       await command("/api/seramet/guest-admin/tables/close", {
@@ -321,16 +331,22 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
             title="Reservations & arrivals"
             right={
               <div className="flex flex-wrap items-center gap-2">
-              {hasPermission(permissions.reservationCreate) && (
-                <GuestBookingDialog key={`reservation:${scope}`} kind="reservation" branchId={branchId} timeZone={zone} onCreated={() => void query.refresh()} />
-              )}
-              <input
-                type="date"
-                value={businessDate || data?.businessDate || ""}
-                onChange={(event) => setBusinessDate(event.target.value)}
-                className="h-8 rounded-md border border-border bg-card px-2 text-[12px]"
-                aria-label="Reservation business date"
-              />
+                {hasPermission(permissions.reservationCreate) && (
+                  <GuestBookingDialog
+                    key={`reservation:${scope}`}
+                    kind="reservation"
+                    branchId={branchId}
+                    timeZone={zone}
+                    onCreated={() => void query.refresh()}
+                  />
+                )}
+                <input
+                  type="date"
+                  value={businessDate || data?.businessDate || ""}
+                  onChange={(event) => setBusinessDate(event.target.value)}
+                  className="h-8 rounded-md border border-border bg-card px-2 text-[12px]"
+                  aria-label="Reservation business date"
+                />
               </div>
             }
           />
@@ -404,12 +420,40 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
                     {table.area ?? "Dining"} · {table.seats} seats
                   </p>
                   <ServiceTimer
-                    openedAt={!dayClosed && table.opened_at && isCurrentServiceDay(table.opened_at, today, zone, cutoff) ? table.opened_at : null}
-                    bookedAt={!dayClosed && table.status === "RESERVED" && table.booked_at && isCurrentServiceDay(table.booked_at, today, zone, cutoff) ? table.booked_at : null}
-                    orders={dayClosed ? [] : activeTableOrders(state.orders, branchId, table.code).filter((order) => isCurrentServiceDay(order.createdAt, today, zone, cutoff))}
+                    openedAt={
+                      !dayClosed &&
+                      table.opened_at &&
+                      isCurrentServiceDay(table.opened_at, today, zone, cutoff)
+                        ? table.opened_at
+                        : null
+                    }
+                    bookedAt={
+                      !dayClosed &&
+                      table.status === "RESERVED" &&
+                      table.booked_at &&
+                      isCurrentServiceDay(table.booked_at, today, zone, cutoff)
+                        ? table.booked_at
+                        : null
+                    }
+                    orders={
+                      dayClosed
+                        ? []
+                        : activeTableOrders(state.orders, branchId, table.code).filter((order) =>
+                            isCurrentServiceDay(order.createdAt, today, zone, cutoff),
+                          )
+                    }
                   />
-                  {table.opened_at && <p className="mt-1 text-[11px] text-muted-foreground">Opened {stamp(table.opened_at)}</p>}
-                  {table.opened_at && !isCurrentServiceDay(table.opened_at, today, zone, cutoff) && <p className="text-[11px] text-warning">Previous-day session · review before clearing</p>}
+                  {table.opened_at && (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Opened {stamp(table.opened_at)}
+                    </p>
+                  )}
+                  {table.opened_at &&
+                    !isCurrentServiceDay(table.opened_at, today, zone, cutoff) && (
+                      <p className="text-[11px] text-warning">
+                        Previous-day session · review before clearing
+                      </p>
+                    )}
                   {table.table_session_id && canManageTables && (
                     <Btn
                       className="mt-3 w-full"
@@ -500,7 +544,20 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
 
       {currentView?.to === "/waitlist" && (
         <Panel className="mt-4">
-          <PanelHead title="Waitlist" right={canManageWaitlist ? <GuestBookingDialog key={`waitlist:${scope}`} kind="waitlist" branchId={branchId} timeZone={zone} onCreated={() => void query.refresh()} /> : undefined} />
+          <PanelHead
+            title="Waitlist"
+            right={
+              canManageWaitlist ? (
+                <GuestBookingDialog
+                  key={`waitlist:${scope}`}
+                  kind="waitlist"
+                  branchId={branchId}
+                  timeZone={zone}
+                  onCreated={() => void query.refresh()}
+                />
+              ) : undefined
+            }
+          />
           <div className="divide-y divide-border">
             {data?.waitlist.map((row) => (
               <div key={row.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_160px_auto]">
@@ -673,7 +730,8 @@ function ReservationCard({
         <div>
           <h3 className="text-[14px] font-semibold">{row.guest_name}</h3>
           <p className="mt-1 flex items-center gap-1 text-[12px] text-muted-foreground">
-            <Clock3 className="h-3.5 w-3.5" /> {formatDateTime(row.starts_at, undefined, undefined, timeZone)} ·{" "}
+            <Clock3 className="h-3.5 w-3.5" />{" "}
+            {formatDateTime(row.starts_at, undefined, undefined, timeZone)} ·{" "}
             <Users className="ml-1 h-3.5 w-3.5" /> {row.party_size}
           </p>
         </div>

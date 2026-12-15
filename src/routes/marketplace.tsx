@@ -348,8 +348,10 @@ function MarketplaceControlCentre() {
         orderTimeZone(order),
       ),
     )
-    .filter((order) =>
-      paymentFilter === "ALL" || (order.receivable?.status ?? order.paymentStatus) === paymentFilter,
+    .filter(
+      (order) =>
+        paymentFilter === "ALL" ||
+        (order.receivable?.status ?? order.paymentStatus) === paymentFilter,
     )
     .filter((order) =>
       `${order.id} ${order.source.externalOrderId} ${order.source.providerDisplayReference ?? ""} ${order.customer}`
@@ -388,7 +390,9 @@ function MarketplaceControlCentre() {
   ];
   for (const order of filteredOrders) {
     const cardStage = order.progress.closed
-      ? (completedOnCurrentDay(order) ? "Completed" : null)
+      ? completedOnCurrentDay(order)
+        ? "Completed"
+        : null
       : orderStage(order, diagnostics.outbox);
     const card = orderCards.find((candidate) => candidate.stage === cardStage);
     if (card) card.count++;
@@ -793,16 +797,7 @@ function MarketplaceControlCentre() {
         </div>
       )}
       <div className="mt-4 flex gap-1 overflow-x-auto border-b border-border pb-2">
-        {(
-          [
-            "ORDERS",
-            "STORE_MENU",
-            "MENU_SYNC",
-            "STORES",
-            "HISTORY",
-            "EXCEPTIONS",
-          ] as const
-        )
+        {(["ORDERS", "STORE_MENU", "MENU_SYNC", "STORES", "HISTORY", "EXCEPTIONS"] as const)
           .filter((item) => item !== "STORE_MENU" || Boolean(store))
           .map((item) => (
             <button
@@ -853,7 +848,9 @@ function MarketplaceControlCentre() {
                   onClick={() => selectOrderCard(card.stage)}
                   className={`min-w-0 rounded-xl border p-3 text-left shadow-card transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/60"}`}
                 >
-                  <div className="text-[11px] font-semibold text-muted-foreground">{card.label}</div>
+                  <div className="text-[11px] font-semibold text-muted-foreground">
+                    {card.label}
+                  </div>
                   <div className="num mt-1.5 text-[20px] font-bold leading-none">
                     {card.count.toLocaleString()}
                   </div>
@@ -1223,7 +1220,9 @@ function MarketplaceControlCentre() {
             <PanelHead
               title={
                 history
-                  ? (stage === "Completed" ? "Completed today" : "Order history")
+                  ? stage === "Completed"
+                    ? "Completed today"
+                    : "Order history"
                   : stage === "All active"
                     ? "Active orders"
                     : stage
@@ -1250,15 +1249,12 @@ function MarketplaceControlCentre() {
                         {order.source.providerDisplayReference ?? order.source.externalOrderId}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        {order.provider?.displayName ?? "Delivery app"} ·{" "}
-                        {order.storeName}
+                        {order.provider?.displayName ?? "Delivery app"} · {order.storeName}
                       </div>
                     </TD>
                     <TD>{order.customer}</TD>
                     <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
-                    <TD className="num text-muted-foreground">
-                      {receivedLabel(order)}
-                    </TD>
+                    <TD className="num text-muted-foreground">{receivedLabel(order)}</TD>
                     <TD className={order.slaWarning ? "font-semibold text-warning" : ""}>
                       {marketplacePreparationLabel(
                         order,

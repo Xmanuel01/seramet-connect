@@ -62,7 +62,9 @@ export function AppOrderCollect({
     setAmount(String(balance.toCollect));
     setReference("");
     setError(
-      uncertain ? "Previous payment is unconfirmed. Refresh and verify it before collecting again." : "",
+      uncertain
+        ? "Previous payment is unconfirmed. Refresh and verify it before collecting again."
+        : "",
     );
     setOpen(true);
   };
@@ -107,7 +109,9 @@ export function AppOrderCollect({
       const status = (cause as { httpStatus?: number } | null)?.httpStatus;
       if (status === undefined || status >= 500 || status === 408 || status === 409) {
         setUncertain(true);
-        setError("Payment result not confirmed. Refresh and verify the collection before retrying.");
+        setError(
+          "Payment result not confirmed. Refresh and verify the collection before retrying.",
+        );
       } else {
         setError(cause instanceof Error ? cause.message : "The payment was rejected.");
       }

@@ -1748,13 +1748,19 @@ export class GuestExperienceService {
       : await this.profile(restaurantSlug, branchSlug);
     if (staff) {
       const existing = await this.db
-        .prepare("SELECT branch_id,status,estimated_wait_minutes FROM waitlist_entries WHERE tenant_id=? AND id=?")
+        .prepare(
+          "SELECT branch_id,status,estimated_wait_minutes FROM waitlist_entries WHERE tenant_id=? AND id=?",
+        )
         .bind(profile.tenantId, staff.entryId)
         .first<{ branch_id: string; status: string; estimated_wait_minutes: number }>();
       if (existing) {
         if (existing.branch_id !== profile.branchId)
           throw new GuestDomainError("CONFLICT", 409, "Waitlist key belongs to another branch");
-        return { id: staff.entryId, status: existing.status, estimatedWaitMinutes: existing.estimated_wait_minutes };
+        return {
+          id: staff.entryId,
+          status: existing.status,
+          estimatedWaitMinutes: existing.estimated_wait_minutes,
+        };
       }
     }
     const session = input.guestSessionToken ? await this.session(input.guestSessionToken) : null;
@@ -2568,12 +2574,15 @@ export class GuestExperienceService {
       (order) =>
         order.branchId === input.branchId &&
         (order.guestContext?.tableSessionId === input.tableSessionId ||
-          (order.table === session.table_code && !["PAID", "REFUNDED", "CANCELLED"].includes(order.status))) &&
+          (order.table === session.table_code &&
+            !["PAID", "REFUNDED", "CANCELLED"].includes(order.status))) &&
         !["CANCELLED", "REFUNDED"].includes(order.status),
     );
     const unpaid = tableOrders.some((order) => {
-      const invoices = state.bills.filter((candidate) =>
-        candidate.orderIds.includes(order.id) && !["VOID", "MERGED", "SPLIT"].includes(candidate.status),
+      const invoices = state.bills.filter(
+        (candidate) =>
+          candidate.orderIds.includes(order.id) &&
+          !["VOID", "MERGED", "SPLIT"].includes(candidate.status),
       );
       return !invoices.length || invoices.some((invoice) => invoice.paymentStatus !== "PAID");
     });

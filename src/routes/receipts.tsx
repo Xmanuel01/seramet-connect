@@ -308,7 +308,9 @@ function Receipts() {
                   >
                     Preview
                   </button>
-                  <button disabled={!canReprint} onClick={() => void printReceipt(receipt.id)}>Print</button>
+                  <button disabled={!canReprint} onClick={() => void printReceipt(receipt.id)}>
+                    Print
+                  </button>
                   <button onClick={() => sendWhatsApp(receipt.id)}>WhatsApp</button>
                   <button onClick={() => sendEmail(receipt.id)}>Email</button>
                 </div>

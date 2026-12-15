@@ -18,8 +18,12 @@ const order = {
 
 describe("order list filters", () => {
   it("uses restaurant business dates, including after midnight cutoffs", () => {
-    expect(matchesOrderFilters(order, initialOrderFilters("2026-12-14"), "Africa/Nairobi", 120)).toBe(true);
-    expect(matchesOrderFilters(order, initialOrderFilters("2026-12-14"), "Africa/Nairobi", 0)).toBe(false);
+    expect(
+      matchesOrderFilters(order, initialOrderFilters("2026-12-14"), "Africa/Nairobi", 120),
+    ).toBe(true);
+    expect(matchesOrderFilters(order, initialOrderFilters("2026-12-14"), "Africa/Nairobi", 0)).toBe(
+      false,
+    );
   });
 
   it("combines employee, channel, status, payment, search and inclusive date range", () => {
@@ -33,7 +37,9 @@ describe("order list filters", () => {
       search: "ord-001",
     };
     expect(matchesOrderFilters(order, filters, "Africa/Nairobi", 0)).toBe(true);
-    expect(matchesOrderFilters(order, { ...filters, payment: "PAID" }, "Africa/Nairobi", 0)).toBe(false);
+    expect(matchesOrderFilters(order, { ...filters, payment: "PAID" }, "Africa/Nairobi", 0)).toBe(
+      false,
+    );
   });
 
   it("counts actual quantities, not lines, excluding cancelled items", () => {

@@ -594,7 +594,9 @@ function Invoices() {
       );
       if (saved.paymentStatus === "PAID") setReceiptPrompt(saved);
       else
-        setNotice(`Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`);
+        setNotice(
+          `Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`,
+        );
       setSettleInvoice(null);
     } catch (error) {
       if (scopeRef.current !== scope) return;
@@ -659,7 +661,8 @@ function Invoices() {
         });
         const saved = confirmedInvoice(result, settleInvoice);
         if (
-          parseMajorAmount(saved.paid, currency) - parseMajorAmount(latestInvoice.paid, currency) !==
+          parseMajorAmount(saved.paid, currency) -
+            parseMajorAmount(latestInvoice.paid, currency) !==
           parseMajorAmount(row.amount, currency)
         )
           throw new UserFacingError(
@@ -793,7 +796,9 @@ function Invoices() {
       setChangeGiven(change > 0 ? formatMoney(change) : "");
       if (saved.paymentStatus === "PAID") setReceiptPrompt(saved);
       else
-        setNotice(`Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`);
+        setNotice(
+          `Payment recorded. ${formatMoney(saved.total - saved.paid)} remains outstanding.`,
+        );
     } else if (disposition === "AWAITING_VERIFICATION") {
       setWarning("Reference saved. It's marked paid once checked.");
     } else if (disposition === "ON_ACCOUNT") {
@@ -1392,7 +1397,11 @@ function Invoices() {
                 <Btn onClick={() => setSettleInvoice(null)} disabled={settling}>
                   Cancel
                 </Btn>
-                <Btn variant="primary" disabled={settling || !canCollect} onClick={confirmSettlement}>
+                <Btn
+                  variant="primary"
+                  disabled={settling || !canCollect}
+                  onClick={confirmSettlement}
+                >
                   {splitMode
                     ? "Record payments"
                     : settlementMethod === "PENDING"
