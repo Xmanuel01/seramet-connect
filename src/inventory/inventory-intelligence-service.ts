@@ -2672,7 +2672,7 @@ export class InventoryIntelligenceService {
                   b.planned_quantity_minor,b.actual_output_quantity_minor,b.output_item_id,
                   i.name AS output_item_name,u.symbol AS unit_symbol,b.station_id,b.employee_id,
                   b.status,b.started_at,b.completed_at,b.business_date,b.expected_yield_minor,
-                  b.yield_variance_bps,b.created_at,b.updated_at,
+                  b.yield_variance_bps,b.created_at,b.updated_at,p.id AS linked_prep_id,
                   COALESCE((
                     SELECT SUM(m.total_cost_minor) FROM inventory_movements m
                     WHERE m.tenant_id=b.tenant_id AND m.source_type='PRODUCTION_BATCH'
@@ -2684,6 +2684,7 @@ export class InventoryIntelligenceService {
              JOIN inventory_items i ON i.tenant_id=b.tenant_id AND i.id=b.output_item_id
              JOIN warehouses w ON w.tenant_id=b.tenant_id AND w.id=b.warehouse_id
              LEFT JOIN unit_definitions u ON u.tenant_id=rv.tenant_id AND u.id=rv.yield_unit_id
+             LEFT JOIN production_prep_recommendations p ON p.tenant_id=b.tenant_id AND p.production_batch_id=b.id
              WHERE b.tenant_id=? AND b.branch_id=?
              ORDER BY b.business_date DESC,b.created_at DESC LIMIT ?`,
         )
@@ -2695,7 +2696,7 @@ export class InventoryIntelligenceService {
                   i.default_warehouse_id,rv.id AS active_version_id,rv.version,
                   rv.yield_quantity_minor,rv.yield_unit_id,u.symbol AS yield_unit_symbol
              FROM recipes r
-             JOIN recipe_versions rv ON rv.tenant_id=r.tenant_id AND rv.recipe_id=r.id AND rv.active=1
+             JOIN recipe_versions rv ON rv.tenant_id=r.tenant_id AND rv.id=r.current_version_id AND rv.active=1
              JOIN inventory_items i ON i.tenant_id=r.tenant_id AND i.id=r.production_item_id AND i.active=1
              LEFT JOIN unit_definitions u ON u.tenant_id=rv.tenant_id AND u.id=rv.yield_unit_id
              WHERE r.tenant_id=? AND r.active=1
@@ -2732,6 +2733,8 @@ export class InventoryIntelligenceService {
   async planProduction(input: ProductionPlanInput) {
     this.requirePermission(permissions.productionPlan);
     authorizeBranchRead(this.actor, this.actor.tenantId, input.branchId);
+    if (this.actor.branchId !== input.branchId)
+      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the production branch first");
     await this.assertBusinessDateOpen(input.branchId, input.businessDate);
     assertScaledInteger(input.plannedQuantityMicro, "planned production quantity");
     if (input.plannedQuantityMicro <= 0)
@@ -2748,9 +2751,10 @@ export class InventoryIntelligenceService {
         `SELECT rv.id,rv.yield_quantity_minor,r.production_item_id
            FROM recipe_versions rv
            JOIN recipes r ON r.tenant_id=rv.tenant_id AND r.id=rv.recipe_id
-           WHERE rv.tenant_id=? AND rv.id=? AND rv.active=1 AND r.active=1`,
+           WHERE rv.tenant_id=? AND rv.id=? AND rv.active=1 AND r.active=1
+             AND r.current_version_id=rv.id AND (r.branch_override_id IS NULL OR r.branch_override_id=?)`,
       )
-      .bind(this.actor.tenantId, input.recipeVersionId)
+      .bind(this.actor.tenantId, input.recipeVersionId, input.branchId)
       .first<{ id: string; yield_quantity_minor: number; production_item_id: string | null }>();
     if (!recipe)
       throw new ServerOperationError("VALIDATION_FAILED", 404, "Active recipe version not found");
@@ -2774,6 +2778,18 @@ export class InventoryIntelligenceService {
       );
     }
 
+    if (input.stationId) {
+      const station = await this.db
+        .prepare("SELECT id FROM stations WHERE tenant_id=? AND branch_id=? AND id=? AND active=1")
+        .bind(this.actor.tenantId, input.branchId, input.stationId)
+        .first();
+      if (!station) throw new ServerOperationError("VALIDATION_FAILED", 400, "Select an active station in this branch");
+    }
+    const output = await this.db
+      .prepare("SELECT id FROM inventory_items WHERE tenant_id=? AND id=? AND active=1")
+      .bind(this.actor.tenantId, input.outputItemId)
+      .first();
+    if (!output) throw new ServerOperationError("VALIDATION_FAILED", 400, "Prepared output item is unavailable");
     const id = input.id ?? crypto.randomUUID();
     const stamp = new Date().toISOString();
     await this.db.batch([
@@ -2818,6 +2834,8 @@ export class InventoryIntelligenceService {
     this.requirePermission(permissions.productionStart);
     const batch = await this.productionBatchForAction(batchId);
     authorizeBranchRead(this.actor, this.actor.tenantId, batch.branch_id);
+    if (this.actor.branchId !== batch.branch_id)
+      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the production branch first");
     await this.assertBusinessDateOpen(batch.branch_id, batch.business_date);
     if (batch.status === "IN_PROGRESS")
       return { id: batchId, status: batch.status, duplicate: true };
@@ -2852,8 +2870,12 @@ export class InventoryIntelligenceService {
     this.requirePermission(permissions.productionAdjust);
     const batch = await this.productionBatchForAction(batchId);
     authorizeBranchRead(this.actor, this.actor.tenantId, batch.branch_id);
+    if (this.actor.branchId !== batch.branch_id)
+      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the production branch first");
     await this.assertBusinessDateOpen(batch.branch_id, batch.business_date);
     if (batch.status === "CANCELLED") return { id: batchId, status: batch.status, duplicate: true };
+    if (batch.status === "IN_PROGRESS")
+      throw new ServerOperationError("INVALID_STATE_TRANSITION", 409, "Started production needs a documented output or loss; it cannot be cancelled");
     if (batch.status === "COMPLETED") {
       throw new ServerOperationError(
         "INVALID_STATE_TRANSITION",
@@ -2867,7 +2889,7 @@ export class InventoryIntelligenceService {
       this.db
         .prepare(
           `UPDATE production_batches SET status='CANCELLED',payload_json=?,updated_at=?
-             WHERE tenant_id=? AND id=? AND status IN ('PLANNED','IN_PROGRESS')`,
+             WHERE tenant_id=? AND id=? AND status='PLANNED'`,
         )
         .bind(
           JSON.stringify({
@@ -2898,6 +2920,8 @@ export class InventoryIntelligenceService {
       throw new Error("Actual production output must be positive");
     const batch = await this.productionBatchForAction(batchId);
     authorizeBranchRead(this.actor, this.actor.tenantId, batch.branch_id);
+    if (this.actor.branchId !== batch.branch_id)
+      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the production branch first");
     await this.assertBusinessDateOpen(batch.branch_id, batch.business_date);
     if (batch.status === "COMPLETED") {
       return {
@@ -2906,12 +2930,8 @@ export class InventoryIntelligenceService {
         yieldVarianceBps: batch.yield_variance_bps ?? 0,
       };
     }
-    if (batch.status === "CANCELLED") {
-      throw new ServerOperationError(
-        "INVALID_STATE_TRANSITION",
-        409,
-        "Cancelled production cannot be completed",
-      );
+    if (batch.status !== "IN_PROGRESS") {
+      throw new ServerOperationError("INVALID_STATE_TRANSITION", 409, "Start production before completing it");
     }
 
     const version = await this.db
@@ -2981,7 +3001,7 @@ export class InventoryIntelligenceService {
           `UPDATE production_batches
              SET actual_output_quantity_minor=?,status='COMPLETED',
                  started_at=COALESCE(started_at,?),completed_at=?,yield_variance_bps=?,updated_at=?
-             WHERE tenant_id=? AND id=? AND status IN ('PLANNED','IN_PROGRESS')`,
+             WHERE tenant_id=? AND id=? AND status='IN_PROGRESS'`,
         )
         .bind(
           actualOutputQuantityMicro,
