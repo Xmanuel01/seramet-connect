@@ -74,7 +74,7 @@ export function useCookbook(enabled: boolean) {
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
 
   const refresh = useCallback(async () => {
-    if (!enabled) return;
+    if (!enabled) { setRecipes([]); setStatus("idle"); setError(""); return; }
     setStatus("loading");
     setError("");
     try {
@@ -90,6 +90,7 @@ export function useCookbook(enabled: boolean) {
       setRecipes(payload.library?.recipes ?? []);
       setStatus("ready");
     } catch (cause) {
+      setRecipes([]);
       setError(cause instanceof Error ? cause.message : "Cookbook query failed");
       setStatus("error");
     }
@@ -101,6 +102,7 @@ export function useCookbook(enabled: boolean) {
 
   const command = useCallback(
     async <T>(path: string, body: unknown) => {
+      if (!enabled) throw new Error("Cookbook requires the authoritative branch server");
       const response = await fetch(path, {
         method: "POST",
         headers,
@@ -111,7 +113,7 @@ export function useCookbook(enabled: boolean) {
       await refresh();
       return payload;
     },
-    [headers, refresh],
+    [enabled, headers, refresh],
   );
 
   return { recipes, status, error, refresh, command };
