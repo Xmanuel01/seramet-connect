@@ -267,6 +267,35 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
     expect(control.staff[0]).not.toHaveProperty("score");
   });
 
+  it("prices labour from the monthly pay set on Payroll when no hourly rate is configured", async () => {
+    seedDailyFacts(db);
+    db.sqlite
+      .prepare(`UPDATE employees SET payload_json='{"name":"Configured employee"}' WHERE id=?`)
+      .run("employee-a");
+    // 26,000.00 a month over 26 days of 8 hours: 125.00 an hour, so 8 hours cost 1,000.00.
+    db.sqlite
+      .prepare(
+        `INSERT INTO authoritative_records
+          (tenant_id,entity_type,entity_id,branch_id,status,version,payload_json,created_at,updated_at)
+         VALUES (?,'state:employees','employee-a',?,NULL,1,?,?,?)`,
+      )
+      .run(
+        tenantId,
+        branchId,
+        JSON.stringify({
+          id: "employee-a",
+          netMonthlyPay: 26_000,
+          monthlyWorkDays: 26,
+          standardDailyHours: 8,
+        }),
+        iso(),
+        iso(),
+      );
+    await service.recalculateTenant(branchId, businessDate);
+    const control = await service.controlCentre({ branchId, periodEnd: businessDate });
+    expect(control.staff[0]).toMatchObject({ workedMinutes: 480, labourCostMinor: 100_000 });
+  });
+
   it("calculates supplier lead time, fill rate, rejection and price variance from procurement facts", async () => {
     seedDailyFacts(db);
     seedSupplierFacts(db);

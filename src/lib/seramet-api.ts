@@ -1437,7 +1437,7 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   if (!Number.isSafeInteger(body.expectedRevision) || Number(body.expectedRevision) < 0) {
     throw new SerametHttpError(400, "Production mutations require a non-negative expectedRevision");
   }
-  if (["requestRefund", "approveRefund", "rejectRefund"].includes(body.action)) {
+  if (["requestRefund", "approveRefund", "rejectRefund", "completeRefund"].includes(body.action)) {
     await consumeRateLimit(env, `${actor.tenantId}:${actor.id}`, sensitiveRateLimits.refund);
   }
   const current = await repo.loadState(actor.tenantId);

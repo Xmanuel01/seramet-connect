@@ -21,7 +21,7 @@ import { refundableReceiptMinor } from "@/payments/refund-eligibility";
 import { UserFacingError, reportError } from "@/lib/user-facing-error";
 import { humanize } from "@/finance/finance-labels";
 
-/** Request refunds against paid receipts, and approve or reject them. */
+/** Request refunds against paid receipts, approve or reject them, and pay approved ones out. */
 export function RefundsWorkspace() {
   const {
     activeTenantId,
@@ -51,12 +51,13 @@ export function RefundsWorkspace() {
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [operation, setOperation] = useState<{
-    kind: "request" | "approve" | "reject";
+    kind: "request" | "approve" | "reject" | "payout";
     scope: string;
     refundId?: string;
     requestKey: string;
   } | null>(null);
   const [draft, setDraft] = useState({ receiptId: "", method: "", amount: "", reason: "" });
+  const [payoutReference, setPayoutReference] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const branch = branchRecords.find((item) => item.id === branchId);
   const [periodDate, setPeriodDate] = useState(() =>
@@ -100,6 +101,12 @@ export function RefundsWorkspace() {
   const pending = operation?.refundId
     ? rows.find((row) => row.id === operation.refundId)
     : undefined;
+  const isCashMethod = (code: string) =>
+    (configuration
+      .listPaymentMethods(activeTenantId, false)
+      .find((method) => method.code === code || method.id === code)?.category ??
+      code.toUpperCase()) === "CASH";
+  const pendingStatus = operation?.kind === "payout" ? "APPROVED" : "REQUESTED";
   const confirm = async () => {
     if (!operation || busyRef.current || operation.scope !== scope) return;
     if (
@@ -107,7 +114,16 @@ export function RefundsWorkspace() {
       (!canRequest || !receipt || !validAmount || draft.reason.trim().length < 3)
     )
       return;
-    if (operation.kind !== "request" && (!canApprove || !pending || pending.status !== "REQUESTED"))
+    if (
+      operation.kind !== "request" &&
+      (!canApprove || !pending || pending.status !== pendingStatus)
+    )
+      return;
+    if (
+      operation.kind === "payout" &&
+      !isCashMethod(pending!.method) &&
+      payoutReference.trim().length < 3
+    )
       return;
     if (operation.kind === "reject" && draft.reason.trim().length < 3) return;
     const requestedScope = scope;
@@ -142,6 +158,23 @@ export function RefundsWorkspace() {
         setSelectedId(confirmed.id);
         setNotice(
           `Refund ${confirmed.id} requested for receipt ${receipt.id}. No payout has been made.`,
+        );
+      } else if (pending && operation.kind === "payout") {
+        const result = await mutate("completeRefund", {
+          refundId: pending.id,
+          branchId,
+          ...(isCashMethod(pending.method) ? {} : { reference: payoutReference.trim() }),
+        });
+        if (scopeRef.current !== requestedScope) return;
+        if (
+          result?.state?.refunds.find((row) => row.id === pending.id)?.status !== "COMPLETED" ||
+          (result && "offline" in result && result.offline)
+        )
+          throw new UserFacingError("The payout wasn't saved. Try again.");
+        setNotice(
+          isCashMethod(pending.method)
+            ? `Refund ${pending.id} paid out: ${formatMoney(pending.amount)} taken from the cash drawer.`
+            : `Refund ${pending.id} paid out with reference ${payoutReference.trim()}.`,
         );
       } else if (pending) {
         const result = await mutate(
@@ -209,6 +242,22 @@ export function RefundsWorkspace() {
           Reject selected
         </Btn>
         <Btn
+          disabled={!canApprove || selected?.status !== "APPROVED"}
+          onClick={() => {
+            if (!selected) return;
+            setError("");
+            setPayoutReference("");
+            setOperation({
+              kind: "payout",
+              scope,
+              refundId: selected.id,
+              requestKey: crypto.randomUUID(),
+            });
+          }}
+        >
+          Pay out selected
+        </Btn>
+        <Btn
           variant="danger"
           disabled={!canRequest}
           onClick={() => {
@@ -225,7 +274,7 @@ export function RefundsWorkspace() {
           {notice}
         </p>
       )}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric label="Requests" value={rows.length} />
         <Metric
           label="Amount requested"
@@ -235,6 +284,10 @@ export function RefundsWorkspace() {
         <Metric
           label="Awaiting approval"
           value={rows.filter((row) => row.status === "REQUESTED").length}
+        />
+        <Metric
+          label="Approved, not paid out"
+          value={rows.filter((row) => row.status === "APPROVED").length}
         />
       </div>
       <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -323,6 +376,16 @@ export function RefundsWorkspace() {
                 <dt>Approval</dt>
                 <dd>{selected.approvedBy ?? "Not approved"}</dd>
               </div>
+              {selected.status === "COMPLETED" && (
+                <div>
+                  <dt>Paid out</dt>
+                  <dd>
+                    {selected.completedBy ?? "Recorded"}
+                    {selected.payoutReference ? ` - ${selected.payoutReference}` : ""}
+                    {selected.drawerSessionId ? " - cash drawer" : ""}
+                  </dd>
+                </div>
+              )}
               {selected.rejectionReason && (
                 <div>
                   <dt>Rejection reason</dt>
@@ -352,14 +415,18 @@ export function RefundsWorkspace() {
             <DialogTitle>
               {operation?.kind === "reject"
                 ? "Confirm refund rejection"
-                : operation?.kind === "approve"
-                  ? "Confirm refund approval"
-                  : "Request a refund"}
+                : operation?.kind === "payout"
+                  ? "Pay out the refund"
+                  : operation?.kind === "approve"
+                    ? "Confirm refund approval"
+                    : "Request a refund"}
             </DialogTitle>
             <DialogDescription>
-              {operation?.kind !== "request"
-                ? "Approving records who authorised the refund. Paying the customer is a separate step."
-                : "Choose the receipt, how it was paid, the amount and the reason."}
+              {operation?.kind === "payout"
+                ? "Record that the customer has been given the money back. A cash refund is taken from your open cash drawer."
+                : operation?.kind !== "request"
+                  ? "Approving records who authorised the refund. Paying the customer is a separate step."
+                  : "Choose the receipt, how it was paid, the amount and the reason."}
             </DialogDescription>
           </DialogHeader>
           <form
@@ -456,6 +523,22 @@ export function RefundsWorkspace() {
                 </div>
               )
             )}
+            {operation?.kind === "payout" && pending && !isCashMethod(pending.method) && (
+              <label className="grid gap-1 text-sm">
+                Payout reference
+                <input
+                  aria-label="Payout reference"
+                  required
+                  minLength={3}
+                  maxLength={120}
+                  disabled={busy}
+                  placeholder="M-Pesa code or card reversal number"
+                  value={payoutReference}
+                  onChange={(event) => setPayoutReference(event.target.value)}
+                  className="h-10 rounded-md border border-border bg-background px-3"
+                />
+              </label>
+            )}
             {operation?.kind === "reject" && (
               <label className="grid gap-1 text-sm">
                 Rejection reason
@@ -488,17 +571,22 @@ export function RefundsWorkspace() {
                   (operation?.kind === "request"
                     ? !receipt || !validAmount || draft.reason.trim().length < 3
                     : !pending ||
-                      pending.status !== "REQUESTED" ||
-                      (operation?.kind === "reject" && draft.reason.trim().length < 3))
+                      pending.status !== pendingStatus ||
+                      (operation?.kind === "reject" && draft.reason.trim().length < 3) ||
+                      (operation?.kind === "payout" &&
+                        !isCashMethod(pending.method) &&
+                        payoutReference.trim().length < 3))
                 }
               >
                 {busy
                   ? "Saving..."
                   : operation?.kind === "reject"
                     ? "Confirm rejection"
-                    : operation?.kind === "approve"
-                      ? "Confirm approval"
-                      : "Confirm refund request"}
+                    : operation?.kind === "payout"
+                      ? "Confirm payout"
+                      : operation?.kind === "approve"
+                        ? "Confirm approval"
+                        : "Confirm refund request"}
               </Btn>
             </div>
           </form>

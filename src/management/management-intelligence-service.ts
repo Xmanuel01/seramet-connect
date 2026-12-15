@@ -1,3 +1,4 @@
+import { parseMajorAmount } from "@/payments/money";
 import { authorizeBranchRead, type ServerActor } from "@/lib/seramet-auth";
 import {
   average,
@@ -1241,6 +1242,37 @@ export class ManagementIntelligenceService {
         .bind(this.actor.tenantId, branch.id, businessDate)
         .all<JsonRow>(),
     ]);
+    // Payroll keeps each person's monthly pay with the audited staff records. Without an
+    // hourly rate on the employee, a worked minute costs monthly pay / scheduled minutes.
+    const payRecords =
+      (attendance.results ?? []).length === 0
+        ? []
+        : ((
+            await this.db
+              .prepare(
+                "SELECT entity_id,payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='state:employees'",
+              )
+              .bind(this.actor.tenantId)
+              .all<{ entity_id: string; payload_json: string }>()
+          ).results ?? []);
+    const monthlyPay = new Map(
+      payRecords.flatMap((row) => {
+        const payload = parseJson(row.payload_json);
+        const pay = Number(payload["netMonthlyPay"]);
+        const days = Number(payload["monthlyWorkDays"] ?? 26);
+        const hours = Number(payload["standardDailyHours"] ?? 8);
+        if (!(pay > 0) || !(days > 0) || !(hours > 0)) return [];
+        return [
+          [
+            row.entity_id,
+            {
+              monthlyMinor: parseMajorAmount(pay, branch.currency),
+              scheduledMinutes: Math.round(days * hours * 60),
+            },
+          ],
+        ];
+      }),
+    );
     const ordersByEmployee = groupRows(orders.results ?? [], (row) => {
       const payload = parseJson(row.payload_json);
       return pickString(payload, ["employeeId", "servedByEmployeeId", "cashierId"]) ?? "UNASSIGNED";
@@ -1265,8 +1297,12 @@ export class ManagementIntelligenceService {
           ["hourlyRateMinor", "labourHourlyRateMinor"],
           -1,
         );
+        const monthly = monthlyPay.get(employeeId);
         if (hourlyRate >= 0 && minutes > 0) {
           labourCostMinor += multiplyRatio(hourlyRate, minutes, 60);
+          priced += 1;
+        } else if (monthly && minutes > 0) {
+          labourCostMinor += multiplyRatio(monthly.monthlyMinor, minutes, monthly.scheduledMinutes);
           priced += 1;
         }
       }

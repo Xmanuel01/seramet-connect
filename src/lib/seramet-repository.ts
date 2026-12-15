@@ -23,6 +23,7 @@ import {
 } from "@/lib/transaction-engine";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
+import { completeRefund } from "@/payments/refund-payout";
 import { custodyLedger } from "@/payments/custody-ledger";
 import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { SettlementService } from "@/payments/settlement-service";
@@ -771,6 +772,8 @@ export function applyServerMutation(
     }
     case "approveRefund":
       return TransactionEngine.approveRefund(state, String(input["refundId"]), actor.name);
+    case "completeRefund":
+      return completeRefund(state, actor, input);
     case "rejectRefund":
       return TransactionEngine.rejectRefund(
         state,

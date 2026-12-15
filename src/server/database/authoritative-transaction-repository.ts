@@ -17,7 +17,12 @@ import type { ServerActor } from "@/lib/seramet-auth";
 import { emptyPaymentOperationsState } from "@/payments/payment-state";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
-import { isTillPayout, tillPayoutJournalStatements } from "@/server/database/till-payout-ledger";
+import {
+  drawerVarianceJournalStatements,
+  isTillPayout,
+  tillPayoutJournalStatements,
+} from "@/server/database/till-payout-ledger";
+import { refundJournalStatements } from "@/server/database/refund-ledger";
 import type { RealtimeEvent } from "@/server/realtime";
 import { notifyRealtimeHub, type RealtimeHubNamespace } from "@/server/realtime-hub";
 import { authoritativeBusinessDate } from "@/server/business-date";
@@ -1379,6 +1384,105 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         stamp,
       })),
     );
+    // A drawer counted short or over is booked once, when its count is first finalised.
+    const finalDrawerStatuses = ["CLOSED", "APPROVED"];
+    statements.push(
+      ...(await drawerVarianceJournalStatements(this.db, {
+        tenantId,
+        currency: tenant.default_currency,
+        drawers: changed
+          .filter(
+            (entity) =>
+              entity.entityType === "payments:drawerSessions" &&
+              !finalDrawerStatuses.includes(
+                currentByKey.get(`${entity.entityType}:${entity.entityId}`)?.status ?? "",
+              ),
+          )
+          .map((entity) => parseObject(entity.payloadJson))
+          .filter((payload) => finalDrawerStatuses.includes(stringValue(payload["status"]) ?? ""))
+          .map((payload) => ({
+            id: stringValue(payload["id"]) ?? "",
+            branchId: stringValue(payload["branchId"]) ?? "",
+            varianceMinor: numberValue(payload["varianceMinor"]) ?? 0,
+            currency: stringValue(payload["baseCurrency"]) ?? tenant.default_currency,
+            closedAt: stringValue(payload["closedAt"]) ?? stamp,
+            reason:
+              stringValue(payload["varianceReason"]) ??
+              stringValue(payload["approvalReason"]) ??
+              "",
+          })),
+        branches: branchByReference,
+        actorId: input.actor.id,
+        correlationId: input.correlationId,
+        stamp,
+      })),
+    );
+    // A refund is booked once, when it is first saved as paid out.
+    const paidOutRefunds = changed
+      .filter(
+        (entity) =>
+          entity.entityType === "state:refunds" &&
+          currentByKey.get(`${entity.entityType}:${entity.entityId}`)?.status !== "COMPLETED",
+      )
+      .map((entity) => parseObject(entity.payloadJson))
+      .filter((payload) => payload["status"] === "COMPLETED");
+    if (paidOutRefunds.length) {
+      const methods =
+        (
+          await this.db
+            .prepare(
+              "SELECT code,category,cash_account_id,clearing_account_id FROM payment_methods WHERE tenant_id=?",
+            )
+            .bind(tenantId)
+            .all<{
+              code: string;
+              category: string;
+              cash_account_id: string | null;
+              clearing_account_id: string | null;
+            }>()
+        ).results ?? [];
+      const methodAccounts = new Map<string, string>();
+      for (const method of methods) {
+        const account =
+          method.category === "CASH" ? method.cash_account_id : method.clearing_account_id;
+        if (account) methodAccounts.set(method.code, account);
+      }
+      statements.push(
+        ...(await refundJournalStatements(this.db, {
+          tenantId,
+          cashMethodCodes: new Set([
+            "CASH",
+            ...methods.filter((method) => method.category === "CASH").map((method) => method.code),
+          ]),
+          methodAccounts,
+          refunds: paidOutRefunds.map((payload) => {
+            const branchId =
+              stringValue(payload["branchId"]) ?? stringValue(payload["branch"]) ?? "";
+            return {
+              id: stringValue(payload["id"]) ?? "",
+              branchId,
+              method: stringValue(payload["method"]) ?? "",
+              amountMinor: parseMajorAmount(
+                numberValue(payload["amount"]) ?? 0,
+                tenant.default_currency,
+              ),
+              currency: tenant.default_currency,
+              businessDate:
+                stringValue(payload["paidOutBusinessDate"]) ??
+                stringValue(payload["businessDate"]) ??
+                stamp.slice(0, 10),
+              reason: stringValue(payload["reason"]) ?? "",
+              completedBy: stringValue(payload["completedBy"]) ?? input.actor.name,
+              ...(stringValue(payload["payoutReference"])
+                ? { reference: stringValue(payload["payoutReference"]) }
+                : {}),
+            };
+          }),
+          correlationId: input.correlationId,
+          stamp,
+        })),
+      );
+    }
     return statements;
   }
 
@@ -2850,7 +2954,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const nestedInvoice = nestedInvoiceId
       ? state.bills.find((candidate) => candidate.id === nestedInvoiceId)
       : undefined;
-    const sourceRefund = ["approveRefund", "rejectRefund"].includes(input.action)
+    const sourceRefund = ["approveRefund", "rejectRefund", "completeRefund"].includes(input.action)
       ? state.refunds.find((row) => row.id === payload["refundId"])
       : undefined;
     const sourceReceiptId =
@@ -4189,6 +4293,7 @@ const financiallyLockedActions = new Set([
   "recordRiderBatchRemittance",
   "requestRefund",
   "approveRefund",
+  "completeRefund",
   "rejectRefund",
   "recordWastage",
   "approveWastage",

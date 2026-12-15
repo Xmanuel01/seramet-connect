@@ -665,6 +665,14 @@ export type RefundRecord = {
   rejectionReason?: string;
   createdAt: string;
   completedAt?: string;
+  /** Who handed the money back, and on which business date. */
+  completedBy?: string;
+  completedById?: string;
+  paidOutBusinessDate?: string;
+  /** The cash drawer a cash refund was paid from. */
+  drawerSessionId?: string;
+  /** The payout reference of a refund paid by M-Pesa, card or bank. */
+  payoutReference?: string;
   businessDate?: string;
 };
 
