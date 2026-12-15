@@ -350,39 +350,23 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
-    group: "System",
-    // Restaurant-facing administration, most used first. The UI kit is reached from Settings.
+    group: "Setup",
+    // One calm home for setting up and running the restaurant. Settings, Setup Centre,
+    // imports, printers, integrations and system health open from it, and keep it highlighted.
     items: [
-      { label: "Settings", to: "/settings", icon: Settings, permission: permissions.settingsView },
       {
-        label: "Setup Centre",
-        to: "/seramet-setup",
-        icon: ClipboardCheck,
-        permission: permissions.setupView,
-      },
-      {
-        label: "Imports",
-        to: "/menu-import",
-        icon: FileSpreadsheet,
-        permission: permissions.settingsOrganisationManage,
-      },
-      {
-        label: "Printers & Devices",
-        to: "/seramet-printers",
-        icon: Printer,
-        permission: permissions.settingsHardwareView,
-      },
-      {
-        label: "Integrations",
-        to: "/integrations",
-        icon: Plug,
-        permission: permissions.integrationsView,
-      },
-      {
-        label: "System Health",
-        to: "/system-health",
-        icon: Activity,
-        permission: permissions.auditView,
+        label: "Setup",
+        to: "/setup",
+        icon: Settings,
+        activePaths: [
+          "/settings",
+          "/seramet-setup",
+          "/menu-import",
+          "/seramet-printers",
+          "/integrations",
+          "/system-health",
+          "/branches",
+        ],
       },
     ],
   },
