@@ -20,6 +20,18 @@ def98e01d7b526faac391d52358c35b04f57a829. Check that head independently;
 refresh again if main advances. Require separate approval and successful
 deployment before authenticated marketplace smoke. No live acceptance claimed.
 
+## PRR-330-BRIDGE-ROLLOUT, 2026-12-15, open
+
+Receipt-logo fix (KI-330-RECEIPT-LOGO-RASTER, [#330](https://github.com/Xmanuel01/seramet-connect/issues/330)) bumps the Windows print
+bridge to 3.6.0. Merging to main triggers *Publish Windows Print Bridge*, which
+must succeed before the Printers page download link (now v3.6.0) works. Till
+PCs on 3.5.0 or older keep printing without the logo on image-mode printers
+until updated with the Update button. Acceptance: release `print-bridge-v3.6.0`
+exists with checksum; one 58mm and one 80mm image-mode printer and one
+text-mode printer print a test bill with the logo centred above the header and
+no clipping; a 3.5.0 bridge still prints the same test without the logo. Not
+deployed; no production or physical print claimed.
+
 ## Earlier checkpoints
 
 Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.

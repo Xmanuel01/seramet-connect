@@ -295,7 +295,32 @@ export type InstalledBridgeHealth = {
   platform: string;
   dataDir: string;
   version: string;
+  /** Optional abilities, e.g. RICH_LOGO (bridge 3.6.0+). Absent on older bridges. */
+  features?: string[];
 };
+
+const bridgeFeatureCache = new Map<string, { features: string[]; at: number }>();
+
+/**
+ * What the till's bridge reports it can print, cached briefly so every print
+ * does not ask. No answer means no optional features: the server then sends
+ * only what every bridge accepts.
+ */
+async function installedBridgeFeatures(endpoint: string): Promise<string[]> {
+  const cached = bridgeFeatureCache.get(endpoint);
+  if (cached && Date.now() - cached.at < 60000) return cached.features;
+  let features: string[] = [];
+  try {
+    const response = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2000) });
+    const body = (await response.json()) as { features?: unknown };
+    if (response.ok && Array.isArray(body.features))
+      features = body.features.filter((f): f is string => typeof f === "string").slice(0, 20);
+  } catch {
+    features = [];
+  }
+  bridgeFeatureCache.set(endpoint, { features, at: Date.now() });
+  return features;
+}
 
 export type InstalledPrinter = {
   name: string;
@@ -903,6 +928,7 @@ export const SerametLocalPrintBridge = {
       throw new Error("Only an enrolled loopback print bridge is supported");
     }
     const accessToken = getSerametAccessToken();
+    const bridgeFeatures = await installedBridgeFeatures(endpoint);
     const authorized = await authenticatedFetch("/api/seramet/printing/authorize", {
       method: "POST",
       signal: AbortSignal.timeout(10000),
@@ -933,6 +959,7 @@ export const SerametLocalPrintBridge = {
           ? { reprintReason: job.reprintReason, reprintId: job.authorizationReprintId }
           : {}),
         copyIndex: job.copyIndex ?? 0,
+        ...(bridgeFeatures.length ? { bridgeFeatures } : {}),
       }),
     });
     if (!authorized.ok)

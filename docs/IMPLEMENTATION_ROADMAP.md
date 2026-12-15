@@ -6,7 +6,8 @@ This is a proposed work queue, not blanket implementation or release approval.
 2. Marketplace hardcoding: HC-001 first, then HC-002–005; evaluate HC-006–011 before changing invariants. Use existing settings/config parser; no unrelated redesign.
 3. System-wide audit: inventory source paths, trace UI → service/API → persistence → external provider, identify hardcoded business policy, fake/placeholder behavior, dead controls, incomplete workflows and duplicated authority. Record verified findings with exact evidence; distinguish legitimate constants and fixtures.
 4. Remediation batches: prioritize P0 security/data integrity and P1 core operations, then UX and technical maintenance. Require per-module tests, permissions and tenant isolation checks.
-5. Release: link PRs, exact SHA CI, approval, health and rollback. Update registers only on evidence.
+5. Receipt branding follow-ups ([#330](https://github.com/Xmanuel01/seramet-connect/issues/330)): per-document logo toggles (HC-330-SHOW-LOGO), original-asset storage and digital-receipt logo (TD-330-LOGO-ASSET), size/brightness controls and a 58/80mm preview inside the logo panel. Deferred; not started.
+6. Release: link PRs, exact SHA CI, approval, health and rollback. Update registers only on evidence.
 
 ## Coverage matrix (initial, not exhaustive)
 
