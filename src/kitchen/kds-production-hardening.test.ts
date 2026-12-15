@@ -88,6 +88,57 @@ const menu: Product[] = [
 ];
 
 describe("KDS production hardening", () => {
+  it.each(["DRAFT", "HELD", "OPEN"] as const)(
+    "does not expose an unsent %s order to production",
+    (status) => {
+      const pending = order({ status });
+      expect(shouldShowKitchenOrder(pending)).toBe(false);
+      expect(buildKitchenTickets(pending, stations, menu)).toEqual([]);
+      const state = createEmptyTransactionState(DEMO_TENANT_ID);
+      state.orders.push(pending);
+      expect(() =>
+        TransactionEngine.setProductionStationStatus(
+          state,
+          pending.id,
+          "FRYER-2",
+          "PREPARING",
+          "Chef",
+        ),
+      ).toThrow(/No active production lines/);
+    },
+  );
+
+  it("does not prepare unsent additions alongside previously dispatched lines", () => {
+    const current = order();
+    const unsent = { ...current.lines[0]!, id: "LINE-UNSENT", name: "Unsent item" };
+    delete unsent.sentAt;
+    current.lines.push(unsent);
+    expect(buildKitchenTickets(current, stations, menu)[0]!.items).toHaveLength(1);
+    const state = createEmptyTransactionState(DEMO_TENANT_ID);
+    state.orders.push(current);
+    const preparing = TransactionEngine.setProductionStationStatus(
+      state,
+      current.id,
+      "FRYER-2",
+      "PREPARING",
+      "Chef",
+    );
+    expect(preparing.orders[0]!.lines[0]!.productionStatus).toBe("PREPARING");
+    expect(preparing.orders[0]!.lines[1]!.productionStatus).toBe("NEW");
+    expect(TransactionEngine.setProductionStationStatus(
+      preparing, current.id, "FRYER-2", "PREPARING", "Chef",
+    )).toEqual(preparing);
+  });
+
+  it("freezes preparation duration when a ticket becomes ready", () => {
+    const current = order({ status: "READY" });
+    current.lines[0]!.productionStatus = "READY";
+    current.lines[0]!.productionReadyAt = "2026-09-23T10:12:00.000Z";
+    expect(
+      buildKitchenTickets(current, stations, menu, Date.parse("2026-09-24T10:00:00.000Z"))[0],
+    ).toMatchObject({ state: "READY", ageMinutes: 7, slaState: "ON_TIME" });
+  });
+
   it("renders arbitrary configured stations and uses sent time plus menu prep for SLA", () => {
     const tickets = buildKitchenTickets(
       order(),
