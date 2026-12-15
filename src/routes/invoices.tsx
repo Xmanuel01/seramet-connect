@@ -15,7 +15,13 @@ import { AlertTriangle, CheckCircle2, Download, FileText, Mail, MessageCircle } 
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable, SearchInput } from "@/components/app/Tabs";
-import { activeLocale, activeTimeZone, formatMoney } from "@/lib/currency";
+import {
+  activeLocale,
+  activeTimeZone,
+  currentDateKey,
+  formatDateTime,
+  formatMoney,
+} from "@/lib/currency";
 import { formatMinor, parseMajorAmount } from "@/payments/money";
 import type { AcceptedCurrency, FxPaymentQuote } from "@/onboarding/location-currency-types";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -65,13 +71,15 @@ export const Route = createFileRoute("/invoices")({
 function invoiceDeliveryRecord(
   row: BillingRecord,
   contact: { email: string; phone: string },
+  timeZone: string,
 ): InvoiceDeliveryRecord {
   return {
     id: row.id,
     customer: row.customer,
     branch: row.branch,
-    issued: row.issuedAt.slice(0, 10),
-    due: row.dueAt.slice(0, 10),
+    // The restaurant's calendar date, not the UTC one (which is a day behind after midnight).
+    issued: currentDateKey(new Date(row.issuedAt), timeZone),
+    due: currentDateKey(new Date(row.dueAt), timeZone),
     amount: row.total,
     paid: row.paid,
     status: row.status,
@@ -277,13 +285,18 @@ function Invoices() {
       return activeTimeZone();
     }
   })();
+  const invoiceZone = (invoice: BillingRecord) =>
+    branchRecords.find((candidate) => candidate.id === invoice.branchId)?.timezone ??
+    invoiceTimeZone;
+  const issuedLabel = (invoice: BillingRecord) =>
+    formatDateTime(invoice.issuedAt, undefined, undefined, invoiceZone(invoice));
   // The same cutoff-adjusted day the server files the invoice under.
   const invoiceDay = (invoice: BillingRecord) => {
     const record = branchRecords.find((candidate) => candidate.id === invoice.branchId);
     return recordBusinessDate(
       invoice.businessDate,
       invoice.issuedAt,
-      record?.timezone ?? invoiceTimeZone,
+      invoiceZone(invoice),
       Number(record?.metadata["businessDayCutoffMinutes"] ?? 0),
     );
   };
@@ -373,7 +386,7 @@ function Invoices() {
   };
 
   const downloadPdf = (invoice: BillingRecord) => {
-    const record = invoiceDeliveryRecord(invoice, identity);
+    const record = invoiceDeliveryRecord(invoice, identity, invoiceZone(invoice));
     const blob = createInvoicePdfBlob(record);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -404,7 +417,7 @@ function Invoices() {
       });
       logDelivery(
         createDeliveryLog(
-          invoiceDeliveryRecord(invoice, identity),
+          invoiceDeliveryRecord(invoice, identity, invoiceZone(invoice)),
           "PDF",
           `Prepared ${job.template}`,
         ),
@@ -423,7 +436,7 @@ function Invoices() {
       setWarning(identityConfigurationError || "No document phone is configured for this branch.");
       return;
     }
-    const record = invoiceDeliveryRecord(invoice, identity);
+    const record = invoiceDeliveryRecord(invoice, identity, invoiceZone(invoice));
     window.open(invoiceWhatsAppLink(record), "_blank", "noopener,noreferrer");
     logDelivery(createDeliveryLog(record, "WhatsApp", record.phone ?? "No phone"));
   };
@@ -837,6 +850,7 @@ function Invoices() {
             cols={[
               "",
               "Invoice",
+              "Issued",
               "Orders",
               "Customer",
               { l: "Amount", r: true },
@@ -867,6 +881,7 @@ function Invoices() {
                     {invoiceDisplayName(row.id)}
                   </button>
                 </TD>
+                <TD className="num whitespace-nowrap text-muted-foreground">{issuedLabel(row)}</TD>
                 <TD className="num text-muted-foreground">{row.orderIds.join(", ")}</TD>
                 <TD>{row.customer}</TD>
                 <TD className="num text-right">{formatMoney(row.total)}</TD>
@@ -933,6 +948,10 @@ function Invoices() {
                 <div className="text-right">
                   <span className="block text-muted-foreground">Outstanding</span>
                   <span className="num font-bold">{formatMoney(rowOutstanding(row))}</span>
+                </div>
+                <div className="col-span-2 min-w-0">
+                  <span className="block text-muted-foreground">Issued</span>
+                  <span className="num block truncate">{issuedLabel(row)}</span>
                 </div>
                 <div className="col-span-2 min-w-0">
                   <span className="block text-muted-foreground">Orders</span>
@@ -1016,9 +1035,16 @@ function Invoices() {
         target={voidInvoice ? { ...voidInvoice, label: "invoice" } : null}
         onClose={() => setVoidInvoice(null)}
         onVoid={async (lineIds, reason) => {
-          await mutate("voidOrder", { invoiceId: voidInvoice!.id, lineIds, reason });
+          const result = await mutate("voidOrder", { invoiceId: voidInvoice!.id, lineIds, reason });
           setSelectedIds([]);
-          setNotice("Void recorded. Invoice and kitchen records updated.");
+          const corrected = result?.state?.bills.find(
+            (bill) => bill.replacesBillId === voidInvoice!.id,
+          );
+          setNotice(
+            corrected
+              ? `Items voided. ${invoiceDisplayName(voidInvoice!.id)} is now void and ${invoiceDisplayName(corrected.id)} was issued for the items left.`
+              : "Void recorded. Invoice and kitchen records updated.",
+          );
         }}
       />
       <Dialog open={!!settleInvoice} onOpenChange={(open) => !open && setSettleInvoice(null)}>
