@@ -7,6 +7,7 @@
 | KI-003                     | Reported; needs reproduction                                                                                | Owner reported marketplace integration/order-entry complexity and prior missing Uber Eats orders/connection.                                                              | Reproduce against authorized branch and redacted diagnostics; separate UI discoverability from webhook/connection failures; do not replay live orders.                                                                                                                                                                                                                                                                                                                                                                                                                |
 | KI-330-RECEIPT-LOGO-RASTER | Fixed in branch `claude/nifty-albattani-f0v4ej`; not released, physical acceptance pending                  | Image-mode (raster) printers printed bills, receipts and invoices without the saved receipt logo since typeset v3 printing (96f1188). Text-mode printers were unaffected. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | KI-330-SLIP-DETAILS        | Implemented in branch `claude/nifty-albattani-f0v4ej`; not released, owner review of printed output pending | Owner reported bills, invoices and receipts print too short and sparse.                                                                                                   | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| KI-330-PRINTERS-PAGE-CRASH | Fixed in branch `claude/nifty-albattani-f0v4ej`; not released                                               | Printers page showed "This page didn't load" in production when two printers claim the same station.                                                                      | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 Add observed vs expected, reproducible steps, scope, severity, evidence, issue/PR and status. Never mark an issue resolved solely from a merge or a mock.
 
@@ -66,6 +67,32 @@ Inspected at a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff. Tracking [#330](https://g
 - **Still open:** bridge 3.6.0 must be published and installed on each till
   PC (PRR-330-BRIDGE-ROLLOUT); physical 58mm/80mm image-mode acceptance not
   done. Do not mark resolved until both are evidenced.
+
+### KI-330-PRINTERS-PAGE-CRASH, 2026-12-15, high, fixed in branch / not released
+
+Observed (owner, production `pos.seramet.co.ke/seramet-printers`, browser
+console): `DISPATCH and CASHIER are both set to print BAR tickets. In Printers &
+devices, edit one so only one printer prints BAR.` thrown from
+`SerametPrintService.resolvePrinter` via `createProductionTicketJobs`, called
+inside a `useMemo` that builds the ticket previews while
+`src/routes/seramet-printers.tsx` renders (lines 331-348 at a0cd16d, unchanged on
+main 596f564). The root error boundary replaced the whole page, so the conflict
+could not be fixed from the page that reports it.
+
+- **Fix:** previews (and the Test buttons) catch the error; the page shows
+  "Printer setup needs fixing: ..." as an alert and stays usable. The
+  conflict check itself is unchanged: an ambiguous BAR route still refuses to
+  print (the POS already surfaces it on send rather than crashing).
+- **Evidence:** new browser test in `tests/e2e/printing-admin.spec.ts`
+  ("two printers claiming the same station ...") recreates DISPATCH and
+  CASHIER both on BAR; it fails without the fix (page crash) and passes with it.
+- **Open:** the printer save API (`src/server/printing-api.ts`, POST
+  `/api/seramet/printing/printers`) accepts a second printer claiming a station
+  another enabled printer already prints, which is how this state arises.
+  Rejecting or warning at save time needs an owner decision (a deliberate
+  shared station vs. fallback printers). Until merged and deployed, the owner
+  must remove BAR from one of the two printers; that is a configuration change
+  only the owner can make.
 
 ### KI-330-SLIP-DETAILS, 2026-12-15, medium, implemented in branch / not released
 

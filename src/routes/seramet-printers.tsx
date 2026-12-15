@@ -328,24 +328,33 @@ function SerametPrinters() {
     () => diagnosticOrder(branch, previewPaymentMethod, previewOrderType, currentUser.name),
     [branch, currentUser.name, previewOrderType, previewPaymentMethod],
   );
-  const customerPreviews = useMemo(
-    () =>
-      profile
-        ? {
-            BILL: SerametPrintService.createDocumentJob(profile, previewOrder, "BILL"),
-            RECEIPT: SerametPrintService.createDocumentJob(profile, previewOrder, "RECEIPT"),
-            INVOICE: SerametPrintService.createDocumentJob(profile, previewOrder, "INVOICE"),
-          }
-        : undefined,
-    [previewOrder, profile],
-  );
-  const productionPreviews = useMemo(
-    () =>
-      profile
-        ? SerametPrintService.createProductionTicketJobs(profile, previewOrder, [], "NEW").jobs
-        : [],
-    [previewOrder, profile],
-  );
+  // Previews are built from the saved routing. A routing conflict (two printers
+  // claiming the same station) must show as a warning here, where it is fixed,
+  // instead of taking the whole page down.
+  const previews = useMemo(() => {
+    if (!profile) return { customer: undefined, production: [], error: "" };
+    try {
+      return {
+        customer: {
+          BILL: SerametPrintService.createDocumentJob(profile, previewOrder, "BILL"),
+          RECEIPT: SerametPrintService.createDocumentJob(profile, previewOrder, "RECEIPT"),
+          INVOICE: SerametPrintService.createDocumentJob(profile, previewOrder, "INVOICE"),
+        },
+        production: SerametPrintService.createProductionTicketJobs(profile, previewOrder, [], "NEW")
+          .jobs,
+        error: "",
+      };
+    } catch (error) {
+      return {
+        customer: undefined,
+        production: [],
+        error:
+          error instanceof Error ? error.message : "The printer setup can't produce a preview.",
+      };
+    }
+  }, [previewOrder, profile]);
+  const customerPreviews = previews.customer;
+  const productionPreviews = previews.production;
 
   const refreshInstalledBridge = useCallback(async () => {
     if (!bridgeConfigReady(bridgeConfig)) {
@@ -383,8 +392,13 @@ function SerametPrinters() {
 
   const runTest = (type: "BILL" | "RECEIPT" | "INVOICE" | "KITCHEN") => {
     const order = previewOrder;
-    const result =
-      type === "KITCHEN" ? sendKitchenTickets(order) : printCustomerDocument(order, type);
+    let result: { jobs: unknown[] };
+    try {
+      result = type === "KITCHEN" ? sendKitchenTickets(order) : printCustomerDocument(order, type);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "The test couldn't be sent. Try again.");
+      return;
+    }
     setBridgeStatus(SerametLocalPrintBridge.getStatus());
     const label = type === "KITCHEN" ? "kitchen ticket" : type.toLowerCase();
     setNotice(
@@ -494,6 +508,15 @@ function SerametPrinters() {
       }
     >
       <PrinterAdministration />
+      {previews.error && (
+        <div
+          role="alert"
+          className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px]"
+        >
+          <span className="font-semibold">Printer setup needs fixing: </span>
+          {previews.error}
+        </div>
+      )}
       {notice && (
         <div className="mb-4 rounded-md border border-border bg-card px-3 py-2 text-[13px]">
           {notice}
