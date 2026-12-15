@@ -94,13 +94,17 @@ export function documentQueryOptions<T>(
   });
 }
 
-let liveTimer: ReturnType<typeof setTimeout> | undefined;
-function scheduleDocumentRefresh(queryClient: QueryClient) {
-  if (liveTimer) clearTimeout(liveTimer);
-  liveTimer = setTimeout(() => {
-    liveTimer = undefined;
-    void queryClient.invalidateQueries({ queryKey: [documentQueryRoot], refetchType: "active" });
-  }, 1_000);
+/** Invalidate only the signed-in document scope, not every restaurant/user/list
+ * retained in the shared query cache. Hidden tabs mark data stale without fetching. */
+export function refreshDocumentScope(
+  queryClient: QueryClient,
+  scope: readonly [string, string, string, DocumentKind],
+  hidden: boolean,
+) {
+  return queryClient.invalidateQueries({
+    queryKey: [documentQueryRoot, ...scope],
+    refetchType: hidden ? "none" : "active",
+  });
 }
 
 /**
@@ -130,6 +134,8 @@ export function useDocumentList<K extends DocumentKind>(
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
   const queryClient = useQueryClient();
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const enabled = valid && options.enabled !== false;
+  const branchScope = isAllBranches ? "ALL" : branchId;
   const query = useQuery({
     ...documentQueryOptions<Row<K>>({
       tenantId: activeTenantId,
@@ -139,15 +145,27 @@ export function useDocumentList<K extends DocumentKind>(
       date,
       ...(options.status ? { status: options.status } : {}),
     }),
-    enabled: valid && options.enabled !== false,
+    enabled,
     // Live events cover the branch this device follows; other branches in an
     // all-branches view are checked on a timer instead.
-    refetchInterval: isAllBranches ? 30_000 : false,
+    refetchInterval: enabled && isAllBranches ? 30_000 : false,
+    refetchIntervalInBackground: false,
   });
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const refresh = () => scheduleDocumentRefresh(queryClient);
+    if (typeof window === "undefined" || !enabled) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        void refreshDocumentScope(
+          queryClient,
+          [activeTenantId, currentUser.id, branchScope, kind],
+          document.hidden,
+        );
+      }, 1_000);
+    };
     const live = (event: Event) => {
       if (changesRecords((event as CustomEvent).detail)) refresh();
     };
@@ -156,8 +174,9 @@ export function useDocumentList<K extends DocumentKind>(
     return () => {
       window.removeEventListener("seramet:realtime", live);
       window.removeEventListener("seramet:refresh", refresh);
+      if (timer !== undefined) clearTimeout(timer);
     };
-  }, [queryClient]);
+  }, [queryClient, enabled, activeTenantId, currentUser.id, branchScope, kind]);
 
   const { refetch } = query;
   return {

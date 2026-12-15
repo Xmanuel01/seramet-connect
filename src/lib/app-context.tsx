@@ -11,7 +11,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { LOCAL_PILOT_TENANT_ID, LOCAL_PILOT_USER_ID } from "@/platform/pilot-defaults";
+import { DEVELOPMENT_TENANT_FALLBACK, DEVELOPMENT_USER_FALLBACK } from "@/platform/pilot-defaults";
 import { permissions } from "@/platform/permissions";
 import {
   getConfigurationRepository,
@@ -315,12 +315,13 @@ function ConfiguredAppProvider({
   const developmentTenantId = platformState.tenants.find((tenant) => tenant.active)?.id;
   const activeTenantId =
     actor?.tenantId ??
-    readSessionValue(sessionTenantStorageKey, developmentTenantId ?? LOCAL_PILOT_TENANT_ID);
+    readSessionValue(sessionTenantStorageKey, developmentTenantId ?? DEVELOPMENT_TENANT_FALLBACK);
   const developmentUserId = platformState.users.find(
     (user) => user.tenantId === activeTenantId && user.active,
   )?.id;
   const userId =
-    actor?.id ?? readSessionValue(sessionUserStorageKey, developmentUserId ?? LOCAL_PILOT_USER_ID);
+    actor?.id ??
+    readSessionValue(sessionUserStorageKey, developmentUserId ?? DEVELOPMENT_USER_FALLBACK);
   const activeTenant = platformState.tenants.find((tenant) => tenant.id === activeTenantId);
   const [formattedTenantId, setFormattedTenantId] = useState("");
 

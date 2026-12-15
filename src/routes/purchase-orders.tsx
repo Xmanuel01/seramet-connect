@@ -5,7 +5,7 @@ import { ClipboardCheck, Download, PackageCheck, Plus, RefreshCw, Trash2 } from 
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { formatDate, formatNumber, formatMoney } from "@/lib/currency";
+import { formatDate, formatNumber, formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import {
@@ -57,7 +57,7 @@ function PurchaseOrders() {
     commitmentCurrencies.length > 1
       ? "Multiple currencies"
       : formatMoney(
-          openRows.reduce((sum, row) => sum + Number(row.total_minor), 0) / 100,
+          toMajor(openRows.reduce((sum, row) => sum + Number(row.total_minor), 0)),
           commitmentCurrencies[0] ?? currency,
         );
 
@@ -96,7 +96,7 @@ function PurchaseOrders() {
       row.created_at,
       row.expected_at ?? "",
       row.currency,
-      (Number(row.total_minor) / 100).toFixed(2),
+      toMajor(Number(row.total_minor)).toFixed(2),
       receivedPercent(row).toFixed(1),
     ]);
     const csv = [header, ...lines].map((line) => line.map(csvCell).join(",")).join("\n");
@@ -169,7 +169,7 @@ function PurchaseOrders() {
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2">
                   <span className="num text-[12px] font-semibold">
-                    {formatMoney(Number(row.total_minor) / 100, row.currency)}
+                    {formatMoney(toMajor(Number(row.total_minor), row.currency), row.currency)}
                   </span>
                   <span className="text-[11px] text-muted-foreground">
                     {receivedPercent(row).toFixed(0)}% received
@@ -260,10 +260,16 @@ function PurchaseOrders() {
                           </TD>
                           <TD className="num text-right">{progress.toFixed(0)}%</TD>
                           <TD className="num text-right">
-                            {formatMoney(Number(line.unit_price_minor) / 100, selected.currency)}
+                            {formatMoney(
+                              toMajor(Number(line.unit_price_minor), selected.currency),
+                              selected.currency,
+                            )}
                           </TD>
                           <TD className="num text-right font-semibold">
-                            {formatMoney(Number(line.line_total_minor) / 100, selected.currency)}
+                            {formatMoney(
+                              toMajor(Number(line.line_total_minor), selected.currency),
+                              selected.currency,
+                            )}
                           </TD>
                         </tr>
                       );
@@ -278,7 +284,10 @@ function PurchaseOrders() {
                     Order total
                   </div>
                   <div className="num text-[18px] font-bold">
-                    {formatMoney(Number(selected.total_minor) / 100, selected.currency)}
+                    {formatMoney(
+                      toMajor(Number(selected.total_minor), selected.currency),
+                      selected.currency,
+                    )}
                   </div>
                   {selected.approval_reason && (
                     <div className="mt-1 text-[11px] text-muted-foreground">
@@ -699,9 +708,9 @@ function CreatePurchaseOrderDialog({
                     inventoryItemId: line.item!.id,
                     purchaseUnitId: line.item!.purchase_unit_id!,
                     quantityMicro: Math.round(line.quantityNumber * 1_000_000),
-                    unitPriceMinor: Math.round(line.unitPriceNumber * 100),
-                    taxMinor: Math.round(line.taxNumber * 100),
-                    discountMinor: Math.round(line.discountNumber * 100),
+                    unitPriceMinor: toMinor(line.unitPriceNumber, supplier!.currency || currency),
+                    taxMinor: toMinor(line.taxNumber, supplier!.currency || currency),
+                    discountMinor: toMinor(line.discountNumber, supplier!.currency || currency),
                   })),
                 })
               }

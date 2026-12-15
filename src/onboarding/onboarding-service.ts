@@ -1,4 +1,5 @@
 import type { ServerActor, SerametEnv } from "@/lib/seramet-auth";
+import { knownUnitScale, knownUnitScaleSql } from "@/inventory/standard-units";
 import type { ManualMenuItemCreateInput, MenuItemUpdateInput } from "@/onboarding/manual-menu-item";
 import { isCurrentFlow, onboardingStepNumber } from "@/onboarding/onboarding-steps";
 import { parseCsvRows, parseXlsxRows } from "@/lib/menu-import-export";
@@ -2565,18 +2566,23 @@ export class OnboardingService {
           "UPDATE setup_imports SET updated_at=? WHERE tenant_id=? AND id=? AND publish_status='PUBLISHING'",
         )
         .bind(stamp, this.actor.tenantId, importId),
-      ...["base", "purchase"].map((unit) =>
-        this.db
+      ...["base", "purchase"].map((unit) => {
+        const scale = knownUnitScaleSql(
+          `json_extract(r.after_json,'$.${unit}UnitCode')`,
+          "json_extract(r.after_json,'$.dimension')",
+        );
+        return this.db
           .prepare(
-            `INSERT INTO unit_definitions (tenant_id,id,code,name,symbol,dimension,active,created_at,updated_at)
+            `INSERT INTO unit_definitions (tenant_id,id,code,name,symbol,dimension,base_scale_numerator,base_scale_denominator,active,created_at,updated_at)
         SELECT r.tenant_id,json_extract(r.after_json,'$.${unit}UnitId'),json_extract(r.after_json,'$.${unit}UnitCode'),
-          json_extract(r.after_json,'$.${unit}UnitCode'),json_extract(r.after_json,'$.${unit}UnitCode'),json_extract(r.after_json,'$.dimension'),1,?,?
+          json_extract(r.after_json,'$.${unit}UnitCode'),json_extract(r.after_json,'$.${unit}UnitCode'),json_extract(r.after_json,'$.dimension'),
+          ${scale.numerator},${scale.denominator},1,?,?
         FROM setup_import_rows r JOIN setup_imports i ON i.tenant_id=r.tenant_id AND i.id=r.import_id
         WHERE r.tenant_id=? AND r.import_id=? AND r.status='COMMITTED' AND i.publish_status='PUBLISHING'
         ON CONFLICT(tenant_id,code) DO NOTHING`,
           )
-          .bind(stamp, stamp, this.actor.tenantId, importId),
-      ),
+          .bind(stamp, stamp, this.actor.tenantId, importId);
+      }),
       this.db
         .prepare(
           `INSERT INTO inventory_items (tenant_id,id,sku,name,unit,active,payload_json,code,description,base_unit_id,purchase_unit_id,
@@ -7305,9 +7311,19 @@ export class OnboardingService {
   private unitStatement(id: string, code: string, name: string, dimension: string, stamp: string) {
     return this.db
       .prepare(
-        `INSERT INTO unit_definitions (tenant_id,id,code,name,symbol,dimension,base_scale_numerator,base_scale_denominator,active,created_at,updated_at) VALUES (?,?,?,?,?,?,1,1,1,?,?) ON CONFLICT(tenant_id,id) DO NOTHING`,
+        `INSERT INTO unit_definitions (tenant_id,id,code,name,symbol,dimension,base_scale_numerator,base_scale_denominator,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(tenant_id,id) DO NOTHING`,
       )
-      .bind(this.actor.tenantId, id, code.toUpperCase(), name, code, dimension, stamp, stamp);
+      .bind(
+        this.actor.tenantId,
+        id,
+        code.toUpperCase(),
+        name,
+        code,
+        dimension,
+        ...(knownUnitScale(code, dimension) ?? [1, 1]),
+        stamp,
+        stamp,
+      );
   }
   private enqueueJobStatement(
     jobType: string,

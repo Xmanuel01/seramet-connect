@@ -13,19 +13,19 @@ This is a proposed work queue, not blanket implementation or release approval.
 
 Sampled source baseline: `88223c7a549339a43bdb9efb39f16d35da77596b`. Initial samples were targeted scans for fixed values and UI defaults, not full module audits. Evidence:
 
-| Module | Current coverage | Next inspection |
-| --- | --- | --- |
-| Marketplace / integrations | src/routes/marketplace.tsx, src/components/app/MarketplaceConnections.tsx, src/routes/integrations.tsx, src/integrations/marketplace/types.ts and operations-view.ts; HC-001–011 | Provider adapters, webhook, outbox, settings, settlement |
-| POS | src/routes/pos.tsx; guest-count display parsing TD-006 | Order lifecycle, price/tax, discount, offline/print |
-| Inventory / procurement | src/routes/inventory.tsx; no new verified defect recorded | Units, valuation, stock rules, suppliers, purchasing |
-| Delivery / riders | src/routes/delivery.tsx and src/routes/riders.tsx; no new verified defect recorded | Fees, custody, dispatch, settlements |
-| Finance | src/routes/period-close.tsx; no new verified defect recorded | Journals, tax, currency, reconciliation, closing |
-| CRM | src/routes/crm.tsx; no new verified defect recorded | Customer identity, credits, loyalty |
-| Settings / access | src/routes/settings.tsx; no new verified defect recorded | Role enforcement, preferences, configuration persistence |
-| HR / payroll | Not audited | Discover actual module paths and capabilities |
-| Reporting / dashboard | Not audited | Discover actual paths, filters, data authority |
-| Guest, reservations, KDS, printing | Not audited | Workflow, device access, reliability |
-| Security / infrastructure | Existing docs and schema marker only | Auth, secrets, isolation, queue, backup, deployment |
+| Module                             | Current coverage                                                                                                                                                                 | Next inspection                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Marketplace / integrations         | src/routes/marketplace.tsx, src/components/app/MarketplaceConnections.tsx, src/routes/integrations.tsx, src/integrations/marketplace/types.ts and operations-view.ts; HC-001–011 | Provider adapters, webhook, outbox, settings, settlement |
+| POS                                | src/routes/pos.tsx; guest-count display parsing TD-006                                                                                                                           | Order lifecycle, price/tax, discount, offline/print      |
+| Inventory / procurement            | src/routes/inventory.tsx; no new verified defect recorded                                                                                                                        | Units, valuation, stock rules, suppliers, purchasing     |
+| Delivery / riders                  | src/routes/delivery.tsx and src/routes/riders.tsx; no new verified defect recorded                                                                                               | Fees, custody, dispatch, settlements                     |
+| Finance                            | src/routes/period-close.tsx; no new verified defect recorded                                                                                                                     | Journals, tax, currency, reconciliation, closing         |
+| CRM                                | src/routes/crm.tsx; no new verified defect recorded                                                                                                                              | Customer identity, credits, loyalty                      |
+| Settings / access                  | src/routes/settings.tsx; no new verified defect recorded                                                                                                                         | Role enforcement, preferences, configuration persistence |
+| HR / payroll                       | Not audited                                                                                                                                                                      | Discover actual module paths and capabilities            |
+| Reporting / dashboard              | Not audited                                                                                                                                                                      | Discover actual paths, filters, data authority           |
+| Guest, reservations, KDS, printing | Not audited                                                                                                                                                                      | Workflow, device access, reliability                     |
+| Security / infrastructure          | Existing docs and schema marker only                                                                                                                                             | Auth, secrets, isolation, queue, backup, deployment      |
 
 Workflow: Backlog → Approved → In progress → Review → Validated → Deployed. GitHub issues track execution; documents retain durable evidence. Create a scoped issue/PR for approved batches rather than one sweeping refactor.
 
