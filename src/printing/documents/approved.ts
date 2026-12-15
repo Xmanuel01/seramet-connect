@@ -16,7 +16,6 @@ import type { LoyaltyDetails } from "./front-of-house";
 import { invoiceRich, orderTicketRich, receiptRich } from "./approved-rich";
 import {
   currency as currencyCode,
-  itemCount,
   lineAmount,
   orderDetailRows,
   extraFooter,
@@ -333,11 +332,6 @@ function totalsBlock(width: number, totals: DocumentTotals, ctx: PrintContext): 
   ];
 }
 
-/** "6 items / 5 lines", under the item table. */
-function itemCountLine(lines: SaleLine[]) {
-  return lines.length ? [`ITEMS: ${itemCount(lines)}`] : [];
-}
-
 /** The template's footer message, centred above the closing line. */
 function footerLines(footer: string | undefined, width: number) {
   const text = extraFooter(footer);
@@ -421,8 +415,7 @@ export function renderApprovedInvoice(
   const content = compose(width, [
     restaurantHeader(input.business, width),
     solidSeparator(width),
-    // A bill is presented before payment; a tax invoice is the issued document.
-    centered(kind === "BILL" ? "BILL" : "INVOICE", width),
+    centered("INVOICE", width),
     documentInfo(
       width,
       displayNumber("INV", input.invoiceNumber),
@@ -436,7 +429,6 @@ export function renderApprovedInvoice(
     [""],
     dashedSeparator(width),
     approvedItemsTable(width, input.lines, ctx),
-    itemCountLine(input.lines),
     [""],
     totalsBlock(width, input.totals, ctx),
     paid > 0 &&
@@ -453,7 +445,7 @@ export function renderApprovedInvoice(
     paper: ctx.paper,
     content,
     qrCodes,
-    ...(ctx.paper !== "A4" ? { rich: invoiceRich(input, ctx.paper, code, kind) } : {}),
+    ...(ctx.paper !== "A4" ? { rich: invoiceRich(input, ctx.paper, code) } : {}),
   };
 }
 
@@ -550,7 +542,6 @@ export function renderApprovedReceipt(
     [""],
     dashedSeparator(width),
     approvedItemsTable(width, input.lines, ctx),
-    itemCountLine(input.lines),
     [""],
     totalsBlock(width, input.totals, ctx),
     [""],

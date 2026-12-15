@@ -305,8 +305,7 @@ for (const paper of PAPERS) {
       expect(rows[0]!.trim()).toBe("MONA SWAHILI RESTAURANT");
       expect(flat(invoice)).toContain("Kipro Centre, Westlands, Sports Road, Nairobi");
       expect(invoice).toContain("Tel: +254 719 427 919");
-      // Before payment the approved invoice layout is titled BILL.
-      expect(rows.some((row) => row.trim() === "BILL")).toBe(true);
+      expect(rows.some((row) => row.trim() === "INVOICE")).toBe(true);
       expect(invoice).toMatch(/^INV #0633U\s+\| DATE:$/m);
       expect(invoice).toMatch(/\| 22 Nov 2026$/m);
       expect(invoice).toMatch(/\| 10:24 AM$/m);
@@ -606,7 +605,7 @@ for (const paper of PAPERS) {
 describe("bill, invoice and receipt order details", () => {
   const richText = (doc: unknown) => JSON.stringify(doc);
   for (const paper of PAPERS) {
-    it(`prints order number, type, server, cashier, item count and footer on ${paper}`, () => {
+    it(`prints order number, type, server, cashier and footer, without an item count, on ${paper}`, () => {
       const profile = profileFor(paper);
       for (const template of Object.values(profile.templateSettings))
         template.footerMessage = "Karibu tena! Open daily 7am - 11pm";
@@ -620,7 +619,6 @@ describe("bill, invoice and receipt order details", () => {
           "TABLE: T-12",
           "SERVED BY: Ann W.",
           "CASHIER: Emmanuel O.",
-          "ITEMS: 5 items / 2 lines",
           "Karibu tena!",
         ])
           // Joined across wrapped lines and the date column's divider.
@@ -628,8 +626,10 @@ describe("bill, invoice and receipt order details", () => {
             expected.replace(/\s+/g, " "),
           );
         const rich = richText(job.rich);
-        for (const expected of ["ORD-06551", "Ann W.", "Emmanuel O.", "5 items / 2 lines"])
+        for (const expected of ["ORD-06551", "Ann W.", "Emmanuel O."])
           expect(rich, `${type} image: ${expected}`).toContain(expected);
+        // Owner decision: no "N items / N lines" count under the item table.
+        expect(job.content + rich).not.toMatch(/ITEMS:|\d+ items? \/ \d+ lines?/);
         expect(rich).toContain("Karibu tena! Open daily 7am - 11pm");
       }
     });

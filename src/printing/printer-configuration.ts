@@ -28,7 +28,7 @@ export const printerConfigurationSchema = z
     paperWidth: z.enum(["58mm", "80mm"]).default("80mm"),
     encoding: z.literal("ascii").default("ascii"),
     cutter: z.enum(["none", "partial", "full"]).default("none"),
-    emphasis: z.boolean().default(false),
+    emphasis: z.boolean().default(true),
     renderingMode: z.enum(["TEXT_ESC_POS", "RASTER_ESC_POS"]).optional(),
     raster: rasterCapabilities.optional(),
     /** Text mode table borders: printer box-drawing glyphs (default) or plain +-| for printers without CP437. */

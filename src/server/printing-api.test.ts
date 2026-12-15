@@ -125,8 +125,7 @@ it("binds explicit raster capabilities and canonical layout; text diagnostics ca
   expect(decoded.logo).toBeUndefined();
   expect(decoded.rich.paper).toBe(config.paperWidth);
   expect(JSON.stringify(decoded.rich.blocks[0])).toContain("PRINTER TEST - NOT A SALE");
-  // A test print defaults to a bill: the approved invoice layout titled BILL.
-  expect(JSON.stringify(decoded.rich)).toContain('"text":"BILL"');
+  expect(JSON.stringify(decoded.rich)).toContain("INVOICE");
   expect(decoded.content).toContain("PRINTER TEST - NOT A SALE");
   await expect(issue({ ...input, testRenderingMode: "TEXT_ESC_POS" })).rejects.toMatchObject({
     status: 409,
@@ -589,8 +588,8 @@ it("issues server-generated diagnostic evidence without accepting client content
     const content = JSON.parse(
       Buffer.from(document.authorization.payload, "base64url").toString("utf8"),
     ).content;
-    // The bill prints the approved invoice layout titled BILL; the receipt the approved RECEIPT.
-    expect(content).toMatch(testKind === "BILL" ? /^\s+BILL$/m : /^RECEIPT/m);
+    // The bill prints the approved INVOICE layout; the receipt the approved RECEIPT.
+    expect(content).toMatch(testKind === "BILL" ? /^\s+INVOICE$/m : /^RECEIPT/m);
     expect(content).toMatch(/^\|QTY\|ITEM/m);
   }
   expect(JSON.stringify(result)).not.toContain(signingKey);

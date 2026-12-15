@@ -1,12 +1,12 @@
 # Known issues and evidence
 
-| ID | Status | Description | Evidence / next step |
-| --- | --- | --- | --- |
-| KI-001 | Candidate validated, not deployed | Historical CI dependency audit, inventory fixture and interrupted menu-import browser failures. | [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), [#290](https://github.com/Xmanuel01/seramet-connect/pull/290); candidate-specific six checks passed on c72947e. Main-based docs PR #291 head 735690b5 failed dependency audit on 13 Dec ([CI run](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208)); cross-spawn critical/high and minimatch moderate findings, downstream checks skipped. Resolve using the separately approved stabilisation candidate, then validate exact release SHA. Do not claim production resolution. |
-| KI-002 | Baseline identity verified; UI acceptance pending | Production at 88223c7a contains #280 unchanged in src/routes/marketplace.tsx. This does not include the new HC corrections. | [#280](https://github.com/Xmanuel01/seramet-connect/pull/280), [release gate](PRODUCTION_READINESS.md), [Worker evidence](PRP_CLOUDFLARE_EVIDENCE.md). |
-| KI-003 | Reported; needs reproduction | Owner reported marketplace integration/order-entry complexity and prior missing Uber Eats orders/connection. | Reproduce against authorized branch and redacted diagnostics; separate UI discoverability from webhook/connection failures; do not replay live orders. |
-| KI-330-RECEIPT-LOGO-RASTER | Fixed in branch `claude/nifty-albattani-f0v4ej`; not released, physical acceptance pending | Image-mode (raster) printers printed bills, receipts and invoices without the saved receipt logo since typeset v3 printing (96f1188). Text-mode printers were unaffected. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below. |
-| KI-330-SLIP-DETAILS | Implemented in branch `claude/nifty-albattani-f0v4ej`; not released, owner review of printed output pending | Owner reported bills, invoices and receipts print too short and sparse. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below. |
+| ID                         | Status                                                                                                      | Description                                                                                                                                                               | Evidence / next step                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| KI-001                     | Candidate validated, not deployed                                                                           | Historical CI dependency audit, inventory fixture and interrupted menu-import browser failures.                                                                           | [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), [#290](https://github.com/Xmanuel01/seramet-connect/pull/290); candidate-specific six checks passed on c72947e. Main-based docs PR #291 head 735690b5 failed dependency audit on 13 Dec ([CI run](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208)); cross-spawn critical/high and minimatch moderate findings, downstream checks skipped. Resolve using the separately approved stabilisation candidate, then validate exact release SHA. Do not claim production resolution. |
+| KI-002                     | Baseline identity verified; UI acceptance pending                                                           | Production at 88223c7a contains #280 unchanged in src/routes/marketplace.tsx. This does not include the new HC corrections.                                               | [#280](https://github.com/Xmanuel01/seramet-connect/pull/280), [release gate](PRODUCTION_READINESS.md), [Worker evidence](PRP_CLOUDFLARE_EVIDENCE.md).                                                                                                                                                                                                                                                                                                                                                                                                                |
+| KI-003                     | Reported; needs reproduction                                                                                | Owner reported marketplace integration/order-entry complexity and prior missing Uber Eats orders/connection.                                                              | Reproduce against authorized branch and redacted diagnostics; separate UI discoverability from webhook/connection failures; do not replay live orders.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| KI-330-RECEIPT-LOGO-RASTER | Fixed in branch `claude/nifty-albattani-f0v4ej`; not released, physical acceptance pending                  | Image-mode (raster) printers printed bills, receipts and invoices without the saved receipt logo since typeset v3 printing (96f1188). Text-mode printers were unaffected. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| KI-330-SLIP-DETAILS        | Implemented in branch `claude/nifty-albattani-f0v4ej`; not released, owner review of printed output pending | Owner reported bills, invoices and receipts print too short and sparse.                                                                                                   | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 Add observed vs expected, reproducible steps, scope, severity, evidence, issue/PR and status. Never mark an issue resolved solely from a merge or a mock.
 
@@ -76,7 +76,7 @@ message, item count and VAT detail, plus more spacing.
 
 - **Done:** ORDER, TYPE, TABLE, SERVED BY (only when different from the
   cashier), CASHIER (honours the template's Show cashier switch) under the
-  document number; "ITEMS: n items / n lines" under the table; "TOTAL EXCL.
+  document number; "TOTAL EXCL.
   VAT" with the VAT row under the grand total when prices include VAT (total
   less recorded tax, cents arithmetic in the print service); the template
   footer message (falling back to the business footer), skipped when it only
@@ -91,10 +91,30 @@ message, item count and VAT detail, plus more spacing.
 - **Not done:** number of guests (covers) is not printed because there is no
   authoritative field ([TD-006](TECHNICAL_DEBT.md)).
   Physical print check on 58mm and 80mm outstanding.
-- **Bill title (owner decision, 2026-12-15):** the customer bill used the
-  invoice layout titled "INVOICE"
-  ([approved.ts L391](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/printing/documents/approved.ts#L391),
-  [approved-rich.ts L353](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/printing/documents/approved-rich.ts#L353)).
-  The owner chose "BILL"; bills now print BILL and invoices keep INVOICE, in
-  both text and image forms. Approved references now include `bill-*` next to
-  `invoice-*`.
+- **Owner review, 2026-12-15 (after viewing previews):**
+  - Title: bills and invoices both print "INVOICE" (a brief "BILL" title was
+    reverted).
+  - The "ITEMS: n items / n lines" count under the item table was removed from
+    bills, invoices and receipts, text and image forms; a test now asserts it is
+    absent.
+  - Reference samples: the receipt is now the paid receipt of the same order as
+    the invoice, so both previews show the same item table (the layouts were
+    already shared: `itemsTable` / `approvedItemsTable`).
+  - Bold and large titles on text-mode (ESC/POS text) printers: bold was gated
+    by the per-printer "Bold heading" (`emphasis`) setting, which defaulted to
+    off (`printer-configuration.ts` and `PrinterAdministration.tsx` `blank()`),
+    and the bridge's heading list missed PAY WITH M-PESA, the item table header,
+    BALANCE DUE, TABLE, the document number and field labels. Bridge 3.6.0 now
+    bolds those, prints INVOICE / BILL / TAX INVOICE / RECEIPT / KITCHEN ORDER /
+    BAR ORDER at double size (GS ! 0x11, re-centred within the paper width) and
+    new printers default to bold on. **Printers already saved with bold off keep
+    it off**: an administrator must tick "Bold headings and large titles" in
+    each printer's settings. Image-mode printers already print bold fonts and
+    the largest title size available in the embedded atlases; a larger
+    image-mode title needs DejaVu Sans Condensed, which was not installed in the
+    build environment, to regenerate `printing-core/fonts/rich-fonts.mjs`.
+  - Open: the owner mentioned that "subcategories" had been placed previously.
+    No printing code at a0cd16d or on this branch groups or prints item
+    subcategories (only `category` is carried, unprinted, in
+    `seramet-print-service.ts`), and nothing related was removed; needs the
+    owner to confirm what was meant before any change.

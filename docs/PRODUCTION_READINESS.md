@@ -23,7 +23,7 @@ deployment before authenticated marketplace smoke. No live acceptance claimed.
 ## PRR-330-BRIDGE-ROLLOUT, 2026-12-15, open
 
 Receipt-logo fix (KI-330-RECEIPT-LOGO-RASTER, [#330](https://github.com/Xmanuel01/seramet-connect/issues/330)) bumps the Windows print
-bridge to 3.6.0. Merging to main triggers *Publish Windows Print Bridge*, which
+bridge to 3.6.0. Merging to main triggers _Publish Windows Print Bridge_, which
 must succeed before the Printers page download link (now v3.6.0) works. Till
 PCs on 3.5.0 or older keep printing without the logo on image-mode printers
 until updated with the Update button. Acceptance: release `print-bridge-v3.6.0`
@@ -31,6 +31,13 @@ exists with checksum; one 58mm and one 80mm image-mode printer and one
 text-mode printer print a test bill with the logo centred above the header and
 no clipping; a 3.5.0 bridge still prints the same test without the logo. Not
 deployed; no production or physical print claimed.
+
+Bridge 3.6.0 also carries the text-mode bold headings and double-size titles
+(KI-330-SLIP-DETAILS). Acceptance adds: on one 58mm and one 80mm text-mode
+printer with "Bold headings and large titles" ticked, INVOICE / RECEIPT /
+KITCHEN ORDER / BAR ORDER print double size and centred, RECEIPT keeps
+"[ PAID ]" on the same line, and nothing wraps or clips. Existing printers saved
+with bold off must be switched on per printer by an administrator.
 
 ## Earlier checkpoints
 

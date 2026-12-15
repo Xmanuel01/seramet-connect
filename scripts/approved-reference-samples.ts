@@ -17,10 +17,7 @@ import {
 } from "../src/platform/repositories/configuration-repository";
 
 export type ReferencePaper = "58mm" | "80mm";
-export type ReferenceSample = {
-  name: "kot" | "bot" | "bill" | "invoice" | "receipt";
-  job: PrintJob;
-};
+export type ReferenceSample = { name: "kot" | "bot" | "invoice" | "receipt"; job: PrintJob };
 
 type Line = OrderForPrint["lines"][number];
 const line = (
@@ -114,27 +111,13 @@ export function approvedReferenceSamples(
     total: 2850,
     ...(integrations.mpesaQrModules ? { mpesaQrModules: integrations.mpesaQrModules } : {}),
   };
+  // The receipt is the same order once paid, so its item table matches the invoice.
   const receipt: OrderForPrint = {
-    ...staff,
-    orderId: "ORD-06600",
-    orderType: "Takeaway",
-    customer: "Walk-in Customer",
+    ...invoice,
     createdAt: "2026-11-22T08:36:00.000Z",
     receiptNumber: "RCP-0386S",
-    invoiceNumber: "INV-0634U",
-    lines: [
-      line("d", "Chicken Samosa", 2, 100, "MAIN KITCHEN"),
-      line("e", "Eggs", 1, 250, "MAIN KITCHEN"),
-      line("f", "Still Water 500ml", 1, 150, "BAR"),
-      line("g", "Kenyan Tea / African Tea", 1, 250, "BAR"),
-      line("h", "Toast Plain", 1, 150, "MAIN KITCHEN"),
-    ],
-    subtotal: 1000,
-    tax: 0,
-    taxRatesBps: [0],
-    total: 1000,
-    paid: 1000,
-    paymentBreakdown: [{ method: "M-Pesa", amount: 1000, reference: "TKM3QX81ZP" }],
+    paid: 2850,
+    paymentBreakdown: [{ method: "M-Pesa", amount: 2850, reference: "TKM3QX81ZP" }],
     ...(integrations.etims ? { etims: integrations.etims } : {}),
   };
   const production = (order: OrderForPrint, type: PrintJob["documentType"]) =>
@@ -144,9 +127,7 @@ export function approvedReferenceSamples(
   return [
     { name: "kot", job: production(kot, "FOOD_KOT") },
     { name: "bot", job: production(bot, "BAR_TICKET") },
-    // The same unpaid order as a bill (before payment) and as an invoice.
-    { name: "bill", job: SerametPrintService.createDocumentJob(profile, invoice, "BILL") },
-    { name: "invoice", job: SerametPrintService.createDocumentJob(profile, invoice, "INVOICE") },
+    { name: "invoice", job: SerametPrintService.createDocumentJob(profile, invoice, "BILL") },
     { name: "receipt", job: SerametPrintService.createDocumentJob(profile, receipt, "RECEIPT") },
   ];
 }

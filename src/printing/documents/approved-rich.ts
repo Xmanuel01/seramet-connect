@@ -15,7 +15,7 @@ import type {
   RichStyle,
 } from "../../../printing-core/rich-render.mjs";
 import { clean, money, quantity } from "./ruled";
-import { itemCount, lineAmount, orderDetailRows, extraFooter } from "./shared";
+import { lineAmount, orderDetailRows, extraFooter } from "./shared";
 import type {
   ApprovedInvoiceInput,
   ApprovedReceiptInput,
@@ -68,12 +68,6 @@ export function qrModules(payload: string): string[] {
  * blocks and paddings every bridge already understands.
  */
 const breathe = (paper: RichPaper): RichBlock => ({ t: "gap", h: paper === "80mm" ? 12 : 8 });
-
-/** "ITEMS: 6 items / 5 lines" under the item table. */
-const itemCountBlock = (lines: SaleLine[]): RichBlock[] =>
-  lines.length
-    ? [text([raw("infoLabel", "ITEMS: "), run("infoValue", itemCount(lines))], { pad: 4 })]
-    : [];
 
 /** The template's footer message, centred, unless it repeats the standard thanks. */
 const footerBlocks = (footer: string | undefined): RichBlock[] =>
@@ -322,7 +316,6 @@ export function invoiceRich(
   input: ApprovedInvoiceInput,
   paper: RichPaper,
   currency: string,
-  kind: "BILL" | "TAX_INVOICE" = "TAX_INVOICE",
 ): RichDocument {
   const paid = input.paid ?? 0;
   const balance = Math.max(0, Math.round((input.totals.total - paid) * 100) / 100);
@@ -377,7 +370,7 @@ export function invoiceRich(
     paper,
     blocks: [
       ...headerBlocks(input.business),
-      centred("title", kind === "BILL" ? "BILL" : "INVOICE", 2),
+      centred("title", "INVOICE", 2),
       infoColumns(
         displayNo("INV", input.invoiceNumber),
         clean(input.customer) || "Walk-in",
@@ -388,7 +381,6 @@ export function invoiceRich(
       breathe(paper),
       dashed,
       itemsTable(input.lines, currency, paper),
-      ...itemCountBlock(input.lines),
       breathe(paper),
       ...totalsBlocks(input.totals, currency),
       ...(paid > 0
@@ -503,7 +495,6 @@ export function receiptRich(
       breathe(paper),
       dashed,
       itemsTable(input.lines, currency, paper),
-      ...itemCountBlock(input.lines),
       breathe(paper),
       ...totalsBlocks(input.totals, currency),
       breathe(paper),
