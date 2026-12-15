@@ -197,7 +197,7 @@ function Cookbook() {
                     </Btn>
                   ) : null}
                   <Btn disabled={busy} onClick={() => setEditing(selected)}>
-                    <Pencil className="h-4 w-4" /> Edit method
+                    <Pencil className="h-4 w-4" /> {selected.latestContent || selected.publishedContent ? "Edit method" : "Add method"}
                   </Btn>
                 </div>
               ) : undefined
@@ -361,6 +361,21 @@ function CookbookEditor({
   );
   const [error, setError] = useState("");
 
+  const importMethod = async (file: File) => {
+    setError("");
+    try {
+      if (file.size > 800_000 || !file.name.toLowerCase().endsWith(".txt")) throw new Error("Choose a UTF-8 text file under 800 KB.");
+      const content = await file.text();
+      const steps = content.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      if (!steps.length || steps.length > 200 || steps.some(step => step.length > 4000)) throw new Error("Import must contain 1–200 steps, each no more than 4,000 characters.");
+      setMethodText(steps.join("\n"));
+      setSourceDocument(file.name.slice(0, 500));
+      setChangeSummary("Imported method for review");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not import method");
+    }
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setError("");
@@ -427,6 +442,14 @@ function CookbookEditor({
               />
             </Field>
           </div>
+          <Field label="Import method (.txt, one step per line)">
+            <input className={inputClass} type="file" accept=".txt,text/plain" disabled={busy} onChange={event => {
+              const file = event.target.files?.[0];
+              if (file) void importMethod(file);
+              event.target.value = "";
+            }} />
+            <span className="text-xs text-muted-foreground">Imported instructions replace the editor text only. Review and save a draft before publishing.</span>
+          </Field>
           <Field label="Method — one step per line">
             <textarea
               className={textareaClass}

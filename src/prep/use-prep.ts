@@ -120,11 +120,13 @@ export function usePrep(enabled: boolean) {
   const refresh = useCallback(async () => {
     if (!enabled) {
       setStatus("idle");
+      setError("");
       setData(null);
       return;
     }
     setStatus("loading");
     setError("");
+    setData(current => current?.branchId === branchId ? current : null);
     try {
       const response = await fetch(
         "/api/seramet/prep/library?branchId=" + encodeURIComponent(branchId),
@@ -143,6 +145,7 @@ export function usePrep(enabled: boolean) {
       setData(payload.prep ?? null);
       setStatus("ready");
     } catch (cause) {
+      setData(null);
       setError(cause instanceof Error ? cause.message : "Prep query failed");
       setStatus("error");
     }

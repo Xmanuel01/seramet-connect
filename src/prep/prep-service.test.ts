@@ -33,6 +33,20 @@ describe("authoritative prep execution", () => {
     db.close();
   });
 
+  it("creates a manual prep task with scaled ingredients and rejects duplicate or invalid requests", async () => {
+    const input = { recipeId, targetQuantityMicro: 3_000_000, stationId, reason: "Manual lunch prep" };
+    const library = await service.library(branchId, "2026-09-25");
+    expect(library.recipes).toEqual(expect.arrayContaining([expect.objectContaining({ id: recipeId })]));
+    const task = await service.createManual(branchId, "2026-09-25", input);
+    expect(task).toMatchObject({status:"ADJUSTED", effectiveTargetMicro:3_000_000, recipeVersionCurrent:true});
+    expect(task.ingredients[0]).toMatchObject({scaledQuantityMicro:1_500_000});
+    await expect(service.createManual(branchId, "2026-09-25", input)).rejects.toThrow("already exists");
+    await expect(service.createManual(branchId, "2026-09-26", {...input, targetQuantityMicro:0})).rejects.toThrow("positive integer");
+    await expect(service.createManual(branchId, "2026-09-26", {...input, recipeId:"not-a-recipe"})).rejects.toThrow("active production recipe");
+    const denied = new PrepService(db, {...actor(), permissions:[]});
+    await expect(denied.createManual(branchId, "2026-09-26", input)).rejects.toThrow("permission is required");
+  });
+
   it("scales ingredients, controls revision changes and executes through production", async () => {
     // Audit timestamps must be distinct when asserting chronological SQL ordering.
     vi.useFakeTimers({ toFake: ["Date"] });

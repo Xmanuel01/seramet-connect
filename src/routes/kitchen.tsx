@@ -180,7 +180,8 @@ function ActiveKDS() {
   const hasKdsWorkflow =
     profile?.kitchenMode === "KDS_ONLY" || profile?.kitchenMode === "KDS_AND_PRINTER";
   const canPrintProduction = profile?.kitchenMode === "KDS_AND_PRINTER";
-  const canRecall = hasPermission(permissions.productionAdjust);
+  const canOperate = hasKdsWorkflow && (backendStatus === "synced" || backendStatus === "syncing") && hasPermission(permissions.kitchenOperate);
+  const canRecall = canOperate && hasPermission(permissions.productionAdjust);
 
   const counts = useMemo(
     () => ({
@@ -194,7 +195,7 @@ function ActiveKDS() {
 
   const moveTicket = async (ticket: KitchenTicket) => {
     const next = nextForwardKitchenState(ticket.state);
-    if (!hasKdsWorkflow || !next) return;
+    if (!canOperate || !next) return;
     setNotice("");
     const send = () =>
       mutate("setProductionStationStatus", {
@@ -326,6 +327,7 @@ function ActiveKDS() {
                     order={state.orders.find((order) => order.id === ticket.orderId)}
                     printJob={latestPhysicalPrintJob(printJobs, ticket)}
                     canPrint={Boolean(canPrintProduction)}
+                    canOperate={canOperate}
                     canRecall={canRecall}
                     recalling={recallTicketId === ticket.id}
                     recallReason={recallReason}
@@ -360,6 +362,7 @@ function KitchenTicketCard({
   order,
   printJob,
   canPrint,
+  canOperate,
   canRecall,
   recalling,
   recallReason,
@@ -375,6 +378,7 @@ function KitchenTicketCard({
   order?: TransactionOrder;
   printJob?: PrintJob;
   canPrint: boolean;
+  canOperate: boolean;
   canRecall: boolean;
   recalling: boolean;
   recallReason: string;
@@ -469,7 +473,8 @@ function KitchenTicketCard({
           {next ? (
             <button
               onClick={onAdvance}
-              className="h-10 rounded-md bg-primary text-[13px] font-semibold text-primary-foreground"
+              disabled={!canOperate}
+              className="h-10 rounded-md bg-primary text-[13px] font-semibold text-primary-foreground disabled:opacity-50"
             >
               {next === "PREPARING" ? "Start" : next === "READY" ? "Ready" : "Served"}
             </button>

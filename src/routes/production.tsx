@@ -81,9 +81,9 @@ function Production() {
 
   const canPlan = authoritative && !isAllBranches && hasPermission(permissions.productionPlan);
   const readyToPlan = control.status === "ready" && Boolean(activeData?.production.recipes.length) && Boolean(activeData?.production.warehouses.length);
-  const canStart = authoritative && hasPermission(permissions.productionStart);
-  const canComplete = authoritative && hasPermission(permissions.productionComplete);
-  const canCancel = authoritative && hasPermission(permissions.productionAdjust);
+  const canStart = authoritative && !isAllBranches && hasPermission(permissions.productionStart);
+  const canComplete = authoritative && !isAllBranches && hasPermission(permissions.productionComplete);
+  const canCancel = authoritative && !isAllBranches && hasPermission(permissions.productionAdjust);
 
   const run = async (operation: () => Promise<unknown>, success: string) => {
     setBusy(true);

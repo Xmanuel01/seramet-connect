@@ -54,7 +54,7 @@ function Prep() {
   const [completing, setCompleting] = useState<PrepTask | null>(null);
   const [dismissing, setDismissing] = useState<PrepTask | null>(null);
 
-  const tasks = useMemo(() => prep.data?.tasks ?? [], [prep.data?.tasks]);
+  const tasks = useMemo(() => prep.data?.branchId === branchId ? prep.data.tasks : [], [branchId, prep.data]);
   const actionable = tasks.filter((task) => task.status !== "DISMISSED");
   const completed = actionable.filter((task) => task.status === "COMPLETED").length;
   const inProgress = actionable.filter((task) => task.status === "STARTED").length;
@@ -104,7 +104,7 @@ function Prep() {
           >
             <RefreshCw className="h-4 w-4" /> Refresh
           </Btn>
-          <Btn variant="primary" disabled={!canPlan || busy} onClick={() => setCreating(true)}>
+          <Btn variant="primary" disabled={!canPlan || busy || prep.status === "loading"} onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" /> New prep
           </Btn>
           <Btn
@@ -197,7 +197,7 @@ function Prep() {
 
       {creating && (
         <ManualPrepDialog
-          recipes={prep.data?.recipes ?? []}
+          recipes={prep.data?.branchId === branchId ? prep.data.recipes ?? [] : []}
           stations={prep.data?.stations ?? []}
           busy={busy}
           onClose={() => setCreating(false)}
