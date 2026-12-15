@@ -167,3 +167,13 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
   [RESOURCE_USAGE.md](RESOURCE_USAGE.md#after-deploy-2026-12-15). Open: owner decision on
   Workers Paid; confirm whether staging/older Workers and Hyperdrive configs still send
   queries (account-wide limit).
+
+## PRR-342-file-scanner — blocked (2026-12-15, high)
+
+- Production file scanning fails with `ENGINE_UNAVAILABLE` since at least 11:58 UTC on
+  2026-12-15, so no menu or other file import can complete. Details and evidence:
+  [KI-342](KNOWN_ISSUES.md), issue [#342](https://github.com/Xmanuel01/seramet-connect/issues/342).
+- Blocker: the ClamAV container logs and the Cloudflare plan were not visible to this session.
+- Owner action: check Containers → `seramet-file-scanner-production` logs and whether the
+  account is on Workers Paid (Containers are not available on the Free plan).
+- Acceptance: one production menu upload reaches `SCANNED_CLEAN` and `STAGED`.
