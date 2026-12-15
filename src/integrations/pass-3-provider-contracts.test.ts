@@ -238,6 +238,17 @@ describe("Pass 3 Uber Eats official contract", () => {
     expect(withModifier.ok && withModifier.value.items[0]?.modifiers).toMatchObject([
       { externalModifierId: "modifier-1", unitPrice: 250 },
     ]);
+    // Items Seramet published come back with our product id in `external_data`.
+    expect(normalized.ok && normalized.value.items[0]).not.toHaveProperty("publishedInternalId");
+    const published = structuredClone(uberOrderFixture) as typeof uberOrderFixture & {
+      cart: { items: Array<Record<string, unknown>> };
+    };
+    published.cart.items[0]!["external_data"] = "product-1";
+    const echoed = await adapter.normalizeIncomingOrder!(published, connectionValue);
+    expect(echoed.ok && echoed.value.items[0]).toMatchObject({
+      externalItemId: "dish-1",
+      publishedInternalId: "product-1",
+    });
   });
 
   it("reconciles Uber's total with fee taxes, tips and merchant-funded promotions", async () => {
