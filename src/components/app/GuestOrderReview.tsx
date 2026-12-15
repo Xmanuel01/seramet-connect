@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BellRing, Plus, RefreshCw, X } from "lucide-react";
 import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
@@ -54,39 +54,72 @@ function ReviewQueue() {
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const busy = useRef(false);
-  const load = useCallback(async () => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      const result = await request<{ orders: ReviewOrder[] }>(
-        `/api/seramet/guest-admin/order-review?branchId=${encodeURIComponent(branchId)}`,
-        { signal: AbortSignal.timeout(12_000) },
-      );
-      setOrders(result.orders);
-      setError("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Guest order alerts unavailable");
-    } finally {
-      busy.current = false;
-    }
-  }, [branchId, request]);
+  const refreshRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void load();
-    }, 5000);
+    let stopped = false;
+    let running = false;
+    let failures = 0;
+    let nextAllowed = 0;
+    let timer: number | undefined;
+    let controller: AbortController | undefined;
+
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void load(), delay);
+    };
+    const load = async (manual = false) => {
+      if (stopped || running) return;
+      if (document.hidden || !navigator.onLine) {
+        schedule(30_000);
+        return;
+      }
+      if (!manual && Date.now() < nextAllowed) {
+        schedule(nextAllowed - Date.now());
+        return;
+      }
+      running = true;
+      controller = new AbortController();
+      const timeout = window.setTimeout(() => controller?.abort(), 12_000);
+      try {
+        const result = await request<{ orders: ReviewOrder[] }>(
+          `/api/seramet/guest-admin/order-review?branchId=${encodeURIComponent(branchId)}`,
+          { signal: controller.signal },
+        );
+        if (stopped) return;
+        setOrders(result.orders);
+        setError("");
+        failures = 0;
+        nextAllowed = Date.now() + 5_000;
+      } catch (cause) {
+        if (stopped) return;
+        failures++;
+        setError(cause instanceof Error ? cause.message : "Guest order alerts unavailable");
+        nextAllowed = Date.now() + Math.min(120_000, 15_000 * 2 ** Math.min(failures, 3));
+      } finally {
+        window.clearTimeout(timeout);
+        running = false;
+        if (!stopped) schedule(Math.max(30_000, nextAllowed - Date.now()));
+      }
+    };
     const refresh = () => void load();
+    refreshRef.current = () => void load(true);
+    void load();
     window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
     window.addEventListener("seramet:realtime", refresh);
     window.addEventListener("seramet:refresh", refresh);
     return () => {
-      window.clearInterval(timer);
+      stopped = true;
+      controller?.abort();
+      window.clearTimeout(timer);
+      refreshRef.current = null;
       window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
       window.removeEventListener("seramet:realtime", refresh);
       window.removeEventListener("seramet:refresh", refresh);
     };
-  }, [load]);
+  }, [branchId, request]);
+  const load = () => refreshRef.current?.();
   const current = selected ?? orders.find((order) => !dismissed.includes(order.id))?.id ?? null;
   const close = () => {
     if (current) setDismissed((items) => [...items, current]);
@@ -101,7 +134,9 @@ function ReviewQueue() {
         >
           <div className="flex items-center gap-2 text-sm font-bold">
             <BellRing className="h-4 w-4" />
-            Guest orders · {orders.length} awaiting review
+            {error && !orders.length
+              ? "Guest order review unavailable"
+              : `Guest orders · ${orders.length} awaiting review`}
           </div>
           {error && <p className="mt-1 text-xs text-danger">{error}</p>}
           {notice && <p className="mt-1 text-xs">{notice}</p>}
@@ -130,7 +165,7 @@ function ReviewQueue() {
           onReviewed={async (message) => {
             close();
             setNotice(message);
-            await load();
+            load();
             window.dispatchEvent(new Event("seramet:refresh"));
           }}
         />

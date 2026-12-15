@@ -520,10 +520,11 @@ test("returning to Setup Centre shows the last data at once while it refreshes",
   await expect(page.getByText(/Seen on first visit/)).toBeVisible();
   // Let the first visit's remaining reads finish so it is remembered.
   await page.waitForLoadState("networkidle");
-  await page.locator('a[href="/settings"]').first().click();
-  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  // Leave through the sidebar's single Setup entry and come back from the Setup page.
+  await page.locator('a[href="/setup"]').first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Setup" })).toBeVisible();
   returning = true;
-  await page.locator('a[href="/seramet-setup"]').first().click();
+  await page.locator('a[href^="/seramet-setup"]').first().click();
   await expect(page.getByText(/Seen on first visit/)).toBeVisible({ timeout: 2_000 });
   release();
   await expect(page.getByText(/Refreshed later/)).toBeVisible();

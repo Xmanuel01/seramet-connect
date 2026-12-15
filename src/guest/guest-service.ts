@@ -33,6 +33,7 @@ import type {
   ReservationStatus,
 } from "@/guest/types";
 import { GuestDomainError } from "@/guest/types";
+import { vatRuleFor, vatTotals } from "@/lib/vat-rules";
 
 type Row = Record<string, unknown>;
 type CaptureEvents = (previous: TransactionState, next: TransactionState) => Promise<unknown>;
@@ -1277,15 +1278,21 @@ export class GuestExperienceService {
       idempotencyKey: string;
       guestSessionToken?: string | undefined;
     },
+    staff?: { actor: ServerActor; branchId: string },
   ) {
-    const profile = await this.profile(restaurantSlug, branchSlug);
+    if (staff) assertStaffBranch(staff.actor, staff.branchId, permissions.reservationCreate);
+    const profile = staff
+      ? await this.profileByScope(staff.actor.tenantId, staff.branchId, true)
+      : await this.profile(restaurantSlug, branchSlug);
     const policy = await this.reservationPolicy(profile);
     const timing = this.validateReservationTiming(profile, policy, input);
     const replay = await this.db
-      .prepare("SELECT id FROM reservations WHERE tenant_id=? AND idempotency_key=?")
+      .prepare("SELECT id,branch_id FROM reservations WHERE tenant_id=? AND idempotency_key=?")
       .bind(profile.tenantId, input.idempotencyKey)
-      .first<{ id: string }>();
+      .first<{ id: string; branch_id: string }>();
     if (replay) {
+      if (replay.branch_id !== profile.branchId)
+        throw new GuestDomainError("CONFLICT", 409, "Reservation key belongs to another branch");
       const manageToken = await deriveCapabilityToken(
         "rsv",
         this.capabilitySecret,
@@ -1344,11 +1351,11 @@ export class GuestExperienceService {
             sanitizeGuestText(input.areaPreference, 120) ?? null,
             sanitizeGuestText(input.notes) ?? null,
             status,
-            guestSession ? guestSession.channel_code : "PUBLIC_RESERVATION",
+            staff ? "STAFF" : guestSession ? guestSession.channel_code : "PUBLIC_RESERVATION",
             confirmationState,
             manageHash,
             input.idempotencyKey,
-            guestSession ? `guest:${guestSession.id}` : "guest:anonymous",
+            staff?.actor.id ?? (guestSession ? `guest:${guestSession.id}` : "guest:anonymous"),
             stamp,
             stamp,
           ),
@@ -1363,7 +1370,7 @@ export class GuestExperienceService {
             crypto.randomUUID(),
             profile.branchId,
             reservationId,
-            guestSession ? `guest:${guestSession.id}` : "guest:anonymous",
+            staff?.actor.id ?? (guestSession ? `guest:${guestSession.id}` : "guest:anonymous"),
             JSON.stringify({ status, partySize: input.partySize }),
             stamp,
           ),
@@ -1383,7 +1390,7 @@ export class GuestExperienceService {
               reservationId,
               tableId,
               candidate.combinationId ?? null,
-              "guest-allocation",
+              staff?.actor.id ?? "guest-allocation",
               stamp,
             ),
         );
@@ -1733,8 +1740,29 @@ export class GuestExperienceService {
       areaPreference?: string | undefined;
       guestSessionToken?: string | undefined;
     },
+    staff?: { actor: ServerActor; branchId: string; entryId: string },
   ) {
-    const profile = await this.profile(restaurantSlug, branchSlug);
+    if (staff) assertStaffBranch(staff.actor, staff.branchId, permissions.waitlistManage);
+    const profile = staff
+      ? await this.profileByScope(staff.actor.tenantId, staff.branchId, true)
+      : await this.profile(restaurantSlug, branchSlug);
+    if (staff) {
+      const existing = await this.db
+        .prepare(
+          "SELECT branch_id,status,estimated_wait_minutes FROM waitlist_entries WHERE tenant_id=? AND id=?",
+        )
+        .bind(profile.tenantId, staff.entryId)
+        .first<{ branch_id: string; status: string; estimated_wait_minutes: number }>();
+      if (existing) {
+        if (existing.branch_id !== profile.branchId)
+          throw new GuestDomainError("CONFLICT", 409, "Waitlist key belongs to another branch");
+        return {
+          id: staff.entryId,
+          status: existing.status,
+          estimatedWaitMinutes: existing.estimated_wait_minutes,
+        };
+      }
+    }
     const session = input.guestSessionToken ? await this.session(input.guestSessionToken) : null;
     if (session && session.branch_id !== profile.branchId) {
       throw new GuestDomainError("FORBIDDEN", 403, "Guest session belongs to another branch");
@@ -1755,7 +1783,7 @@ export class GuestExperienceService {
       180,
       Math.ceil(((waiting?.count ?? 0) + 1) / Math.max(1, tableCount?.count ?? 1)) * 20,
     );
-    const id = crypto.randomUUID();
+    const id = staff?.entryId ?? crypto.randomUUID();
     const stamp = new Date().toISOString();
     await this.db.batch([
       this.db
@@ -1777,7 +1805,7 @@ export class GuestExperienceService {
           sanitizeGuestText(input.areaPreference, 120) ?? null,
           estimate,
           stamp,
-          session ? `guest:${session.id}` : "guest:anonymous",
+          staff?.actor.id ?? (session ? `guest:${session.id}` : "guest:anonymous"),
           stamp,
         ),
       this.db
@@ -1791,7 +1819,7 @@ export class GuestExperienceService {
           crypto.randomUUID(),
           profile.branchId,
           id,
-          session ? `guest:${session.id}` : "guest:anonymous",
+          staff?.actor.id ?? (session ? `guest:${session.id}` : "guest:anonymous"),
           stamp,
         ),
     ]);
@@ -2519,11 +2547,12 @@ export class GuestExperienceService {
     assertStaffBranch(actor, input.branchId, permissions.tableManage);
     const session = await this.db
       .prepare(
-        `SELECT id,status FROM guest_table_sessions
-         WHERE tenant_id=? AND branch_id=? AND id=?`,
+        `SELECT s.id,s.status,t.code AS table_code FROM guest_table_sessions s
+         JOIN restaurant_tables t ON t.tenant_id=s.tenant_id AND t.branch_id=s.branch_id AND t.id=s.table_id
+         WHERE s.tenant_id=? AND s.branch_id=? AND s.id=?`,
       )
       .bind(actor.tenantId, input.branchId, input.tableSessionId)
-      .first<{ id: string; status: string }>();
+      .first<{ id: string; status: string; table_code: string }>();
     if (!session) throw new GuestDomainError("NOT_FOUND", 404, "Table session was not found");
     if (session.status === "CLOSED") return { status: "CLOSED" as const, duplicate: true };
     const pending = await this.db
@@ -2544,14 +2573,20 @@ export class GuestExperienceService {
     const tableOrders = state.orders.filter(
       (order) =>
         order.branchId === input.branchId &&
-        order.guestContext?.tableSessionId === input.tableSessionId &&
-        order.status !== "CANCELLED",
+        (order.guestContext?.tableSessionId === input.tableSessionId ||
+          (order.table === session.table_code &&
+            !["PAID", "REFUNDED", "CANCELLED"].includes(order.status))) &&
+        !["CANCELLED", "REFUNDED"].includes(order.status),
     );
     const unpaid = tableOrders.some((order) => {
-      const invoice = state.bills.find((candidate) => candidate.orderIds.includes(order.id));
-      return invoice?.paymentStatus !== "PAID";
+      const invoices = state.bills.filter(
+        (candidate) =>
+          candidate.orderIds.includes(order.id) &&
+          !["VOID", "MERGED", "SPLIT"].includes(candidate.status),
+      );
+      return !invoices.length || invoices.some((invoice) => invoice.paymentStatus !== "PAID");
     });
-    if (unpaid) throw new GuestDomainError("CONFLICT", 409, "Table has an unpaid guest order");
+    if (unpaid) throw new GuestDomainError("CONFLICT", 409, "Table has an unresolved unpaid order");
     const stamp = new Date().toISOString();
     const result = await this.db.batch([
       this.db
@@ -3301,20 +3336,31 @@ export class GuestExperienceService {
       });
       discountMinor = validation.discountMinor;
     }
-    const taxRules = await this.activePricingRules(
+    const pricing = await this.activePricingRules(
       profile,
       lines.map((line) => line.itemId),
     );
     const discountedSubtotal = Math.max(0, subtotalMinor - discountMinor);
-    const tax = calculateRules(
-      discountedSubtotal,
-      taxRules.filter((rule) => rule.rule_type === "TAX"),
+    // Items with no VAT rule of their own use the business's VAT rule.
+    const tax = vatTotalsOrRangeError(
+      lines.map((line) => ({
+        taxRuleId: pricing.itemRuleIds.get(line.itemId),
+        amountMinor: line.lineTotalMinor,
+      })),
+      pricing.rules,
+      discountMinor,
+    );
+    const serviceRules = pricing.rules.filter((rule) => rule.rule_type === "SERVICE_CHARGE");
+    const usedTaxRuleIds = new Set(
+      lines
+        .map((line) => vatRuleFor(pricing.itemRuleIds.get(line.itemId), pricing.rules)?.id)
+        .filter((id): id is string => !!id),
+    );
+    const taxRules = pricing.rules.filter(
+      (rule) => rule.rule_type === "SERVICE_CHARGE" || usedTaxRuleIds.has(rule.id),
     );
     const serviceBasis = lines.reduce((sum, line) => sum + line.lineTotalMinor, 0);
-    const service = calculateRules(
-      serviceBasis,
-      taxRules.filter((rule) => rule.rule_type === "SERVICE_CHARGE"),
-    );
+    const service = calculateRules(serviceBasis, serviceRules);
     let deliveryChargeMinor = 0;
     if (cart.serviceMode === "DIRECT_DELIVERY") {
       if (!cart.deliveryZoneId)
@@ -3371,7 +3417,8 @@ export class GuestExperienceService {
   }
 
   private async activePricingRules(profile: ProfileScope, itemIds: string[]) {
-    if (!itemIds.length) return [];
+    if (!itemIds.length) return { rules: [], itemRuleIds: new Map<string, string>() };
+    const now = new Date().toISOString();
     const rows = await this.db
       .prepare(
         `SELECT id,code,rule_type,rate_bps,calculation_mode
@@ -3380,7 +3427,7 @@ export class GuestExperienceService {
          AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)
        ORDER BY CASE WHEN branch_id IS NULL THEN 1 ELSE 0 END,id`,
       )
-      .bind(profile.tenantId, profile.branchId, new Date().toISOString(), new Date().toISOString())
+      .bind(profile.tenantId, profile.branchId, now, now)
       .all<{
         id: string;
         code: string;
@@ -3390,15 +3437,17 @@ export class GuestExperienceService {
       }>();
     const configuredItemRules = await this.db
       .prepare(
-        `SELECT DISTINCT tax_rule_id FROM menu_catalog_items
+        `SELECT id,tax_rule_id FROM menu_catalog_items
        WHERE tenant_id=? AND tax_rule_id IS NOT NULL AND id IN (${itemIds.map(() => "?").join(",")})`,
       )
       .bind(profile.tenantId, ...itemIds)
-      .all<{ tax_rule_id: string }>();
-    const itemRuleIds = new Set((configuredItemRules.results ?? []).map((row) => row.tax_rule_id));
-    return (rows.results ?? []).filter(
-      (rule) => rule.rule_type === "SERVICE_CHARGE" || itemRuleIds.has(rule.id),
-    );
+      .all<{ id: string; tax_rule_id: string }>();
+    return {
+      rules: rows.results ?? [],
+      itemRuleIds: new Map(
+        (configuredItemRules.results ?? []).map((row) => [row.id, row.tax_rule_id]),
+      ),
+    };
   }
 
   private async profile(restaurantSlug: string, branchSlug: string) {
@@ -3424,14 +3473,14 @@ export class GuestExperienceService {
     await hydrateTenantConfiguration(this.db, {}, tenantId);
   }
 
-  private async profileByScope(tenantId: string, branchId: string) {
+  private async profileByScope(tenantId: string, branchId: string, staff = false) {
     const row = await this.db
       .prepare(
         `SELECT p.*,b.name AS branch_name,b.timezone,b.business_day_cutoff_minutes
        FROM public_branch_profiles p JOIN branches b ON b.tenant_id=p.tenant_id AND b.id=p.branch_id
-       WHERE p.tenant_id=? AND p.branch_id=? AND p.publicly_enabled=1`,
+       WHERE p.tenant_id=? AND p.branch_id=? AND b.active=1 AND (p.publicly_enabled=1 OR ?=1)`,
       )
-      .bind(tenantId, branchId)
+      .bind(tenantId, branchId, staff ? 1 : 0)
       .first<Row>();
     if (!row) throw new GuestDomainError("NOT_FOUND", 404, "Public branch was not found");
     await this.useTenant(tenantId);
@@ -4105,6 +4154,16 @@ function menuItemFromRow(row: Row, serviceMode?: GuestServiceMode): PublicMenuIt
     dietaryTags: stringArray(payload["dietaryTags"]),
     allergenInformation: stringArray(payload["allergenInformation"]),
   };
+}
+
+function vatTotalsOrRangeError(...args: Parameters<typeof vatTotals>) {
+  try {
+    return vatTotals(...args);
+  } catch (error) {
+    if (error instanceof RangeError)
+      throw new GuestDomainError("VALIDATION_FAILED", 400, "Amount exceeds supported range");
+    throw error;
+  }
 }
 
 function calculateRules(

@@ -7,7 +7,7 @@ import { useReasonPrompt } from "@/components/app/ReasonDialog";
 import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import { permissions } from "@/platform/permissions";
 
@@ -269,7 +269,7 @@ function StoreIssues() {
           value={count("PENDING_REVIEW")}
           invert={count("PENDING_REVIEW") > 0}
         />
-        <Metric label="Issued value (loaded)" value={issuedValue / 100} money />
+        <Metric label="Issued value (loaded)" value={toMajor(issuedValue)} money />
       </div>
 
       {form && workspace && (
@@ -392,7 +392,7 @@ function StoreIssues() {
                 </ul>
               </TD>
               <TD className="num text-right font-semibold">
-                {row.total_cost_minor ? formatMoney(row.total_cost_minor / 100) : "-"}
+                {row.total_cost_minor ? formatMoney(toMajor(row.total_cost_minor)) : "-"}
               </TD>
               <TD className="num text-muted-foreground">{row.business_date}</TD>
               <TD>
@@ -538,7 +538,7 @@ function IssueForm({
     workspace.balances.find((row) => row.warehouse_id === warehouseId && row.item_id === itemId);
   const estimated = lines.reduce((sum, line) => {
     const row = balance(line.itemId);
-    return sum + Number(line.quantity || 0) * (Number(row?.average_unit_cost_minor ?? 0) / 100);
+    return sum + Number(line.quantity || 0) * toMajor(Number(row?.average_unit_cost_minor ?? 0));
   }, 0);
   const chosen = lines.filter((line) => line.itemId);
   const duplicate = new Set(chosen.map((line) => line.itemId)).size !== chosen.length;

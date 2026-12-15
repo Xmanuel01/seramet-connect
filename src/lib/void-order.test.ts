@@ -167,6 +167,36 @@ describe("audited voids", () => {
     expect(next.auditEvents[0]!.action).toBe("Voided items");
     expect(state.orders[0]!.total).toBe(700);
   });
+  it("removes a sent item before billing without changing the order identity", () => {
+    const state = fixture();
+    state.bills = [];
+    const original = state.orders[0]!;
+    original.status = "SENT_TO_KITCHEN";
+    const next = voidOrder(
+      state,
+      { orderId: original.id, lineIds: ["a"], reason: "Item unavailable" },
+      actor,
+    );
+    expect(next.orders[0]).toMatchObject({
+      id: original.id,
+      total: 500,
+      lines: [expect.objectContaining({ id: "b" })],
+    });
+    expect(next.bills).toHaveLength(0);
+    expect(next.productionAmendments[0]).toMatchObject({
+      orderId: original.id,
+      type: "CANCEL_ITEM",
+      reason: "Item unavailable",
+      lines: [expect.objectContaining({ id: "a", productionStatus: "CANCELLED" })],
+    });
+    expect(next.auditEvents[0]).toMatchObject({
+      action: "Voided items",
+      record: original.id,
+      after: "Item unavailable",
+    });
+    expect(state.orders[0]!.lines).toHaveLength(2);
+  });
+
   it("voids the entire invoice and cancels its source order", () => {
     const state = fixture();
     const next = voidOrder(

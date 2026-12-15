@@ -171,7 +171,7 @@ async function fillIssueForm(page: Page, quantity: string, reason: string) {
   await page.getByLabel("From store").selectOption({ label: `Dry store ${suffix}` });
   await page.getByLabel("For department").selectOption({ label: "Kitchen" });
   await page.getByLabel("Reason").fill(reason);
-  await page.getByLabel("Item").selectOption({ value: itemId });
+  await page.getByRole("combobox", { name: /^Item/ }).selectOption({ value: itemId });
   await page.getByLabel(/^Quantity/).fill(quantity);
 }
 

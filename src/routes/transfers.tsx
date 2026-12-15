@@ -6,7 +6,7 @@ import { DataTable } from "@/components/app/Tabs";
 import { useInventoryOperations, type TransferRow } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export const Route = createFileRoute("/transfers")({
@@ -167,7 +167,7 @@ function Transfers() {
         <Metric label="Open transfers" value={open} />
         <Metric label="In transit" value={inTransit} invert={inTransit > 0} />
         <Metric label="Awaiting approval" value={awaitingApproval} invert={awaitingApproval > 0} />
-        <Metric label="Received value" value={transferredValue / 100} money />
+        <Metric label="Received value" value={toMajor(transferredValue)} money />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_390px]">
@@ -208,7 +208,7 @@ function Transfers() {
                 </TD>
                 <TD className="num text-right">{Number(row.line_count ?? 0)}</TD>
                 <TD className="num text-right font-semibold">
-                  {formatMoney(Number(row.sent_value_minor ?? 0) / 100)}
+                  {formatMoney(toMajor(Number(row.sent_value_minor ?? 0)))}
                 </TD>
                 <TD>
                   <Status>{row.status}</Status>

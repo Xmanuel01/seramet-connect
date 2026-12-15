@@ -8,7 +8,7 @@ import type {
 import type { OrderForPrint, ProductionStation } from "@/lib/seramet-print-service";
 import type { InvoiceComponents } from "@/payments/invoice-components";
 import { majorFromMinor } from "@/payments/money";
-import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
+import { DEVELOPMENT_TENANT_FALLBACK } from "@/platform/pilot-defaults";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
 function productionStation(value?: string): ProductionStation {
@@ -39,7 +39,7 @@ function printedSubtotal(components: InvoiceComponents | undefined, subtotal: nu
 
 function orderTypeFromBilling(row: BillingRecord, orders: TransactionOrder[] = []) {
   const repository = getConfigurationRepository();
-  const tenantId = row.tenantId ?? LOCAL_PILOT_TENANT_ID;
+  const tenantId = row.tenantId ?? DEVELOPMENT_TENANT_FALLBACK;
   const order = orders.find((candidate) => row.orderIds.includes(candidate.id));
   const channels = repository.listOrderChannels(tenantId, false);
   const configured = order
