@@ -14,7 +14,9 @@ function RefundsPage() {
   return (
     <AppShell title="Refunds">
       {canAccessPath(moduleAccess, "/refunds") ? (
-        <RefundsWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />
+        <RefundsWorkspace
+          key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`}
+        />
       ) : (
         <p role="alert" className="p-4 text-sm text-muted-foreground">
           You do not have permission to access refunds.

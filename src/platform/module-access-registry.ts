@@ -222,7 +222,10 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
   {
     key: "refunds",
     label: "Refunds",
-    navigationPermission: anyOf(permissions.paymentsRefundRequest, permissions.paymentsRefundApprove),
+    navigationPermission: anyOf(
+      permissions.paymentsRefundRequest,
+      permissions.paymentsRefundApprove,
+    ),
     routePermission: anyOf(permissions.paymentsRefundRequest, permissions.paymentsRefundApprove),
     actionPermissions: actions(
       anyOf(permissions.paymentsRefundRequest, permissions.paymentsRefundApprove),

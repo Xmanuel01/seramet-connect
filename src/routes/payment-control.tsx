@@ -990,7 +990,9 @@ function PaymentControlWorkspace() {
         )}
 
         {tab === "refunds" && canAccessPath(moduleAccess, "/refunds") && (
-          <RefundsWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />
+          <RefundsWorkspace
+            key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`}
+          />
         )}
 
         {tab === "bank" && (
