@@ -688,10 +688,12 @@ export function applyServerMutation(
         if (candidates.length !== 1)
           throw new Error("Choose an unambiguous active rider from this branch");
         const rider = candidates[0]!;
-        const riderBranchId = order.branchId ?? actor.branchId;
-        if (!riderBranchId) throw new Error("This order has no branch to check the rider against");
-        const branch = configuration.getBranch(actor.tenantId, riderBranchId);
-        const today = businessDateForTimestamp(new Date(), branch.timezone, 0);
+        const branch = configuration.getBranch(actor.tenantId, actor.branchId);
+        const today = businessDateForTimestamp(
+          new Date(),
+          branch.timezone ?? configuration.getTenant(actor.tenantId).timezone,
+          0,
+        );
         const attendance = state.attendanceRecords.find(
           (record) => record.employeeId === rider.id && record.date === today,
         );
