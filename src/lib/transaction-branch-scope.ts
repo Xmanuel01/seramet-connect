@@ -60,7 +60,8 @@ export function explicitPosBranch(input: {
     return forbidden("The order draft does not belong to the selected branch.");
   if (existingOrderId && !existing)
     throw new ServerOperationError("INVALID_STATE_TRANSITION", 409, "The selected order is no longer available. Open Orders to recover it.");
-  if (existing && !matches(existing))
+  if (existing && ((existing.tenantId && existing.tenantId !== actor.tenantId) ||
+    (existing.branchId ? existing.branchId !== selected : !matches(existing))))
     return forbidden("This order belongs to another branch.");
   if (!draft && !existing)
     return invalid("An order draft or existing order is required.");

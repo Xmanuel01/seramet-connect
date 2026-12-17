@@ -414,10 +414,11 @@ describe.sequential("Pass 5 production foundation", () => {
     expect(first.duplicate).toBe(false);
     expect(duplicate.duplicate).toBe(true);
     expect(duplicate.state.orders).toHaveLength(1);
+    expect(duplicate.orderId).toBe(first.state.orders[0]?.id);
     expect(await count("mutation_commits", tenantA)).toBe(1);
   });
 
-  it("commits store only the revision, not another copy of the full state", async () => {
+  it("commits store only a bounded order receipt, not another copy of the full state", async () => {
     const repository = new D1AuthoritativeTransactionRepository(database);
     const committed = await mutation(
       repository,
@@ -440,7 +441,8 @@ describe.sequential("Pass 5 production foundation", () => {
       .bind(tenantA)
       .first<{ revision: number; payload_json: string }>();
 
-    expect(JSON.parse(commitRow!.response_json)).toEqual({ revision: committed.revision });
+    expect(committed.orderId).toBe(committed.state.orders[0]?.id);
+    expect(JSON.parse(commitRow!.response_json)).toEqual({ revision: committed.revision, orderId: committed.orderId, branchId: branchA });
     expect(commitRow!.new_revision).toBe(committed.revision);
     // The read model still carries the revision that conflict detection relies on.
     expect(readModel).toEqual({ revision: committed.revision, payload_json: "{}" });
@@ -486,9 +488,9 @@ describe.sequential("Pass 5 production foundation", () => {
     expect(later.revision).toBe(original.revision + 1);
     expect(replay.state.orders).toHaveLength(2);
     // The replay reuses the request's snapshot rather than reading the history again,
-    // and never reads the stored response (old rows hold a full state copy).
+    // and never transfers a legacy full snapshot (only a bounded receipt may be read).
     expect(reads.history).toBe(1);
-    expect(queries.filter((query) => /response_json/.test(query))).toEqual([]);
+    expect(queries.filter((query) => /response_json/.test(query)).every((query) => /CASE WHEN length\(response_json\) <= 4096/.test(query))).toBe(true);
     expect(queries.some((query) => /FROM mutation_commits/.test(query))).toBe(true);
     expect(await count("mutation_commits", tenantA)).toBe(2);
     await expect(

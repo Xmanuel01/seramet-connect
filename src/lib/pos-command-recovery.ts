@@ -37,6 +37,12 @@ export function clearPendingPosCommand(scope: string, key: string) {
   if (pending?.key === key) window.sessionStorage.removeItem(storageKey(scope));
 }
 
+export function updatePendingPosCommandRevision(scope: string, key: string, revision: number) {
+  const pending = readPendingPosCommand(scope);
+  if (!pending || pending.key !== key) throw new Error("The previous order recovery reference changed.");
+  window.sessionStorage.setItem(storageKey(scope), JSON.stringify({ ...pending, revision }));
+}
+
 type DraftPayload = { draft?: { lines?: { id: string; productId?: string; sentAt?: string }[] } };
 
 async function digest(action: string, payload: unknown) {
@@ -62,9 +68,12 @@ export async function preparePosCommand(scope: string, action: string, payload: 
       throw new Error("The previous order has an unconfirmed outcome and this cart has changed. Check its status before retrying.");
     return { pending: original, payload: copy, resumed: true };
   }
+  const commandDigest = await digest(action, copy);
+  // Hashing yields to other callers. Check again before claiming this tab’s command slot.
+  if (readPendingPosCommand(scope)) return preparePosCommand(scope, action, payload, revision);
   const pending: PendingPosCommand = {
     key: `command:${crypto.randomUUID()}`, action,
-    digest: await digest(action, copy), revision,
+    digest: commandDigest, revision,
     lineIds: lines.map((line) => line.id),
   };
   // If the recovery marker cannot be retained, do not send an untraceable sale.

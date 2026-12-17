@@ -28,6 +28,16 @@ describe("uncertain POS command recovery", () => {
     expect(retry.payload).toEqual(first.payload);
     expect([...records.values()].join("")).not.toContain("not-stored");
   });
+  it("serializes competing preparations in the same tab", async () => {
+    fixture();
+    const scope = "tenant:branch:actor:device";
+    const [one, two] = await Promise.all([
+      preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-one"), 4),
+      preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-two"), 4),
+    ]);
+    expect(one.pending.key).toBe(two.pending.key);
+    expect(one.payload).toEqual(two.payload);
+  });
   it("blocks a changed cart and isolates another branch", async () => {
     fixture();
     const scope = "tenant:west:actor:device";

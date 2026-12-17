@@ -303,7 +303,7 @@ function POS() {
         !outcome &&
         kind !== "warning" &&
         current &&
-        ["placed", "saved", "failed"].includes(current.kind)
+        ["placed", "saved", "failed", "uncertain"].includes(current.kind)
       ) {
         return current;
       }
@@ -404,6 +404,7 @@ function POS() {
     pendingPosCommand,
     checkPendingPosCommand,
     acknowledgePendingPosCommand,
+    completePendingPosCommand,
   } = useTransactionEngine();
   const [recoveryMessage, setRecoveryMessage] = useState("");
   const [confirmedCommand, setConfirmedCommand] = useState<string | null>(null);
@@ -1058,6 +1059,13 @@ function POS() {
     message = "Ready for the next POS order.",
     noticeType: "idle" | "success" | "warning" = "idle",
   ) => {
+    // Retire a confirmed command only after its old draft cannot be restored on reload.
+    const cleared = writePosDraft(draftKey, {
+      lines: {}, itemNotes: {}, kitchenNote: "", activeOrderId: null,
+      selectedTableNo: null, orderSource: preferredChannelId || orderSource,
+      customerId: null, savedAt: Date.now(),
+    });
+    if (cleared) completePendingPosCommand();
     setActiveOrderId(null);
     setShowAllActiveOrders(false);
     setActiveOrderFilterNotice("");
@@ -1467,11 +1475,17 @@ function POS() {
       return;
     }
     setBillConfirmOpen(false);
+    let billAccepted = false;
     try {
       const billed = await mutateTransaction("requestBillWithDraft", {
         orderId: activeOrder.id,
         draft: buildTransactionDraft(),
       });
+      if ("offline" in billed && billed.offline) {
+        clearCurrentOrder("Billing queued offline. Check synchronization before collecting payment.", "warning");
+        return;
+      }
+      billAccepted = true;
       const invoice = billed.state.bills.find((bill) => bill.orderIds.includes(activeOrder.id));
       if (!invoice) throw new Error("The invoice isn't available yet. Check Invoices.");
       if (printBill) {
@@ -1495,8 +1509,12 @@ function POS() {
       }
       clearCurrentOrder(`${invoice.id} is in Invoices as unpaid.`, "success");
     } catch (error) {
-      setPrintNotice(cashierErrorMessage(error, "Couldn't bill this order. Try again."));
-      setPrintNoticeType("warning");
+      if (billAccepted) {
+        clearCurrentOrder("Bill saved. Check Invoices before retrying or printing.", "warning");
+      } else {
+        setPrintNotice(cashierErrorMessage(error, "Couldn't confirm billing. Check the previous order."));
+        setPrintNoticeType("warning");
+      }
     } finally {
       orderActionRef.current = false;
       setOrderActionBusy(false);
@@ -1652,7 +1670,7 @@ function POS() {
                 onClick={async () => {
                   setCheckingCommand(true);
                   try {
-                    await acknowledgePendingPosCommand(confirmedCommand);
+                    await acknowledgePendingPosCommand(pendingPosCommand.key);
                     clearCurrentOrder("Previous order confirmed saved. Cart cleared.", "success");
                     setRecoveryMessage("");
                     setConfirmedCommand(null);
