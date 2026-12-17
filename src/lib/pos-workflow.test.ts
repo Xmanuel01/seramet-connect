@@ -19,6 +19,9 @@ import {
   formatPosClock,
   invoiceBusinessDate,
   pendingPosOrders,
+  filterPosOrdersByChannel,
+  resolvePosOrderChannel,
+  mayRecallPosOrder,
   branchBusinessToday,
   recordBusinessDate,
   resolvePosTimeZone,
@@ -51,6 +54,62 @@ describe("POS production queue separation", () => {
     // held-1 is still in the kitchen, unbilled.
     expect(pendingPosOrders(finalPaid, bills).map((order) => order.id)).toEqual(["held-1"]);
     expect(finalPaid).toHaveLength(3); // Clearing the badge never destroys order history.
+  });
+});
+
+describe("POS active-order channel filter", () => {
+  const channels = [
+    { id: "dine", code: "DINE_IN", displayName: "Dine In" },
+    { id: "take", code: "TAKE_AWAY", displayName: "Take Away" },
+    { id: "uber", code: "UBER_EATS", displayName: "Uber Eats", deliveryProviderConnectionId: "uber-connection" },
+    { id: "glovo", code: "GLOVO", displayName: "Glovo", deliveryProviderConnectionId: "glovo-connection" },
+    { id: "custom", code: "VIP_TAKEAWAY", displayName: "VIP takeaway" },
+  ];
+  const rows = [
+    { id: "1", channel: "DINE_IN", status: "HELD" as const },
+    { id: "2", channel: "Dine-In", status: "OPEN" as const },
+    { id: "3", channel: "take", status: "READY" as const },
+    { id: "4", channel: "Uber Eats", status: "SENT_TO_KITCHEN" as const },
+    { id: "5", channel: "GLOVO", status: "HELD" as const },
+    { id: "6", channel: "VIP_TAKEAWAY", status: "OPEN" as const },
+    { id: "7", channel: "Historical channel", status: "SERVED" as const },
+    { id: "8", channel: "DINE_IN", status: "PAID" as const },
+    { id: "9", channel: "DINE_IN", status: "HELD" as const },
+  ];
+  const active = pendingPosOrders(rows, [{ orderIds: ["9"] }]);
+
+  it("filters the existing unbilled queue by configured ID, code and display name", () => {
+    const ids = (channel: string) =>
+      filterPosOrdersByChannel(active, channels, channel, false).map((order) => order.id);
+    expect(ids("dine")).toEqual(["1", "2"]);
+    expect(ids("take")).toEqual(["3"]);
+    expect(ids("uber")).toEqual(["4"]);
+    expect(ids("glovo")).toEqual(["5"]);
+    expect(ids("custom")).toEqual(["6"]);
+    expect(ids("missing")).toEqual([]);
+  });
+
+  it("shows every active order in All, including historical channels, without changing them", () => {
+    expect(filterPosOrdersByChannel(active, channels, "dine", true)).toBe(active);
+    expect(active.map((order) => order.id)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    expect(active[0]?.channel).toBe("DINE_IN");
+    expect(filterPosOrdersByChannel(active, channels, undefined, false)).toEqual([]);
+  });
+
+  it("does not guess ambiguous legacy labels or conflate marketplace providers", () => {
+    expect(resolvePosOrderChannel({ channel: "Shared" }, [
+      { id: "a", code: "A", displayName: "Shared" },
+      { id: "b", code: "B", displayName: "Shared" },
+    ])).toBeUndefined();
+    expect(resolvePosOrderChannel({ channel: "UBER_EATS" }, channels)?.id).toBe("uber");
+    expect(resolvePosOrderChannel({ channel: "Glovo" }, channels)?.id).toBe("glovo");
+  });
+
+  it("does not replace an unsaved cart when recalling another order", () => {
+    expect(mayRecallPosOrder(null, "1", true)).toBe(false);
+    expect(mayRecallPosOrder("1", "2", true)).toBe(false);
+    expect(mayRecallPosOrder("1", "1", true)).toBe(true);
+    expect(mayRecallPosOrder(null, "1", false)).toBe(true);
   });
 });
 
