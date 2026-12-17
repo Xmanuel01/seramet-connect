@@ -1768,7 +1768,9 @@ function POS() {
                   <div className="max-h-80 space-y-1 overflow-y-auto">
                     {visibleActiveOrders.length === 0 && (
                       <div className="rounded-md border border-dashed border-border px-3 py-4 text-[12px] text-muted-foreground">
-                        {showAllActiveOrders ? "No open orders." : "No open orders for this channel."}
+                        {showAllActiveOrders
+                          ? "No open orders."
+                          : "No open orders for this channel."}
                       </div>
                     )}
                     {visibleActiveOrders.map((order) => (
