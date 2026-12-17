@@ -122,7 +122,8 @@ function ActiveKDS() {
     platformState,
     role,
   } = useAppContext();
-  const { state, mutate, backendStatus } = useTransactionEngine();
+  const { state, mutate, backendStatus, pendingSyncCount, offlineStorageAvailable } =
+    useTransactionEngine();
   const { items: menuItems } = useOperationalMenu({
     tenantId: activeTenantId,
     branchId,
@@ -216,12 +217,15 @@ function ActiveKDS() {
   const canPrintProduction = profile?.kitchenMode === "KDS_AND_PRINTER";
   const canOperate =
     hasKdsWorkflow &&
-    backendStatus === "synced" &&
+    (backendStatus === "synced" || (backendStatus === "offline" && offlineStorageAvailable)) &&
     hasPermission(permissions.kitchenOperate) &&
     !history;
   const canReviewPrint = canAccessPath(moduleAccess, "/seramet-printers");
   const mayOperate = (ticket: KitchenTicket) => canOperate && !closedDays.has(ticketDay(ticket));
-  const canRecall = canOperate && hasPermission(permissions.productionAdjust);
+  // Forward station updates already have a durable, device-verified offline replay contract.
+  // Recalling a completed step is a corrective action and still requires the server.
+  const canRecall =
+    canOperate && backendStatus === "synced" && hasPermission(permissions.productionAdjust);
 
   const timedRows = visibleRows.filter(
     (ticket) =>
@@ -266,8 +270,14 @@ function ActiveKDS() {
         buildKitchenTickets(saved, configuredStations, menuItems).find(
           (row) => row.station === ticket.station,
         );
-      if (!updated || updated.state !== next || (result && "offline" in result && result.offline))
+      if (!updated || updated.state !== next)
         throw new Error("Kitchen update not confirmed. Check the ticket before retrying.");
+      // The engine queues allowlisted forward transitions before applying local state.
+      // The pending-sync indicator distinguishes them from server-confirmed changes.
+      if (result && "offline" in result && result.offline) {
+        if (recall) throw new Error("Recall requires an online connection.");
+        return;
+      }
       if (recall) {
         setRecallTicketId("");
         setRecallReason("");
@@ -300,6 +310,11 @@ function ActiveKDS() {
               {backendStatus === "offline" || backendStatus === "error" ? (
                 <Status className="bg-warning-soft text-warning">Offline</Status>
               ) : null}
+              {pendingSyncCount > 0 && (
+                <Status className="bg-warning-soft text-warning">
+                  {pendingSyncCount} pending sync
+                </Status>
+              )}
             </div>
             <p className="mt-1 text-[12px] text-muted-foreground">
               {branchLabel} · {visibleRows.length} {history ? "served" : "open"} tickets
