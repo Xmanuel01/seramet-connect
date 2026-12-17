@@ -49,7 +49,12 @@ import {
 } from "@/lib/transaction-engine";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
-import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
+import {
+  getConfigurationRepository,
+  PlatformConfigurationError,
+} from "@/platform/repositories/configuration-repository";
+import { explicitPosBranch, posDraftActions, branchReference } from "@/lib/transaction-branch-scope";
+import { structuredServerLog } from "@/server/logging";
 import { ProviderService } from "@/integrations/provider-service";
 import {
   createDefaultProviderRegistry,
@@ -1020,6 +1025,12 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       return json({ ok: false, message: error.message }, error.status);
     if (error instanceof OrderChannelValidationError)
       return json({ ok: false, code: "VALIDATION_FAILED", message: error.message }, 400);
+    if (error instanceof PlatformConfigurationError)
+      return json({
+        ok: false,
+        code: "VALIDATION_FAILED",
+        message: "The selected restaurant configuration is unavailable. Check the branch and try again.",
+      }, 400);
     if (error instanceof IntegrationError)
       return json(
         { ok: false, code: error.code, message: error.message, retryable: error.retryable },
@@ -1054,8 +1065,31 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         },
         409,
       );
-    console.error(error);
-    return json({ ok: false, message: "Seramet API failure" }, 500);
+    const suppliedCorrelation = request.headers.get("x-correlation-id");
+    const correlationId = suppliedCorrelation && /^[a-zA-Z0-9:_-]{1,128}$/.test(suppliedCorrelation)
+      ? suppliedCorrelation
+      : crypto.randomUUID();
+    structuredServerLog({
+      environment: env.SERAMET_ENVIRONMENT ?? "production",
+      operation: "api:unhandled",
+      result: "failed",
+      correlationId,
+      metadata: {
+        method: request.method,
+        // Never log request bodies, query strings, provider tokens or raw SQL errors.
+        route: url.pathname === "/api/seramet/transactions/mutate" ? "transactions/mutate" : "other",
+        errorType: error instanceof Error ? error.name : "Unknown",
+        errorCode: error && typeof error === "object" && "code" in error &&
+          typeof error.code === "string" && /^[A-Z0-9_]{1,64}$/.test(error.code)
+          ? error.code : undefined,
+      },
+    });
+    return json({
+      ok: false,
+      code: "OPERATION_UNCONFIRMED",
+      message: "Seramet could not confirm this operation. Check its status before retrying.",
+      correlationId,
+    }, 500);
   }
 }
 
@@ -1469,6 +1503,20 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     await consumeRateLimit(env, `${actor.tenantId}:${actor.id}`, sensitiveRateLimits.refund);
   }
   const current = await repo.loadState(actor.tenantId);
+  const validatePosBranch = (state: TransactionState) => {
+    if (!posDraftActions.has(body.action!)) return;
+    const payload = body.payload as { draft?: { branchId?: string; branch?: string; tenantId?: string }; orderId?: string } | undefined;
+    authorizeSerametMutation(actor, body.action!);
+    explicitPosBranch({
+      actor,
+      selectedBranchId: request.headers.get("x-seramet-branch-id"),
+      requestedScope: request.headers.get("x-seramet-branch-scope"),
+      draft: payload?.draft,
+      existing: payload?.orderId ? state.orders.find((order) => order.id === payload.orderId) : undefined,
+      existingOrderId: payload?.orderId,
+    });
+  };
+  validatePosBranch(current);
   const branches = branchesForAction(current, body.action, body.payload);
   if (
     ["setProductionStationStatus", "recallProductionStation"].includes(body.action) &&
@@ -1511,6 +1559,10 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
       requestHash,
       correlationId,
       expectedRevision: body.expectedRevision!,
+      validateTransition: (before, after) => {
+        validatePosBranch(before);
+        assertBranchSafeSnapshotReplace(before, after, actor);
+      },
       ...(actor.deviceId ? { deviceId: actor.deviceId } : {}),
     });
   } catch (error) {
@@ -1537,9 +1589,8 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     }
     throw error;
   }
-  // A replay writes nothing, and its original request already passed this check; its state is
-  // read now, so other branches' later changes would look like this command's.
-  if (!result.duplicate) assertBranchSafeSnapshotReplace(current, result.state, actor);
+  // Branch authorization runs on the repository's stable before/after state before persistence.
+  // A replay writes nothing and must not revalidate unrelated later changes.
   // Closing already commits its report/email jobs with the financial state. A later
   // optional management refresh must not turn a successful close into a failed acknowledgement.
   const closingCommand = closingMutationActions.has(body.action);
@@ -1782,15 +1833,15 @@ function branchesForAction(state: TransactionState, action: string, payload: unk
   const input = payload as Record<string, unknown> | undefined;
   const branches = new Set<string>();
   if (!input) return [];
-  const draft = input["draft"] as { branch?: string } | undefined;
+  const draft = input["draft"] as { branchId?: string; branch?: string } | undefined;
   const nestedInput = input["input"] as
-    { branch?: string; invoiceId?: string; orderId?: string; receiptId?: string } | undefined;
-  if (draft?.branch) branches.add(draft.branch);
-  if (nestedInput?.branch) branches.add(nestedInput.branch);
+    { branchId?: string; branch?: string; invoiceId?: string; orderId?: string; receiptId?: string } | undefined;
+  addBranch(branches, branchReference(draft));
+  addBranch(branches, branchReference(nestedInput));
   if (nestedInput?.receiptId)
     addBranch(
       branches,
-      state.receipts.find((receipt) => receipt.id === nestedInput.receiptId)?.branch,
+      branchReference(state.receipts.find((receipt) => receipt.id === nestedInput.receiptId)),
     );
   const invoiceId = String(input["invoiceId"] ?? "");
   const orderId = String(input["orderId"] ?? "");
@@ -1807,39 +1858,39 @@ function branchesForAction(state: TransactionState, action: string, payload: unk
   if (obligationId) {
     addBranch(
       branches,
-      state.kitchenPrintObligations?.find((item) => item.id === obligationId)?.branch,
+      branchReference(state.kitchenPrintObligations?.find((item) => item.id === obligationId)),
     );
   }
-  if (typeof input["branch"] === "string") branches.add(input["branch"]);
-  if (invoiceId) addBranch(branches, state.bills.find((item) => item.id === invoiceId)?.branch);
-  if (billId) addBranch(branches, state.bills.find((item) => item.id === billId)?.branch);
-  if (orderId) addBranch(branches, state.orders.find((item) => item.id === orderId)?.branch);
+  addBranch(branches, branchReference(input));
+  if (invoiceId) addBranch(branches, branchReference(state.bills.find((item) => item.id === invoiceId)));
+  if (billId) addBranch(branches, branchReference(state.bills.find((item) => item.id === billId)));
+  if (orderId) addBranch(branches, branchReference(state.orders.find((item) => item.id === orderId)));
   if (refundId) {
     const refund = state.refunds.find((item) => item.id === refundId);
-    addBranch(branches, refund?.branch);
-    addBranch(branches, state.receipts.find((item) => item.id === refund?.receiptId)?.branch);
+    addBranch(branches, branchReference(refund));
+    addBranch(branches, branchReference(state.receipts.find((item) => item.id === refund?.receiptId)));
   }
-  if (drawerId) addBranch(branches, state.cashDrawers.find((item) => item.id === drawerId)?.branch);
+  if (drawerId) addBranch(branches, branchReference(state.cashDrawers.find((item) => item.id === drawerId)));
   if (externalTransactionId)
     addBranch(
       branches,
-      state.externalTransactions.find((item) => item.id === externalTransactionId)?.branch,
+      branchReference(state.externalTransactions.find((item) => item.id === externalTransactionId)),
     );
-  if (paymentId) addBranch(branches, state.payments.find((item) => item.id === paymentId)?.branch);
+  if (paymentId) addBranch(branches, branchReference(state.payments.find((item) => item.id === paymentId)));
   if (purchaseOrderId)
-    addBranch(branches, state.purchaseOrders.find((item) => item.id === purchaseOrderId)?.branch);
+    addBranch(branches, branchReference(state.purchaseOrders.find((item) => item.id === purchaseOrderId)));
   if (wastageId)
-    addBranch(branches, state.wastageRecords.find((item) => item.id === wastageId)?.branch);
+    addBranch(branches, branchReference(state.wastageRecords.find((item) => item.id === wastageId)));
   if (breakageId)
-    addBranch(branches, state.breakageRecords.find((item) => item.id === breakageId)?.branch);
+    addBranch(branches, branchReference(state.breakageRecords.find((item) => item.id === breakageId)));
   if (employeeId)
-    addBranch(branches, state.employees.find((item) => item.id === employeeId)?.branch);
+    addBranch(branches, branchReference(state.employees.find((item) => item.id === employeeId)));
   if (nestedInput?.invoiceId)
-    addBranch(branches, state.bills.find((item) => item.id === nestedInput.invoiceId)?.branch);
+    addBranch(branches, branchReference(state.bills.find((item) => item.id === nestedInput.invoiceId)));
   if (nestedInput?.orderId)
-    addBranch(branches, state.orders.find((item) => item.id === nestedInput.orderId)?.branch);
+    addBranch(branches, branchReference(state.orders.find((item) => item.id === nestedInput.orderId)));
   (input["billIds"] as string[] | undefined)?.forEach((id) =>
-    addBranch(branches, state.bills.find((item) => item.id === id)?.branch),
+    addBranch(branches, branchReference(state.bills.find((item) => item.id === id))),
   );
   if (action === "replaceState") return [];
   const tenantId = state.tenantId;

@@ -433,6 +433,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const next = businessRuleErrors(() =>
       applyServerMutation(current, input.action, authoritative, input.actor),
     );
+    input.validateTransition?.(current, next);
     try {
       const revision = await this.persistState({
         state: next,

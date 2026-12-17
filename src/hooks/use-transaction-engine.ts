@@ -28,7 +28,7 @@ import {
 import { UserFacingError } from "@/lib/user-facing-error";
 
 export type BackendStatus =
-  "loading" | "synced" | "syncing" | "offline" | "reconnecting" | "conflict" | "error";
+  "loading" | "synced" | "syncing" | "offline" | "reconnecting" | "conflict" | "error" | "service-error";
 
 type PersistenceMode = "unknown" | "development" | "authoritative";
 
@@ -39,7 +39,7 @@ let probedPersistenceMode: Exclude<PersistenceMode, "unknown"> | undefined;
 const validatedSessions = new Map<string, { deviceId?: string }>();
 
 export function useTransactionEngine() {
-  const { activeTenantId, branch, branchId, role, currentUser } = useAppContext();
+  const { activeTenantId, branch, branchId, role, currentUser, isAllBranches } = useAppContext();
   const [state, setState] = useState<TransactionState>(() => createEmptyTransactionState(""));
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -534,7 +534,12 @@ export function useTransactionEngine() {
         const send = (revisionToCheck: number) =>
           authenticatedFetch("/api/seramet/transactions/mutate", {
             method: "POST",
-            headers: { ...headers, "Idempotency-Key": idempotencyKey },
+            headers: {
+              ...headers,
+              "Idempotency-Key": idempotencyKey,
+              "x-correlation-id": idempotencyKey,
+              "x-seramet-branch-scope": isAllBranches ? "ALL" : "BRANCH",
+            },
             body: JSON.stringify({
               action,
               payload,
@@ -640,9 +645,12 @@ export function useTransactionEngine() {
         }
         if (!serverConflict && scopeRef.current === requestScope) {
           const status = (error as { httpStatus?: number }).httpStatus;
-          if (status === undefined || status >= 500) {
+          if (status === undefined) {
             setBackendStatus("error");
-            posConnectivity.failure(status, !navigator.onLine);
+            posConnectivity.failure(undefined, !navigator.onLine);
+          } else if (status >= 500) {
+            // A server actually responded. This is not proof of a broken internet connection.
+            setBackendStatus("service-error");
           }
           if (status === undefined || status >= 500 || status === 401 || status === 403)
             void posConnectivity.requestVerification();
@@ -669,6 +677,7 @@ export function useTransactionEngine() {
       state,
       scopeKey,
       currentUser.deviceId,
+      isAllBranches,
       syncFromBackend,
     ],
   );

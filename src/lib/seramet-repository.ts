@@ -129,6 +129,8 @@ export function loadStateRecords(
 export type TransactionGuard = { predicate: string; bindings: unknown[] };
 export type TransactionMutationCommit = {
   guards?: TransactionGuard[];
+  // Trusted in-process API guard; never deserialized from a browser request.
+  validateTransition?: (current: TransactionState, next: TransactionState) => void;
   actor: ServerActor;
   action: string;
   payload: unknown;
@@ -229,6 +231,7 @@ export class MemoryTransactionRepository implements TransactionRepository {
     }
     const current = await this.loadState(input.actor.tenantId);
     const next = applyServerMutation(current, input.action, input.payload, input.actor);
+    input.validateTransition?.(current, next);
     await this.saveState(next, input.actor, `Mutation ${input.action}`);
     const revision = currentRevision + 1;
     memoryRevisions.set(input.actor.tenantId, revision);

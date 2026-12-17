@@ -147,7 +147,34 @@ async function digestOrder(order: TransactionOrder) {
 }
 
 function ScopedPOS() {
-  const { activeTenantId, branchId, currentUser } = useAppContext();
+  const {
+    activeTenantId, branchId, currentUser, isAllBranches, switchableBranchRecords, setBranchScope,
+  } = useAppContext();
+  if (isAllBranches) {
+    return (
+      <AppShell title="Point of sale">
+        <section className="mx-auto max-w-lg space-y-4 p-6">
+          <h1 className="text-lg font-semibold">Choose the branch for this sale</h1>
+          <p className="text-sm text-muted-foreground">
+            All Branches is for oversight. Select a restaurant branch before opening the till.
+            Any saved cart stays with its original branch.
+          </p>
+          <div className="grid gap-2">
+            {switchableBranchRecords.map((candidate) => (
+              <button
+                key={candidate.id}
+                type="button"
+                className="rounded-md border border-border bg-card px-4 py-3 text-left font-medium hover:bg-secondary"
+                onClick={() => setBranchScope({ type: "BRANCH", branchId: candidate.id })}
+              >
+                {candidate.name}
+              </button>
+            ))}
+          </div>
+        </section>
+      </AppShell>
+    );
+  }
   return (
     <POS
       key={`${activeTenantId}:${branchId}:${currentUser.id}:${currentUser.deviceId ?? "account"}`}
@@ -973,7 +1000,7 @@ function POS() {
     return {
       tenantId: activeTenantId,
       branchId,
-      branch,
+      branch: branchRecord.name,
       ...(tableNo ? { table: tableNo } : {}),
       ...linkedOrderCustomer(
         linkedCustomer,
