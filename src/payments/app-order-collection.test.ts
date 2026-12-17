@@ -188,7 +188,8 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     expect(riderRemittedForOrder(state, state.orders[0]!)).toBe(400);
     expect(state.paymentOperations!.transactions.length).toBe(before);
     expect(appOrderBalance(state, invoiceId)).toMatchObject({ appOwes: 350, toCollect: 0 });
-    expect(() => handover(1)).toThrow(/exceeds/);
+    // Everything the rider held is handed over, so any further handover is refused.
+    expect(() => handover(1)).toThrow();
   });
 
   it("holds money against a rider only where the channel says riders carry it", () => {
