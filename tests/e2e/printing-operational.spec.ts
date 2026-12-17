@@ -399,7 +399,8 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
     await cashier
       .getByRole("button", { name: new RegExp(held.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })
       .click();
-    await expect(cashier.getByText(`Order ${held.id}`, { exact: true })).toBeVisible();
+    // The cart heading shows the bare order number since the branch-local order time change.
+    await expect(cashier.getByText(held.id, { exact: true }).first()).toBeVisible();
     await cashier.getByRole("button", { name: "Place Order", exact: true }).click();
     await expect
       .poll(
