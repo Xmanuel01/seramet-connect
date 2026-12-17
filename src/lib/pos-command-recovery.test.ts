@@ -1,0 +1,42 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearPendingPosCommand, preparePosCommand, readPendingPosCommand } from "./pos-command-recovery";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function fixture() {
+  const records = new Map<string, string>();
+  vi.stubGlobal("window", {
+    sessionStorage: {
+      getItem: (key: string) => records.get(key) ?? null,
+      setItem: (key: string, value: string) => records.set(key, value),
+      removeItem: (key: string) => records.delete(key),
+    },
+  });
+  return records;
+}
+const draft = (id: string, quantity = 1) => ({
+  draft: { lines: [{ id, productId: "meal", quantity }], customerContact: "not-stored" },
+});
+
+describe("uncertain POS command recovery", () => {
+  it("reuses the exact command and original line identity after a remount", async () => {
+    const records = fixture();
+    const first = await preparePosCommand("tenant:branch:actor:device", "upsertAndSendKitchen", draft("meal-one"), 4);
+    const retry = await preparePosCommand("tenant:branch:actor:device", "upsertAndSendKitchen", draft("meal-two"), 5);
+    expect(retry.resumed).toBe(true);
+    expect(retry.pending).toEqual(first.pending);
+    expect(retry.payload).toEqual(first.payload);
+    expect([...records.values()].join("")).not.toContain("not-stored");
+  });
+  it("blocks a changed cart and isolates another branch", async () => {
+    fixture();
+    const scope = "tenant:west:actor:device";
+    const first = await preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-one"), 4);
+    await expect(preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-two", 2), 4)).rejects.toThrow(/cart has changed/);
+    expect(readPendingPosCommand("tenant:east:actor:device")).toBeNull();
+    clearPendingPosCommand(scope, "wrong-key");
+    expect(readPendingPosCommand(scope)).toEqual(first.pending);
+    clearPendingPosCommand(scope, first.pending.key);
+    expect(readPendingPosCommand(scope)).toBeNull();
+  });
+});

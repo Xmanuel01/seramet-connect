@@ -812,7 +812,7 @@ async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
   switch (job.job_type) {
     case transactionFollowupJob: {
       const plan = JSON.parse(job.payload_json) as TransactionDomainPlan;
-      const state = await createTransactionRepository(env).loadState(job.tenant_id);
+      const state = await createTransactionRepository(env.SERAMET_DB, env).loadState(job.tenant_id);
       await runtime.dispatchTransactionDomainEvents(job.tenant_id, plan, state);
       return;
     }

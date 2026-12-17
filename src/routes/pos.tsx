@@ -401,7 +401,13 @@ function POS() {
     activeMutationCount,
     offlineReplayInProgress,
     offlineStorageAvailable,
+    pendingPosCommand,
+    checkPendingPosCommand,
+    acknowledgePendingPosCommand,
   } = useTransactionEngine();
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const [confirmedCommand, setConfirmedCommand] = useState<string | null>(null);
+  const [checkingCommand, setCheckingCommand] = useState(false);
   const {
     profile,
     configurationError,
@@ -1087,8 +1093,10 @@ function POS() {
       draft,
       targetStatus,
     });
-    const order = activeOrder?.id
-      ? result?.state.orders.find((candidate) => candidate.id === activeOrder.id)
+    const returnedId = result && "orderId" in result && typeof result.orderId === "string"
+      ? result.orderId : activeOrder?.id;
+    const order = returnedId
+      ? result?.state.orders.find((candidate) => candidate.id === returnedId)
       : result?.state.orders.find((candidate) => !knownOrderIds.has(candidate.id));
     if (!order) throw new Error("Server did not return the active order");
     return order.id;
@@ -1202,15 +1210,16 @@ function POS() {
       draft,
       ...(appOrder ? { appOrder } : {}),
     });
-    kitchenOrderAcceptedRef.current = true;
     if (resultState && "offline" in resultState && resultState.offline) {
-      throw new Error(
-        "You're offline, so the kitchen hasn't got this order yet. Don't send it " +
-          "again; check it in Printers when you're back online.",
-      );
+      clearCurrentOrder("Order queued offline. Do not ring it again; check synchronization.", "warning");
+      showOrderIsland("warning", "Queued offline · kitchen not confirmed");
+      return null;
     }
-    const authoritativeOrder = activeOrder?.id
-      ? resultState?.state.orders.find((candidate) => candidate.id === activeOrder.id)
+    kitchenOrderAcceptedRef.current = true;
+    const returnedId = resultState && "orderId" in resultState && typeof resultState.orderId === "string"
+      ? resultState.orderId : activeOrder?.id;
+    const authoritativeOrder = returnedId
+      ? resultState?.state.orders.find((candidate) => candidate.id === returnedId)
       : resultState?.state.orders.find((candidate) => !knownOrderIds.has(candidate.id));
     if (!authoritativeOrder || !resultState?.state) {
       throw new Error(
@@ -1431,10 +1440,11 @@ function POS() {
         }
       } catch (error) {
         if (kitchenOrderAcceptedRef.current) {
+          clearCurrentOrder("Order saved. Review kitchen ticket status in Printers.", "warning");
           showOrderIsland("saved", "In Orders · check the ticket in Printers");
         } else {
           const reason = kitchenFailureReason(error);
-          showOrderIsland("failed", reason.text, reason.printer);
+          showOrderIsland(/unconfirmed|previous order|could not be confirmed/i.test(reason.text) ? "uncertain" : "failed", reason.text, reason.printer);
         }
       }
     });
@@ -1611,6 +1621,50 @@ function POS() {
           </div>
         </div>
 
+        {pendingPosCommand && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm">
+            <div className="min-w-0 flex-1">
+              <strong>Previous order awaiting confirmation.</strong>{" "}
+              {recoveryMessage || "Retry only the identical cart, or check whether it was already saved."}
+            </div>
+            <button type="button" disabled={checkingCommand || orderActionBusy}
+              className="rounded-md border px-3 py-2 font-semibold"
+              onClick={async () => {
+                setCheckingCommand(true);
+                setConfirmedCommand(null);
+                try {
+                  const result = await checkPendingPosCommand();
+                  if (result.outcome === "COMMITTED" && "key" in result && result.key) {
+                    setConfirmedCommand(result.key);
+                    setRecoveryMessage(`Order ${result.orderId ?? "reference"} is already saved. Review Orders or Invoices; do not recreate it.`);
+                  } else {
+                    setRecoveryMessage("No committed record confirmed yet. Retry only the identical cart; ask a manager if it has changed.");
+                  }
+                } catch (error) {
+                  setRecoveryMessage(cashierErrorMessage(error, "Unable to check the previous order."));
+                } finally { setCheckingCommand(false); }
+              }}>
+              Check previous order
+            </button>
+            {confirmedCommand === pendingPosCommand.key && (
+              <button type="button" disabled={checkingCommand || orderActionBusy}
+                className="rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground"
+                onClick={async () => {
+                  setCheckingCommand(true);
+                  try {
+                    await acknowledgePendingPosCommand(confirmedCommand);
+                    clearCurrentOrder("Previous order confirmed saved. Cart cleared.", "success");
+                    setRecoveryMessage("");
+                    setConfirmedCommand(null);
+                  } catch (error) {
+                    setRecoveryMessage(cashierErrorMessage(error, "Previous order still needs review."));
+                  } finally { setCheckingCommand(false); }
+                }}>
+                Acknowledge saved order and clear cart
+              </button>
+            )}
+          </div>
+        )}
         {printBypass && (
           <div
             role="status"

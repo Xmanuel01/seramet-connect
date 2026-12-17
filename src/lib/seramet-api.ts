@@ -1436,8 +1436,36 @@ function menuDisplayFields(payloadJson: unknown) {
 
 async function getTransactions(request: Request, env: SerametEnv, repo: TransactionRepository) {
   const actor = await authenticateSerametRequest(request, env);
-  const branchId = new URL(request.url).searchParams.get("branchId") ?? actor.branchId;
+  const params = new URL(request.url).searchParams;
+  const branchId = params.get("branchId") ?? actor.branchId;
   authorizeBranchRead(actor, actor.tenantId, branchId);
+  const commandKey = params.get("commandKey");
+  if (commandKey !== null) {
+    if (!/^command:[a-f0-9-]{36}$/i.test(commandKey) || branchId !== actor.branchId ||
+        actor.branchScope.type !== "BRANCH" || !env.SERAMET_DB)
+      throw new SerametHttpError(400, "A valid command and specific branch are required");
+    if (!actor.permissions.includes(permissions.ordersView) &&
+        !actor.permissions.includes(permissions.ordersCreate))
+      throw new SerametHttpError(403, "Order access is required");
+    const row = await env.SERAMET_DB.prepare(
+      `SELECT m.action,m.new_revision,
+              CASE WHEN length(m.response_json) <= 4096 THEN m.response_json ELSE NULL END AS receipt
+       FROM mutation_commits m
+       WHERE m.tenant_id=? AND m.idempotency_key=? AND m.actor_id=?
+         AND COALESCE(m.device_id,'')=?
+         AND EXISTS (SELECT 1 FROM audit_events a WHERE a.tenant_id=m.tenant_id
+           AND a.correlation_id=m.correlation_id AND a.entity_id=m.idempotency_key AND a.branch_id=?)`,
+    ).bind(actor.tenantId, commandKey, actor.id, actor.deviceId ?? "", branchId)
+      .first<{ action: string; new_revision: number; receipt: string | null }>();
+    if (!row || !posDraftActions.has(row.action))
+      return json({ ok: true, outcome: "UNCONFIRMED" });
+    authorizeSerametMutation(actor, row.action, actor.tenantId, branchId);
+    const receipt = JSON.parse(row.receipt ?? "{}") as { orderId?: unknown; branchId?: unknown };
+    return json({
+      ok: true, outcome: "COMMITTED", revision: row.new_revision,
+      orderId: receipt.branchId === branchId && typeof receipt.orderId === "string" ? receipt.orderId : undefined,
+    });
+  }
   const revision = await repo.revision(actor.tenantId);
   const known = new URL(request.url).searchParams.get("knownRevision");
   if (
@@ -1560,7 +1588,7 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
       expectedRevision: body.expectedRevision!,
       validateTransition: (before, after) => {
         validatePosBranch(before);
-        assertBranchSafeSnapshotReplace(before, after, actor);
+        assertMutationScope(before, after, actor);
       },
       ...(!closingMutationActions.has(body.action) && repo.authoritative && env.SERAMET_WORK_QUEUE
         ? {
@@ -1888,7 +1916,7 @@ function branchesForAction(state: TransactionState, action: string, payload: unk
       branchReference(state.kitchenPrintObligations?.find((item) => item.id === obligationId)),
     );
   }
-  addBranch(branches, branchReference(input));
+  addBranch(branches, branchReference({ branchId: input["branchId"], branch: input["branch"] }));
   if (invoiceId) addBranch(branches, branchReference(state.bills.find((item) => item.id === invoiceId)));
   if (billId) addBranch(branches, branchReference(state.bills.find((item) => item.id === billId)));
   if (orderId) addBranch(branches, branchReference(state.orders.find((item) => item.id === orderId)));
@@ -1929,6 +1957,37 @@ function branchesForAction(state: TransactionState, action: string, payload: unk
 
 function addBranch(branches: Set<string>, branch?: string) {
   if (branch) branches.add(branch);
+}
+
+// Compare actual branch-scoped records, not the whole tenant snapshot or global counters.
+function assertMutationScope(current: TransactionState, next: TransactionState, actor: ServerActor) {
+  if (current.tenantId !== actor.tenantId || next.tenantId !== actor.tenantId)
+    throw new SerametHttpError(403, "Cross-tenant mutation denied");
+  const allowed = new Set(
+    actor.branchScope.type === "ALL" && actor.permissions.includes(permissions.tenantScopeAllBranches)
+      ? actor.assignedBranchIds
+      : [actor.branchId],
+  );
+  const names = new Set(actor.assignedBranches.filter((branch) => allowed.has(branch.id)).map((branch) => branch.name));
+  const outside = (state: TransactionState) => {
+    const collections = [
+      ...Object.entries(state),
+      ...Object.entries(state.paymentOperations ?? {}).map(([key, value]) => [`payments:${key}`, value]),
+    ];
+    return collections.flatMap(([key, rows]) =>
+      Array.isArray(rows)
+        ? rows.filter((row) => {
+            if (!row || typeof row !== "object") return false;
+            if (row.tenantId && row.tenantId !== actor.tenantId) return true;
+            if (row.branchId) return !allowed.has(row.branchId);
+            return typeof row.branch === "string" && Boolean(row.branch) &&
+              !allowed.has(row.branch) && !names.has(row.branch);
+          }).map((row) => JSON.stringify([key, row]))
+        : [],
+    ).sort();
+  };
+  if (JSON.stringify(outside(current)) !== JSON.stringify(outside(next)))
+    throw new SerametHttpError(403, "This command would change records outside the authorized branch scope");
 }
 
 function assertBranchSafeSnapshotReplace(

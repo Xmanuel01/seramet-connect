@@ -217,15 +217,16 @@ export class MemoryTransactionRepository implements TransactionRepository {
   async commitMutation(input: TransactionMutationCommit): Promise<TransactionMutationResult> {
     const cached = await this.getIdempotency(input.actor.tenantId, input.idempotencyKey);
     if (cached) {
-      if (cached.requestHash !== input.requestHash) {
+      if (cached.requestHash !== input.requestHash || cached.actorId !== input.actor.id) {
         throw new Error("IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST");
       }
       // Like the database repository: the commit's own revision with the current state.
-      const result = JSON.parse(cached.responseJson) as { revision: number };
+      const result = JSON.parse(cached.responseJson) as { revision: number; orderId?: string };
       return {
         state: await this.loadState(input.actor.tenantId),
         revision: result.revision,
         duplicate: true,
+        orderId: result.orderId,
       };
     }
     if (input.guards?.length)
@@ -239,6 +240,7 @@ export class MemoryTransactionRepository implements TransactionRepository {
     const current = await this.loadState(input.actor.tenantId);
     const next = applyServerMutation(current, input.action, input.payload, input.actor);
     input.validateTransition?.(current, next);
+    const orderId = mutationOrderId(current, next, input.action, input.payload);
     await this.saveState(next, input.actor, `Mutation ${input.action}`);
     const revision = currentRevision + 1;
     memoryRevisions.set(input.actor.tenantId, revision);
@@ -248,10 +250,10 @@ export class MemoryTransactionRepository implements TransactionRepository {
       actorId: input.actor.id,
       action: input.action,
       requestHash: input.requestHash,
-      responseJson: JSON.stringify({ revision }),
+      responseJson: JSON.stringify({ revision, orderId }),
       createdAt: new Date().toISOString(),
     });
-    return { state: next, revision, duplicate: false };
+    return { state: next, revision, duplicate: false, orderId };
   }
 
   async revision(tenantId: string) {
