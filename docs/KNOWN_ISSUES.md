@@ -162,6 +162,12 @@ could not be fixed from the page that reports it.
 - **Open (owner action):** remove BAR from DISPATCH or CASHIER in production;
   the page alert stays until then. Acceptance: Printers page loads without the
   alert and a BAR ticket prints on the chosen printer.
+- **Follow-up, 2026-12-17 (branch `fix/page-error-boundary`, not released):**
+  only the root route had an error boundary, so any page error replaced the whole
+  app, navigation included. The router now has a default error component
+  (`src/components/app/PageError.tsx`): a failing page shows its message inside
+  the app's navigation, and the rest of Seramet keeps working. Guest and sign-in
+  pages show it on its own. Test: `src/components/app/PageError.test.ts`.
 
 ### KI-330-SLIP-DETAILS, 2026-12-15, medium, implemented in branch / not released
 
