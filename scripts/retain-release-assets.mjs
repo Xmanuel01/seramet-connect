@@ -26,7 +26,9 @@ async function inspect(root) {
       // Only generated public assets; do not retain source maps or release control files.
       if (/\.map$/i.test(name)) continue;
       if (
-        !/\.(?:js|mjs|css|woff2?|ttf|otf|png|jpe?g|webp|avif|svg|gif|ico|wasm|json|bin)$/i.test(name)
+        !/\.(?:js|mjs|css|woff2?|ttf|otf|png|jpe?g|webp|avif|svg|gif|ico|wasm|json|bin)$/i.test(
+          name,
+        )
       ) {
         throw new Error("UNEXPECTED_ASSET_TYPE: " + name);
       }
@@ -95,7 +97,9 @@ async function retain(previousDir, currentDir, expectedDigest) {
 // supply the digest recorded for the independently verified previous production build.
 const [command, source, destination, expectedDigest] = process.argv.slice(2);
 if (!source || !["digest", "retain"].includes(command) || (command === "retain" && !destination)) {
-  throw new Error("Usage: digest ASSETS_DIR | retain OLD_ASSETS_DIR NEW_ASSETS_DIR VERIFIED_SHA256");
+  throw new Error(
+    "Usage: digest ASSETS_DIR | retain OLD_ASSETS_DIR NEW_ASSETS_DIR VERIFIED_SHA256",
+  );
 }
 if (command === "digest") {
   const result = await inspect(resolve(source));
