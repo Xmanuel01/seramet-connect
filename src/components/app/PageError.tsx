@@ -1,9 +1,4 @@
-import {
-  Link,
-  useRouter,
-  useRouterState,
-  type ErrorComponentProps,
-} from "@tanstack/react-router";
+import { Link, useRouter, useRouterState, type ErrorComponentProps } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import { isOutsideApp } from "@/lib/page-frame";
 import { isStaleBuildError } from "@/lib/stale-build-recovery";
