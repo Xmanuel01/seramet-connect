@@ -36,7 +36,10 @@ import { activeLocale, formatMoney } from "@/lib/currency";
 import {
   acknowledgedKitchenDispatch,
   formatPosClock,
+  filterPosOrdersByChannel,
+  mayRecallPosOrder,
   pendingPosOrders,
+  resolvePosOrderChannel,
   resolvePosTimeZone,
 } from "@/lib/pos-workflow";
 import { activeKitchenPrintBypass } from "@/lib/kitchen-print-bypass";
@@ -296,6 +299,8 @@ function POS() {
   );
   const [customerSelection, setCustomerSelection] = useState<PosCustomerSelection | null>(null);
   const [activeOrdersOpen, setActiveOrdersOpen] = useState(false);
+  const [showAllActiveOrders, setShowAllActiveOrders] = useState(false);
+  const [activeOrderFilterNotice, setActiveOrderFilterNotice] = useState("");
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [selectedTableNo, setSelectedTableNo] = useState<string | null>(
     recoveredDraft?.selectedTableNo ?? null,
@@ -417,6 +422,11 @@ function POS() {
     () => pendingPosOrders(branchOrders, transactionState.bills),
     [branchOrders, transactionState.bills],
   );
+  const channelActiveOrders = useMemo(
+    () => filterPosOrdersByChannel(activePosOrders, orderChannels, selectedChannel?.id, false),
+    [activePosOrders, orderChannels, selectedChannel?.id],
+  );
+  const visibleActiveOrders = showAllActiveOrders ? activePosOrders : channelActiveOrders;
   const openTableOrders = useMemo(
     () =>
       branchOrders.filter(
@@ -587,7 +597,9 @@ function POS() {
   }, [activeOrderId, channelPreferenceKey, orderChannels, orderSource, recoveredDraft]);
 
   const chooseChannel = (id: string) => {
-    if (channelLocked) return;
+    if (activeOrderId || channelLocked || id === orderSource) return;
+    setShowAllActiveOrders(false);
+    setActiveOrderFilterNotice("");
     setDeliveryCharge(undefined);
     setAppOrderNumber("");
     setDueOnDelivery("");
@@ -677,12 +689,7 @@ function POS() {
         setBaselineEpoch((value) => value + 1);
       }
     });
-    const channel = orderChannels.find(
-      (item) =>
-        item.id === activeOrder.channel ||
-        item.code === activeOrder.channel ||
-        item.displayName === activeOrder.channel,
-    );
+    const channel = resolvePosOrderChannel(activeOrder, orderChannels);
     if (channel) setOrderSource(channel.id);
     setSelectedTableNo(activeOrder.table ?? null);
     setKitchenNote(activeOrder.kitchenNote ?? "");
@@ -1020,6 +1027,8 @@ function POS() {
     noticeType: "idle" | "success" | "warning" = "idle",
   ) => {
     setActiveOrderId(null);
+    setShowAllActiveOrders(false);
+    setActiveOrderFilterNotice("");
     hydratedOrderIdRef.current = null;
     orderBaseline.current = undefined;
     if (preferredChannelId && orderChannels.some((channel) => channel.id === preferredChannelId)) {
@@ -1657,8 +1666,14 @@ function POS() {
                   onClick={() => {
                     chooseChannel(source.id);
                   }}
-                  disabled={channelLocked && orderSource !== source.id}
-                  title={channelLocked ? "Order channel is locked after kitchen send" : undefined}
+                  disabled={Boolean(activeOrderId || channelLocked) && orderSource !== source.id}
+                  title={
+                    channelLocked
+                      ? "Order channel is locked after kitchen send"
+                      : activeOrderId
+                        ? "Close or save the active order before changing channels"
+                        : undefined
+                  }
                   className={cn(
                     "min-h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45",
                     orderSource === source.id
@@ -1671,7 +1686,12 @@ function POS() {
               ))}
               <button
                 type="button"
-                onClick={() => setActiveOrdersOpen((open) => !open)}
+                aria-expanded={activeOrdersOpen}
+                aria-controls="pos-active-orders"
+                onClick={() => {
+                  setActiveOrderFilterNotice("");
+                  setActiveOrdersOpen((open) => !open);
+                }}
                 className={cn(
                   "ml-auto inline-flex min-h-9 shrink-0 items-center gap-2 rounded-md px-3 text-[12px] font-bold transition-colors",
                   activeOrdersOpen
@@ -1682,25 +1702,103 @@ function POS() {
                 <Plus className="h-4 w-4" />
                 Orders
                 <span className="rounded bg-primary-foreground/20 px-1.5 py-0.5 text-[10px]">
-                  {activePosOrders.length}
+                  {visibleActiveOrders.length}
                 </span>
               </button>
               {activeOrdersOpen && (
-                <div className="absolute right-1 top-12 z-30 w-[min(360px,calc(100vw-2rem))] rounded-lg border border-border bg-card p-2 shadow-xl">
-                  <div className="px-2 py-1 text-[12px] font-bold">Active orders</div>
+                <div
+                  id="pos-active-orders"
+                  role="region"
+                  aria-label="Active orders"
+                  className="absolute right-1 top-full z-30 mt-1 w-[min(360px,calc(100vw-2rem))] rounded-lg border border-border bg-card p-2 shadow-xl"
+                >
+                  <div className="flex items-center justify-between px-2 py-1">
+                    <div className="text-[12px] font-bold">Active orders</div>
+                    <button
+                      type="button"
+                      aria-label="Close active orders"
+                      onClick={() => setActiveOrdersOpen(false)}
+                      className="rounded-md p-1 text-muted-foreground hover:bg-secondary"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="mb-2 grid grid-cols-2 gap-1 rounded-md bg-secondary p-1">
+                    {[
+                      {
+                        all: false,
+                        label: selectedChannel?.displayName ?? "Selected channel",
+                        count: channelActiveOrders.length,
+                      },
+                      { all: true, label: "All orders", count: activePosOrders.length },
+                    ].map((filter) => (
+                      <button
+                        key={String(filter.all)}
+                        type="button"
+                        aria-pressed={showAllActiveOrders === filter.all}
+                        onClick={() => {
+                          setShowAllActiveOrders(filter.all);
+                          setActiveOrderFilterNotice("");
+                        }}
+                        className={cn(
+                          "min-h-9 rounded-md px-2 py-1 text-[12px] font-semibold",
+                          showAllActiveOrders === filter.all
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:bg-card",
+                        )}
+                      >
+                        {filter.label} ({filter.count})
+                      </button>
+                    ))}
+                  </div>
+                  <div className="px-2 pb-2 text-[11px] text-muted-foreground">
+                    Showing {visibleActiveOrders.length}{" "}
+                    {showAllActiveOrders
+                      ? "active branch"
+                      : (selectedChannel?.displayName ?? "selected channel")}{" "}
+                    orders
+                  </div>
+                  {activeOrderFilterNotice && (
+                    <p
+                      role="alert"
+                      className="mb-2 rounded-md bg-warning-soft p-2 text-xs text-warning"
+                    >
+                      {activeOrderFilterNotice}
+                    </p>
+                  )}
                   <div className="max-h-80 space-y-1 overflow-y-auto">
-                    {activePosOrders.length === 0 && (
+                    {visibleActiveOrders.length === 0 && (
                       <div className="rounded-md border border-dashed border-border px-3 py-4 text-[12px] text-muted-foreground">
-                        No open orders.
+                        {showAllActiveOrders
+                          ? "No open orders."
+                          : "No open orders for this channel."}
                       </div>
                     )}
-                    {activePosOrders.map((order) => (
+                    {visibleActiveOrders.map((order) => (
                       <button
                         key={order.id}
                         type="button"
                         onClick={() => {
+                          if (order.id === activeOrderId) {
+                            setActiveOrdersOpen(false);
+                            return;
+                          }
+                          if (!mayRecallPosOrder(activeOrderId, order.id, hasUnsentItems)) {
+                            setActiveOrderFilterNotice(
+                              "Send or hold your unsaved items before opening another order.",
+                            );
+                            return;
+                          }
+                          if (!resolvePosOrderChannel(order, orderChannels)) {
+                            setActiveOrderFilterNotice(
+                              "This order's sales channel is not configured. Review it in Orders.",
+                            );
+                            return;
+                          }
                           hydratedOrderIdRef.current = null;
                           setActiveOrderId(order.id);
+                          setShowAllActiveOrders(false);
+                          setActiveOrderFilterNotice("");
                           setActiveOrdersOpen(false);
                         }}
                         className={cn(
@@ -1726,6 +1824,12 @@ function POS() {
                             .reduce((count, line) => count + line.quantity, 0)}{" "}
                           items · {formatMoney(order.total)}
                         </div>
+                        {showAllActiveOrders && (
+                          <div className="mt-1 text-[11px] text-muted-foreground">
+                            {resolvePosOrderChannel(order, orderChannels)?.displayName ??
+                              order.channel}
+                          </div>
+                        )}
                       </button>
                     ))}
                   </div>

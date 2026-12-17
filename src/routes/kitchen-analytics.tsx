@@ -31,12 +31,21 @@ export const Route = createFileRoute("/kitchen-analytics")({
 });
 
 function KitchenAnalytics() {
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return (
+    <KitchenAnalyticsWorkspace
+      key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`}
+    />
+  );
+}
+
+function KitchenAnalyticsWorkspace() {
   const { branchLabel, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const [periodDays, setPeriodDays] = useState<KitchenAnalyticsPeriod>(7);
   const analytics = useKitchenAnalytics(authoritative && !isAllBranches, periodDays);
-  const overview = analytics.overview;
+  const overview = analytics.overview?.periodDays === periodDays ? analytics.overview : null;
 
   return (
     <AppShell
@@ -95,21 +104,27 @@ function KitchenAnalytics() {
             <Metric label="Tickets" value={overview.summary.ticketCount} />
             <Metric
               label="Completed"
-              value={percentage(overview.summary.completionBps)}
-              suffix="%"
+              value={
+                overview.summary.ticketCount
+                  ? percentage(overview.summary.completionBps) + "%"
+                  : "—"
+              }
             />
             <Metric label="Late tickets" value={overview.summary.lateCount} />
             <Metric
               label="Late rate"
-              value={percentage(overview.summary.lateBps)}
-              suffix="%"
-              invert={overview.summary.lateBps > 1_000}
+              value={
+                overview.summary.ticketCount ? percentage(overview.summary.lateBps) + "%" : "—"
+              }
             />
             <Metric label="Average prep" value={formatDuration(overview.summary.averagePrepMs)} />
             <Metric
               label="Cookbook coverage"
-              value={percentage(overview.cookbook.coverageBps)}
-              suffix="%"
+              value={
+                overview.cookbook.recipeCount
+                  ? percentage(overview.cookbook.coverageBps) + "%"
+                  : "—"
+              }
               invert={overview.cookbook.missingCount > 0}
             />
           </div>
@@ -122,7 +137,14 @@ function KitchenAnalytics() {
               />
               <div className="grid grid-cols-2 gap-3 p-4">
                 <Info label="Tasks" value={overview.prep.taskCount} />
-                <Info label="Completion" value={percentage(overview.prep.completionBps) + "%"} />
+                <Info
+                  label="Completion"
+                  value={
+                    overview.prep.taskCount > overview.prep.dismissedCount
+                      ? percentage(overview.prep.completionBps) + "%"
+                      : "—"
+                  }
+                />
                 <Info label="Started" value={overview.prep.startedCount} />
                 <Info label="Approved" value={overview.prep.approvedCount} />
                 <Info label="Awaiting approval" value={overview.prep.awaitingApprovalCount} />
@@ -145,7 +167,7 @@ function KitchenAnalytics() {
                   value={formatBps(overview.production.averageYieldVarianceBps)}
                 />
                 <Info
-                  label="Below target >5%"
+                  label="Yield more than 5% below plan"
                   value={overview.production.belowTargetCount}
                   warning={overview.production.belowTargetCount > 0}
                 />
@@ -165,7 +187,14 @@ function KitchenAnalytics() {
                   value={overview.cookbook.missingCount}
                   warning={overview.cookbook.missingCount > 0}
                 />
-                <Info label="Coverage" value={percentage(overview.cookbook.coverageBps) + "%"} />
+                <Info
+                  label="Coverage"
+                  value={
+                    overview.cookbook.recipeCount
+                      ? percentage(overview.cookbook.coverageBps) + "%"
+                      : "—"
+                  }
+                />
               </div>
             </Panel>
           </div>

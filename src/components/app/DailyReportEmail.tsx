@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { activeLocale } from "@/lib/currency";
 import { useEffect, useState } from "react";
 import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
@@ -95,7 +96,7 @@ export function DailyReportEmail({ engine }: { engine: Engine }) {
   if (!canRead || isAllBranches) return null;
 
   const branch = repository.getBranch(activeTenantId, branchId);
-  const cutoff = Number(branch.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoff = branchCutoffMinutes(branch);
   // The rule the server checks: an email address, this branch, and report access.
   const eligible = repository.snapshot().users.filter((user) => {
     if (user.tenantId !== activeTenantId || !user.active || !user.email) return false;

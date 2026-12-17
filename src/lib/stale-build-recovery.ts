@@ -1,8 +1,8 @@
 /**
  * Each page's code is a separate file named after its content. After a deploy, a tab opened
- * earlier still asks for the previous files, which no longer exist, so opening another page
- * failed with "This page didn't load" until the browser was refreshed. These helpers recognise
- * that failure and load the current version of the app instead.
+ * earlier may still ask for previous files. Similar errors can also be caused by a network
+ * outage or a broken deployment. These helpers distinguish a confirmed release change
+ * from an unknown asset failure without automatically refreshing a working terminal.
  */
 const staleBuildPatterns = [
   /failed to fetch dynamically imported module/i,
@@ -25,37 +25,55 @@ export function isStaleBuildError(error: unknown): boolean {
   return staleBuildPatterns.some((pattern) => pattern.test(text));
 }
 
-const reloadKey = "seramet.stale-build-reload-at";
-// One automatic reload per half minute, so a file that is missing for another reason can't
-// trap the page in a reload loop.
-const reloadWindowMs = 30_000;
+export type BuildStatus = "updated" | "current" | "unknown";
 
-/** Reloads the page to pick up the current build; false when it already did so just now. */
-export function reloadForNewBuild(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    const last = Number(window.sessionStorage.getItem(reloadKey) ?? 0);
-    if (Date.now() - last < reloadWindowMs) return false;
-    window.sessionStorage.setItem(reloadKey, String(Date.now()));
-  } catch {
-    // Storage may be unavailable (private mode); reload anyway, once per page load.
-    if ((window as { __serametReloaded?: boolean }).__serametReloaded) return false;
-    (window as { __serametReloaded?: boolean }).__serametReloaded = true;
-  }
-  window.location.reload();
-  return true;
+export function compareBuildIds(current: string | null, latest: unknown): BuildStatus {
+  if (
+    !current ||
+    !/^[a-f0-9]{40}$/.test(current) ||
+    typeof latest !== "string" ||
+    !/^[a-f0-9]{40}$/.test(latest)
+  )
+    return "unknown";
+  return current === latest ? "current" : "updated";
 }
 
-let installed = false;
+/** An on-demand probe only: never poll or reload a working terminal. */
+export async function checkBuildStatus(signal: AbortSignal): Promise<BuildStatus> {
+  try {
+    const current = document
+      .querySelector('meta[name="seramet-build-id"]')
+      ?.getAttribute("content");
+    if (!current) return "unknown";
+    const response = await fetch("/__seramet/build", {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+      signal,
+    });
+    if (!response.ok) return "unknown";
+    const payload: { buildId?: unknown } = await response.json();
+    return compareBuildIds(current, payload.buildId);
+  } catch {
+    return "unknown";
+  }
+}
 
-/** Recovers when the bundler fails to preload a page's files (hovering or opening a link). */
-export function installStaleBuildRecovery() {
-  if (installed || typeof window === "undefined") return;
-  installed = true;
-  window.addEventListener("vite:preloadError", (event) => {
-    if (reloadForNewBuild()) event.preventDefault();
-  });
-  window.addEventListener("unhandledrejection", (event) => {
-    if (isStaleBuildError(event.reason)) reloadForNewBuild();
-  });
+export function recoveryUrl(href: string, now: number): string {
+  const url = new URL(href);
+  // Replace the marker on each explicit retry rather than accumulating query parameters.
+  url.searchParams.set("_seramet_recovery", String(now));
+  return url.href;
+}
+
+/** Reload only on an explicit user action. Never clear session or offline-order storage. */
+export function reloadForNewBuild(): void {
+  window.location.replace(recoveryUrl(window.location.href, Date.now()));
+}
+
+/** Observe prefetch failures without interrupting a cashier's current order. */
+export function installStaleBuildRecovery(): () => void {
+  const onPreloadError = () => console.warn("[seramet] Frontend asset preload failed");
+  window.addEventListener("vite:preloadError", onPreloadError);
+  return () => window.removeEventListener("vite:preloadError", onPreloadError);
 }

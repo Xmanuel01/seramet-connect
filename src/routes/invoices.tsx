@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { createFileRoute } from "@tanstack/react-router";
 import { recordBusinessDate, resolvePosTimeZone } from "@/lib/pos-workflow";
@@ -15,6 +16,7 @@ import { AlertTriangle, CheckCircle2, Download, FileText, Mail, MessageCircle } 
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable, SearchInput } from "@/components/app/Tabs";
+import { useReasonPrompt } from "@/components/app/ReasonDialog";
 import {
   activeLocale,
   activeTimeZone,
@@ -68,11 +70,9 @@ export const Route = createFileRoute("/invoices")({
   component: Invoices,
 });
 
-function invoiceDeliveryRecord(
-  row: BillingRecord,
-  contact: { email: string; phone: string },
-  timeZone: string,
-): InvoiceDeliveryRecord {
+// The business email and phone are the sender's, never the customer's, so they are not
+// used as a destination. WhatsApp opens without a number and the cashier picks the chat.
+function invoiceDeliveryRecord(row: BillingRecord, timeZone: string): InvoiceDeliveryRecord {
   return {
     id: row.id,
     customer: row.customer,
@@ -83,8 +83,6 @@ function invoiceDeliveryRecord(
     amount: row.total,
     paid: row.paid,
     status: row.status,
-    email: contact.email,
-    phone: contact.phone,
     lines: row.lines.map((line) => ({
       description: line.name,
       quantity: line.quantity,
@@ -183,6 +181,8 @@ function Invoices() {
   const [printPreview, setPrintPreview] = useState<PrintPreviewState | null>(null);
   const [emailInvoice, setEmailInvoice] = useState<{ id: string; scope: string } | null>(null);
   const [warning, setWarning] = useState("");
+  const [search, setSearch] = useState("");
+  const [askReason, reasonDialog] = useReasonPrompt();
   const [notice, setNotice] = useState("");
   const [statusFilter, setStatusFilter] = useState<"All" | "Paid" | "Unpaid" | "Pending">("Unpaid");
   const {
@@ -310,7 +310,7 @@ function Invoices() {
       invoice.businessDate,
       invoice.issuedAt,
       invoiceZone(invoice),
-      Number(record?.metadata["businessDayCutoffMinutes"] ?? 0),
+      branchCutoffMinutes(record),
     );
   };
   // Actions need the till's own copy (payments, orders); a row that so far has
@@ -337,6 +337,13 @@ function Invoices() {
         return row.paid < row.total && !["PENDING", "VOID"].includes(row.status);
       if (statusFilter === "Pending") return row.status === "PENDING";
       return true;
+    })
+    .filter((row) => {
+      const needle = search.trim().toLowerCase();
+      if (!needle) return true;
+      return [row.id, invoiceDisplayName(row.id), row.customer, ...row.orderIds]
+        .filter((field): field is string => typeof field === "string" && field.length > 0)
+        .some((field) => field.toLowerCase().includes(needle));
     });
   // A delivery-app invoice is open for what the customer still has to pay plus what the app
   // still owes; neither counts as an ordinary invoice payment.
@@ -347,8 +354,14 @@ function Invoices() {
   const financialRows = activeRows.filter((row) => row.status !== "VOID");
   const outstanding = financialRows.reduce((sum, row) => sum + rowOutstanding(row), 0);
   const paid = financialRows.reduce((sum, row) => sum + row.paid, 0);
+  // Overdue means past its due date and still not fully paid, not merely unpaid.
+  const overdueAt = Date.now();
   const overdue = financialRows
-    .filter((row) => row.paymentStatus !== "PAID")
+    .filter((row) => row.paymentStatus !== "PAID" && row.paid < row.total)
+    .filter((row) => {
+      const due = Date.parse(row.dueAt);
+      return Number.isFinite(due) && due < overdueAt;
+    })
     .reduce((sum, row) => sum + row.total - row.paid, 0);
   const showSettleColumn = financialRows.some(
     (row) =>
@@ -399,7 +412,7 @@ function Invoices() {
   };
 
   const downloadPdf = (invoice: BillingRecord) => {
-    const record = invoiceDeliveryRecord(invoice, identity, invoiceZone(invoice));
+    const record = invoiceDeliveryRecord(invoice, invoiceZone(invoice));
     const blob = createInvoicePdfBlob(record);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -430,7 +443,7 @@ function Invoices() {
       });
       logDelivery(
         createDeliveryLog(
-          invoiceDeliveryRecord(invoice, identity, invoiceZone(invoice)),
+          invoiceDeliveryRecord(invoice, invoiceZone(invoice)),
           "PDF",
           `Prepared ${job.template}`,
         ),
@@ -445,23 +458,36 @@ function Invoices() {
   };
 
   const openWhatsApp = (invoice: BillingRecord) => {
-    if (!identity.phone) {
-      setWarning(identityConfigurationError || "No document phone is configured for this branch.");
+    if (identityConfigurationError) {
+      setWarning(identityConfigurationError);
       return;
     }
-    const record = invoiceDeliveryRecord(invoice, identity, invoiceZone(invoice));
+    const record = invoiceDeliveryRecord(invoice, invoiceZone(invoice));
     window.open(invoiceWhatsAppLink(record), "_blank", "noopener,noreferrer");
-    logDelivery(createDeliveryLog(record, "WhatsApp", record.phone ?? "No phone"));
+    logDelivery(createDeliveryLog(record, "WhatsApp", "Chat chosen in WhatsApp"));
   };
 
-  const mergeFirstOpenBills = () => {
+  const mergeFirstOpenBills = async () => {
     if (selectedBills.length < 2) {
       setWarning("Select at least two invoices before merging.");
       return;
     }
+    const reason = await askReason({
+      title: `Merge ${selectedBills.length} invoices into one`,
+      description: "The reason is kept with the merged invoice.",
+      minLength: 8,
+      suggestions: ["Customer asked for one bill", "Table was moved and joined"],
+      confirmLabel: "Merge invoices",
+    });
+    if (!reason) return;
     const billIds = selectedBills.map((row) => row.id);
-    void mutate("mergeBills", { billIds, reason: "Customer requested one bill" });
-    setSelectedIds([]);
+    try {
+      await mutate("mergeBills", { billIds, reason });
+      setSelectedIds([]);
+      setNotice(`Merged ${billIds.length} invoices.`);
+    } catch (error) {
+      setWarning(reportError(error, "Couldn't merge these invoices. Try again."));
+    }
   };
 
   const splitFirstOpenBill = () => {
@@ -829,7 +855,7 @@ function Invoices() {
       subtitle={branchLabel}
       actions={
         <>
-          <Btn onClick={mergeFirstOpenBills}>Merge selected</Btn>
+          <Btn onClick={() => void mergeFirstOpenBills()}>Merge selected</Btn>
           <Btn disabled={!canSplit} onClick={splitFirstOpenBill}>
             Split selected
           </Btn>
@@ -889,7 +915,13 @@ function Invoices() {
         <PanelHead
           title="Invoices"
           sub={`${activeRows.length} active billing records; merged/split source records retained`}
-          right={<SearchInput placeholder="Search invoice or customer..." />}
+          right={
+            <SearchInput
+              placeholder="Search invoice or customer..."
+              value={search}
+              onChange={setSearch}
+            />
+          }
         />
         <div className="px-4 pt-3">
           <Chips
@@ -1065,7 +1097,10 @@ function Invoices() {
         </div>
       </Panel>
       <Panel className="mt-4">
-        <PanelHead title="Delivery log" />
+        <PanelHead
+          title="Delivery log"
+          sub="PDFs, previews and WhatsApp chats opened from this screen since it was loaded"
+        />
         <div className="hidden md:block">
           <DataTable cols={["Invoice", "Channel", "Destination", "Created", "Status"]}>
             {deliveryLog.map((entry) => (
@@ -1536,6 +1571,7 @@ function Invoices() {
           </div>
         </DialogContent>
       </Dialog>
+      {reasonDialog}
     </AppShell>
   );
 }

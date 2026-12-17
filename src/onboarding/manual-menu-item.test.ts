@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createManualMenuCsv } from "./manual-menu-item";
 import { menuImportHeaders } from "./menu-import-schema";
+import { manualMenuItemRequestSchema } from "./schemas";
 
 const item = {
   code: "plt-001",
@@ -67,5 +68,40 @@ describe("Manual menu creation reuses the authoritative import contract", () => 
     const csv = createManualMenuCsv({ ...item, name: "=HYPERLINK()", description: "+command" });
     expect(csv).toContain("'=HYPERLINK()");
     expect(csv).toContain("'+command");
+  });
+});
+
+describe("manualMenuItemRequestSchema optional prices", () => {
+  const base = {
+    branchId: "branch-1",
+    requestKey: "manual-request-key-0001",
+    code: "PILAU-001",
+    name: "Beef Pilau",
+    categoryCode: "PILAU",
+    basePrice: "900",
+    currency: "KES",
+    stationCode: "KITCHEN",
+  };
+
+  it("accepts blank branch and online prices as no override (form default)", () => {
+    const parsed = manualMenuItemRequestSchema.safeParse({
+      ...base,
+      branchPrice: "",
+      onlinePrice: "",
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("accepts valid override prices and rejects malformed ones", () => {
+    expect(
+      manualMenuItemRequestSchema.safeParse({ ...base, branchPrice: "950", onlinePrice: "1090.5" })
+        .success,
+    ).toBe(true);
+    expect(manualMenuItemRequestSchema.safeParse({ ...base, onlinePrice: "-5" }).success).toBe(
+      false,
+    );
+    expect(manualMenuItemRequestSchema.safeParse({ ...base, branchPrice: "abc" }).success).toBe(
+      false,
+    );
   });
 });

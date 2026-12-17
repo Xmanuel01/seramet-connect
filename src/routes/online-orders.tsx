@@ -9,6 +9,7 @@ import { OrdersWorkspaceTabs } from "@/components/app/OrdersWorkspaceTabs";
 import { OrderListFilters } from "@/components/app/OrderListFilters";
 import { initialOrderFilters, matchesOrderFilters, orderQuantity } from "@/lib/order-list-filters";
 import { businessDateForTimestamp } from "@/lib/business-date";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -33,7 +34,7 @@ function OnlineOrders() {
   const { state, syncFromBackend } = useTransactionEngine();
   const branch = branchRecords.find((record) => record.id === branchId);
   const branchTimeZone = branch?.timezone ?? timeZone;
-  const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoff = branchCutoffMinutes(branch);
   const today = businessDateForTimestamp(new Date(), branchTimeZone, cutoff);
   const [filters, setFilters] = useState(() => initialOrderFilters(today));
   const [refreshing, setRefreshing] = useState(false);

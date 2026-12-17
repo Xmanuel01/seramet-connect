@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Columns3, Database, Download, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Btn, Chips, Status, TD, TH } from "@/components/app/ui";
+import { downloadCsv } from "@/lib/csv-download";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -20,27 +21,33 @@ export type EnterpriseColumn<T> = {
   render?: (row: T) => ReactNode;
 };
 
+/** A named subset of rows. Views are only shown when the caller defines what each one means. */
+export type EnterpriseView<T> = { label: string; match: (row: T) => boolean };
+
 export function EnterpriseTable<T extends { id: string }>({
   title,
   rows,
   columns,
-  savedViews = ["All", "Needs attention", "Recently updated"],
+  views = [],
   filters = [],
   pageSize = 6,
+  exportName = "records",
   renderExpanded,
 }: {
   title?: string;
   rows: T[];
   columns: EnterpriseColumn<T>[];
-  savedViews?: string[];
+  views?: EnterpriseView<T>[];
+  /** Read-only descriptions of the scope the rows were loaded for, such as the branch. */
   filters?: string[];
   pageSize?: number;
+  /** File name stem for Export. */
+  exportName?: string;
   renderExpanded?: (row: T) => ReactNode;
 }) {
   const [query, setQuery] = useState("");
-  const [view, setView] = useState(savedViews[0] ?? "All");
+  const [view, setView] = useState<string | null>(null);
   const [sort, setSort] = useState<{ key: keyof T & string; dir: "asc" | "desc" } | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [visible, setVisible] = useState<Record<string, boolean>>(
@@ -48,11 +55,13 @@ export function EnterpriseTable<T extends { id: string }>({
   );
 
   const visibleColumns = columns.filter((col) => visible[col.key]);
+  const activeView = views.find((item) => item.label === view);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
+    const inView = activeView ? rows.filter(activeView.match) : rows;
     const result = !needle
-      ? rows
-      : rows.filter((row) =>
+      ? inView
+      : inView.filter((row) =>
           Object.values(row).some((value) => String(value).toLowerCase().includes(needle)),
         );
     if (!sort) return result;
@@ -65,12 +74,11 @@ export function EnterpriseTable<T extends { id: string }>({
           : String(av).localeCompare(String(bv));
       return sort.dir === "asc" ? cmp : -cmp;
     });
-  }, [query, rows, sort]);
+  }, [activeView, query, rows, sort]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
-  const allPageSelected = pageRows.length > 0 && pageRows.every((row) => selected.includes(row.id));
 
   const toggleSort = (key: keyof T & string) => {
     setSort((current) =>
@@ -80,10 +88,13 @@ export function EnterpriseTable<T extends { id: string }>({
     );
   };
 
-  const toggleSelected = (id: string) => {
-    setSelected((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
-    );
+  // Exports every row that matches the current view and search, not just this page, with the
+  // visible columns' stored values.
+  const exportRows = () => {
+    downloadCsv(`${exportName}.csv`, [
+      visibleColumns.map((col) => col.label),
+      ...filtered.map((row) => visibleColumns.map((col) => exportCell(row[col.key]))),
+    ]);
   };
 
   return (
@@ -124,36 +135,37 @@ export function EnterpriseTable<T extends { id: string }>({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Btn>
+        <Btn onClick={exportRows} disabled={filtered.length === 0}>
           <Download className="h-4 w-4" /> Export
         </Btn>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <div className="inline-flex rounded-md border border-border bg-secondary/50 p-0.5">
-          {savedViews.map((item) => (
-            <button
-              key={item}
-              onClick={() => setView(item)}
-              className={cn(
-                "rounded-[5px] px-2.5 py-1 text-[12px] font-semibold",
-                view === item
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {item}
-            </button>
-          ))}
+      {(views.length > 0 || filters.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+          {views.length > 0 && (
+            <div className="inline-flex rounded-md border border-border bg-secondary/50 p-0.5">
+              {[null, ...views.map((item) => item.label)].map((item) => (
+                <button
+                  key={item ?? "All"}
+                  onClick={() => {
+                    setView(item);
+                    setPage(1);
+                  }}
+                  className={cn(
+                    "rounded-[5px] px-2.5 py-1 text-[12px] font-semibold",
+                    view === item
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {item ?? "All"}
+                </button>
+              ))}
+            </div>
+          )}
+          {filters.length > 0 && <Chips items={filters} />}
         </div>
-        {filters.length > 0 && <Chips items={filters} />}
-        {selected.length > 0 && (
-          <div className="ml-auto flex items-center gap-2 text-[12px]">
-            <span className="font-semibold">{selected.length} selected</span>
-            <Btn>Bulk update</Btn>
-          </div>
-        )}
-      </div>
+      )}
 
       <div className="grid gap-3 p-3 md:hidden">
         {pageRows.length === 0 && (
@@ -177,12 +189,6 @@ export function EnterpriseTable<T extends { id: string }>({
               className="rounded-lg border border-border bg-card p-3 shadow-card"
             >
               <div className="flex items-start gap-3">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(row.id)}
-                  onChange={() => toggleSelected(row.id)}
-                  className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-primary)]"
-                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px] font-bold">
                     {primary ? renderTableValue(row, primary) : row.id}
@@ -248,21 +254,6 @@ export function EnterpriseTable<T extends { id: string }>({
         <table className="w-full min-w-[860px]">
           <thead className="sticky top-0 bg-card">
             <tr>
-              <TH className="w-10">
-                <input
-                  type="checkbox"
-                  checked={allPageSelected}
-                  onChange={() => {
-                    const ids = pageRows.map((row) => row.id);
-                    setSelected((current) =>
-                      allPageSelected
-                        ? current.filter((id) => !ids.includes(id))
-                        : Array.from(new Set([...current, ...ids])),
-                    );
-                  }}
-                  className="h-4 w-4 accent-[var(--color-primary)]"
-                />
-              </TH>
               {renderExpanded && <TH className="w-10" />}
               {visibleColumns.map((col) => (
                 <TH key={col.key} className={cn(col.align === "right" && "text-right")}>
@@ -289,7 +280,10 @@ export function EnterpriseTable<T extends { id: string }>({
           <tbody>
             {pageRows.length === 0 && (
               <tr>
-                <TD className="px-6 py-12 text-center" colSpan={visibleColumns.length + 2}>
+                <TD
+                  className="px-6 py-12 text-center"
+                  colSpan={visibleColumns.length + (renderExpanded ? 1 : 0)}
+                >
                   <Database className="mx-auto h-6 w-6 text-muted-foreground" />
                   <p className="mt-2 text-[13px] font-semibold">No records yet</p>
                   <p className="mt-1 text-[12px] text-muted-foreground">
@@ -301,14 +295,6 @@ export function EnterpriseTable<T extends { id: string }>({
             {pageRows.map((row) => (
               <Fragment key={row.id}>
                 <tr className="hover:bg-secondary/50">
-                  <TD>
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(row.id)}
-                      onChange={() => toggleSelected(row.id)}
-                      className="h-4 w-4 accent-[var(--color-primary)]"
-                    />
-                  </TD>
                   {renderExpanded && (
                     <TD>
                       <button
@@ -331,7 +317,6 @@ export function EnterpriseTable<T extends { id: string }>({
                 </tr>
                 {expanded === row.id && renderExpanded && (
                   <tr key={`${row.id}-expanded`}>
-                    <TD className="bg-secondary/30" />
                     <TD className="bg-secondary/30" />
                     <TD className="bg-secondary/30 px-4 py-3" colSpan={visibleColumns.length}>
                       {renderExpanded(row)}
@@ -358,6 +343,13 @@ export function EnterpriseTable<T extends { id: string }>({
       </div>
     </div>
   );
+}
+
+function exportCell(value: unknown): string | number {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" || typeof value === "string") return value;
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  return JSON.stringify(value);
 }
 
 function renderTableValue<T>(row: T, col: EnterpriseColumn<T>) {

@@ -1,5 +1,13 @@
 # Known issues and evidence
 
+| ID | Status | Description | Evidence / next step |
+| --- | --- | --- | --- |
+| KI-001 | Candidate validated, not deployed | Historical CI dependency audit, inventory fixture and interrupted menu-import browser failures. | [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), [#290](https://github.com/Xmanuel01/seramet-connect/pull/290); candidate-specific six checks passed on c72947e. Main-based docs PR #291 head 735690b5 failed dependency audit on 13 Dec ([CI run](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208)); cross-spawn critical/high and minimatch moderate findings, downstream checks skipped. Resolve using the separately approved stabilisation candidate, then validate exact release SHA. Do not claim production resolution. |
+| KI-002 | Baseline identity verified; UI acceptance pending | Production at 88223c7a contains #280 unchanged in src/routes/marketplace.tsx. This does not include the new HC corrections. | [#280](https://github.com/Xmanuel01/seramet-connect/pull/280), [release gate](PRODUCTION_READINESS.md), [Worker evidence](PRP_CLOUDFLARE_EVIDENCE.md). |
+| KI-003 | Reproduced; fix in review, not deployed | Owner reported marketplace integration/order-entry complexity and prior missing Uber Eats orders/connection. | Root causes and fix in [KI-003 follow-up](#ki-003-follow-up-2026-12-14-high-fix-in-review) below. Do not replay live orders. |
+| KI-330-RECEIPT-LOGO-RASTER | Fixed in branch `claude/nifty-albattani-f0v4ej`; not released, physical acceptance pending | Image-mode (raster) printers printed bills, receipts and invoices without the saved receipt logo since typeset v3 printing (96f1188). Text-mode printers were unaffected. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below. |
+| KI-330-SLIP-DETAILS | Implemented in branch `claude/nifty-albattani-f0v4ej`; not released, owner review of printed output pending | Owner reported bills, invoices and receipts print too short and sparse. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below. |
+| KI-330-PRINTERS-PAGE-CRASH | Page fix merged to main in #331 (c4cabf9); save warning in #340; production acceptance pending | Printers page showed "This page didn't load" in production when two printers claim the same station. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below. |
 | ID                         | Status                                                                                                      | Description                                                                                                                                                               | Evidence / next step                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | KI-001                     | Candidate validated, not deployed                                                                           | Historical CI dependency audit, inventory fixture and interrupted menu-import browser failures.                                                                           | [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), [#290](https://github.com/Xmanuel01/seramet-connect/pull/290); candidate-specific six checks passed on c72947e. Main-based docs PR #291 head 735690b5 failed dependency audit on 13 Dec ([CI run](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208)); cross-spawn critical/high and minimatch moderate findings, downstream checks skipped. Resolve using the separately approved stabilisation candidate, then validate exact release SHA. Do not claim production resolution. |
@@ -35,6 +43,19 @@ Still open until remaining release gates and live verification.
 10:14 UTC: #290 merged to 268fb9e4. Post-merge CI passed, native release failed
 before promotion with R2 error 10136. See [infrastructure blocker and acceptance](PRP_CLOUDFLARE_EVIDENCE.md).
 KI-001 is not verified on production. #291 validation now passes on 1c48ad02.
+
+## Audit outside marketplace | 2026-12-14
+
+Baseline `1f326aa`; tracking [#306](https://github.com/Xmanuel01/seramet-connect/issues/306). Verified in code, not yet fixed.
+
+- **HC-306-receivables-from** (Medium, Fixed in candidate): Receivables and Payables ignored the "From" date. Owner decision (2026-12-14): these are balance reports on one date. The "From" box is gone and the date reads "As of"; the server already reports as of that date.
+- **HC-306-notification-state** (Medium, Open): Notification read and mute state in `AppShell` is component state and is lost on navigation. Needs a per-user persisted table or setting. Acceptance: muted category stays muted after reload.
+- **HC-306-approvals** (Medium, Open): The approvals page lists items with no approve or reject action, and its Inventory tile also counts procurement approvals.
+- **HC-306-settings-links** (Medium, Open): Setup tiles in `settings-navigation.ts` (Taxes redirect, Chart of accounts, Approval limits and routing, Payroll, WhatsApp, Complaint SLAs) lead to features that do not exist yet. Hide them or build the features.
+- **HC-306-period-close** (Medium, Open): Period close "Finalize" is always disabled and the fiscal calendar is not used.
+- **HC-306-bank-import** (Medium, Open): Bank statement import posts to the first bank account (`payment-control.tsx` ~L388) instead of letting the user choose.
+- **HC-306-privacy-export** (Low, Open): Privacy export cannot be downloaded from the UI.
+- **HC-306-misc** (Low, Review): Enterprise Finance tab duplicates Overview; feedback NPS computed from a capped page; raw branch ids shown in some selects and a purchase-unit UUID on item detail.
 
 ### FIN-305, 2026-12-14: full day of sales could not close (fixed in #305, not deployed)
 
@@ -107,7 +128,7 @@ Inspected at a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff. Tracking [#330](https://g
   PC (PRR-330-BRIDGE-ROLLOUT); physical 58mm/80mm image-mode acceptance not
   done. Do not mark resolved until both are evidenced.
 
-### KI-330-PRINTERS-PAGE-CRASH, 2026-12-15, high, fixed in branch / not released
+### KI-330-PRINTERS-PAGE-CRASH, 2026-12-15, high, merged / production acceptance pending
 
 Observed (owner, production `pos.seramet.co.ke/seramet-printers`, browser
 console): `DISPATCH and CASHIER are both set to print BAR tickets. In Printers &
@@ -125,13 +146,22 @@ could not be fixed from the page that reports it.
 - **Evidence:** new browser test in `tests/e2e/printing-admin.spec.ts`
   ("two printers claiming the same station ...") recreates DISPATCH and
   CASHIER both on BAR; it fails without the fix (page crash) and passes with it.
-- **Open:** the printer save API (`src/server/printing-api.ts`, POST
-  `/api/seramet/printing/printers`) accepts a second printer claiming a station
-  another enabled printer already prints, which is how this state arises.
-  Rejecting or warning at save time needs an owner decision (a deliberate
-  shared station vs. fallback printers). Until merged and deployed, the owner
-  must remove BAR from one of the two printers; that is a configuration change
-  only the owner can make.
+- **Released path:** the page fix reached main through #331 (merge commit
+  c4cabf9, 2026-12-15). Whether the live Worker serves that build is not
+  verified from this session (production host not reachable here, and
+  production was reporting DATABASE_UNAVAILABLE at the time).
+- **Owner decision, 2026-12-15:** saving a printer whose station another
+  enabled printer already prints shows a warning with an option to proceed
+  ("Save anyway"), not a hard block. Implemented in #340
+  (`stationConflicts` in `src/printing/printer-configuration.ts`, form in
+  `src/components/app/PrinterAdministration.tsx`); unit test
+  `src/printing/printer-station-conflicts.test.ts` and the browser test above
+  now also cover the warning, Go back and Save anyway. The server save API
+  still accepts the shared station by design of that decision, and ticket
+  routing still refuses to print a station two printers claim.
+- **Open (owner action):** remove BAR from DISPATCH or CASHIER in production;
+  the page alert stays until then. Acceptance: Printers page loads without the
+  alert and a BAR ticket prints on the chosen printer.
 
 ### KI-330-SLIP-DETAILS, 2026-12-15, medium, implemented in branch / not released
 
@@ -286,3 +316,12 @@ exceeds the 85 s request window and the 180 s readiness loop in `scanner-worker/
 Next step: in the Cloudflare dashboard, open Containers → `seramet-file-scanner-production`
 and read the instance logs and the account plan. Acceptance: one menu upload on production
 reaches `SCANNED_CLEAN` and `STAGED`. No upload works until this is resolved.
+
+### KI-344-MANUAL-ITEM-BLANK-PRICE, 2026-12-15, high, fixed in branch / not deployed
+
+- Module: Setup → Add menu item (`src/components/app/ManualMenuItemDialog.tsx`, `src/onboarding/schemas.ts` `manualMenuItemRequestSchema`). Inspected at c4cabf9.
+- Observed: owner at Mona Swahili Restaurant, Ngong could not save "Beef Pilau" (KES 900, Kitchen); the dialog showed `branchPrice: Invalid string: must match pattern /^\d+(?:\.\d{1,3})?$/; onlinePrice: ...`. Expected: blank optional prices mean "no override" and the item saves.
+- Root cause: the dialog always sends `branchPrice: ""` and `onlinePrice: ""`; the server schema applied the money regex to the empty string. The client check (`createManualMenuCsv`) already allowed blank, so "Validate item" passed and only Save failed. Every manual item without both overrides was blocked.
+- Fix: `optionalMoneyString` accepts blank or a valid non-negative amount; malformed and negative values are still rejected. The service already maps blank to no override (`?? ""`).
+- Evidence: new cases in `src/onboarding/manual-menu-item.test.ts`; `vitest run src/onboarding` (10 files, 123 tests), `tsc --noEmit`, eslint and prettier passed locally on the branch.
+- Next step: CI on the PR, then release under existing controls. Acceptance: on production, save a manual item with both optional prices blank, and confirm a malformed price is still rejected.

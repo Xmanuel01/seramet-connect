@@ -254,7 +254,7 @@ export function ReceivablesPage() {
     .reduce((sum, row) => sum + Number(row.total_minor) - Number(row.paid_minor), 0);
   return (
     <AppShell title="Receivables" subtitle={branchLabel}>
-      <FinanceDates {...dates} refresh={result.refresh} />
+      <FinanceDates {...dates} refresh={result.refresh} asOf />
       <FinanceFetchState status={result.status} error={result.error} retry={result.refresh} />
       {data && (
         <>
@@ -264,7 +264,7 @@ export function ReceivablesPage() {
           </div>
           {data.truncated && (
             <p className="mt-3 text-[12px] text-muted-foreground">
-              Showing the first 200 unpaid invoices. Choose a shorter period to see the rest.
+              Showing the first 200 unpaid invoices. Choose an earlier date to narrow the list.
             </p>
           )}
           <Panel className="mt-4 overflow-x-auto">
@@ -353,7 +353,7 @@ export function PayablesPage() {
         )
       }
     >
-      <FinanceDates {...dates} refresh={result.refresh} />
+      <FinanceDates {...dates} refresh={result.refresh} asOf />
       <FinanceFetchState status={result.status} error={result.error} retry={result.refresh} />
       {data && (
         <>
@@ -365,7 +365,7 @@ export function PayablesPage() {
           <p className="mt-3 text-[12px] text-muted-foreground">
             Amounts are bill totals. Part-payments to suppliers aren&apos;t deducted yet.
             {data.truncated &&
-              " Showing the first 200 bills; choose a shorter period to see the rest."}
+              " Showing the first 200 bills; choose an earlier date to narrow the list."}
           </p>
           <Panel className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[700px]">

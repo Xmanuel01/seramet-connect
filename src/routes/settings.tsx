@@ -62,6 +62,7 @@ function Settings() {
     refreshAccess,
     canAccessModule,
     hasPermission,
+    currency,
   } = useAppContext();
   const tenant = platformState.tenants.find((item) => item.id === activeTenantId);
   const [active, setActive] = useState("Users and access");
@@ -938,7 +939,7 @@ function Settings() {
                       )}
                       <DeliverySettingsDialog
                         channel={channel}
-                        currency={tenant?.defaultCurrency ?? "KES"}
+                        currency={currency}
                         branches={branchRecords}
                         disabled={!canManageOrderChannels || Boolean(configSaving)}
                         onSave={(deliverySettings) =>

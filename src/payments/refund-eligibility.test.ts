@@ -70,6 +70,35 @@ describe("selected-source refund reservations", () => {
     ).toEqual(approved);
     expect(state.refunds).toHaveLength(0);
   });
+  it("requires a different verified employee for an authenticated approval", () => {
+    const { state, input } = paid();
+    const requested = TransactionEngine.requestRefund(state, input, "Cashier");
+    const refund = requested.refunds[0]!;
+    expect(() =>
+      TransactionEngine.approveRefund(requested, refund.id, "Renamed cashier", {
+        id: input.requestedById,
+        role: "Manager",
+      }),
+    ).toThrow(/different employee/);
+    const manager = { id: "manager-1", role: "Supervisor" };
+    const approved = TransactionEngine.approveRefund(requested, refund.id, "Manager", manager);
+    expect(approved.refunds[0]).toMatchObject({
+      status: "APPROVED",
+      approvedById: manager.id,
+      approvedBy: "Manager",
+    });
+    expect(approved.refunds[0]!.approvedAt).toBeTruthy();
+    expect(approved.refunds[0]!.completedAt).toBeUndefined();
+    expect(approved.payments).toEqual(requested.payments);
+    expect(TransactionEngine.approveRefund(approved, refund.id, "Manager", manager)).toEqual(
+      approved,
+    );
+    const legacy = TransactionEngine.requestRefund(state, { ...input, requestedById: undefined });
+    expect(() =>
+      TransactionEngine.approveRefund(legacy, legacy.refunds[0]!.id, "Manager", manager),
+    ).toThrow(/verified different employee/);
+  });
+
   it("rejects forged sources, wrong methods, invalid amounts and absent reasons", () => {
     const { state, input } = paid();
     for (const changed of [

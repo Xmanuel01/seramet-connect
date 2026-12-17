@@ -16,6 +16,7 @@ import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
 import { cn } from "@/lib/utils";
 import { TableManagement } from "@/guest/table-management";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 
 type ReservationRow = {
   id: string;
@@ -85,7 +86,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
     useAppContext();
   const branch = branchRecords.find((record) => record.id === branchId);
   const zone = branch?.timezone ?? timeZone;
-  const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoff = branchCutoffMinutes(branch);
   const today = useBusinessToday(cutoff, zone);
 
   const stamp = (value: string) => formatDateTime(value, undefined, undefined, zone);

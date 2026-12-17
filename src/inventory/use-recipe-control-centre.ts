@@ -142,12 +142,15 @@ export function useRecipeControlCentre(enabled: boolean) {
               payload.message ?? payload.error ?? `Recipe query failed (${response.status})`,
             );
           }
+          if (payload.library?.branchId !== selectedBranchId)
+            throw new Error("Recipe response does not match the selected branch");
           return { branchId: selectedBranchId, library: payload.library };
         }),
       );
       setData(next);
       setStatus("ready");
     } catch (cause) {
+      setData([]);
       setError(cause instanceof Error ? cause.message : "Recipe query failed");
       setStatus("error");
     }

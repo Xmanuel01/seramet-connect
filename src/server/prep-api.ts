@@ -1,6 +1,7 @@
 import { type ZodTypeAny } from "zod";
 import {
   prepAdjustSchema,
+  prepCreateSchema,
   prepApproveSchema,
   prepCompleteSchema,
   prepDismissSchema,
@@ -39,6 +40,19 @@ export async function handlePrepApi(request: Request, env: SerametEnv): Promise<
       ok: true,
       prep: await service.library(branchId, context.businessDate),
     });
+  }
+
+  if (url.pathname === "/api/seramet/prep/create" && request.method === "POST") {
+    const body = await parse<import("zod").infer<typeof prepCreateSchema>>(
+      request,
+      prepCreateSchema,
+    );
+    authorizeBranchRead(actor, actor.tenantId, body.branchId);
+    const context = await branchContext(env.SERAMET_DB, actor.tenantId, body.branchId);
+    return json(
+      { ok: true, task: await service.createManual(body.branchId, context.businessDate, body) },
+      201,
+    );
   }
 
   if (url.pathname === "/api/seramet/prep/regenerate" && request.method === "POST") {
