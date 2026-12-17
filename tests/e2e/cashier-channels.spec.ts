@@ -402,7 +402,7 @@ test("active orders follow the highlighted channel and All preserves an unsaved 
     await page.getByPlaceholder("Search dishes or scan barcode").fill("Pilot meal");
     await page.getByRole("button", { name: "Add Pilot meal to order", exact: true }).click();
     await page.getByPlaceholder("Item note").fill("Preserve this unsaved cart");
-    await page.getByRole("button", { name: /^Orders\\s+\\d+$/ }).click();
+    await page.getByRole("button", { name: /^Orders\s+\d+$/ }).click();
     const list = page.getByRole("region", { name: "Active orders" });
     const heldButton = list.getByRole("button", { name: new RegExp(held.id) });
     await expect(heldButton).toHaveCount(0);
@@ -418,14 +418,14 @@ test("active orders follow the highlighted channel and All preserves an unsaved 
     const second = (await snapshot()).state.orders.find((order) => order.channel === other.code)!;
     expect(second.lines[0]?.itemNote).toBe("Preserve this unsaved cart");
 
-    await page.getByRole("button", { name: /^Orders\\s+\\d+$/ }).click();
+    await page.getByRole("button", { name: /^Orders\s+\d+$/ }).click();
     await expect(list.getByRole("button", { name: new RegExp(second.id) })).toBeVisible();
     await expect(heldButton).toHaveCount(0);
     await list.getByRole("button", { name: /^All orders/ }).click();
     await expect(heldButton).toBeVisible();
     await list.getByRole("button", { name: "Close active orders" }).click();
     await page.getByRole("button", { name: channel.displayName, exact: true }).click();
-    await page.getByRole("button", { name: /^Orders\\s+\\d+$/ }).click();
+    await page.getByRole("button", { name: /^Orders\s+\d+$/ }).click();
     await expect(heldButton).toBeVisible();
     await expect(list.getByRole("button", { name: new RegExp(second.id) })).toHaveCount(0);
   } finally {

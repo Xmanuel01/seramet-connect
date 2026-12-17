@@ -32,7 +32,7 @@ function normalizedChannel(value: string) {
   return value
     .trim()
     .toLowerCase()
-    .replace(/[\\s_-]+/g, "");
+    .replace(/[\s_-]+/g, "");
 }
 
 /** Resolve stored channel codes, IDs and legacy display names without grouping providers. */

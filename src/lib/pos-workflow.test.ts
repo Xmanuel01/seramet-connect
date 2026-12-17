@@ -117,6 +117,13 @@ describe("POS active-order channel filter", () => {
     expect(resolvePosOrderChannel({ channel: "Glovo" }, channels)?.id).toBe("glovo");
   });
 
+  it("normalizes legacy whitespace, hyphens and case without removing letters", () => {
+    expect(resolvePosOrderChannel({ channel: "DINE IN" }, channels)?.id).toBe("dine");
+    expect(resolvePosOrderChannel({ channel: "take-away" }, channels)?.id).toBe("take");
+    expect(resolvePosOrderChannel({ channel: "UberEats" }, channels)?.id).toBe("uber");
+    expect(resolvePosOrderChannel({ channel: "Uber Eat" }, channels)).toBeUndefined();
+  });
+
   it("does not replace an unsaved cart when recalling another order", () => {
     expect(mayRecallPosOrder(null, "1", true)).toBe(false);
     expect(mayRecallPosOrder("1", "2", true)).toBe(false);
