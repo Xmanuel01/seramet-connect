@@ -596,7 +596,7 @@ function POS() {
   }, [activeOrderId, channelPreferenceKey, orderChannels, orderSource, recoveredDraft]);
 
   const chooseChannel = (id: string) => {
-    if (channelLocked || id === orderSource) return;
+    if (activeOrderId || channelLocked || id === orderSource) return;
     setShowAllActiveOrders(false);
     setActiveOrderFilterNotice("");
     setDeliveryCharge(undefined);
@@ -1665,8 +1665,14 @@ function POS() {
                   onClick={() => {
                     chooseChannel(source.id);
                   }}
-                  disabled={channelLocked && orderSource !== source.id}
-                  title={channelLocked ? "Order channel is locked after kitchen send" : undefined}
+                  disabled={Boolean(activeOrderId || channelLocked) && orderSource !== source.id}
+                  title={
+                    channelLocked
+                      ? "Order channel is locked after kitchen send"
+                      : activeOrderId
+                        ? "Close or save the active order before changing channels"
+                        : undefined
+                  }
                   className={cn(
                     "min-h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45",
                     orderSource === source.id
@@ -1718,7 +1724,11 @@ function POS() {
                   </div>
                   <div className="mb-2 grid grid-cols-2 gap-1 rounded-md bg-secondary p-1">
                     {[
-                      { all: false, label: selectedChannel?.displayName ?? "Selected channel", count: channelActiveOrders.length },
+                      {
+                        all: false,
+                        label: selectedChannel?.displayName ?? "Selected channel",
+                        count: channelActiveOrders.length,
+                      },
                       { all: true, label: "All orders", count: activePosOrders.length },
                     ].map((filter) => (
                       <button
@@ -1741,10 +1751,17 @@ function POS() {
                     ))}
                   </div>
                   <div className="px-2 pb-2 text-[11px] text-muted-foreground">
-                    Showing {visibleActiveOrders.length} {showAllActiveOrders ? "active branch" : (selectedChannel?.displayName ?? "selected channel")} orders
+                    Showing {visibleActiveOrders.length}{" "}
+                    {showAllActiveOrders
+                      ? "active branch"
+                      : (selectedChannel?.displayName ?? "selected channel")}{" "}
+                    orders
                   </div>
                   {activeOrderFilterNotice && (
-                    <p role="alert" className="mb-2 rounded-md bg-warning-soft p-2 text-xs text-warning">
+                    <p
+                      role="alert"
+                      className="mb-2 rounded-md bg-warning-soft p-2 text-xs text-warning"
+                    >
                       {activeOrderFilterNotice}
                     </p>
                   )}
@@ -1766,6 +1783,12 @@ function POS() {
                           if (!mayRecallPosOrder(activeOrderId, order.id, hasUnsentItems)) {
                             setActiveOrderFilterNotice(
                               "Send or hold your unsaved items before opening another order.",
+                            );
+                            return;
+                          }
+                          if (!resolvePosOrderChannel(order, orderChannels)) {
+                            setActiveOrderFilterNotice(
+                              "This order's sales channel is not configured. Review it in Orders.",
                             );
                             return;
                           }
@@ -1800,7 +1823,8 @@ function POS() {
                         </div>
                         {showAllActiveOrders && (
                           <div className="mt-1 text-[11px] text-muted-foreground">
-                            {resolvePosOrderChannel(order, orderChannels)?.displayName ?? order.channel}
+                            {resolvePosOrderChannel(order, orderChannels)?.displayName ??
+                              order.channel}
                           </div>
                         )}
                       </button>

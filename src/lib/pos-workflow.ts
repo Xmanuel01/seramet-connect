@@ -67,9 +67,7 @@ export function filterPosOrdersByChannel<T extends PosChannelOrder>(
 ): readonly T[] {
   if (showAll) return orders;
   if (!selectedChannelId) return [];
-  return orders.filter(
-    (order) => resolvePosOrderChannel(order, channels)?.id === selectedChannelId,
-  );
+  return orders.filter((order) => resolvePosOrderChannel(order, channels)?.id === selectedChannelId);
 }
 
 export function mayRecallPosOrder(

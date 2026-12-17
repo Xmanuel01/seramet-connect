@@ -61,8 +61,18 @@ describe("POS active-order channel filter", () => {
   const channels = [
     { id: "dine", code: "DINE_IN", displayName: "Dine In" },
     { id: "take", code: "TAKE_AWAY", displayName: "Take Away" },
-    { id: "uber", code: "UBER_EATS", displayName: "Uber Eats", deliveryProviderConnectionId: "uber-connection" },
-    { id: "glovo", code: "GLOVO", displayName: "Glovo", deliveryProviderConnectionId: "glovo-connection" },
+    {
+      id: "uber",
+      code: "UBER_EATS",
+      displayName: "Uber Eats",
+      deliveryProviderConnectionId: "uber-connection",
+    },
+    {
+      id: "glovo",
+      code: "GLOVO",
+      displayName: "Glovo",
+      deliveryProviderConnectionId: "glovo-connection",
+    },
     { id: "custom", code: "VIP_TAKEAWAY", displayName: "VIP takeaway" },
   ];
   const rows = [
@@ -97,10 +107,12 @@ describe("POS active-order channel filter", () => {
   });
 
   it("does not guess ambiguous legacy labels or conflate marketplace providers", () => {
-    expect(resolvePosOrderChannel({ channel: "Shared" }, [
-      { id: "a", code: "A", displayName: "Shared" },
-      { id: "b", code: "B", displayName: "Shared" },
-    ])).toBeUndefined();
+    expect(
+      resolvePosOrderChannel({ channel: "Shared" }, [
+        { id: "a", code: "A", displayName: "Shared" },
+        { id: "b", code: "B", displayName: "Shared" },
+      ]),
+    ).toBeUndefined();
     expect(resolvePosOrderChannel({ channel: "UBER_EATS" }, channels)?.id).toBe("uber");
     expect(resolvePosOrderChannel({ channel: "Glovo" }, channels)?.id).toBe("glovo");
   });
