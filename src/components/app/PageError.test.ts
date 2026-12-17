@@ -70,9 +70,18 @@ describe("page error boundary", () => {
     const stale = new TypeError("Failed to fetch dynamically imported module: /assets/x.js");
     const router = failingRouter(stale);
     await router.load();
-    // The page boundary rethrows; on the server nothing catches it, in the browser the root
-    // route's boundary does, which checks for a new version before offering a refresh.
-    expect(() => renderToString(createElement(RouterProvider, { router }))).toThrow(stale);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      // The page boundary rethrows instead of showing its own message. The page sits inside the
+      // Outlet's Suspense, so on the server React leaves it for the browser to render; there the
+      // error reaches the root route's boundary, which checks for a new version first.
+      const html = renderToString(createElement(RouterProvider, { router }));
+      expect(html).toContain('id="app-frame"');
+      expect(html).not.toContain("This page didn&#x27;t load");
+      expect(html).toContain("Failed to fetch dynamically imported module");
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it.each([
