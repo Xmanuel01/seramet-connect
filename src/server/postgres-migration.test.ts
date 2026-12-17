@@ -87,6 +87,16 @@ describe("PostgreSQL migration compatibility", () => {
         "SELECT COUNT(*)::int AS count FROM information_schema.triggers WHERE trigger_schema='public'",
       );
       expect(triggers.rows[0]?.count).toBeGreaterThan(120);
+      // Where the Worker's role exists, every prelude run grants it both JSON helpers, so a
+      // recreated function can never leave CRM queries with "permission denied".
+      await database.exec("CREATE ROLE seramet_runtime");
+      await database.exec("REVOKE EXECUTE ON FUNCTION json_each(TEXT) FROM PUBLIC");
+      await database.exec(postgresCompatibilityPrelude);
+      const granted = await database.query<{ each: boolean; extract: boolean }>(
+        `SELECT has_function_privilege('seramet_runtime','json_each(text)','EXECUTE') AS each,
+                has_function_privilege('seramet_runtime','json_extract(text,text)','EXECUTE') AS extract`,
+      );
+      expect(granted.rows[0]).toEqual({ each: true, extract: true });
       // Migration 0040: foreign keys ranked by production load are indexed.
       const foreignKeyIndexes = await database.query<{ indexname: string }>(
         "SELECT indexname FROM pg_indexes WHERE schemaname='public' AND indexname LIKE 'idx_%_fk'",

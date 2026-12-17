@@ -109,7 +109,7 @@ export async function buildMarketplaceMenu(
           ? { quantityAvailable: Math.max(0, Math.floor(availability.portions)) }
           : {}),
       categoryIds: [categoryId(product.category)],
-      modifierGroupIds: [],
+      modifierGroupIds: (product.modifierGroups ?? []).map((group) => group.id),
       // Sourcing approval is not permission to publish photographs to marketplaces.
       ...(product.imageUrl && !product.imageCredit?.representative
         ? { imageUrl: product.imageUrl }
@@ -145,7 +145,7 @@ export async function buildMarketplaceMenu(
       };
     }),
     items,
-    modifierGroups: [],
+    modifierGroups: marketplaceModifierGroups(input),
     metadata: {
       tenantId: input.tenant.id,
       branchId: input.branch.id,
@@ -263,6 +263,70 @@ function findMapping(
       mapping.internalId === internalId &&
       mapping.status !== "DISABLED",
   );
+}
+
+type MarketplaceModifierGroup = NormalizedMarketplaceMenu["modifierGroups"][number];
+
+/**
+ * The catalogue's modifier groups as one shared list. Delivery apps keep groups and their options
+ * as menu-wide entities, so a group or option id used by several items must mean the same thing
+ * everywhere; a menu where it does not is refused rather than published with the wrong choices.
+ */
+function marketplaceModifierGroups(input: MarketplaceMenuBuildInput): MarketplaceModifierGroup[] {
+  const groups = new Map<string, { group: MarketplaceModifierGroup; fingerprint: string }>();
+  const options = new Map<string, string>();
+  const itemIds = new Set(input.catalog.map((product) => product.id));
+  for (const product of input.catalog) {
+    const currency = product.currency ?? input.tenant.defaultCurrency;
+    for (const source of product.modifierGroups ?? []) {
+      const modifiers = source.options.map((option) => {
+        if (itemIds.has(option.id))
+          throw new Error(
+            `Modifier option "${option.name}" uses the id of a menu item; give it its own id before publishing`,
+          );
+        const mapping = findMapping(input.mappings, "MODIFIER", option.id);
+        const modifier = {
+          internalId: option.id,
+          ...(mapping?.externalId ? { externalId: mapping.externalId } : {}),
+          name: option.name,
+          price: majorFromMinor(option.priceMinor, currency),
+          available: option.available,
+          metadata: {},
+        };
+        const fingerprint = JSON.stringify([modifier.name, modifier.price, modifier.available]);
+        const seen = options.get(option.id);
+        if (seen !== undefined && seen !== fingerprint)
+          throw new Error(
+            `Modifier option "${option.name}" is set up differently on two items; make it match before publishing`,
+          );
+        options.set(option.id, fingerprint);
+        return modifier;
+      });
+      const mapping = findMapping(input.mappings, "MODIFIER_GROUP", source.id);
+      const group: MarketplaceModifierGroup = {
+        internalId: source.id,
+        ...(mapping?.externalId ? { externalId: mapping.externalId } : {}),
+        name: source.name,
+        minSelections: source.minimum,
+        maxSelections: source.maximum,
+        modifiers,
+        metadata: { required: source.required },
+      };
+      const fingerprint = JSON.stringify([
+        group.name,
+        group.minSelections,
+        group.maxSelections,
+        modifiers.map((modifier) => modifier.internalId),
+      ]);
+      const seen = groups.get(source.id);
+      if (seen && seen.fingerprint !== fingerprint)
+        throw new Error(
+          `Modifier group "${source.name}" is set up differently on two items; make it match before publishing`,
+        );
+      if (!seen) groups.set(source.id, { group, fingerprint });
+    }
+  }
+  return Array.from(groups.values(), (entry) => entry.group);
 }
 
 function categoryId(name: string) {

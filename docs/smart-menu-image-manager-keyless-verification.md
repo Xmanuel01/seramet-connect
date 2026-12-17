@@ -73,10 +73,10 @@ on POS, and desktop/tablet/mobile widths. No orders or payments are created.
 
 ## Database and release
 
-Migration `0043_shared_menu_images.sql` adds `menu_image_provider_settings` and
+Migration `0045_shared_menu_images.sql` adds `menu_image_provider_settings` and
 `menu_image_library`, source uniqueness, existing-object foreign keys and RLS with
 no anonymous/authenticated Data API policies. Schema version is 41. Initial migration
-0042 is still required where the original feature has not been released.
+0044 is still required where the original feature has not been released.
 
 Before a protected deployment: verify backup/restore evidence, run required CI,
 apply pending additive migrations, verify runtime grants and Data API denial, retain
@@ -112,7 +112,7 @@ within bounds using `SERAMET_OPENVERSE_MINUTE_LIMIT` and `SERAMET_OPENVERSE_DAIL
 docs/smart-menu-image-manager.md
 docs/smart-menu-image-manager-verification.md
 docs/smart-menu-image-manager-keyless-verification.md
-migrations/0043_shared_menu_images.sql
+migrations/0045_shared_menu_images.sql
 scripts/check-menu-photo-providers.ts
 src/components/app/PhotoCredit.tsx
 src/menu-images/image-state.ts

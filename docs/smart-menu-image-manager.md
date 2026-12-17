@@ -126,13 +126,13 @@ photo response. These counters are operational estimates, not billing records.
 
 ## Database and permissions
 
-Migration `0042_menu_image_manager.sql` adds search, history, metadata cache and
+Migration `0044_menu_image_manager.sql` adds search, history, metadata cache and
 provider-usage tables, tenant/item/object foreign keys, history/search indexes and
 an in-flight uniqueness constraint. It enables PostgreSQL RLS with no anonymous or
 authenticated Supabase Data API policies, matching this repository's Worker-only
 access architecture. Do not add public table policies or expose service-role keys.
 
-Additive migration `0043_shared_menu_images.sql` adds provider configuration and the
+Additive migration `0045_shared_menu_images.sql` adds provider configuration and the
 verified shared catalogue, with source uniqueness, object foreign keys and Worker-only
 RLS on both tables. Schema version becomes 41. The shared asset endpoint returns image
 bytes only; it does not expose the catalogue's internal tenant/object ownership columns.
@@ -204,7 +204,7 @@ disabled or increased.
 
 1. Review this feature branch and run required CI; do not push directly to main.
 2. Verify a current backup and restore evidence before the additive migration.
-3. Apply pending migrations 0042 and 0043 through the existing protected PostgreSQL migration process.
+3. Apply pending migrations 0044 and 0045 through the existing protected PostgreSQL migration process.
    Verify runtime-role access and denied Supabase Data API access in the target
    environment. SQLite tests alone are not evidence of production PostgreSQL grants.
 4. Deploy through existing release gates. Reuse current R2 and queue bindings;

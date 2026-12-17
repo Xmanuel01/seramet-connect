@@ -1,9 +1,50 @@
 import { describe, expect, it } from "vitest";
-import { restorationTime, availabilityLabel, prepCountdown, orderStage } from "./operations-view";
+import {
+  restorationTime,
+  availabilityLabel,
+  prepCountdown,
+  orderStage,
+  matchesMarketplaceReceiptDate,
+  marketplacePreparationLabel,
+} from "./operations-view";
 import type { ExternalResourceMapping } from "@/integrations/runtime/models";
 import type { TransactionState } from "@/lib/transaction-engine";
 
 describe("marketplace staff controls", () => {
+  it("filters receipt dates inclusively in the restaurant timezone", () => {
+    const receipt = "2026-12-14T22:30:00Z";
+    expect(
+      matchesMarketplaceReceiptDate(receipt, "2026-12-15", "2026-12-15", "Africa/Nairobi"),
+    ).toBe(true);
+    expect(
+      matchesMarketplaceReceiptDate(receipt, "2026-12-14", "2026-12-14", "Africa/Nairobi"),
+    ).toBe(false);
+    expect(matchesMarketplaceReceiptDate(receipt, "", "", "Africa/Nairobi")).toBe(true);
+    expect(matchesMarketplaceReceiptDate("invalid", "2026-12-14", "", "Africa/Nairobi")).toBe(
+      false,
+    );
+  });
+
+  it("keeps older unresolved orders visible without displaying growing prep delays", () => {
+    const order = {
+      status: "SENT_TO_KITCHEN",
+      externalSource: {
+        receivedAt: "2026-12-01T10:00:00Z",
+        estimatedReadyAt: "2026-12-01T10:20:00Z",
+        metadata: { acceptanceConfirmedAt: "2026-12-01T10:00:00Z" },
+      },
+    } as unknown as TransactionState["orders"][number];
+    const now = new Date("2026-12-15T12:00:00Z");
+    expect(marketplacePreparationLabel(order, now, "Africa/Nairobi", false)).toBe(
+      "Unresolved from earlier day",
+    );
+    expect(marketplacePreparationLabel(order, now, "Africa/Nairobi", true)).toBe("Closed");
+    order.externalSource!.scheduledFor = "2026-12-15T12:30:00Z";
+    expect(marketplacePreparationLabel(order, now, "Africa/Nairobi", false)).toBe(
+      "30 min remaining",
+    );
+  });
+
   it("restores at branch midnight rather than the browser's midnight", () => {
     expect(restorationTime("TODAY", new Date("2026-11-14T18:00:00Z"), "Africa/Nairobi")).toBe(
       "2026-11-14T21:00:00.000Z",

@@ -261,6 +261,7 @@ export const mutationPermission: Record<string, PermissionCode> = {
   requestRefund: permissions.paymentsRefundRequest,
   approveRefund: permissions.paymentsRefundApprove,
   rejectRefund: permissions.paymentsRefundApprove,
+  payOutRefund: permissions.paymentsRefundApprove,
   importExternalTransaction: permissions.paymentsReconcile,
   suggestReconciliation: permissions.paymentsReconcile,
   manuallyReconcile: permissions.paymentsReconcile,

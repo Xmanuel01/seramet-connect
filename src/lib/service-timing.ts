@@ -1,3 +1,4 @@
+import { businessDateForTimestamp } from "@/lib/business-date";
 import type { TransactionOrder } from "@/lib/transaction-engine";
 
 export function elapsedTime(start: string, now: number) {
@@ -43,4 +44,18 @@ export function activeTableOrders(orders: TransactionOrder[], branchId: string, 
         !["CANCELLED", "PAID", "REFUNDED"].includes(order.status),
     )
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** Only current-service-day orders run live timers. Historical open orders
+ * remain visible to staff for resolution; this is not a financial close. */
+export function isCurrentServiceDay(
+  timestamp: string,
+  today: string,
+  timeZone: string,
+  cutoffMinutes: number,
+) {
+  return (
+    Number.isFinite(Date.parse(timestamp)) &&
+    businessDateForTimestamp(timestamp, timeZone, cutoffMinutes) === today
+  );
 }

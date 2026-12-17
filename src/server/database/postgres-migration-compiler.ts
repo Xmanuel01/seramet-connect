@@ -34,6 +34,19 @@ AS $$
   FROM pg_catalog.jsonb_array_elements_text(document::pg_catalog.jsonb)
        WITH ORDINALITY AS members(element, ordinality)
 $$;
+
+-- The Worker connects as seramet_runtime. Every run grants it both helpers again, so a
+-- recreated function can never leave branch-scoped CRM queries failing with "permission
+-- denied for function json_each" (production, 2026-12-14). Databases without that role
+-- (CI, local) skip it.
+DO $grant$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'seramet_runtime') THEN
+    GRANT EXECUTE ON FUNCTION json_extract(TEXT, TEXT) TO seramet_runtime;
+    GRANT EXECUTE ON FUNCTION json_each(TEXT) TO seramet_runtime;
+  END IF;
+END
+$grant$;
 `;
 
 export function compileSqliteMigrationForPostgres(source: string): CompiledPostgresMigration {

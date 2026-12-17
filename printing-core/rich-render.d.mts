@@ -67,7 +67,17 @@ export type RichBlock =
       divider?: boolean;
       gap?: number;
     }
-  | { t: "qr"; modules: string[]; size?: number; align?: Align };
+  | { t: "qr"; modules: string[]; size?: number; align?: Align }
+  | {
+      /** A packed 1-bit image (MSB first, rows padded to bytes), base64. */
+      t: "image";
+      w: number;
+      h: number;
+      data: string;
+      maxWidth?: number;
+      align?: Align;
+      pad?: number;
+    };
 export interface RichDocument {
   v: 1;
   paper: RichPaper;
@@ -87,6 +97,18 @@ export function renderRichForProfile(
   doc: RichDocument,
   raster: { printableWidthDots: number; dpi?: number },
 ): RichBitmap;
+/** A stored receipt logo: packed 1-bit rows, base64. */
+export interface RichLogo {
+  width: number;
+  height: number;
+  data: string;
+}
+export const IMAGE_MAX_WIDTH: number;
+export const IMAGE_MAX_HEIGHT: number;
+export const LOGO_PAPER_MAX_WIDTH: Record<RichPaper, number>;
+export function fitPackedImage(image: RichBitmap, maxWidth: number, maxHeight?: number): RichBitmap;
+export function fitLogoForPaper(logo: RichLogo, paper: RichPaper): RichLogo;
+export function withLogo(doc: RichDocument, logo: RichLogo | undefined): RichDocument;
 export function richBands(
   bitmap: RichBitmap,
   maxBandHeight: number,

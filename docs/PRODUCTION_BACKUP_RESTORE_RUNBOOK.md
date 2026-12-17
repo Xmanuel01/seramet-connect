@@ -38,9 +38,9 @@ read-only queries only. These are a dated snapshot, not proof of recoverability.
 
 - 39 migrations applied (`schema_migrations` max 39), matching source before migration 0040.
 - Database size about 134 MB; 328 tables in `public`.
-- Schema `backup_test_tenants_20261126` (about 13 MB) exists. `anon`, `authenticated` and
-  `service_role` have no USAGE on it. Whether to keep it, export it off-platform or drop it is an
-  owner decision (PRR-AUDIT-BACKUP-SCHEMA); nothing here drops it.
+- Schema `backup_test_tenants_20261126` (about 13 MB) existed with no USAGE for `anon`,
+  `authenticated` or `service_role`. On the owner's instruction it was dropped from production on
+  2026-12-14 (PRR-AUDIT-BACKUP-SCHEMA); restore verification should not expect it.
 - Roles `seramet_production_backup` and `seramet_runtime` exist with LOGIN and BYPASSRLS.
 - Not readable over SQL and therefore **unverified**: the Supabase plan's daily backup recovery
   points, point-in-time recovery, and R2 versioning on `seramet-production-objects`. Read them in

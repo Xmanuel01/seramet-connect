@@ -29,11 +29,16 @@ export function ordersDashboardFinancials(
   timeZone: string,
   currency: string,
   businessDayCutoffMinutes = 0,
+  periodEndDate = periodDate,
 ): OrdersDashboardFinancials {
-  const matchesDate = (date: string | undefined, timestamp: string) =>
-    !periodDate ||
-    (date || businessDateForTimestamp(timestamp, timeZone, businessDayCutoffMinutes)) ===
-      periodDate;
+  const matchesDate = (date: string | undefined, timestamp: string) => {
+    const businessDate =
+      date || businessDateForTimestamp(timestamp, timeZone, businessDayCutoffMinutes);
+    return (
+      (!periodDate || businessDate >= periodDate) &&
+      (!periodEndDate || businessDate <= periodEndDate)
+    );
+  };
   const amount = (value: number) => parseMajorAmount(value, currency);
 
   const activeOrderValueMinor = sumMinor(

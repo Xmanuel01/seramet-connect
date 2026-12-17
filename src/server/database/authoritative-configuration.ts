@@ -67,10 +67,14 @@ const cache = new WeakMap<object, DatabaseCache>();
 // by the database it came from; otherwise every request reloaded it.
 const sharedCache = new Map<string, DatabaseCache>();
 // Without a shared revision a cached copy is trusted for 15 seconds. With one, a copy stays
-// valid until any server records a configuration change, refreshed at least every 5 minutes
-// in case something changed configuration outside the API.
+// valid until any server records a configuration change, refreshed at least every hour in case
+// something changed configuration outside the API (see "Out-of-band configuration changes" in
+// docs/RESOURCE_USAGE.md: bump configuration_revisions after a direct SQL change).
+// The safety net used to be 5 minutes. Queue jobs run minutes apart, so nearly every job
+// reloaded the whole configuration (about 26 queries) although nothing had changed; that
+// reload was the largest single share of Hyperdrive queries (TD-312).
 const cacheLifetimeMs = 15_000;
-const revisionedLifetimeMs = 5 * 60_000;
+const revisionedLifetimeMs = 60 * 60_000;
 
 const tenantScope = (tenantId: string) => `tenant:${tenantId}`;
 
@@ -407,7 +411,7 @@ export async function loadTenantConfigurationState(
     rows(
       `SELECT tenant_id,mapping_key,account_id FROM setup_account_mappings
        WHERE tenant_id=? AND branch_id IS NULL AND status='CONFIGURED' AND account_id IS NOT NULL
-         AND mapping_key IN ('CUSTOMER_RECEIVABLE','CASH','PAYMENT_CLEARING')`,
+         AND mapping_key IN ('CUSTOMER_RECEIVABLE','CASH','PAYMENT_CLEARING','REFUNDS','SALES_REVENUE')`,
     ),
   ]);
   // Methods created in onboarding or Settings carry no accounts of their own. They post to
@@ -426,9 +430,15 @@ export async function loadTenantConfigurationState(
       (method.category === "CASH"
         ? (method.cashAccountId ?? mappedAccount(method.tenantId, "CASH"))
         : mappedAccount(method.tenantId, "PAYMENT_CLEARING"));
+    // A refund gives back part of a sale: it lowers income, it does not create a debt.
+    const refunds =
+      method.refundAccountId ??
+      mappedAccount(method.tenantId, "REFUNDS") ??
+      mappedAccount(method.tenantId, "SALES_REVENUE");
     return {
       ...method,
       ...(receivable ? { receivableAccountId: receivable } : {}),
+      ...(refunds ? { refundAccountId: refunds } : {}),
       ...(settlement ? { settlementAccountId: settlement } : {}),
     };
   };

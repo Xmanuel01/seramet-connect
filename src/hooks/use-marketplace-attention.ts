@@ -108,11 +108,20 @@ export function useMarketplaceAttention() {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 15_000);
+    // A hidden tab does not poll (each poll is several database queries); it catches up as
+    // soon as it is shown again.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void load();
+    }, 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [activeTenantId, branchId, currentUser.id, enabled, sound, key]);
   return {

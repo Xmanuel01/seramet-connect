@@ -31,7 +31,7 @@ function GuestRestaurant() {
       <main>
         <section className="relative min-h-[420px] overflow-hidden bg-black sm:min-h-[480px]">
           <img
-            src={branch?.coverUrl ?? "/guest-cover.png"}
+            src={branch?.coverUrl ?? "/guest-cover.webp"}
             alt="Restaurant menu selection"
             className="absolute inset-0 h-full w-full object-cover"
           />

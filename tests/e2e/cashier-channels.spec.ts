@@ -660,7 +660,7 @@ test("dine-in POS flow: typed order, Place Order, reopen at the table, Bill, set
     const occupied = tables.getByRole("button", { name: new RegExp(`Table ${tableCode} `) });
     await expect(occupied).toContainText("Occupied");
     await occupied.click();
-    await expect(panel.getByText(`Order ${placed.id}`, { exact: true })).toBeVisible();
+    await expect(panel.getByText(placed.id, { exact: true })).toBeVisible();
     // Bill turns the order into an unpaid invoice and clears the screen.
     await page.getByRole("button", { name: "Bill Ksh 3,000", exact: true }).click();
     const confirm = page.getByRole("dialog", { name: `Bill ${placed.id}`, exact: true });

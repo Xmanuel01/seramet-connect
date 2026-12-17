@@ -80,7 +80,7 @@ Created:
 ```text
 docs/smart-menu-image-manager.md
 docs/smart-menu-image-manager-verification.md
-migrations/0042_menu_image_manager.sql
+migrations/0044_menu_image_manager.sql
 scripts/check-menu-photo-providers.ts
 src/components/app/PhotoCredit.tsx
 src/menu-images/types.ts
@@ -130,7 +130,7 @@ src/server/workers.ts
 
 See [setup and operating instructions](smart-menu-image-manager.md) for variables,
 API setup, migration, rights review, limits and rollback. Production still requires
-the normal protected review/release, backup verification, Migration 0042, target
+the normal protected review/release, backup verification, Migration 0044, target
 runtime-role verification and configuration. No direct main push is appropriate.
 
 Provider-derived dimensions/formats are preserved when needed; Commons can return

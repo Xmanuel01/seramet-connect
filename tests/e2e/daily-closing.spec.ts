@@ -116,9 +116,17 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
     await report.saveAs(resolve(".seramet/daily-closing/disposable-report.pdf"));
     for (const period of ["Monthly", "Quarterly", "Annual"]) {
       await page.getByRole("tab", { name: period, exact: true }).click();
-      await expect(
-        page.getByRole("button", { name: `Finalize ${period.toLowerCase()} period` }),
-      ).toBeDisabled();
+      if (period === "Monthly") {
+        // The current month has not ended, so it cannot be closed yet and says why.
+        await expect(page.getByRole("button", { name: "Close month", exact: true })).toBeDisabled();
+        await expect(page.getByRole("list", { name: "Month close checks" })).toContainText(
+          "Close it once its last business day is over",
+        );
+      } else {
+        await expect(
+          page.getByRole("link", { name: "Close each month on the Monthly tab" }),
+        ).toBeVisible();
+      }
       await expect(
         page.getByRole("button", { name: "Close Business Day", exact: true }),
       ).toHaveCount(0);

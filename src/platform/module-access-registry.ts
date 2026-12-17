@@ -674,7 +674,7 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
     actionPermissions: actions(permissions.auditView),
     supportedScopes: branchScopes,
     policyCode: "MODULE_ACCESS.AUDIT",
-    routes: ["/audit-trail", "/system-health"],
+    routes: ["/audit-trail", "/system-health", "/setup"],
   },
   {
     key: "users",
@@ -722,7 +722,14 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
     ),
     supportedScopes: branchScopes,
     policyCode: "MODULE_ACCESS.SETUP",
-    routes: ["/settings", "/design-system", "/branches", "/menu-import", "/seramet-setup"],
+    routes: [
+      "/settings",
+      "/design-system",
+      "/branches",
+      "/menu-import",
+      "/seramet-setup",
+      "/setup",
+    ],
   },
   {
     key: "hardware",
@@ -738,7 +745,7 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
     ),
     supportedScopes: branchScopes,
     policyCode: "MODULE_ACCESS.HARDWARE",
-    routes: ["/seramet-printers", "/seramet-setup"],
+    routes: ["/seramet-printers", "/seramet-setup", "/setup"],
   },
   {
     key: "integrations",
@@ -754,7 +761,7 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
     ),
     supportedScopes: branchScopes,
     policyCode: "MODULE_ACCESS.INTEGRATIONS",
-    routes: ["/integrations", "/marketplace"],
+    routes: ["/integrations", "/marketplace", "/setup"],
   },
   {
     key: "ai",

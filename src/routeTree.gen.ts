@@ -100,6 +100,7 @@ import { Route as SegmentsRouteImport } from './routes/segments'
 import { Route as SerametPrintersRouteImport } from './routes/seramet-printers'
 import { Route as SerametSetupRouteImport } from './routes/seramet-setup'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SetupRouteImport } from './routes/setup'
 import { Route as StaffLoginRouteImport } from './routes/staff-login'
 import { Route as StatementsRouteImport } from './routes/statements'
 import { Route as StockCountRouteImport } from './routes/stock-count'
@@ -583,6 +584,11 @@ const SettingsRoute = SettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SetupRoute = SetupRouteImport.update({
+  id: '/setup',
+  path: '/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StaffLoginRoute = StaffLoginRouteImport.update({
   id: '/staff-login',
   path: '/staff-login',
@@ -813,6 +819,7 @@ export interface FileRoutesByFullPath {
   '/seramet-printers': typeof SerametPrintersRoute
   '/seramet-setup': typeof SerametSetupRoute
   '/settings': typeof SettingsRoute
+  '/setup': typeof SetupRoute
   '/staff-login': typeof StaffLoginRoute
   '/statements': typeof StatementsRoute
   '/stock-count': typeof StockCountRoute
@@ -933,6 +940,7 @@ export interface FileRoutesByTo {
   '/seramet-printers': typeof SerametPrintersRoute
   '/seramet-setup': typeof SerametSetupRoute
   '/settings': typeof SettingsRoute
+  '/setup': typeof SetupRoute
   '/staff-login': typeof StaffLoginRoute
   '/statements': typeof StatementsRoute
   '/stock-count': typeof StockCountRoute
@@ -1053,6 +1061,7 @@ export interface FileRoutesById {
   '/seramet-printers': typeof SerametPrintersRoute
   '/seramet-setup': typeof SerametSetupRoute
   '/settings': typeof SettingsRoute
+  '/setup': typeof SetupRoute
   '/staff-login': typeof StaffLoginRoute
   '/statements': typeof StatementsRoute
   '/stock-count': typeof StockCountRoute
@@ -1175,6 +1184,7 @@ export interface FileRouteTypes {
     | '/seramet-printers'
     | '/seramet-setup'
     | '/settings'
+    | '/setup'
     | '/staff-login'
     | '/statements'
     | '/stock-count'
@@ -1295,6 +1305,7 @@ export interface FileRouteTypes {
     | '/seramet-printers'
     | '/seramet-setup'
     | '/settings'
+    | '/setup'
     | '/staff-login'
     | '/statements'
     | '/stock-count'
@@ -1414,6 +1425,7 @@ export interface FileRouteTypes {
     | '/seramet-printers'
     | '/seramet-setup'
     | '/settings'
+    | '/setup'
     | '/staff-login'
     | '/statements'
     | '/stock-count'
@@ -1535,6 +1547,7 @@ export interface RootRouteChildren {
   SerametPrintersRoute: typeof SerametPrintersRoute
   SerametSetupRoute: typeof SerametSetupRoute
   SettingsRoute: typeof SettingsRoute
+  SetupRoute: typeof SetupRoute
   StaffLoginRoute: typeof StaffLoginRoute
   StatementsRoute: typeof StatementsRoute
   StockCountRoute: typeof StockCountRoute
@@ -2197,6 +2210,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/setup': {
+      id: '/setup'
+      path: '/setup'
+      fullPath: '/setup'
+      preLoaderRoute: typeof SetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/staff-login': {
       id: '/staff-login'
       path: '/staff-login'
@@ -2503,6 +2523,7 @@ const rootRouteChildren: RootRouteChildren = {
   SerametPrintersRoute: SerametPrintersRoute,
   SerametSetupRoute: SerametSetupRoute,
   SettingsRoute: SettingsRoute,
+  SetupRoute: SetupRoute,
   StaffLoginRoute: StaffLoginRoute,
   StatementsRoute: StatementsRoute,
   StockCountRoute: StockCountRoute,

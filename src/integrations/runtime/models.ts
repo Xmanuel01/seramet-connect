@@ -24,6 +24,10 @@ export type IntegrationEvent = {
   attemptCount: number;
   lastError?: string | undefined;
   responseMetadata?: Record<string, unknown> | undefined;
+  /** Set when the webhook only names the order, so every retry fetches it from the provider. */
+  requiresOrderFetch?: boolean | undefined;
+  /** When a RETRY_PENDING inbound event is next due (exponential backoff). */
+  nextAttemptAt?: string | undefined;
   createdAt: string;
 };
 

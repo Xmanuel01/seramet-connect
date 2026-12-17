@@ -4,6 +4,7 @@ import { AppShell } from "@/components/app/AppShell";
 import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
 import { DailyClosingPanel } from "@/components/app/DailyClosingPanel";
+import { MonthClosePanel } from "@/finance/MonthClosePanel";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { FinanceFetchState, FinanceQuality, NeedsAttention } from "@/finance/finance-ui";
 import { useFinanceReport, type FinanceStatement } from "@/finance/use-finance-report";
@@ -253,7 +254,7 @@ function PeriodReview({
   return (
     <div className="space-y-4">
       <Panel>
-        <PanelHead title={`${label} review`} sub="View only" />
+        <PanelHead title={`${label} review`} />
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-end gap-3">
             <label className="grid gap-1 text-sm">
@@ -302,13 +303,19 @@ function PeriodReview({
               </div>
             );
           })}
-          <div className="flex items-center gap-1.5">
-            <Btn disabled>Finalize {label.toLowerCase()} period</Btn>
-            <InfoTip label="Why is this off?">
-              Period finalisation and accounting locks are not available until independently
-              verified. No financial records will be changed from this review.
-            </InfoTip>
-          </div>
+          {kind === "monthly" ? (
+            <MonthClosePanel month={month} />
+          ) : (
+            <div className="flex items-center gap-1.5 text-sm">
+              <Link to="/period-close" search={{ tab: "monthly" }} className="text-primary">
+                Close each month on the Monthly tab
+              </Link>
+              <InfoTip label={`How is a ${kind === "quarterly" ? "quarter" : "year"} closed?`}>
+                A {kind === "quarterly" ? "quarter" : "year"} is closed when every month in it is
+                closed. Months close in order, each once its days are closed and its books balance.
+              </InfoTip>
+            </div>
+          )}
         </div>
       </Panel>
       <Panel>

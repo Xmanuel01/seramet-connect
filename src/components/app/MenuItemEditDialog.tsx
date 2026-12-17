@@ -339,7 +339,7 @@ export function MenuItemEditDialog({
                   onChange={(event) => set("taxRuleId", event.target.value)}
                   className={inputClass}
                 >
-                  <option value="">No tax rule</option>
+                  <option value="">Business VAT rule</option>
                   {taxRules.map((rule) => (
                     <option key={rule.id} value={rule.id}>
                       {rule.label}

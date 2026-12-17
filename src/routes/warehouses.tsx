@@ -6,7 +6,7 @@ import { DataTable } from "@/components/app/Tabs";
 import { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export const Route = createFileRoute("/warehouses")({
@@ -104,7 +104,7 @@ function Warehouses() {
           label="Stocked locations"
           value={rows.filter((row) => Number(row.stocked_item_count ?? 0) > 0).length}
         />
-        <Metric label="Stock value" value={totalValue / 100} money />
+        <Metric label="Stock value" value={toMajor(totalValue)} money />
       </div>
 
       <Panel className="mt-4">
@@ -129,7 +129,7 @@ function Warehouses() {
               <TD>{row.location_type}</TD>
               <TD className="num text-right">{Number(row.stocked_item_count ?? 0)}</TD>
               <TD className="num text-right font-semibold">
-                {formatMoney(Number(row.stock_value_minor ?? 0) / 100)}
+                {formatMoney(toMajor(Number(row.stock_value_minor ?? 0)))}
               </TD>
               <TD>
                 <Status>{Number(row.active) === 1 ? "Active" : "Archived"}</Status>
