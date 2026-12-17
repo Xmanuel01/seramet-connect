@@ -74,7 +74,12 @@ export function useCookbook(enabled: boolean) {
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
 
   const refresh = useCallback(async () => {
-    if (!enabled) { setRecipes([]); setStatus("idle"); setError(""); return; }
+    if (!enabled) {
+      setRecipes([]);
+      setStatus("idle");
+      setError("");
+      return;
+    }
     setStatus("loading");
     setError("");
     try {

@@ -2510,11 +2510,14 @@ export const TransactionEngine = {
 
     validateForwardStationTransition(matchingLines, targetStatus);
     if (
-      matchingLines.every((line) =>
-        productionStatusRank((line.productionStatus ?? "NEW") as Exclude<ProductionStatus, "CANCELLED">) >=
-        productionStatusRank(targetStatus),
+      matchingLines.every(
+        (line) =>
+          productionStatusRank(
+            (line.productionStatus ?? "NEW") as Exclude<ProductionStatus, "CANCELLED">,
+          ) >= productionStatusRank(targetStatus),
       )
-    ) return state;
+    )
+      return state;
 
     const before = order.status;
     const stamp = now();
@@ -2584,7 +2587,9 @@ export const TransactionEngine = {
     if (normalizedReason.length < 4) throw new Error("A rework reason is required");
 
     const matchingLines = order.lines.filter(
-      (line) => line.productionStation === station && line.productionStatus !== "CANCELLED" &&
+      (line) =>
+        line.productionStation === station &&
+        line.productionStatus !== "CANCELLED" &&
         isDispatchedProductionLine(order, line),
     );
     if (matchingLines.length === 0) {

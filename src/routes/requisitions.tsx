@@ -36,7 +36,11 @@ function RequisitionEntry() {
 
 function Requisitions() {
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
-  return <RequisitionWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+  return (
+    <RequisitionWorkspace
+      key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`}
+    />
+  );
 }
 
 function RequisitionWorkspace() {
@@ -123,8 +127,17 @@ function RequisitionWorkspace() {
           </Btn>
           <Btn
             variant="primary"
-            disabled={!authoritative || control.status !== "ready" || busy || isAllBranches || !hasPermission(permissions.procurementRequisitionCreate)}
-            onClick={() => { requestId.current = crypto.randomUUID(); setCreateOpen(true); }}
+            disabled={
+              !authoritative ||
+              control.status !== "ready" ||
+              busy ||
+              isAllBranches ||
+              !hasPermission(permissions.procurementRequisitionCreate)
+            }
+            onClick={() => {
+              requestId.current = crypto.randomUUID();
+              setCreateOpen(true);
+            }}
           >
             <Plus className="h-4 w-4" /> New requisition
           </Btn>
@@ -254,7 +267,14 @@ function RequisitionWorkspace() {
                   )}
                   <Btn
                     variant="primary"
-                    disabled={!authoritative || control.status !== "ready" || busy || isAllBranches || !hasPermission(permissions.procurementRequisitionApprove) || selected.status !== "SUBMITTED"}
+                    disabled={
+                      !authoritative ||
+                      control.status !== "ready" ||
+                      busy ||
+                      isAllBranches ||
+                      !hasPermission(permissions.procurementRequisitionApprove) ||
+                      selected.status !== "SUBMITTED"
+                    }
                     onClick={() => setApproveOpen(true)}
                   >
                     <ClipboardCheck className="h-4 w-4" /> Approve
@@ -278,7 +298,11 @@ function RequisitionWorkspace() {
         busy={busy}
         onSubmit={(body) =>
           run(
-            () => control.command("/api/seramet/procurement/requisitions", { ...(body as Record<string, unknown>), id: requestId.current }),
+            () =>
+              control.command("/api/seramet/procurement/requisitions", {
+                ...(body as Record<string, unknown>),
+                id: requestId.current,
+              }),
             "Requisition submitted for approval.",
           ).then((succeeded) => {
             if (succeeded) setCreateOpen(false);
@@ -370,13 +394,24 @@ function CreateRequisitionDialog({
     Boolean(data?.warehouses.some((row) => row.id === warehouseId && row.active)) &&
     normalized.length > 0 &&
     new Set(normalized.map((line) => line.itemId)).size === normalized.length &&
-    normalized.every((line) => line.item && line.unitId && Number.isSafeInteger(Math.round(line.quantityNumber * 1_000_000)) && Math.round(line.quantityNumber * 1_000_000) > 0);
+    normalized.every(
+      (line) =>
+        line.item &&
+        line.unitId &&
+        Number.isSafeInteger(Math.round(line.quantityNumber * 1_000_000)) &&
+        Math.round(line.quantityNumber * 1_000_000) > 0,
+    );
 
   const updateLine = (key: string, patch: Partial<DraftLine>) =>
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>New purchase requisition</DialogTitle>
@@ -551,7 +586,12 @@ function ApproveRequisitionDialog({
     if (!open) setReason("");
   }, [open]);
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Approve {requisition?.requisition_number ?? "requisition"}</DialogTitle>

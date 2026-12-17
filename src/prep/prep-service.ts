@@ -86,7 +86,9 @@ export class PrepService {
         "Prep writes require a transactional database connection",
       );
     }
-    return this.db.transaction((database) => operation(new PrepService(database, this.actor, true)));
+    return this.db.transaction((database) =>
+      operation(new PrepService(database, this.actor, true)),
+    );
   }
 
   async library(branchId: string, businessDate: string) {
@@ -134,13 +136,16 @@ export class PrepService {
         )
         .bind(this.actor.tenantId, branchId)
         .all<Record<string, unknown>>(),
-      this.db.prepare(
-        "SELECT r.id,r.name,u.symbol AS yield_unit_symbol FROM recipes r" +
-        " JOIN recipe_versions rv ON rv.tenant_id=r.tenant_id AND rv.id=r.current_version_id AND rv.active=1" +
-        " JOIN inventory_items i ON i.tenant_id=r.tenant_id AND i.id=r.production_item_id AND i.active=1" +
-        " LEFT JOIN unit_definitions u ON u.tenant_id=rv.tenant_id AND u.id=rv.yield_unit_id" +
-        " WHERE r.tenant_id=? AND r.active=1 AND (r.branch_override_id IS NULL OR r.branch_override_id=?) ORDER BY r.name",
-      ).bind(this.actor.tenantId, branchId).all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          "SELECT r.id,r.name,u.symbol AS yield_unit_symbol FROM recipes r" +
+            " JOIN recipe_versions rv ON rv.tenant_id=r.tenant_id AND rv.id=r.current_version_id AND rv.active=1" +
+            " JOIN inventory_items i ON i.tenant_id=r.tenant_id AND i.id=r.production_item_id AND i.active=1" +
+            " LEFT JOIN unit_definitions u ON u.tenant_id=rv.tenant_id AND u.id=rv.yield_unit_id" +
+            " WHERE r.tenant_id=? AND r.active=1 AND (r.branch_override_id IS NULL OR r.branch_override_id=?) ORDER BY r.name",
+        )
+        .bind(this.actor.tenantId, branchId)
+        .all<Record<string, unknown>>(),
     ]);
 
     const tasks = [];
@@ -156,41 +161,85 @@ export class PrepService {
     };
   }
 
-  async createManual(branchId: string, businessDate: string, input: {
-    recipeId: string; targetQuantityMicro: number; stationId?: string | null;
-    dueAt?: string | null; reason: string;
-  }): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
-    if (!this.atomicScope) return this.atomic((service) => service.createManual(branchId, businessDate, input));
+  async createManual(
+    branchId: string,
+    businessDate: string,
+    input: {
+      recipeId: string;
+      targetQuantityMicro: number;
+      stationId?: string | null;
+      dueAt?: string | null;
+      reason: string;
+    },
+  ): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope)
+      return this.atomic((service) => service.createManual(branchId, businessDate, input));
     this.require(permissions.productionPlan);
     authorizeBranchRead(this.actor, this.actor.tenantId, branchId);
     if (this.actor.branchId !== branchId)
-      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the prep task’s branch first");
+      throw new ServerOperationError(
+        "PERMISSION_DENIED",
+        403,
+        "Select the prep task’s branch first",
+      );
     assertPositiveInteger(input.targetQuantityMicro, "Prep target");
     await this.assertStation(branchId, input.stationId ?? null);
-    const recipe = await this.db.prepare(
-      "SELECT r.current_version_id,r.production_item_id FROM recipes r" +
-      " JOIN recipe_versions rv ON rv.tenant_id=r.tenant_id AND rv.id=r.current_version_id AND rv.active=1" +
-      " JOIN inventory_items i ON i.tenant_id=r.tenant_id AND i.id=r.production_item_id AND i.active=1" +
-      " WHERE r.tenant_id=? AND r.id=? AND r.active=1 AND (r.branch_override_id IS NULL OR r.branch_override_id=?)",
-    ).bind(this.actor.tenantId, input.recipeId, branchId)
+    const recipe = await this.db
+      .prepare(
+        "SELECT r.current_version_id,r.production_item_id FROM recipes r" +
+          " JOIN recipe_versions rv ON rv.tenant_id=r.tenant_id AND rv.id=r.current_version_id AND rv.active=1" +
+          " JOIN inventory_items i ON i.tenant_id=r.tenant_id AND i.id=r.production_item_id AND i.active=1" +
+          " WHERE r.tenant_id=? AND r.id=? AND r.active=1 AND (r.branch_override_id IS NULL OR r.branch_override_id=?)",
+      )
+      .bind(this.actor.tenantId, input.recipeId, branchId)
       .first<{ current_version_id: string; production_item_id: string }>();
-    if (!recipe) throw new ServerOperationError("VALIDATION_FAILED", 404, "Select an active production recipe for this branch");
+    if (!recipe)
+      throw new ServerOperationError(
+        "VALIDATION_FAILED",
+        404,
+        "Select an active production recipe for this branch",
+      );
     const id = "prep:" + branchId + ":" + businessDate + ":" + input.recipeId;
     const stamp = new Date().toISOString();
-    const inserted = await this.db.prepare(
-      "INSERT INTO production_prep_recommendations" +
-      " (tenant_id,id,branch_id,business_date,recipe_id,recipe_version_id,output_item_id," +
-      "forecast_required_minor,prepared_available_minor,safety_buffer_minor,recommended_batch_minor," +
-      "target_quantity_minor,due_at,station_id,status,quality,explanation_json,adjustment_reason,generated_at,updated_at)" +
-      " VALUES (?,?,?,?,?,?,?,0,0,0,?,?,?,?,'ADJUSTED','INSUFFICIENT_DATA',?,?,?,?)" +
-      " ON CONFLICT(tenant_id,branch_id,business_date,recipe_id) DO NOTHING",
-    ).bind(this.actor.tenantId,id,branchId,businessDate,input.recipeId,recipe.current_version_id,
-      recipe.production_item_id,input.targetQuantityMicro,input.targetQuantityMicro,input.dueAt ?? null,
-      input.stationId ?? null,JSON.stringify({demandSource:"MANUAL"}),input.reason,stamp,stamp).run();
+    const inserted = await this.db
+      .prepare(
+        "INSERT INTO production_prep_recommendations" +
+          " (tenant_id,id,branch_id,business_date,recipe_id,recipe_version_id,output_item_id," +
+          "forecast_required_minor,prepared_available_minor,safety_buffer_minor,recommended_batch_minor," +
+          "target_quantity_minor,due_at,station_id,status,quality,explanation_json,adjustment_reason,generated_at,updated_at)" +
+          " VALUES (?,?,?,?,?,?,?,0,0,0,?,?,?,?,'ADJUSTED','INSUFFICIENT_DATA',?,?,?,?)" +
+          " ON CONFLICT(tenant_id,branch_id,business_date,recipe_id) DO NOTHING",
+      )
+      .bind(
+        this.actor.tenantId,
+        id,
+        branchId,
+        businessDate,
+        input.recipeId,
+        recipe.current_version_id,
+        recipe.production_item_id,
+        input.targetQuantityMicro,
+        input.targetQuantityMicro,
+        input.dueAt ?? null,
+        input.stationId ?? null,
+        JSON.stringify({ demandSource: "MANUAL" }),
+        input.reason,
+        stamp,
+        stamp,
+      )
+      .run();
     if (Number(inserted.meta?.changes ?? 0) !== 1) {
-      throw new ServerOperationError("CONFLICT",409,"A prep task already exists for this recipe today. Adjust the existing task or use Production for another run.");
+      throw new ServerOperationError(
+        "CONFLICT",
+        409,
+        "A prep task already exists for this recipe today. Adjust the existing task or use Production for another run.",
+      );
     }
-    await this.audit("PREP_RECOMMENDATION_CREATED",id,branchId,stamp,{source:"MANUAL",targetQuantityMicro:input.targetQuantityMicro,reason:input.reason});
+    await this.audit("PREP_RECOMMENDATION_CREATED", id, branchId, stamp, {
+      source: "MANUAL",
+      targetQuantityMicro: input.targetQuantityMicro,
+      reason: input.reason,
+    });
     return this.serializeTask(await this.recommendation(id));
   }
 
@@ -247,7 +296,8 @@ export class PrepService {
     recommendationId: string,
     input: { expectedRevision: number; warehouseId: string },
   ): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
-    if (!this.atomicScope) return this.atomic((service) => service.approve(recommendationId, input));
+    if (!this.atomicScope)
+      return this.atomic((service) => service.approve(recommendationId, input));
     this.require(permissions.productionPlan);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
@@ -310,13 +360,18 @@ export class PrepService {
     return this.serializeTask(await this.recommendation(recommendationId));
   }
 
-  async start(recommendationId: string, expectedRevision: number): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
-    if (!this.atomicScope) return this.atomic((service) => service.start(recommendationId, expectedRevision));
+  async start(
+    recommendationId: string,
+    expectedRevision: number,
+  ): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope)
+      return this.atomic((service) => service.start(recommendationId, expectedRevision));
     this.require(permissions.productionStart);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
     if (row.status === "STARTED") {
-      if (row.production_status !== "IN_PROGRESS") throw transition("Linked production batch requires review");
+      if (row.production_status !== "IN_PROGRESS")
+        throw transition("Linked production batch requires review");
       return this.serializeTask(row);
     }
     this.assertRevision(row, expectedRevision);
@@ -348,14 +403,20 @@ export class PrepService {
     recommendationId: string,
     input: { expectedRevision: number; actualOutputQuantityMicro: number },
   ): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
-    if (!this.atomicScope) return this.atomic((service) => service.complete(recommendationId, input));
+    if (!this.atomicScope)
+      return this.atomic((service) => service.complete(recommendationId, input));
     this.require(permissions.productionComplete);
     assertPositiveInteger(input.actualOutputQuantityMicro, "Actual prep output");
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
     if (row.status === "COMPLETED") {
-      if (row.production_status !== "COMPLETED" || Number(row.actual_output_quantity_minor) !== input.actualOutputQuantityMicro)
-        throw transition("Completion differs from the recorded production output; review the batch");
+      if (
+        row.production_status !== "COMPLETED" ||
+        Number(row.actual_output_quantity_minor) !== input.actualOutputQuantityMicro
+      )
+        throw transition(
+          "Completion differs from the recorded production output; review the batch",
+        );
       return this.serializeTask(row);
     }
     this.assertRevision(row, input.expectedRevision);
@@ -365,14 +426,20 @@ export class PrepService {
 
     if (row.production_status !== "IN_PROGRESS" && row.production_status !== "COMPLETED")
       throw transition("Linked production batch is not in progress; review its status");
-    if (row.production_status === "COMPLETED" && Number(row.actual_output_quantity_minor) !== input.actualOutputQuantityMicro)
+    if (
+      row.production_status === "COMPLETED" &&
+      Number(row.actual_output_quantity_minor) !== input.actualOutputQuantityMicro
+    )
       throw transition("Completion differs from the recorded production output; review the batch");
     await this.production.completePlannedProduction(
       row.production_batch_id,
       input.actualOutputQuantityMicro,
     );
     const posted = await this.recommendation(recommendationId);
-    if (posted.production_status !== "COMPLETED" || Number(posted.actual_output_quantity_minor) !== input.actualOutputQuantityMicro)
+    if (
+      posted.production_status !== "COMPLETED" ||
+      Number(posted.actual_output_quantity_minor) !== input.actualOutputQuantityMicro
+    )
       throw transition("Production output was not confirmed; review the linked batch");
 
     const stamp = new Date().toISOString();
@@ -394,8 +461,12 @@ export class PrepService {
     return this.serializeTask(await this.recommendation(recommendationId));
   }
 
-  async dismiss(recommendationId: string, input: { expectedRevision: number; reason: string }): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
-    if (!this.atomicScope) return this.atomic((service) => service.dismiss(recommendationId, input));
+  async dismiss(
+    recommendationId: string,
+    input: { expectedRevision: number; reason: string },
+  ): Promise<Awaited<ReturnType<PrepService["serializeTask"]>>> {
+    if (!this.atomicScope)
+      return this.atomic((service) => service.dismiss(recommendationId, input));
     this.require(permissions.productionAdjust);
     const row = await this.recommendation(recommendationId);
     this.authorizeRow(row);
@@ -403,7 +474,9 @@ export class PrepService {
     this.assertRevision(row, input.expectedRevision);
     if (row.status === "COMPLETED") throw transition("Completed prep cannot be dismissed");
     if (row.status === "STARTED" || row.production_status === "IN_PROGRESS")
-      throw transition("Started prep requires a documented production loss or completion; it cannot be dismissed");
+      throw transition(
+        "Started prep requires a documented production loss or completion; it cannot be dismissed",
+      );
 
     if (row.production_batch_id && row.status === "APPROVED") {
       await this.production.cancelProduction(row.production_batch_id, input.reason);
@@ -618,7 +691,11 @@ export class PrepService {
   private authorizeRow(row: PrepRow) {
     authorizeBranchRead(this.actor, this.actor.tenantId, row.branch_id);
     if (this.actor.branchId !== row.branch_id)
-      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the prep task’s branch first");
+      throw new ServerOperationError(
+        "PERMISSION_DENIED",
+        403,
+        "Select the prep task’s branch first",
+      );
   }
 
   private async assertPublishedCookbook(recipeVersionId: string) {
@@ -683,7 +760,11 @@ export class PrepService {
 
   private assertRevision(row: PrepRow, expected: number) {
     if (Number(row.revision) !== expected)
-      throw new ServerOperationError("CONFLICT", 409, "Prep task changed; refresh before continuing");
+      throw new ServerOperationError(
+        "CONFLICT",
+        409,
+        "Prep task changed; refresh before continuing",
+      );
   }
 
   private assertChanged(changes: number | undefined, message: string) {

@@ -102,7 +102,9 @@ export function useKitchenAnalytics(enabled: boolean, periodDays: KitchenAnalyti
     }
     setStatus("loading");
     setError("");
-    setOverview(current => current?.branchId === branchId && current.periodDays === periodDays ? current : null);
+    setOverview((current) =>
+      current?.branchId === branchId && current.periodDays === periodDays ? current : null,
+    );
     try {
       const response = await fetch(
         `/api/seramet/kitchen-analytics/overview?branchId=${encodeURIComponent(

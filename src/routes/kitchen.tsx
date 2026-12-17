@@ -160,10 +160,19 @@ function ActiveKDS() {
       document.removeEventListener("visibilitychange", update);
     };
   }, []);
-  const cutoff = Number(platformState.branches.find((item) => item.id === branchId)?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoff = Number(
+    platformState.branches.find((item) => item.id === branchId)?.metadata[
+      "businessDayCutoffMinutes"
+    ] ?? 0,
+  );
   const today = businessDateForTimestamp(new Date(clock), kitchenTimeZone, cutoff);
-  const ticketDay = (ticket: KitchenTicket) => businessDateForTimestamp(ticket.startedAt, kitchenTimeZone, cutoff);
-  const closedDays = new Set((state.paymentOperations?.dayCloses ?? []).filter((day) => day.branchId === branchId && day.status === "CLOSED").map((day) => day.businessDate));
+  const ticketDay = (ticket: KitchenTicket) =>
+    businessDateForTimestamp(ticket.startedAt, kitchenTimeZone, cutoff);
+  const closedDays = new Set(
+    (state.paymentOperations?.dayCloses ?? [])
+      .filter((day) => day.branchId === branchId && day.status === "CLOSED")
+      .map((day) => day.businessDate),
+  );
   const [selectedStation, setSelectedStation] = useState("ALL");
   const [notice, setNotice] = useState("");
   const [recallTicketId, setRecallTicketId] = useState("");
@@ -184,7 +193,7 @@ function ActiveKDS() {
         .filter((order) => matchesBranch(order.branchId ?? order.branch))
         .filter((order) => history || shouldShowKitchenOrder(order))
         .flatMap((order) => buildKitchenTickets(order, configuredStations, menuItems, clock))
-        .filter((ticket) => history ? ticket.state === "SERVED" : ticket.state !== "SERVED")
+        .filter((ticket) => (history ? ticket.state === "SERVED" : ticket.state !== "SERVED"))
         .sort((a, b) => b.ageMinutes - a.ageMinutes),
     [configuredStations, matchesBranch, menuItems, state.orders, clock, history],
   );
@@ -196,20 +205,31 @@ function ActiveKDS() {
       ),
     [rows],
   );
-  const visibleRows = rows.filter((ticket) =>
-    (selectedStation === "ALL" || ticket.station === selectedStation) &&
-    (!history || !historyDate || ticketDay(ticket) === historyDate),
+  const visibleRows = rows.filter(
+    (ticket) =>
+      (selectedStation === "ALL" || ticket.station === selectedStation) &&
+      (!history || !historyDate || ticketDay(ticket) === historyDate),
   );
 
   const hasKdsWorkflow =
     profile?.kitchenMode === "KDS_ONLY" || profile?.kitchenMode === "KDS_AND_PRINTER";
   const canPrintProduction = profile?.kitchenMode === "KDS_AND_PRINTER";
-  const canOperate = hasKdsWorkflow && backendStatus === "synced" && hasPermission(permissions.kitchenOperate) && !history;
+  const canOperate =
+    hasKdsWorkflow &&
+    backendStatus === "synced" &&
+    hasPermission(permissions.kitchenOperate) &&
+    !history;
   const canReviewPrint = canAccessPath(moduleAccess, "/seramet-printers");
   const mayOperate = (ticket: KitchenTicket) => canOperate && !closedDays.has(ticketDay(ticket));
   const canRecall = canOperate && hasPermission(permissions.productionAdjust);
 
-  const timedRows = visibleRows.filter((ticket) => ticket.state !== "READY" && ticket.state !== "SERVED" && ticketDay(ticket) === today && !closedDays.has(today));
+  const timedRows = visibleRows.filter(
+    (ticket) =>
+      ticket.state !== "READY" &&
+      ticket.state !== "SERVED" &&
+      ticketDay(ticket) === today &&
+      !closedDays.has(today),
+  );
   const counts = {
     onTime: timedRows.filter((ticket) => ticket.slaState === "ON_TIME").length,
     approaching: timedRows.filter((ticket) => ticket.slaState === "APPROACHING").length,
@@ -218,28 +238,46 @@ function ActiveKDS() {
   };
   const updateTicket = async (ticket: KitchenTicket, recall = false) => {
     const next = recall ? "PREPARING" : nextForwardKitchenState(ticket.state);
-    if (!mayOperate(ticket) || lock.current || !next ||
-      (recall && (!canRecall || ticket.state !== "READY" || recallReason.trim().length < 4))) return;
+    if (
+      !mayOperate(ticket) ||
+      lock.current ||
+      !next ||
+      (recall && (!canRecall || ticket.state !== "READY" || recallReason.trim().length < 4))
+    )
+      return;
     lock.current = true;
     setBusy(true);
     setNotice("");
     try {
       const result = recall
         ? await mutate("recallProductionStation", {
-            orderId: ticket.orderId, station: ticket.station, reason: recallReason.trim(),
+            orderId: ticket.orderId,
+            station: ticket.station,
+            reason: recallReason.trim(),
           })
         : await mutate("setProductionStationStatus", {
-            orderId: ticket.orderId, station: ticket.station, status: next,
+            orderId: ticket.orderId,
+            station: ticket.station,
+            status: next,
           });
       const saved = result?.state?.orders.find((order) => order.id === ticket.orderId);
-      const updated = saved && buildKitchenTickets(saved, configuredStations, menuItems)
-        .find((row) => row.station === ticket.station);
+      const updated =
+        saved &&
+        buildKitchenTickets(saved, configuredStations, menuItems).find(
+          (row) => row.station === ticket.station,
+        );
       if (!updated || updated.state !== next || (result && "offline" in result && result.offline))
         throw new Error("Kitchen update not confirmed. Check the ticket before retrying.");
-      if (recall) { setRecallTicketId(""); setRecallReason(""); }
+      if (recall) {
+        setRecallTicketId("");
+        setRecallReason("");
+      }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Kitchen update failed.");
-    } finally { lock.current = false; setBusy(false); }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
   };
 
   const reprintTicket = (_ticket: KitchenTicket) => {
@@ -277,9 +315,32 @@ function ActiveKDS() {
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <StationFilter active={!history} label="Active" onClick={() => { setHistory(false); setSelectedStation("ALL"); }} />
-          <StationFilter active={history} label="Served" onClick={() => { setHistory(true); setSelectedStation("ALL"); }} />
-          {history && <label className="text-xs">Ticket date <input type="date" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)} /></label>}
+          <StationFilter
+            active={!history}
+            label="Active"
+            onClick={() => {
+              setHistory(false);
+              setSelectedStation("ALL");
+            }}
+          />
+          <StationFilter
+            active={history}
+            label="Served"
+            onClick={() => {
+              setHistory(true);
+              setSelectedStation("ALL");
+            }}
+          />
+          {history && (
+            <label className="text-xs">
+              Ticket date{" "}
+              <input
+                type="date"
+                value={historyDate}
+                onChange={(event) => setHistoryDate(event.target.value)}
+              />
+            </label>
+          )}
           {history && <span className="text-xs text-muted-foreground">Loaded records only</span>}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -409,7 +470,16 @@ function KitchenTicketCard({
     printJob && ["Queued", "Sending", "Retrying"].includes(printJob.status),
   );
   return (
-    <article className={cn("rounded-lg border p-3", urgency(historical || ticket.state === "READY" || ticket.state === "SERVED" ? "UNTARGETED" : ticket.slaState))}>
+    <article
+      className={cn(
+        "rounded-lg border p-3",
+        urgency(
+          historical || ticket.state === "READY" || ticket.state === "SERVED"
+            ? "UNTARGETED"
+            : ticket.slaState,
+        ),
+      )}
+    >
       <div className="flex items-baseline justify-between gap-3">
         <span className="truncate text-[15px] font-extrabold">
           {ticket.table.startsWith("ORDER") ? ticket.table : `TABLE ${ticket.table}`}
@@ -425,7 +495,13 @@ function KitchenTicketCard({
       <div className="mt-2 flex items-baseline justify-between text-[11px] text-muted-foreground">
         <span>{formatDateTime(ticket.startedAt, undefined, undefined, timeZone)}</span>
         <span className="num font-bold text-foreground">
-          {historical ? (ticket.state === "SERVED" ? "Historical" : "Earlier / closed day · review") : ticket.state === "READY" || ticket.state === "SERVED" ? "Preparation complete" : `${ticket.ageMinutes} min${ticket.targetMinutes ? ` / ${ticket.targetMinutes}` : ""}`}
+          {historical
+            ? ticket.state === "SERVED"
+              ? "Historical"
+              : "Earlier / closed day · review"
+            : ticket.state === "READY" || ticket.state === "SERVED"
+              ? "Preparation complete"
+              : `${ticket.ageMinutes} min${ticket.targetMinutes ? ` / ${ticket.targetMinutes}` : ""}`}
         </span>
       </div>
       <ul className="mt-2.5 space-y-2 border-t border-border pt-2.5 text-[14px] font-semibold">

@@ -32,7 +32,11 @@ export const Route = createFileRoute("/kitchen-analytics")({
 
 function KitchenAnalytics() {
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
-  return <KitchenAnalyticsWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+  return (
+    <KitchenAnalyticsWorkspace
+      key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`}
+    />
+  );
 }
 
 function KitchenAnalyticsWorkspace() {
@@ -100,17 +104,27 @@ function KitchenAnalyticsWorkspace() {
             <Metric label="Tickets" value={overview.summary.ticketCount} />
             <Metric
               label="Completed"
-              value={overview.summary.ticketCount ? percentage(overview.summary.completionBps) + "%" : "—"}
+              value={
+                overview.summary.ticketCount
+                  ? percentage(overview.summary.completionBps) + "%"
+                  : "—"
+              }
             />
             <Metric label="Late tickets" value={overview.summary.lateCount} />
             <Metric
               label="Late rate"
-              value={overview.summary.ticketCount ? percentage(overview.summary.lateBps) + "%" : "—"}
+              value={
+                overview.summary.ticketCount ? percentage(overview.summary.lateBps) + "%" : "—"
+              }
             />
             <Metric label="Average prep" value={formatDuration(overview.summary.averagePrepMs)} />
             <Metric
               label="Cookbook coverage"
-              value={overview.cookbook.recipeCount ? percentage(overview.cookbook.coverageBps) + "%" : "—"}
+              value={
+                overview.cookbook.recipeCount
+                  ? percentage(overview.cookbook.coverageBps) + "%"
+                  : "—"
+              }
               invert={overview.cookbook.missingCount > 0}
             />
           </div>
@@ -123,7 +137,14 @@ function KitchenAnalyticsWorkspace() {
               />
               <div className="grid grid-cols-2 gap-3 p-4">
                 <Info label="Tasks" value={overview.prep.taskCount} />
-                <Info label="Completion" value={overview.prep.taskCount > overview.prep.dismissedCount ? percentage(overview.prep.completionBps) + "%" : "—"} />
+                <Info
+                  label="Completion"
+                  value={
+                    overview.prep.taskCount > overview.prep.dismissedCount
+                      ? percentage(overview.prep.completionBps) + "%"
+                      : "—"
+                  }
+                />
                 <Info label="Started" value={overview.prep.startedCount} />
                 <Info label="Approved" value={overview.prep.approvedCount} />
                 <Info label="Awaiting approval" value={overview.prep.awaitingApprovalCount} />
@@ -166,7 +187,14 @@ function KitchenAnalyticsWorkspace() {
                   value={overview.cookbook.missingCount}
                   warning={overview.cookbook.missingCount > 0}
                 />
-                <Info label="Coverage" value={overview.cookbook.recipeCount ? percentage(overview.cookbook.coverageBps) + "%" : "—"} />
+                <Info
+                  label="Coverage"
+                  value={
+                    overview.cookbook.recipeCount
+                      ? percentage(overview.cookbook.coverageBps) + "%"
+                      : "—"
+                  }
+                />
               </div>
             </Panel>
           </div>

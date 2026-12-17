@@ -125,9 +125,15 @@ describe("KDS production hardening", () => {
     );
     expect(preparing.orders[0]!.lines[0]!.productionStatus).toBe("PREPARING");
     expect(preparing.orders[0]!.lines[1]!.productionStatus).toBe("NEW");
-    expect(TransactionEngine.setProductionStationStatus(
-      preparing, current.id, "FRYER-2", "PREPARING", "Chef",
-    )).toEqual(preparing);
+    expect(
+      TransactionEngine.setProductionStationStatus(
+        preparing,
+        current.id,
+        "FRYER-2",
+        "PREPARING",
+        "Chef",
+      ),
+    ).toEqual(preparing);
   });
 
   it("freezes preparation duration when a ticket becomes ready", () => {

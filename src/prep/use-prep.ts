@@ -126,7 +126,7 @@ export function usePrep(enabled: boolean) {
     }
     setStatus("loading");
     setError("");
-    setData(current => current?.branchId === branchId ? current : null);
+    setData((current) => (current?.branchId === branchId ? current : null));
     try {
       const response = await fetch(
         "/api/seramet/prep/library?branchId=" + encodeURIComponent(branchId),

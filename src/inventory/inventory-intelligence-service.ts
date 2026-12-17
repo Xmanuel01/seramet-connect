@@ -2736,7 +2736,11 @@ export class InventoryIntelligenceService {
     this.requirePermission(permissions.productionPlan);
     authorizeBranchRead(this.actor, this.actor.tenantId, input.branchId);
     if (this.actor.branchId !== input.branchId)
-      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the production branch first");
+      throw new ServerOperationError(
+        "PERMISSION_DENIED",
+        403,
+        "Select the production branch first",
+      );
     await this.assertBusinessDateOpen(input.branchId, input.businessDate);
     assertScaledInteger(input.plannedQuantityMicro, "planned production quantity");
     if (input.plannedQuantityMicro <= 0)
@@ -2785,13 +2789,23 @@ export class InventoryIntelligenceService {
         .prepare("SELECT id FROM stations WHERE tenant_id=? AND branch_id=? AND id=? AND active=1")
         .bind(this.actor.tenantId, input.branchId, input.stationId)
         .first();
-      if (!station) throw new ServerOperationError("VALIDATION_FAILED", 400, "Select an active station in this branch");
+      if (!station)
+        throw new ServerOperationError(
+          "VALIDATION_FAILED",
+          400,
+          "Select an active station in this branch",
+        );
     }
     const output = await this.db
       .prepare("SELECT id FROM inventory_items WHERE tenant_id=? AND id=? AND active=1")
       .bind(this.actor.tenantId, input.outputItemId)
       .first();
-    if (!output) throw new ServerOperationError("VALIDATION_FAILED", 400, "Prepared output item is unavailable");
+    if (!output)
+      throw new ServerOperationError(
+        "VALIDATION_FAILED",
+        400,
+        "Prepared output item is unavailable",
+      );
     const id = input.id ?? crypto.randomUUID();
     const stamp = new Date().toISOString();
     await this.db.batch([
@@ -2837,7 +2851,11 @@ export class InventoryIntelligenceService {
     const batch = await this.productionBatchForAction(batchId);
     authorizeBranchRead(this.actor, this.actor.tenantId, batch.branch_id);
     if (this.actor.branchId !== batch.branch_id)
-      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the production branch first");
+      throw new ServerOperationError(
+        "PERMISSION_DENIED",
+        403,
+        "Select the production branch first",
+      );
     await this.assertBusinessDateOpen(batch.branch_id, batch.business_date);
     if (batch.status === "IN_PROGRESS")
       return { id: batchId, status: batch.status, duplicate: true };
@@ -2873,11 +2891,19 @@ export class InventoryIntelligenceService {
     const batch = await this.productionBatchForAction(batchId);
     authorizeBranchRead(this.actor, this.actor.tenantId, batch.branch_id);
     if (this.actor.branchId !== batch.branch_id)
-      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the production branch first");
+      throw new ServerOperationError(
+        "PERMISSION_DENIED",
+        403,
+        "Select the production branch first",
+      );
     await this.assertBusinessDateOpen(batch.branch_id, batch.business_date);
     if (batch.status === "CANCELLED") return { id: batchId, status: batch.status, duplicate: true };
     if (batch.status === "IN_PROGRESS")
-      throw new ServerOperationError("INVALID_STATE_TRANSITION", 409, "Started production needs a documented output or loss; it cannot be cancelled");
+      throw new ServerOperationError(
+        "INVALID_STATE_TRANSITION",
+        409,
+        "Started production needs a documented output or loss; it cannot be cancelled",
+      );
     if (batch.status === "COMPLETED") {
       throw new ServerOperationError(
         "INVALID_STATE_TRANSITION",
@@ -2923,7 +2949,11 @@ export class InventoryIntelligenceService {
     const batch = await this.productionBatchForAction(batchId);
     authorizeBranchRead(this.actor, this.actor.tenantId, batch.branch_id);
     if (this.actor.branchId !== batch.branch_id)
-      throw new ServerOperationError("PERMISSION_DENIED", 403, "Select the production branch first");
+      throw new ServerOperationError(
+        "PERMISSION_DENIED",
+        403,
+        "Select the production branch first",
+      );
     await this.assertBusinessDateOpen(batch.branch_id, batch.business_date);
     if (batch.status === "COMPLETED") {
       return {
@@ -2933,7 +2963,11 @@ export class InventoryIntelligenceService {
       };
     }
     if (batch.status !== "IN_PROGRESS") {
-      throw new ServerOperationError("INVALID_STATE_TRANSITION", 409, "Start production before completing it");
+      throw new ServerOperationError(
+        "INVALID_STATE_TRANSITION",
+        409,
+        "Start production before completing it",
+      );
     }
 
     const version = await this.db

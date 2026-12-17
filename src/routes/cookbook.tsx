@@ -26,7 +26,9 @@ export const Route = createFileRoute("/cookbook")({
 
 function Cookbook() {
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
-  return <CookbookWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+  return (
+    <CookbookWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />
+  );
 }
 
 function CookbookWorkspace() {
@@ -34,8 +36,16 @@ function CookbookWorkspace() {
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const cookbook = useCookbook(authoritative && !isAllBranches);
-  const canManage = cookbook.status === "ready" && authoritative && hasPermission(permissions.cookbookManage) && !isAllBranches;
-  const canPublish = cookbook.status === "ready" && authoritative && hasPermission(permissions.cookbookPublish) && !isAllBranches;
+  const canManage =
+    cookbook.status === "ready" &&
+    authoritative &&
+    hasPermission(permissions.cookbookManage) &&
+    !isAllBranches;
+  const canPublish =
+    cookbook.status === "ready" &&
+    authoritative &&
+    hasPermission(permissions.cookbookPublish) &&
+    !isAllBranches;
   const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<CookbookRecipe | null>(null);
@@ -170,7 +180,13 @@ function CookbookWorkspace() {
             {!recipes.length && (
               <div className="p-8 text-center text-[12px] text-muted-foreground">
                 {cookbook.status === "loading" ? "Loading cookbook…" : "No recipes found."}
-                {cookbook.status === "ready" && !cookbook.recipes.length && <div className="mt-2"><Link to="/recipes" className="text-primary underline">Create or import recipes</Link></div>}
+                {cookbook.status === "ready" && !cookbook.recipes.length && (
+                  <div className="mt-2">
+                    <Link to="/recipes" className="text-primary underline">
+                      Create or import recipes
+                    </Link>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -206,7 +222,10 @@ function CookbookWorkspace() {
                     </Btn>
                   ) : null}
                   <Btn disabled={busy} onClick={() => setEditing(selected)}>
-                    <Pencil className="h-4 w-4" /> {selected.latestContent || selected.publishedContent ? "Edit method" : "Add method"}
+                    <Pencil className="h-4 w-4" />{" "}
+                    {selected.latestContent || selected.publishedContent
+                      ? "Edit method"
+                      : "Add method"}
                   </Btn>
                 </div>
               ) : undefined
@@ -373,10 +392,15 @@ function CookbookEditor({
   const importMethod = async (file: File) => {
     setError("");
     try {
-      if (file.size > 800_000 || !file.name.toLowerCase().endsWith(".txt")) throw new Error("Choose a UTF-8 text file under 800 KB.");
+      if (file.size > 800_000 || !file.name.toLowerCase().endsWith(".txt"))
+        throw new Error("Choose a UTF-8 text file under 800 KB.");
       const content = await file.text();
-      const steps = content.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-      if (!steps.length || steps.length > 200 || steps.some(step => step.length > 4000)) throw new Error("Import must contain 1–200 steps, each no more than 4,000 characters.");
+      const steps = content
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      if (!steps.length || steps.length > 200 || steps.some((step) => step.length > 4000))
+        throw new Error("Import must contain 1–200 steps, each no more than 4,000 characters.");
       setMethodText(steps.join("\n"));
       setSourceDocument(file.name.slice(0, 500));
       setChangeSummary("Imported method for review");
@@ -452,12 +476,21 @@ function CookbookEditor({
             </Field>
           </div>
           <Field label="Import method (.txt, one step per line)">
-            <input className={inputClass} type="file" accept=".txt,text/plain" disabled={busy} onChange={event => {
-              const file = event.target.files?.[0];
-              if (file) void importMethod(file);
-              event.target.value = "";
-            }} />
-            <span className="text-xs text-muted-foreground">Imported instructions replace the editor text only. Review and save a draft before publishing.</span>
+            <input
+              className={inputClass}
+              type="file"
+              accept=".txt,text/plain"
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void importMethod(file);
+                event.target.value = "";
+              }}
+            />
+            <span className="text-xs text-muted-foreground">
+              Imported instructions replace the editor text only. Review and save a draft before
+              publishing.
+            </span>
           </Field>
           <Field label="Method — one step per line">
             <textarea

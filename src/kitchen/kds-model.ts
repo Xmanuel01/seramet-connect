@@ -28,7 +28,10 @@ export type KitchenTicket = {
 };
 
 export function shouldShowKitchenOrder(order: TransactionOrder) {
-  if (pendingGuestReview(order) || ["DRAFT", "HELD", "OPEN", "CANCELLED", "REFUNDED"].includes(order.status))
+  if (
+    pendingGuestReview(order) ||
+    ["DRAFT", "HELD", "OPEN", "CANCELLED", "REFUNDED"].includes(order.status)
+  )
     return false;
   return !isProductionComplete(order);
 }
@@ -47,7 +50,11 @@ export function buildKitchenTickets(
   menuItems: readonly Product[],
   nowMs = Date.now(),
 ): KitchenTicket[] {
-  if (pendingGuestReview(order) || ["DRAFT", "HELD", "OPEN", "CANCELLED", "REFUNDED"].includes(order.status)) return [];
+  if (
+    pendingGuestReview(order) ||
+    ["DRAFT", "HELD", "OPEN", "CANCELLED", "REFUNDED"].includes(order.status)
+  )
+    return [];
   const grouped = new Map<string, TransactionLine[]>();
   for (const line of order.lines) {
     if (!isDispatchedProductionLine(order, line) || line.productionStatus === "CANCELLED") continue;
@@ -61,9 +68,10 @@ export function buildKitchenTickets(
     const state = aggregateState(lines);
     const readyTimes = lines.map((line) => Date.parse(line.productionReadyAt ?? ""));
     const allReadyTimesKnown = readyTimes.every(Number.isFinite);
-    const endMs = (state === "READY" || state === "SERVED") && allReadyTimesKnown
-      ? Math.min(nowMs, Math.max(...readyTimes))
-      : nowMs;
+    const endMs =
+      (state === "READY" || state === "SERVED") && allReadyTimesKnown
+        ? Math.min(nowMs, Math.max(...readyTimes))
+        : nowMs;
     const ageMinutes = minutesBetween(startedAt, endMs);
     const targetMinutes = ticketTargetMinutes(order, lines, menuItems, startedAt);
     return {
@@ -121,7 +129,10 @@ export function configuredStation(
 /** Legacy dispatched orders may lack line send timestamps. Once an order has
  * explicit dispatch evidence, newly added unsent lines must not reach a station. */
 export function isDispatchedProductionLine(order: TransactionOrder, line: TransactionLine) {
-  if (!isProductionLine(line) || ["DRAFT", "HELD", "OPEN", "CANCELLED", "REFUNDED"].includes(order.status))
+  if (
+    !isProductionLine(line) ||
+    ["DRAFT", "HELD", "OPEN", "CANCELLED", "REFUNDED"].includes(order.status)
+  )
     return false;
   return Boolean(line.sentAt) || !order.lines.some((candidate) => Boolean(candidate.sentAt));
 }

@@ -50,7 +50,9 @@ type EditorComponent = {
 
 function Recipes() {
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
-  return <RecipesWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />;
+  return (
+    <RecipesWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />
+  );
 }
 
 function RecipesWorkspace() {
@@ -69,8 +71,7 @@ function RecipesWorkspace() {
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
 
-  const activeData =
-    control.data.find((entry) => entry.branchId === branchId) ?? null;
+  const activeData = control.data.find((entry) => entry.branchId === branchId) ?? null;
   const rows = useMemo(
     () =>
       control.data
@@ -103,18 +104,22 @@ function RecipesWorkspace() {
   });
   const selected =
     rows.find((recipe) => recipe.id === selectedRecipeId) ?? filtered[0] ?? rows[0] ?? null;
-  const priced = rows.filter((recipe) =>
-    recipe.current_version_id && !recipe.costing_error && Number(recipe.selling_price_minor) > 0,
+  const priced = rows.filter(
+    (recipe) =>
+      recipe.current_version_id && !recipe.costing_error && Number(recipe.selling_price_minor) > 0,
   );
   const averageFoodCost = priced.length
     ? priced.reduce((sum, recipe) => sum + foodCostPercent(recipe), 0) / priced.length
     : null;
   const negativeMargin = priced.filter((recipe) => marginPercent(recipe) < 0).length;
-  const unavailable = rows.filter((recipe) =>
-    recipe.current_version_id && recipe.available_output_quantity_minor <= 0,
+  const unavailable = rows.filter(
+    (recipe) => recipe.current_version_id && recipe.available_output_quantity_minor <= 0,
   ).length;
   const canManage =
-    control.status === "ready" && authoritative && !isAllBranches && hasPermission(permissions.inventoryCostControlManage);
+    control.status === "ready" &&
+    authoritative &&
+    !isAllBranches &&
+    hasPermission(permissions.inventoryCostControlManage);
 
   const run = async (task: () => Promise<unknown>, success: string) => {
     if (actionLock.current) return;
@@ -232,7 +237,9 @@ function RecipesWorkspace() {
                       : formatMinor(Number(recipe.selling_price_minor), currency)}
                   </TD>
                   <TD className="num text-right font-semibold">
-                    {recipe.selling_price_minor && !recipe.costing_error ? `${margin.toFixed(1)}%` : "—"}
+                    {recipe.selling_price_minor && !recipe.costing_error
+                      ? `${margin.toFixed(1)}%`
+                      : "—"}
                   </TD>
                   <TD className="num text-right font-semibold">
                     {formatQuantity(recipe.available_output_quantity_minor)}{" "}
