@@ -17,7 +17,12 @@ test.beforeAll(() => {
     throw new Error("Disposable loopback cashier/channel acceptance only");
 });
 
-async function prepare(browser: Browser, admin: BrowserContext, channelType: string) {
+async function prepare(
+  browser: Browser,
+  admin: BrowserContext,
+  channelType: string,
+  withFilterChannel = false,
+) {
   const headers = {
     authorization: `Bearer ${fixture.managerAccessToken}`,
     "x-seramet-tenant-id": fixture.tenantId,
@@ -56,6 +61,19 @@ async function prepare(browser: Browser, admin: BrowserContext, channelType: str
     reason: "Disposable configured sales channel acceptance",
   });
   expect(channel).toBeTruthy();
+  // Provision both filter-test channels before the employee session is established.
+  // That test exercises the cart/filter, not a concurrent configuration refresh.
+  const filterChannel = withFilterChannel
+    ? (
+        await api("configuration/order-channels", {
+          displayName: `Other takeaway ${suffix}`,
+          code: `OTHER_${suffix}`,
+          channelType: "TAKEAWAY",
+          useOnlinePrice: false,
+          reason: "Disposable active-order filter acceptance",
+        })
+      ).orderChannel
+    : undefined;
   const tableCode = channelType === "DINE_IN" ? `S-${suffix}` : undefined;
   if (tableCode) await api("tables/configuration", { code: tableCode, seats: 2 });
   await api("printing/printers", {
@@ -142,6 +160,7 @@ async function prepare(browser: Browser, admin: BrowserContext, channelType: str
       api,
       actor,
       otherChannel: configuration.orderChannels[0],
+      filterChannel,
     };
   } catch (error) {
     await staff.close();
@@ -363,22 +382,22 @@ test("active orders follow the highlighted channel and All preserves an unsaved 
   browser,
   context,
 }) => {
-  const { staff, page, snapshot, channel, api } = await prepare(browser, context, "TAKEAWAY");
+  const {
+    staff,
+    page,
+    snapshot,
+    channel,
+    filterChannel: other,
+  } = await prepare(browser, context, "TAKEAWAY", true);
+  page.setDefaultTimeout(10_000);
   try {
+    expect(other).toBeTruthy();
+    await expect(page.getByRole("button", { name: other.displayName, exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Hold", exact: true }).click();
     await expect(page.getByText("Order held.", { exact: true })).toBeVisible();
     const held = (await snapshot()).state.orders.find((order) => order.channel === channel.code)!;
     expect(held).toBeTruthy();
 
-    const suffix = randomUUID().slice(0, 8).toUpperCase();
-    const { orderChannel: other } = await api("configuration/order-channels", {
-      displayName: `Other takeaway ${suffix}`,
-      code: `OTHER_${suffix}`,
-      channelType: "TAKEAWAY",
-      useOnlinePrice: false,
-      reason: "Disposable active-order filter acceptance",
-    });
-    await page.reload();
     await page.getByRole("button", { name: other.displayName, exact: true }).click();
     await page.getByPlaceholder("Search dishes or scan barcode").fill("Pilot meal");
     await page.getByRole("button", { name: "Add Pilot meal to order", exact: true }).click();
