@@ -137,6 +137,19 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       cashier(),
     );
     const invoiceId = state.bills[0]!.id;
+    // Handovers go into a real, active cash drawer account at this branch.
+    state.paymentOperations!.accounts.push({
+      id: "account-demo-cash",
+      tenantId,
+      branchId,
+      code: "CASH",
+      name: "Cash drawer",
+      type: "CASH",
+      currency: "KES",
+      active: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
     const balance = () => riderOutstandingForOrder(state, state.orders[0]!);
     const handover = (amountMinor: number) =>
       applyServerMutation(
