@@ -909,9 +909,11 @@ function POS() {
       ? `${selectedChannel?.displayName ?? "Online"} channel order`
       : selectedChannel?.channelType === "TAKEAWAY"
         ? "Take away order"
-        : selectedTableNo
-          ? `Table ${selectedTableNo} selected`
-          : "Select table when sending to kitchen";
+        : !selectedChannel?.requiresTable
+          ? `${selectedChannel?.displayName ?? "Configured channel"} order`
+          : selectedTableNo
+            ? `Table ${selectedTableNo} selected`
+            : "Select table when sending to kitchen";
 
   const buildPrintOrder = (tableNo = orderTable): OrderForPrint => ({
     orderId: currentOrderNumber,
