@@ -182,6 +182,9 @@
     "src/routes/marketplace.tsx": {
       "directBrowser": "NOT_VERIFIED"
     },
+    "src/routes/menu-images.tsx": {
+      "directBrowser": "NOT_VERIFIED"
+    },
     "src/routes/menu-import.tsx": {
       "directBrowser": "LOCAL_FIXTURE"
     },
@@ -421,6 +424,10 @@
       "directHttp": "NOT_VERIFIED",
       "servicePostgres": "NOT_VERIFIED"
     },
+    "src/server/menu-images-api.ts": {
+      "directHttp": "NOT_VERIFIED",
+      "servicePostgres": "NOT_VERIFIED"
+    },
     "src/server/object-storage-api.ts": {
       "directHttp": "NOT_VERIFIED",
       "servicePostgres": "NOT_VERIFIED"
@@ -492,6 +499,7 @@
     "src/server/pass-5-load.test.ts"
   ],
   "permittedConditionalSkips": {
+    "tests/e2e/menu-images.spec.ts": 1,
     "tests/e2e/site-lifecycle-audit.spec.ts": 2,
     "tests/e2e/staging-auth.spec.ts": 3
   }
