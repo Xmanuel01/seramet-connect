@@ -127,6 +127,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     state = custodyLedger.assignRider(state, {
       tenantId,
       orderId,
+      riderId: "rider-test",
       riderName: "Test rider",
     });
     state = applyServerMutation(
@@ -193,7 +194,14 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     ).toThrow(/Riders do not carry money/);
 
     configure("RIDER");
-    const held = applyServerMutation(state, "recordRiderCollection", riderCollection, cashier());
+    // Money is only held against a verified rider assigned to the delivery.
+    const assigned = custodyLedger.assignRider(state, {
+      tenantId,
+      orderId: state.orders[0]!.id,
+      riderId: "rider-test",
+      riderName: "Test rider",
+    });
+    const held = applyServerMutation(assigned, "recordRiderCollection", riderCollection, cashier());
     expect(held.paymentOperations!.custodyMovements[0]).toMatchObject({
       toHolder: "RIDER",
       amountMinor: 95_000,

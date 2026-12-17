@@ -1144,6 +1144,11 @@ export function applyServerMutation(
             row.code === collectedOrder?.channel ||
             row.displayName === collectedOrder?.channel,
         );
+      if (!ridersCarryCash(collectedChannel)) {
+        throw new Error(
+          "Riders do not carry money on this channel. Record the payment on the invoice instead.",
+        );
+      }
       if (
         !collectedOrder ||
         resolveDeliveryFulfilment(collectedOrder, collectedChannel) !== "OWN_DELIVERY" ||
@@ -1152,11 +1157,6 @@ export function applyServerMutation(
       ) {
         throw new Error(
           "An eligible restaurant delivery with a verified assigned rider is required",
-        );
-      }
-      if (!ridersCarryCash(collectedChannel)) {
-        throw new Error(
-          "Riders do not carry money on this channel. Record the payment on the invoice instead.",
         );
       }
       if (!obligation.custodyAccountId) {
