@@ -1978,10 +1978,11 @@ function assertMutationScope(current: TransactionState, next: TransactionState, 
       Array.isArray(rows)
         ? rows.filter((row) => {
             if (!row || typeof row !== "object") return false;
-            if (row.tenantId && row.tenantId !== actor.tenantId) return true;
-            if (row.branchId) return !allowed.has(row.branchId);
-            return typeof row.branch === "string" && Boolean(row.branch) &&
-              !allowed.has(row.branch) && !names.has(row.branch);
+            const scoped = row as { tenantId?: unknown; branchId?: unknown; branch?: unknown };
+            if (scoped.tenantId && scoped.tenantId !== actor.tenantId) return true;
+            if (typeof scoped.branchId === "string" && scoped.branchId) return !allowed.has(scoped.branchId);
+            return typeof scoped.branch === "string" && Boolean(scoped.branch) &&
+              !allowed.has(scoped.branch) && !names.has(scoped.branch);
           }).map((row) => JSON.stringify([key, row]))
         : [],
     ).sort();

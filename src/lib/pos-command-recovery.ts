@@ -50,7 +50,7 @@ async function digest(action: string, payload: unknown) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function preparePosCommand(scope: string, action: string, payload: unknown, revision: number) {
+export async function preparePosCommand(scope: string, action: string, payload: unknown, revision: number): Promise<{ pending: PendingPosCommand; payload: DraftPayload; resumed: boolean }> {
   const original = readPendingPosCommand(scope);
   const copy = structuredClone(payload) as DraftPayload;
   const lines = copy.draft?.lines ?? [];
