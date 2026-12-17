@@ -45,9 +45,7 @@ const eligibility = [
   "Not on leave or off day",
 ];
 
-const strategies = [
-  "Manual dispatcher assignment",
-];
+const strategies = ["Manual dispatcher assignment"];
 
 export function DeliveryRiders({
   engine,
@@ -129,11 +127,12 @@ export function DeliveryRiders({
             feeRows.find((row) => row.riderId === employee.id)?.payableMinor ?? 0,
             currency,
           );
-      let status = attendance?.clockIn && !attendance.clockOut
-        ? activeTasks > 0
-          ? "In progress"
-          : "Available"
-        : "Not clocked in";
+      let status =
+        attendance?.clockIn && !attendance.clockOut
+          ? activeTasks > 0
+            ? "In progress"
+            : "Available"
+          : "Not clocked in";
       if (attendance?.clockOut) status = "Clocked out";
       if (attendance?.status === "ABSENT") status = "Absent";
       if (attendance?.status === "ON_LEAVE") status = "On leave";

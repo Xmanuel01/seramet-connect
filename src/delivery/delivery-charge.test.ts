@@ -103,26 +103,42 @@ describe("channel-configured rider delivery", () => {
     expect(() =>
       applyServerMutation(state, "setDeliveryStatus", { orderId, status: "DELIVERED" }, actor),
     ).toThrow(/transition/);
-    const assigned = TransactionEngine.assignDeliveryRider(state, orderId, "Test Rider", actor.name);
+    const assigned = TransactionEngine.assignDeliveryRider(
+      state,
+      orderId,
+      "Test Rider",
+      actor.name,
+    );
     expect(() =>
       applyServerMutation(assigned, "setDeliveryStatus", { orderId, status: "PICKED_UP" }, actor),
     ).toThrow(/not ready/);
     assigned.orders[0]!.status = "READY";
     const picked = applyServerMutation(
-      assigned, "setDeliveryStatus", { orderId, status: "PICKED_UP" }, actor,
+      assigned,
+      "setDeliveryStatus",
+      { orderId, status: "PICKED_UP" },
+      actor,
     );
     const out = applyServerMutation(
-      picked, "setDeliveryStatus", { orderId, status: "OUT_FOR_DELIVERY" }, actor,
+      picked,
+      "setDeliveryStatus",
+      { orderId, status: "OUT_FOR_DELIVERY" },
+      actor,
     );
     const delivered = applyServerMutation(
-      out, "setDeliveryStatus", { orderId, status: "DELIVERED" }, actor,
+      out,
+      "setDeliveryStatus",
+      { orderId, status: "DELIVERED" },
+      actor,
     );
     expect(delivered.orders[0]!.delivery?.status).toBe("DELIVERED");
     expect(delivered.orders[0]!.paymentStatus).toBe("UNPAID");
     expect(() =>
       applyServerMutation(delivered, "setDeliveryStatus", { orderId, status: "ASSIGNED" }, actor),
     ).toThrow(/transition/);
-    expect(applyServerMutation(delivered, "setDeliveryStatus", { orderId, status: "DELIVERED" }, actor)).toEqual(delivered);
+    expect(
+      applyServerMutation(delivered, "setDeliveryStatus", { orderId, status: "DELIVERED" }, actor),
+    ).toEqual(delivered);
   });
 
   it("enables amount entry without provider names and preserves settings when toggled", () => {

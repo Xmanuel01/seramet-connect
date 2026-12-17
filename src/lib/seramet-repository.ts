@@ -665,9 +665,9 @@ export function applyServerMutation(
       if (order.branchId !== actor.branchId)
         throw new Error("Switch to the delivery's original branch first");
       const configuration = getConfigurationRepository();
-      const channel = configuration.listOrderChannels(actor.tenantId, false).find(
-        (item) => [item.id, item.code, item.displayName].includes(order.channel),
-      );
+      const channel = configuration
+        .listOrderChannels(actor.tenantId, false)
+        .find((item) => [item.id, item.code, item.displayName].includes(order.channel));
       if (resolveDeliveryFulfilment(order, channel) !== "OWN_DELIVERY")
         throw new Error("Only restaurant-managed deliveries may be updated here");
       if (["CANCELLED", "REFUNDED"].includes(order.status))
@@ -688,44 +688,72 @@ export function applyServerMutation(
         if (candidates.length !== 1)
           throw new Error("Choose an unambiguous active rider from this branch");
         const rider = candidates[0]!;
-        const branch = configuration.getBranch(actor.tenantId, actor.branchId);
+        const riderBranchId = order.branchId ?? actor.branchId;
+        if (!riderBranchId) throw new Error("This order has no branch to check the rider against");
+        const branch = configuration.getBranch(actor.tenantId, riderBranchId);
         const today = businessDateForTimestamp(new Date(), branch.timezone, 0);
         const attendance = state.attendanceRecords.find(
           (record) => record.employeeId === rider.id && record.date === today,
         );
-        if (!attendance?.clockIn || attendance.clockOut ||
-          ["ABSENT", "ON_LEAVE", "OFF"].includes(attendance.status))
+        if (
+          !attendance?.clockIn ||
+          attendance.clockOut ||
+          ["ABSENT", "ON_LEAVE", "OFF"].includes(attendance.status)
+        )
           throw new Error("Rider must be clocked in and eligible");
         const obligation = custodyObligationForOrder(state, order);
         const hasRiderFunds = state.paymentOperations?.custodyMovements.some(
-          (movement) => movement.obligationId === obligation?.id &&
-            movement.type === "CUSTOMER_COLLECTION" && movement.toHolder === "RIDER",
+          (movement) =>
+            movement.obligationId === obligation?.id &&
+            movement.type === "CUSTOMER_COLLECTION" &&
+            movement.toHolder === "RIDER",
         );
-        if (hasRiderFunds) throw new Error("Rider cannot be changed after collecting customer funds");
-        if (current === "ASSIGNED" && order.delivery.rider === riderName &&
-          (!obligation || obligation.riderId === rider.id)) return state;
-        const assigned = TransactionEngine.assignDeliveryRider(state, orderId, riderName, actor.name);
+        if (hasRiderFunds)
+          throw new Error("Rider cannot be changed after collecting customer funds");
+        if (
+          current === "ASSIGNED" &&
+          order.delivery.rider === riderName &&
+          (!obligation || obligation.riderId === rider.id)
+        )
+          return state;
+        const assigned = TransactionEngine.assignDeliveryRider(
+          state,
+          orderId,
+          riderName,
+          actor.name,
+        );
         return custodyLedger.assignRider(assigned, {
-          tenantId: actor.tenantId, orderId, riderId: rider.id, riderName,
+          tenantId: actor.tenantId,
+          orderId,
+          riderId: rider.id,
+          riderName,
         });
       }
       const status = String(input["status"] ?? "");
       if (status === current) return state;
-      if (!order.delivery.rider?.trim() ||
-        !((current === "ASSIGNED" && status === "PICKED_UP") ||
+      if (
+        !order.delivery.rider?.trim() ||
+        !(
+          (current === "ASSIGNED" && status === "PICKED_UP") ||
           (current === "PICKED_UP" && status === "OUT_FOR_DELIVERY") ||
-          (current === "OUT_FOR_DELIVERY" && status === "DELIVERED")))
+          (current === "OUT_FOR_DELIVERY" && status === "DELIVERED")
+        )
+      )
         throw new Error("Invalid delivery status transition");
       if (status === "PICKED_UP") {
         const lines = order.lines.filter((line) => line.productionStatus !== "CANCELLED");
-        const ready = ["READY", "SERVED"].includes(order.status) ||
-          (order.status === "PAID" && lines.length > 0 &&
+        const ready =
+          ["READY", "SERVED"].includes(order.status) ||
+          (order.status === "PAID" &&
+            lines.length > 0 &&
             lines.every((line) => ["READY", "SERVED"].includes(line.productionStatus ?? "")));
         if (!ready) throw new Error("Order is not ready for pickup");
       }
       return TransactionEngine.setDeliveryStatus(
-        state, orderId,
-        status as Parameters<typeof TransactionEngine.setDeliveryStatus>[2], actor.name,
+        state,
+        orderId,
+        status as Parameters<typeof TransactionEngine.setDeliveryStatus>[2],
+        actor.name,
       );
     }
     case "releaseHeldOrder":
@@ -1114,8 +1142,15 @@ export function applyServerMutation(
             row.code === collectedOrder?.channel ||
             row.displayName === collectedOrder?.channel,
         );
-      if (!collectedOrder || resolveDeliveryFulfilment(collectedOrder, collectedChannel) !== "OWN_DELIVERY" || !obligation.riderId || ["CANCELLED", "REFUNDED"].includes(collectedOrder.status)) {
-        throw new Error("An eligible restaurant delivery with a verified assigned rider is required");
+      if (
+        !collectedOrder ||
+        resolveDeliveryFulfilment(collectedOrder, collectedChannel) !== "OWN_DELIVERY" ||
+        !obligation.riderId ||
+        ["CANCELLED", "REFUNDED"].includes(collectedOrder.status)
+      ) {
+        throw new Error(
+          "An eligible restaurant delivery with a verified assigned rider is required",
+        );
       }
       if (!ridersCarryCash(collectedChannel)) {
         throw new Error(
@@ -1454,14 +1489,41 @@ export function applyServerMutation(
         throw new Error("Unsupported custody remittance destination");
       }
       const obligation = state.paymentOperations?.custodyObligations.find(
-        (item) => item.id === String(requested["obligationId"] ?? "") && item.tenantId === actor.tenantId,
+        (item) =>
+          item.id === String(requested["obligationId"] ?? "") && item.tenantId === actor.tenantId,
       );
       const account = state.paymentOperations?.accounts.find(
-        (item) => item.id === String(requested["destinationAccountId"] ?? "") && item.tenantId === actor.tenantId,
+        (item) =>
+          item.id === String(requested["destinationAccountId"] ?? "") &&
+          item.tenantId === actor.tenantId,
       );
-      const accountType = toHolder === "CASH_DRAWER" ? "CASH" : toHolder === "MOBILE_MONEY_TILL" ? "MOBILE_MONEY" : toHolder === "BANK" ? "BANK" : null;
-      const tender = toHolder === "CASH_DRAWER" ? "CASH" : toHolder === "MOBILE_MONEY_TILL" ? "MOBILE_MONEY" : "BANK";
-      if (!obligation || obligation.branchId !== actor.branchId || !obligation.riderId || ["CANCELLED", "DISPUTED", "REMITTED"].includes(obligation.status) || !account?.active || !accountType || account.type !== accountType || account.currency !== obligation.currency || (account.branchId && account.branchId !== obligation.branchId) || account.id === obligation.custodyAccountId || String(requested["tender"] ?? "CASH").toUpperCase() !== tender)
+      const accountType =
+        toHolder === "CASH_DRAWER"
+          ? "CASH"
+          : toHolder === "MOBILE_MONEY_TILL"
+            ? "MOBILE_MONEY"
+            : toHolder === "BANK"
+              ? "BANK"
+              : null;
+      const tender =
+        toHolder === "CASH_DRAWER"
+          ? "CASH"
+          : toHolder === "MOBILE_MONEY_TILL"
+            ? "MOBILE_MONEY"
+            : "BANK";
+      if (
+        !obligation ||
+        obligation.branchId !== actor.branchId ||
+        !obligation.riderId ||
+        ["CANCELLED", "DISPUTED", "REMITTED"].includes(obligation.status) ||
+        !account?.active ||
+        !accountType ||
+        account.type !== accountType ||
+        account.currency !== obligation.currency ||
+        (account.branchId && account.branchId !== obligation.branchId) ||
+        account.id === obligation.custodyAccountId ||
+        String(requested["tender"] ?? "CASH").toUpperCase() !== tender
+      )
         throw new Error("Select a valid receiving account for this rider and branch");
       if (tender !== "CASH" && !String(requested["reference"] ?? "").trim())
         throw new Error("A transaction reference is required for non-cash handover");

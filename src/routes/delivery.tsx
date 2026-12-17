@@ -220,13 +220,18 @@ function DeliveryWorkspace() {
             record.employeeId === employee.id &&
             record.date ===
               new Intl.DateTimeFormat("en-CA", {
-                timeZone: branchRecords.find((item) => item.id === employee.branchId)?.timezone ?? timeZone,
+                timeZone:
+                  branchRecords.find((item) => item.id === employee.branchId)?.timezone ?? timeZone,
                 year: "numeric",
                 month: "2-digit",
                 day: "2-digit",
               }).format(new Date()),
         );
-        return Boolean(today?.clockIn && !today.clockOut && !["ABSENT", "ON_LEAVE", "OFF"].includes(today.status));
+        return Boolean(
+          today?.clockIn &&
+          !today.clockOut &&
+          !["ABSENT", "ON_LEAVE", "OFF"].includes(today.status),
+        );
       }),
     [matchesBranch, state.attendanceRecords, state.employees, branchRecords, timeZone],
   );
@@ -316,8 +321,10 @@ function DeliveryWorkspace() {
         );
 
   const mayMutate = (row: DeliveryTask) =>
-    !isAllBranches && row.orderRecord.branchId === branchId &&
-    backendStatus === "synced" && !actionLock.current;
+    !isAllBranches &&
+    row.orderRecord.branchId === branchId &&
+    backendStatus === "synced" &&
+    !actionLock.current;
   const assign = async (row: DeliveryTask, riderOverride?: string) => {
     if (
       !canDispatch ||
@@ -375,10 +382,11 @@ function DeliveryWorkspace() {
       )
         throw new Error("Delivery update was not confirmed.");
       if (status === "DELIVERED") setTab("History", row.orderId);
-      const collectionMissing = status === "DELIVERED" && (
-        cashDueRemaining(state, row.orderRecord) > 0 ||
-        (!custodyObligationForOrder(state, row.orderRecord) && row.orderRecord.paymentStatus !== "PAID")
-      );
+      const collectionMissing =
+        status === "DELIVERED" &&
+        (cashDueRemaining(state, row.orderRecord) > 0 ||
+          (!custodyObligationForOrder(state, row.orderRecord) &&
+            row.orderRecord.paymentStatus !== "PAID"));
       setNotice(
         collectionMissing
           ? `${row.orderId} delivered. Record how the customer paid before closing rider accountability.`
@@ -463,25 +471,32 @@ function DeliveryWorkspace() {
     actionLock.current = true;
     setBusy(true);
     try {
-      const result = draft.method === "COMPANY_TILL"
-        ? await mutate("recordDirectCompanyCollection", {
-          input: {
-            obligationId: obligation.id,
-            amountMinor,
-            paymentMethodId: draft.paymentMethodId,
-            ...(reference ? { reference } : {}),
-          },
-        })
-        : await mutate("recordRiderCollection", {
-          input: {
-            obligationId: obligation.id,
-            amountMinor,
-            tender: draft.method === "RIDER_CASH" ? "CASH" : "MOBILE_MONEY",
-            ...(reference ? { reference } : {}),
-          },
-        });
-      const confirmed = result?.state?.paymentOperations?.custodyObligations.find((item) => item.id === obligation.id);
-      if (!confirmed || confirmed.collectedMinor !== obligation.collectedMinor + amountMinor || (result && "offline" in result && result.offline)) {
+      const result =
+        draft.method === "COMPANY_TILL"
+          ? await mutate("recordDirectCompanyCollection", {
+              input: {
+                obligationId: obligation.id,
+                amountMinor,
+                paymentMethodId: draft.paymentMethodId,
+                ...(reference ? { reference } : {}),
+              },
+            })
+          : await mutate("recordRiderCollection", {
+              input: {
+                obligationId: obligation.id,
+                amountMinor,
+                tender: draft.method === "RIDER_CASH" ? "CASH" : "MOBILE_MONEY",
+                ...(reference ? { reference } : {}),
+              },
+            });
+      const confirmed = result?.state?.paymentOperations?.custodyObligations.find(
+        (item) => item.id === obligation.id,
+      );
+      if (
+        !confirmed ||
+        confirmed.collectedMinor !== obligation.collectedMinor + amountMinor ||
+        (result && "offline" in result && result.offline)
+      ) {
         throw new Error("Collection not confirmed. Verify the recorded payment before retrying.");
       }
       setCollectionDrafts((current) => {
@@ -570,7 +585,11 @@ function DeliveryWorkspace() {
         variant="primary"
         onClick={() => void recordCollection(row)}
         disabled={
-          busy || isAllBranches || row.orderRecord.branchId !== branchId || backendStatus !== "synced" || !canCollect ||
+          busy ||
+          isAllBranches ||
+          row.orderRecord.branchId !== branchId ||
+          backendStatus !== "synced" ||
+          !canCollect ||
           (draft.method !== "COMPANY_TILL" && row.rider === "Unassigned") ||
           (draft.method === "COMPANY_TILL" && !draft.paymentMethodId)
         }
@@ -624,7 +643,12 @@ function DeliveryWorkspace() {
       ),
     },
     { key: "eta", label: "Elapsed / status" },
-    { key: "receivedAt", label: "Order date / time", render: (row) => formatDateTime(row.orderRecord.createdAt, undefined, undefined, zoneFor(row.orderRecord)) },
+    {
+      key: "receivedAt",
+      label: "Order date / time",
+      render: (row) =>
+        formatDateTime(row.orderRecord.createdAt, undefined, undefined, zoneFor(row.orderRecord)),
+    },
     {
       key: "status",
       label: "Status",
@@ -719,7 +743,10 @@ function DeliveryWorkspace() {
             <Btn
               onClick={() => void assign(row)}
               disabled={
-                busy || isAllBranches || row.orderRecord.branchId !== branchId || backendStatus !== "synced" ||
+                busy ||
+                isAllBranches ||
+                row.orderRecord.branchId !== branchId ||
+                backendStatus !== "synced" ||
                 !["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) ||
                 row.riderCollected > 0 ||
                 !availableRiders.some((rider) => rider.branch === row.branch)
@@ -730,7 +757,11 @@ function DeliveryWorkspace() {
             <Btn
               onClick={() => void move(row, "PICKED_UP")}
               disabled={
-                busy || isAllBranches || row.orderRecord.branchId !== branchId || backendStatus !== "synced" || row.rider === "Unassigned" ||
+                busy ||
+                isAllBranches ||
+                row.orderRecord.branchId !== branchId ||
+                backendStatus !== "synced" ||
+                row.rider === "Unassigned" ||
                 row.deliveryState !== "ASSIGNED" ||
                 row.status !== "Ready for pickup"
               }
@@ -739,14 +770,26 @@ function DeliveryWorkspace() {
             </Btn>
             <Btn
               onClick={() => void move(row, "OUT_FOR_DELIVERY")}
-              disabled={busy || isAllBranches || row.orderRecord.branchId !== branchId || backendStatus !== "synced" || row.deliveryState !== "PICKED_UP"}
+              disabled={
+                busy ||
+                isAllBranches ||
+                row.orderRecord.branchId !== branchId ||
+                backendStatus !== "synced" ||
+                row.deliveryState !== "PICKED_UP"
+              }
             >
               Out for delivery
             </Btn>
             <Btn
               variant="primary"
               onClick={() => void move(row, "DELIVERED")}
-              disabled={busy || isAllBranches || row.orderRecord.branchId !== branchId || backendStatus !== "synced" || row.deliveryState !== "OUT_FOR_DELIVERY"}
+              disabled={
+                busy ||
+                isAllBranches ||
+                row.orderRecord.branchId !== branchId ||
+                backendStatus !== "synced" ||
+                row.deliveryState !== "OUT_FOR_DELIVERY"
+              }
             >
               Delivered
             </Btn>
@@ -781,9 +824,12 @@ function DeliveryWorkspace() {
         </div>
 
         {cashDueRemaining(state, row.orderRecord) > 0 && collectionForm(row, draft)}
-        {!custodyObligationForOrder(state, row.orderRecord) && row.orderRecord.paymentStatus !== "PAID" && (
-          <p className="text-warning">Payment not confirmed. Review the invoice before closing delivery accountability.</p>
-        )}
+        {!custodyObligationForOrder(state, row.orderRecord) &&
+          row.orderRecord.paymentStatus !== "PAID" && (
+            <p className="text-warning">
+              Payment not confirmed. Review the invoice before closing delivery accountability.
+            </p>
+          )}
 
         <p className="text-muted-foreground">
           {row.ridersCarryCash
@@ -975,10 +1021,41 @@ function DeliveryWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-end gap-2 border-b border-border px-4 py-3">
-            <label className="grid gap-1 text-xs">Order from<input type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setFocusedOrder(""); }} className="h-9 rounded-md border border-border bg-card px-2" /></label>
-            <label className="grid gap-1 text-xs">Order to<input type="date" value={toDate} onChange={(event) => { setToDate(event.target.value); setFocusedOrder(""); }} className="h-9 rounded-md border border-border bg-card px-2" /></label>
-            <Btn onClick={() => { setFromDate(""); setToDate(""); }}>Clear dates</Btn>
-            {fromDate && toDate && fromDate > toDate && <span role="alert">From date must not be after to date.</span>}
+            <label className="grid gap-1 text-xs">
+              Order from
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(event) => {
+                  setFromDate(event.target.value);
+                  setFocusedOrder("");
+                }}
+                className="h-9 rounded-md border border-border bg-card px-2"
+              />
+            </label>
+            <label className="grid gap-1 text-xs">
+              Order to
+              <input
+                type="date"
+                value={toDate}
+                onChange={(event) => {
+                  setToDate(event.target.value);
+                  setFocusedOrder("");
+                }}
+                className="h-9 rounded-md border border-border bg-card px-2"
+              />
+            </label>
+            <Btn
+              onClick={() => {
+                setFromDate("");
+                setToDate("");
+              }}
+            >
+              Clear dates
+            </Btn>
+            {fromDate && toDate && fromDate > toDate && (
+              <span role="alert">From date must not be after to date.</span>
+            )}
           </div>
           {currentTab === "History" && (
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
