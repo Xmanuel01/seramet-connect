@@ -7,7 +7,10 @@ import {
   menuClassification,
   percentile,
 } from "@/management/calculations";
-import { ManagementIntelligenceService } from "@/management/management-intelligence-service";
+import {
+  ManagementIntelligenceService,
+  payrollHourlyRateMinor,
+} from "@/management/management-intelligence-service";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import {
   createMigratedTestDatabase,
@@ -105,6 +108,8 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
       netRevenueMinor: 9_900,
       cogsMinor: 3_000,
       grossProfitMinor: 6_900,
+      // Eight clocked hours at the employee rate of 12.00 an hour.
+      labourCostMinor: 9_600,
       quality: "COMPLETE",
     });
     expect(control.inventoryGl).toMatchObject({
@@ -318,6 +323,7 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
       lateMinutes: 5,
       labourCostMinor: 100_000,
     });
+    expect(control.flashPnl).toMatchObject({ labourCostMinor: 100_000 });
   });
 
   it("calculates supplier lead time, fill rate, rejection and price variance from procurement facts", async () => {
@@ -953,3 +959,20 @@ async function count(db: SqliteD1TestDatabase, table: string) {
 function iso() {
   return "2026-08-30T12:00:00.000Z";
 }
+
+describe("payrollHourlyRateMinor", () => {
+  it("turns the payroll monthly pay into an hourly cost in minor units", () => {
+    expect(
+      payrollHourlyRateMinor(
+        { netMonthlyPay: 2496, monthlyWorkDays: 26, standardDailyHours: 8 },
+        "KES",
+      ),
+    ).toBe(1_200);
+    expect(payrollHourlyRateMinor({ netMonthlyPay: 20800 }, "JPY")).toBe(100);
+  });
+
+  it("treats missing or zero pay as unknown", () => {
+    expect(payrollHourlyRateMinor({}, "KES")).toBe(-1);
+    expect(payrollHourlyRateMinor({ netMonthlyPay: 0 }, "KES")).toBe(-1);
+  });
+});

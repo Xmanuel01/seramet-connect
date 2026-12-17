@@ -4,6 +4,7 @@ import { useAppContext } from "@/lib/app-context";
 
 export type ProductionBatchRow = {
   id: string;
+  linked_prep_id?: string | null;
   branch_id: string;
   warehouse_id: string;
   warehouse_name: string;
@@ -117,12 +118,15 @@ export function useProductionControlCentre(enabled: boolean) {
               payload.message ?? payload.error ?? `Production query failed (${response.status})`,
             );
           }
+          if (payload.branchId !== selectedBranchId || !payload.production)
+            throw new Error("Production response does not match the selected branch");
           return payload;
         }),
       );
       setData(next);
       setStatus("ready");
     } catch (cause) {
+      setData([]);
       setError(cause instanceof Error ? cause.message : "Production query failed");
       setStatus("error");
     }

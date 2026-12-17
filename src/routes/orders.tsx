@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { permissions } from "@/platform/permissions";
 import { ServiceTimer } from "@/components/app/ServiceTimer";
@@ -61,7 +62,7 @@ function Orders() {
   } = useAppContext();
   const configuredBranch = branchRecords.find((record) => record.id === branchId);
   const branchTimeZone = configuredBranch?.timezone ?? timeZone;
-  const cutoffMinutes = Number(configuredBranch?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoffMinutes = branchCutoffMinutes(configuredBranch);
   const currentBusinessDate = businessDateForTimestamp(new Date(), branchTimeZone, cutoffMinutes);
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
   const [filters, setFilters] = useState(() => initialOrderFilters(currentBusinessDate));

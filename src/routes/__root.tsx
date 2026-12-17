@@ -9,13 +9,15 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { AppProvider } from "@/lib/app-context";
 import { RouteAccessBoundary } from "@/components/app/RouteAccessBoundary";
 import {
+  checkBuildStatus,
   installStaleBuildRecovery,
+  type BuildStatus,
   isStaleBuildError,
   reloadForNewBuild,
 } from "@/lib/stale-build-recovery";
@@ -45,21 +47,36 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
-  // A page whose code changed in a deploy since this tab opened: load the current version.
   const staleBuild = isStaleBuildError(error);
+  const [buildStatus, setBuildStatus] = useState<BuildStatus>("unknown");
   useEffect(() => {
-    if (staleBuild) reloadForNewBuild();
-  }, [staleBuild]);
+    if (!staleBuild) return;
+    const controller = new AbortController();
+    setBuildStatus("unknown");
+    const timeout = window.setTimeout(() => controller.abort(), 5_000);
+    void checkBuildStatus(controller.signal).then((status) => {
+      if (!controller.signal.aborted) setBuildStatus(status);
+      window.clearTimeout(timeout);
+    });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+    };
+  }, [staleBuild, error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {staleBuild ? "Seramet was updated" : "This page didn't load"}
+          {staleBuild
+            ? buildStatus === "updated"
+              ? "A new Seramet version is available"
+              : "Seramet could not load this page"
+            : "This page didn't load"}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {staleBuild
-            ? "Loading the latest version. If this page stays here, choose Try again."
+            ? "Check your connection and retry when safe. Refreshing may discard an unsaved order. Do not repeat a payment until you verify its status."
             : "Something went wrong on our end. You can try refreshing or head back home."}
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
@@ -67,7 +84,9 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
             onClick={() => {
               // Retrying in place can't fetch code that was replaced; a reload can.
               if (staleBuild) {
-                window.location.reload();
+                if (window.confirm("Refresh Seramet? Unsaved changes may be lost.")) {
+                  reloadForNewBuild();
+                }
                 return;
               }
               router.invalidate();
@@ -79,6 +98,11 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
           </button>
           <a
             href="/"
+            onClick={(event) => {
+              if (staleBuild && !window.confirm("Leave this page? Unsaved changes may be lost.")) {
+                event.preventDefault();
+              }
+            }}
             className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
             Go home

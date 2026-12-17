@@ -207,8 +207,7 @@ function Home() {
           <Panel>
             <PanelHead
               title="Revenue vs cost of sales"
-              sub={`Last 7 days  -  ${branchLabel.toLowerCase()}`}
-              right={<Segmented options={["Day", "Week"]} value="Week" onChange={() => {}} />}
+              sub={`Last 7 business days  -  ${branchLabel.toLowerCase()}`}
             />
             <div className="h-[240px] p-3">
               <ResponsiveContainer width="100%" height="100%">

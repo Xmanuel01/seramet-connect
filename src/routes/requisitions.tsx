@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { InventoryActionLink } from "@/inventory/inventory-action-link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardCheck, Download, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { requisitionCsv } from "@/inventory/requisition-export";
 import { AppShell } from "@/components/app/AppShell";
@@ -35,7 +35,16 @@ function RequisitionEntry() {
 }
 
 function Requisitions() {
-  const { branchId, branchLabel } = useAppContext();
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return (
+    <RequisitionWorkspace
+      key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`}
+    />
+  );
+}
+
+function RequisitionWorkspace() {
+  const { branchId, branchLabel, isAllBranches, hasPermission } = useAppContext();
   const { persistenceMode, backendStatus } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
@@ -44,6 +53,8 @@ function Requisitions() {
   const [approveOpen, setApproveOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
+  const requestId = useRef("");
 
   const data = control.data.find((row) => row.branchId === branchId);
   const rows = useMemo(() => data?.procurement.requisitions ?? [], [data]);
@@ -79,6 +90,8 @@ function Requisitions() {
   };
 
   const run = async (operation: () => Promise<unknown>, success: string) => {
+    if (actionLock.current) return false;
+    actionLock.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -89,6 +102,7 @@ function Requisitions() {
       setNotice(error instanceof Error ? error.message : "Requisition operation failed");
       return false;
     } finally {
+      actionLock.current = false;
       setBusy(false);
     }
   };
@@ -113,8 +127,17 @@ function Requisitions() {
           </Btn>
           <Btn
             variant="primary"
-            disabled={!authoritative || busy}
-            onClick={() => setCreateOpen(true)}
+            disabled={
+              !authoritative ||
+              control.status !== "ready" ||
+              busy ||
+              isAllBranches ||
+              !hasPermission(permissions.procurementRequisitionCreate)
+            }
+            onClick={() => {
+              requestId.current = crypto.randomUUID();
+              setCreateOpen(true);
+            }}
           >
             <Plus className="h-4 w-4" /> New requisition
           </Btn>
@@ -244,7 +267,14 @@ function Requisitions() {
                   )}
                   <Btn
                     variant="primary"
-                    disabled={!authoritative || busy || selected.status !== "SUBMITTED"}
+                    disabled={
+                      !authoritative ||
+                      control.status !== "ready" ||
+                      busy ||
+                      isAllBranches ||
+                      !hasPermission(permissions.procurementRequisitionApprove) ||
+                      selected.status !== "SUBMITTED"
+                    }
                     onClick={() => setApproveOpen(true)}
                   >
                     <ClipboardCheck className="h-4 w-4" /> Approve
@@ -268,7 +298,11 @@ function Requisitions() {
         busy={busy}
         onSubmit={(body) =>
           run(
-            () => control.command("/api/seramet/procurement/requisitions", body),
+            () =>
+              control.command("/api/seramet/procurement/requisitions", {
+                ...(body as Record<string, unknown>),
+                id: requestId.current,
+              }),
             "Requisition submitted for approval.",
           ).then((succeeded) => {
             if (succeeded) setCreateOpen(false);
@@ -357,15 +391,27 @@ function CreateRequisitionDialog({
     [data?.items, lines],
   );
   const valid =
-    Boolean(warehouseId) &&
+    Boolean(data?.warehouses.some((row) => row.id === warehouseId && row.active)) &&
     normalized.length > 0 &&
-    normalized.every((line) => line.item && line.unitId && line.quantityNumber > 0);
+    new Set(normalized.map((line) => line.itemId)).size === normalized.length &&
+    normalized.every(
+      (line) =>
+        line.item &&
+        line.unitId &&
+        Number.isSafeInteger(Math.round(line.quantityNumber * 1_000_000)) &&
+        Math.round(line.quantityNumber * 1_000_000) > 0,
+    );
 
   const updateLine = (key: string, patch: Partial<DraftLine>) =>
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>New purchase requisition</DialogTitle>
@@ -540,7 +586,12 @@ function ApproveRequisitionDialog({
     if (!open) setReason("");
   }, [open]);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Approve {requisition?.requisition_number ?? "requisition"}</DialogTitle>

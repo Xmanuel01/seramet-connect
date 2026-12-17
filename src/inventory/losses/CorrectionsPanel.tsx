@@ -4,6 +4,7 @@ import { DataTable } from "@/components/app/Tabs";
 import { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { formatMoney, toMajor, toMinor } from "@/lib/currency";
+import { useAppContext } from "@/lib/app-context";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export function CorrectionsPanel() {
@@ -172,6 +173,7 @@ function AdjustmentForm({
   onCancel: () => void;
   onSubmit: (body: Record<string, unknown>) => Promise<void>;
 }) {
+  const { currency } = useAppContext();
   const [branchId, setBranchId] = useState(branches[0]?.branchId ?? "");
   const branch = branches.find((row) => row.branchId === branchId) ?? branches[0];
   const [warehouseId, setWarehouseId] = useState(branch?.warehouses[0]?.id ?? "");
@@ -246,7 +248,7 @@ function AdjustmentForm({
             placeholder="-1.5 or 2"
           />
         </Field>
-        <Field label="Unit cost (KES, optional)">
+        <Field label={`Unit cost (${currency}, optional)`}>
           <input
             className={inputClass}
             type="number"

@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { normalizeTransactionState, type TransactionState } from "@/lib/transaction-engine";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { financialCloseReadiness, projectFinancialLifecycle } from "@/lib/financial-lifecycle";
@@ -54,7 +55,7 @@ export class ReconciliationEngine {
     const branch = this.configuration.getBranch(tenantId, branchId);
     return {
       timeZone: branch.timezone ?? this.configuration.getTenant(tenantId).timezone,
-      businessDayCutoffMinutes: Number(branch.metadata["businessDayCutoffMinutes"] ?? 0),
+      businessDayCutoffMinutes: branchCutoffMinutes(branch),
     };
   }
 

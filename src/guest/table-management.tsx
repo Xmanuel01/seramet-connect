@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useAppContext } from "@/lib/app-context";
 import { useBusinessToday } from "@/hooks/use-business-today";
 import { formatDateTime } from "@/lib/currency";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 
 const stateStyle: Record<string, string> = {
   Available: "border-border bg-card",
@@ -43,7 +44,7 @@ export function TableManagement({
     useAppContext();
   const branch = branchRecords.find((record) => record.id === branchId);
   const zone = branch?.timezone ?? timeZone;
-  const cutoff = Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoff = branchCutoffMinutes(branch);
   const today = useBusinessToday(cutoff, zone);
   const { state } = useTransactionEngine();
   const dayClosed = (state.paymentOperations?.dayCloses ?? []).some(

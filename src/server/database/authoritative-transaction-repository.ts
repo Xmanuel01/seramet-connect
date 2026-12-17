@@ -11,6 +11,7 @@ import { withCachedSchemaCheck } from "@/server/database/schema-check-cache";
 import {
   createEmptyTransactionState,
   normalizeTransactionState,
+  type TransactionLine,
   type TransactionState,
 } from "@/lib/transaction-engine";
 import type { ServerActor } from "@/lib/seramet-auth";
@@ -34,6 +35,7 @@ import {
   PlatformConfigurationError,
 } from "@/platform/repositories/configuration-repository";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
+import { orderStationRows, type StationReference } from "@/server/database/order-station-status";
 import { PosInvoiceLedger } from "@/server/database/pos-invoice-ledger";
 
 const ROOT_ENTITY = "state:root";
@@ -864,7 +866,20 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       };
     };
 
-    for (const entity of changed.filter((item) => item.entityType === "state:orders")) {
+    const changedOrders = changed.filter((item) => item.entityType === "state:orders");
+    const stationsByBranch = new Map<string, StationReference[]>();
+    if (changedOrders.length > 0) {
+      const stations = await this.db
+        .prepare("SELECT id,branch_id,code,name FROM stations WHERE tenant_id=? AND active=1")
+        .bind(tenantId)
+        .all<StationReference & { branch_id: string }>();
+      for (const station of stations.results ?? [])
+        stationsByBranch.set(station.branch_id, [
+          ...(stationsByBranch.get(station.branch_id) ?? []),
+          station,
+        ]);
+    }
+    for (const entity of changedOrders) {
       const payload = parseObject(entity.payloadJson);
       const at = stringValue(payload["createdAt"]) ?? entity.createdAt;
       const scope = businessDate(entity, payload, at);
@@ -898,6 +913,30 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
             entity.updatedAt,
           ),
       );
+      // Each station's part of the order, for Kitchen Analytics and Management station figures.
+      statements.push(
+        this.db
+          .prepare("DELETE FROM order_station_status WHERE tenant_id=? AND order_id=?")
+          .bind(tenantId, entity.entityId),
+      );
+      const lines = Array.isArray(payload["lines"]) ? (payload["lines"] as TransactionLine[]) : [];
+      for (const row of orderStationRows(lines, stationsByBranch.get(scope.branch.id) ?? []))
+        statements.push(
+          this.db
+            .prepare(
+              `INSERT INTO order_station_status
+                (tenant_id,order_id,station_id,status,version,updated_at,payload_json)
+               VALUES (?,?,?,?,1,?,?)`,
+            )
+            .bind(
+              tenantId,
+              entity.entityId,
+              row.stationId,
+              row.status,
+              entity.updatedAt,
+              JSON.stringify(row.payload),
+            ),
+        );
     }
     for (const entity of changed.filter((item) => item.entityType === "state:bills")) {
       const payload = parseObject(entity.payloadJson);

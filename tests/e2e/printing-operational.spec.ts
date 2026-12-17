@@ -128,12 +128,14 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
         (entry: { command: { type: string } }) => entry.command.type === "CutPaper",
       ),
     ).toBe(true);
-    // This emulator does not model ESC 2 (restore default line spacing); nothing else may be unknown.
+    // This emulator does not model ESC 2 (restore default line spacing) or GS ! (character size,
+    // used for large slip titles); nothing else may be unknown.
     expect(
       state.history.filter(
         (entry: { command: { type: string; data?: number[] } }) =>
           entry.command.type === "Unknown" &&
-          !Buffer.from(entry.command.data ?? []).equals(Buffer.from([27, 50])),
+          !Buffer.from(entry.command.data ?? []).equals(Buffer.from([27, 50])) &&
+          !Buffer.from(entry.command.data ?? []).equals(Buffer.from([29, 33])),
       ),
     ).toHaveLength(0);
     if (width === "58mm")
@@ -399,7 +401,8 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
     await cashier
       .getByRole("button", { name: new RegExp(held.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })
       .click();
-    await expect(cashier.getByText(`Order ${held.id}`, { exact: true })).toBeVisible();
+    // The cart heading shows the bare order number since the branch-local order time change.
+    await expect(cashier.getByText(held.id, { exact: true }).first()).toBeVisible();
     await cashier.getByRole("button", { name: "Place Order", exact: true }).click();
     await expect
       .poll(

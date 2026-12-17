@@ -359,6 +359,61 @@ for (const channelType of ["TAKEAWAY", "DINE_IN", "OWN_DELIVERY"]) {
   });
 }
 
+test("active orders follow the highlighted channel and All preserves an unsaved cart", async ({
+  browser,
+  context,
+}) => {
+  const { staff, page, snapshot, channel, api } = await prepare(browser, context, "TAKEAWAY");
+  try {
+    await page.getByRole("button", { name: "Hold", exact: true }).click();
+    await expect(page.getByText("Order held.", { exact: true })).toBeVisible();
+    const held = (await snapshot()).state.orders.find((order) => order.channel === channel.code)!;
+    expect(held).toBeTruthy();
+
+    const suffix = randomUUID().slice(0, 8).toUpperCase();
+    const { orderChannel: other } = await api("configuration/order-channels", {
+      displayName: `Other takeaway ${suffix}`,
+      code: `OTHER_${suffix}`,
+      channelType: "TAKEAWAY",
+      useOnlinePrice: false,
+      reason: "Disposable active-order filter acceptance",
+    });
+    await page.reload();
+    await page.getByRole("button", { name: other.displayName, exact: true }).click();
+    await page.getByPlaceholder("Search dishes or scan barcode").fill("Pilot meal");
+    await page.getByRole("button", { name: "Add Pilot meal to order", exact: true }).click();
+    await page.getByPlaceholder("Item note").fill("Preserve this unsaved cart");
+    await page.getByRole("button", { name: /^Orders\\s+\\d+$/ }).click();
+    const list = page.getByRole("region", { name: "Active orders" });
+    const heldButton = list.getByRole("button", { name: new RegExp(held.id) });
+    await expect(heldButton).toHaveCount(0);
+    await expect(list.getByText("No open orders for this channel.")).toBeVisible();
+    await list.getByRole("button", { name: /^All orders/ }).click();
+    await expect(heldButton).toBeVisible();
+    await heldButton.click();
+    await expect(list.getByRole("alert")).toContainText("Send or hold your unsaved items");
+    await expect(page.getByPlaceholder("Item note")).toHaveValue("Preserve this unsaved cart");
+    await list.getByRole("button", { name: "Close active orders" }).click();
+    await page.getByRole("button", { name: "Hold", exact: true }).click();
+    await expect(page.getByText("Order held.", { exact: true })).toBeVisible();
+    const second = (await snapshot()).state.orders.find((order) => order.channel === other.code)!;
+    expect(second.lines[0]?.itemNote).toBe("Preserve this unsaved cart");
+
+    await page.getByRole("button", { name: /^Orders\\s+\\d+$/ }).click();
+    await expect(list.getByRole("button", { name: new RegExp(second.id) })).toBeVisible();
+    await expect(heldButton).toHaveCount(0);
+    await list.getByRole("button", { name: /^All orders/ }).click();
+    await expect(heldButton).toBeVisible();
+    await list.getByRole("button", { name: "Close active orders" }).click();
+    await page.getByRole("button", { name: channel.displayName, exact: true }).click();
+    await page.getByRole("button", { name: /^Orders\\s+\\d+$/ }).click();
+    await expect(heldButton).toBeVisible();
+    await expect(list.getByRole("button", { name: new RegExp(second.id) })).toHaveCount(0);
+  } finally {
+    await staff.close();
+  }
+});
+
 test("legacy delivery orders can complete missing contact details without unlocking their channel", async ({
   browser,
   context,

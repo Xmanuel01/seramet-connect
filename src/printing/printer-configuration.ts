@@ -90,3 +90,36 @@ export function printerTarget(config: PrinterConfiguration & { id: string }) {
       : { osPrinterName: config.osPrinterName }),
   };
 }
+
+/**
+ * Other enabled printers that would also print the given printer's kitchen/bar
+ * stations. Ticket routing refuses a station claimed by two printers, so the
+ * save form warns before creating that state. Saved printers store each station
+ * under its code, name and upper-case name, so names are matched through the
+ * branch's station list as well as directly.
+ */
+export function stationConflicts(
+  draft: Pick<PrinterConfiguration, "stations" | "enabled"> & { id?: string },
+  others: (Pick<PrinterConfiguration, "stations" | "enabled" | "name"> & { id: string })[],
+  stations: { code: string; name: string }[],
+) {
+  if (draft.enabled === false || !draft.stations.length) return [];
+  const aliases = (key: string) => {
+    const station = stations.find(
+      (item) => item.code === key || item.name === key || item.name.toUpperCase() === key,
+    );
+    return station ? [station.code, station.name, station.name.toUpperCase()] : [key];
+  };
+  const label = (key: string) =>
+    stations.find((item) => aliases(key).includes(item.code))?.name ?? key;
+  return others
+    .filter((printer) => printer.id !== draft.id && printer.enabled !== false)
+    .map((printer) => {
+      const theirs = new Set(printer.stations.flatMap(aliases));
+      const shared = draft.stations.filter((key) =>
+        aliases(key).some((alias) => theirs.has(alias)),
+      );
+      return { printer: printer.name, stations: [...new Set(shared.map(label))] };
+    })
+    .filter((conflict) => conflict.stations.length > 0);
+}

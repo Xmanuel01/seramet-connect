@@ -33,6 +33,27 @@ export class SqliteD1TestDatabase implements D1Database {
     }
   }
 
+  async transaction<T>(operation: (database: D1Database) => Promise<T>): Promise<T> {
+    this.sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      const scoped: D1Database = {
+        provider: "sqlite",
+        prepare: (query) => this.prepare(query),
+        batch: async <R = unknown>(statements: D1PreparedStatement[]) => {
+          const results: D1Result<R>[] = [];
+          for (const statement of statements) results.push(await statement.run<R>());
+          return results;
+        },
+      };
+      const result = await operation(scoped);
+      this.sqlite.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   async exec(query: string) {
     this.sqlite.exec(query);
     return { success: true };

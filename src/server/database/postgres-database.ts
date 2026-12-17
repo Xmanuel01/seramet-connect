@@ -154,6 +154,43 @@ export class PostgresD1Database implements D1Database {
     }
   }
 
+  async transaction<T>(operation: (database: D1Database) => Promise<T>): Promise<T> {
+    const client = await retryConnectionCapacity(() => this.pool.connect());
+    try {
+      await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+      const scoped: D1Database = {
+        provider: "postgres",
+        prepare: (query) =>
+          new PostgresPreparedStatement(client, normalizePostgresSql(query), [], scoped),
+        batch: async <R = unknown>(statements: D1PreparedStatement[]) => {
+          const results: D1Result<R>[] = [];
+          for (const statement of statements) {
+            if (!(statement instanceof PostgresPreparedStatement))
+              throw new Error("Invalid PostgreSQL transaction statement");
+            results.push(await statement.runWith<R>(client));
+          }
+          return results;
+        },
+      };
+      const result = await operation(scoped);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        (error.code === "40001" || error.code === "40P01")
+      ) {
+        throw new DatabaseSerializationError();
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async exec(query: string): Promise<D1Result> {
     const result = await retryConnectionCapacity(() =>
       this.pool.query(normalizePostgresSql(query)),
@@ -171,7 +208,7 @@ class PostgresPreparedStatement implements D1PreparedStatement {
     private readonly executor: QueryExecutor,
     private readonly query: string,
     private readonly values: unknown[],
-    private readonly database: PostgresD1Database,
+    private readonly database: Pick<D1Database, "batch">,
   ) {}
 
   bind(...values: unknown[]) {

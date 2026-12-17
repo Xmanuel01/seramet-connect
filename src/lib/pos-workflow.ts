@@ -1,3 +1,4 @@
+import { DEFAULT_BUSINESS_DAY_CUTOFF_MINUTES } from "@/lib/branch-cutoff";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import type {
   TransactionOrder,
@@ -5,6 +6,7 @@ import type {
   KitchenPrintObligation,
 } from "@/lib/transaction-engine";
 import { currentDateKey } from "@/lib/currency";
+import type { OrderChannelDefinition } from "@/platform/types";
 
 /** Orders still on the till: held, or sent to the kitchen and not yet billed. */
 export function pendingPosOrders<T extends Pick<TransactionOrder, "id" | "status">>(
@@ -18,6 +20,70 @@ export function pendingPosOrders<T extends Pick<TransactionOrder, "id" | "status
         order.status,
       ) && !billedIds.has(order.id),
   );
+}
+
+type PosOrderChannel = Pick<
+  OrderChannelDefinition,
+  "id" | "code" | "displayName" | "deliveryProviderConnectionId"
+>;
+type PosChannelOrder = Pick<TransactionOrder, "channel" | "externalSource">;
+
+function normalizedChannel(value: string) {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\\s_-]+/g, "");
+}
+
+/** Resolve stored channel codes, IDs and legacy display names without grouping providers. */
+export function resolvePosOrderChannel<T extends PosOrderChannel>(
+  order: PosChannelOrder,
+  channels: readonly T[],
+): T | undefined {
+  const connectionId = order.externalSource?.connectionId;
+  if (connectionId) {
+    const linked = channels.filter(
+      (channel) => channel.deliveryProviderConnectionId === connectionId,
+    );
+    if (linked.length === 1) return linked[0];
+    // An explicitly linked but different provider is not a match by display name.
+    if (linked.length > 1) channels = linked;
+    else channels = channels.filter((channel) => !channel.deliveryProviderConnectionId);
+  }
+  const exactId = channels.find((channel) => channel.id === order.channel);
+  if (exactId) return exactId;
+  const exactCode = channels.filter((channel) => channel.code === order.channel);
+  if (exactCode.length) return exactCode.length === 1 ? exactCode[0] : undefined;
+  const exactName = channels.filter((channel) => channel.displayName === order.channel);
+  if (exactName.length) return exactName.length === 1 ? exactName[0] : undefined;
+  const key = normalizedChannel(order.channel);
+  if (!key) return undefined;
+  const matches = channels.filter((channel) =>
+    [channel.code, channel.displayName].some((value) => normalizedChannel(value) === key),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** The All toggle is view-only; unknown historical channels remain visible in All. */
+export function filterPosOrdersByChannel<T extends PosChannelOrder>(
+  orders: readonly T[],
+  channels: readonly PosOrderChannel[],
+  selectedChannelId: string | undefined,
+  showAll: boolean,
+): readonly T[] {
+  if (showAll) return orders;
+  if (!selectedChannelId) return [];
+  return orders.filter(
+    (order) => resolvePosOrderChannel(order, channels)?.id === selectedChannelId,
+  );
+}
+
+export function mayRecallPosOrder(
+  selectedOrderId: string | null,
+  targetOrderId: string,
+  hasUnsentItems: boolean,
+) {
+  return selectedOrderId === targetOrderId || !hasUnsentItems;
 }
 
 /** Server acknowledgement survives terminal changes; local queue presence does not. */
@@ -153,6 +219,3 @@ export function branchBusinessToday(
       : DEFAULT_BUSINESS_DAY_CUTOFF_MINUTES,
   );
 }
-
-/** branches.business_day_cutoff_minutes defaults to 240 in the schema. */
-const DEFAULT_BUSINESS_DAY_CUTOFF_MINUTES = 240;

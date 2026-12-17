@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
 import { FileUp, RefreshCcw, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -33,6 +34,7 @@ import { canUseUnifiedDailyClose } from "@/finance/period-close-review";
 import { RequestError, reportError } from "@/lib/user-facing-error";
 import { humanize } from "@/finance/finance-labels";
 import { RefundsWorkspace } from "@/components/app/RefundsWorkspace";
+import { canAccessPath } from "@/platform/module-access-registry";
 import { parseDeliveryAppPayout } from "@/payments/delivery-app-payout-files";
 import { appSettlementConnectionId, channelPayoutAccounts } from "@/payments/payout-accounts";
 
@@ -68,10 +70,13 @@ export const Route = createFileRoute("/payment-control")({
 });
 
 function PaymentControlCentre() {
-  const { moduleAccess, permissions: granted } = useAppContext();
+  const { moduleAccess } = useAppContext();
   const { tab } = Route.useSearch();
   if (tab === "daily-closing") {
     return <Navigate to="/period-close" search={{ tab: "daily" }} replace />;
+  }
+  if (tab === "refunds" && !canAccessPath(moduleAccess, "/refunds")) {
+    return <Navigate to="/payment-control" search={{ tab: "payments" }} replace />;
   }
   return <PaymentControlWorkspace />;
 }
@@ -104,7 +109,7 @@ function PaymentControlWorkspace() {
     "Staff member";
   const activeBranch = branchRecords.find((candidate) => candidate.id === branchId);
   const activeTimeZone = activeBranch?.timezone ?? timeZone;
-  const activeCutoffMinutes = Number(activeBranch?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const activeCutoffMinutes = branchCutoffMinutes(activeBranch);
   const currentBusinessDate = businessDateForTimestamp(
     new Date(),
     activeTimeZone,
@@ -155,7 +160,7 @@ function PaymentControlWorkspace() {
         undefined,
         timestamp,
         record?.timezone ?? timeZone,
-        Number(record?.metadata["businessDayCutoffMinutes"] ?? 0),
+        branchCutoffMinutes(record),
       );
     },
     [branchRecords, timeZone],
@@ -221,7 +226,7 @@ function PaymentControlWorkspace() {
           businessDate: periodDate,
           currency,
           timeZone: record.timezone ?? timeZone,
-          businessDayCutoffMinutes: Number(record.metadata["businessDayCutoffMinutes"] ?? 0),
+          businessDayCutoffMinutes: branchCutoffMinutes(record),
         }),
       )
       .reduce((total, projection) => total + projection.settledMinor, 0),
@@ -554,21 +559,23 @@ function PaymentControlWorkspace() {
       <Panel className="mt-4 overflow-hidden">
         <div className="border-b border-border p-3">
           <div className="flex gap-1 overflow-x-auto">
-            {tabs.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.id}
-                onClick={() => setTab(item.id)}
-                className={cn(
-                  "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
-                  tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
+            {tabs
+              .filter((item) => item.id !== "refunds" || canAccessPath(moduleAccess, "/refunds"))
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  onClick={() => setTab(item.id)}
+                  className={cn(
+                    "h-9 shrink-0 rounded-md px-3 text-[12px] font-semibold",
+                    tab === item.id ? "bg-primary text-primary-foreground" : "hover:bg-secondary",
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
@@ -983,7 +990,11 @@ function PaymentControlWorkspace() {
           </div>
         )}
 
-        {tab === "refunds" && <RefundsWorkspace />}
+        {tab === "refunds" && canAccessPath(moduleAccess, "/refunds") && (
+          <RefundsWorkspace
+            key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`}
+          />
+        )}
 
         {tab === "bank" && (
           <div className="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_380px]">

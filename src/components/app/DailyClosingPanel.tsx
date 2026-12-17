@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useEffect, useRef, useState } from "react";
 import { Download, RefreshCcw, ShieldCheck } from "lucide-react";
 import { Btn, Status } from "@/components/app/ui";
@@ -52,7 +53,7 @@ export function DailyClosingPanel({
   const branch = repository.getBranch(activeTenantId, branchId);
   const currency = repository.getTenant(activeTenantId).defaultCurrency;
   const zone = branch.timezone ?? timeZone;
-  const cutoff = Number(branch.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoff = branchCutoffMinutes(branch);
   const [currentDate, setCurrentDate] = useState("");
   const [contextRefresh, setContextRefresh] = useState(0);
   const policy = closingPolicy(state, activeTenantId, branchId);

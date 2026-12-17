@@ -212,6 +212,12 @@ export const menuItemUpdateRequestSchema = z
   })
   .strict();
 
+const optionalMoneyString = z
+  .string()
+  .trim()
+  .regex(/^(?:\d+(?:\.\d{1,3})?)?$/, "Enter a valid non-negative amount or leave it blank")
+  .optional();
+
 export const manualMenuItemRequestSchema = z
   .object({
     branchId: z.string().trim().min(1).max(120),
@@ -240,16 +246,10 @@ export const manualMenuItemRequestSchema = z
     description: z.string().trim().max(1000).optional(),
     sku: z.string().trim().max(80).optional(),
     stationCode: z.string().trim().max(80).optional(),
-    branchPrice: z
-      .string()
-      .trim()
-      .regex(/^\d+(?:\.\d{1,3})?$/)
-      .optional(),
-    onlinePrice: z
-      .string()
-      .trim()
-      .regex(/^\d+(?:\.\d{1,3})?$/)
-      .optional(),
+    // The manual item form sends "" for an optional price the operator left blank; blank means
+    // "no override", so it must validate the same as an omitted field.
+    branchPrice: optionalMoneyString,
+    onlinePrice: optionalMoneyString,
     taxCode: z.string().trim().max(80).optional(),
     unitOfMeasure: z.string().trim().max(40).optional(),
     recipeCode: z.string().trim().max(80).optional(),
