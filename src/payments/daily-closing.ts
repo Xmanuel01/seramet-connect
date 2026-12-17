@@ -326,7 +326,12 @@ export function closeCashierShift(state: TransactionState, actor: ServerActor, c
     throw new DailyClosingError("Cross-tenant shift closure denied");
   scope(actor, actor.tenantId, actor.branchId, permissions.cashClose);
   const policy = closingPolicy(state, actor.tenantId, actor.branchId);
-  if (policy.mode !== "MULTI_CASHIER_SHIFTS")
+  // Supervisor-led branches still need a way to count one cashier's drawer when two or more
+  // cashiers took cash that day; only a supervisor may do it, never the cashier alone.
+  if (
+    policy.mode !== "MULTI_CASHIER_SHIFTS" &&
+    !actor.permissions.includes(permissions.reconciliationApprove)
+  )
     throw new DailyClosingError("This branch uses supervisor-led daily closing");
   const drawer = state.paymentOperations?.drawerSessions.find(
     (d) =>
@@ -468,7 +473,7 @@ export function closeBusinessDay(
   if (policy.mode === "SUPERVISOR_DAILY_CLOSE") {
     if (open.length > 1)
       throw new DailyClosingError(
-        "More than one active cashier requires separate authorized shift reconciliation",
+        `${open.length} cashiers still have open drawers. Count and end each cashier's shift, then close the day with the last drawer`,
       );
     const countIds = input.drawerCounts.map((c) => c.drawerSessionId);
     if (
@@ -545,18 +550,21 @@ export function closeBusinessDay(
       (i.code === "UNSETTLED_INVOICE" && outstanding.some((b) => b.id === i.sourceId)) ||
       (i.code === "OPEN_ORDER" && invoiceOrderIds.has(i.sourceId)),
   );
+  const unfinishedRefund = next.refunds.find(
+    (refund) =>
+      refund.branchId === actor.branchId && ["REQUESTED", "APPROVED"].includes(refund.status),
+  );
+  if (unfinishedRefund)
+    throw new DailyClosingError(
+      unfinishedRefund.status === "APPROVED"
+        ? `Refund ${unfinishedRefund.id} is approved but not paid out yet. Pay it out in Refunds, then close the day`
+        : `Refund ${unfinishedRefund.id} is waiting for approval. Approve or reject it, then close the day`,
+    );
   const blockers = readiness.filter((i) => !nonblocking.includes(i));
   if (blockers.length)
     throw new DailyClosingError(
       `Business day cannot close: ${blockers.map((i) => i.code).join(", ")}`,
     );
-  if (
-    next.refunds.some(
-      (refund) =>
-        refund.branchId === actor.branchId && ["REQUESTED", "APPROVED"].includes(refund.status),
-    )
-  )
-    throw new DailyClosingError("Refund has not reached a final state");
   if (
     next.paymentOperations!.intents.some(
       (i) => i.branchId === actor.branchId && unresolvedClosingPaymentStatuses.has(i.status),

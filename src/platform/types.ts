@@ -127,6 +127,8 @@ export type PaymentMethodDefinition = {
   settlementAccountId?: string;
   clearingAccountId?: string;
   receivableAccountId?: string;
+  /** Contra-income account a refund of a settled sale is booked to ("Refunds and returns"). */
+  refundAccountId?: string;
   cashAccountId?: string;
   liabilityAccountId?: string;
   metadata: Record<string, unknown>;

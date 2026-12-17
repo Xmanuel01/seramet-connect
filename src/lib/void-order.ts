@@ -1,6 +1,7 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { pendingGuestReview } from "@/guest/pending-review";
 import {
+  nextTransactionRecordId,
   TransactionEngine,
   type TransactionState,
   type TransactionLine,
@@ -30,6 +31,7 @@ export function voidOrder(
     ? state.bills.find((bill) => bill.id === input.invoiceId)
     : undefined;
   if (input.invoiceId && !sourceBill) throw new Error("Invoice was not found");
+  if (sourceBill?.status === "VOID") throw new Error("This invoice is already void");
   const orderIds = sourceBill?.orderIds ?? [input.orderId!];
   const orders = orderIds.map((id) => state.orders.find((order) => order.id === id));
   if (!orders.length || orders.some((order) => !order))
@@ -40,7 +42,10 @@ export function voidOrder(
   }
   if (orders.some((order) => order && pendingGuestReview(order)))
     throw new Error("Use cashier review to reject or change a pending guest order");
-  const bills = state.bills.filter((bill) => bill.orderIds.some((id) => orderIds.includes(id)));
+  // Invoices already voided (for example the one an earlier item void replaced) are history.
+  const bills = state.bills.filter(
+    (bill) => bill.status !== "VOID" && bill.orderIds.some((id) => orderIds.includes(id)),
+  );
   if (sourceBill && bills.some((bill) => bill.id !== sourceBill.id))
     throw new Error(
       "This order has multiple invoices; use the authorized invoice correction workflow",
@@ -268,11 +273,23 @@ export function voidOrder(
       });
     }
   }
+  const replacements: string[] = [];
   for (const bill of next.bills.filter((row) => billIds.includes(row.id))) {
     if (bill.lines.every((line) => selected.has(line.id))) bill.status = "VOID";
     else {
-      reduce(bill);
-      bill.lines = bill.lines.filter((line) => !selected.has(line.id));
+      // An issued invoice is already posted to the ledger, so its amounts cannot change in
+      // place. Void it (which reverses its posting) and issue a corrected invoice, on the same
+      // business date, for the items that are left.
+      const corrected = structuredClone(bill);
+      reduce(corrected);
+      corrected.lines = corrected.lines.filter((line) => !selected.has(line.id));
+      corrected.id = nextTransactionRecordId("BILL", next.bills);
+      corrected.replacesBillId = bill.id;
+      corrected.issuedAt = stamp;
+      corrected.businessDate = bill.businessDate ?? businessDate(bill.issuedAt);
+      bill.status = "VOID";
+      next.bills.unshift(corrected);
+      replacements.push(corrected.id);
     }
   }
   next.auditEvents.unshift({
@@ -287,7 +304,9 @@ export function voidOrder(
     action: input.lineIds ? "Voided items" : "Voided invoice/order",
     record: input.invoiceId ?? input.orderId!,
     before: JSON.stringify(active.filter((line) => selected.has(line.id))),
-    after: input.reason.trim(),
+    after: replacements.length
+      ? `${input.reason.trim()} (corrected invoice ${replacements.join(", ")})`
+      : input.reason.trim(),
   });
   return next;
 }

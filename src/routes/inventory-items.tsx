@@ -12,7 +12,7 @@ import {
 } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 import { InventoryImport } from "@/inventory/InventoryImport";
 
 type ItemsView = "items" | "stores" | "reorder";
@@ -114,7 +114,7 @@ function ItemsList() {
   const safePage = Math.min(page, pageCount - 1);
   const visible = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
 
-  const totalValue = rows.reduce((sum, row) => sum + row.total_value_minor / 100, 0);
+  const totalValue = rows.reduce((sum, row) => sum + toMajor(row.total_value_minor), 0);
   const outCount = rows.filter((row) => row.status === "Out of stock").length;
   const attentionCount = rows.filter((row) => row.status !== "Healthy").length;
 
@@ -226,8 +226,8 @@ function ItemsList() {
                   label="Available"
                   value={formatQuantity(row.quantity_available_minor / 1_000_000)}
                 />
-                <Info label="Unit cost" value={formatMoney(row.average_unit_cost_minor / 100)} />
-                <Info label="Value" value={formatMoney(row.total_value_minor / 100)} />
+                <Info label="Unit cost" value={formatMoney(toMajor(row.average_unit_cost_minor))} />
+                <Info label="Value" value={formatMoney(toMajor(row.total_value_minor))} />
               </div>
               <div className="mt-3 text-[11px] text-muted-foreground">
                 {row.preferred_supplier_name || "No preferred supplier"} · {row.warehouse_count}{" "}
@@ -282,10 +282,10 @@ function ItemsList() {
                     {formatQuantity((row.target_quantity_minor ?? 0) / 1_000_000)} {row.unit}
                   </TD>
                   <TD className="num text-right">
-                    {formatMoney(row.average_unit_cost_minor / 100)}
+                    {formatMoney(toMajor(row.average_unit_cost_minor))}
                   </TD>
                   <TD className="num text-right font-semibold">
-                    {formatMoney(row.total_value_minor / 100)}
+                    {formatMoney(toMajor(row.total_value_minor))}
                   </TD>
                   <TD className="num text-right">{row.warehouse_count}</TD>
                   <TD>
@@ -614,8 +614,8 @@ function exportRows(rows: ItemView[]) {
       row.quantity_minor / 1_000_000,
       row.quantity_available_minor / 1_000_000,
       (row.target_quantity_minor ?? 0) / 1_000_000,
-      row.average_unit_cost_minor / 100,
-      row.total_value_minor / 100,
+      toMajor(row.average_unit_cost_minor),
+      toMajor(row.total_value_minor),
       row.preferred_supplier_name ?? "",
       row.warehouse_count,
       row.status,

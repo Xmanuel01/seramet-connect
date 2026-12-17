@@ -1,3 +1,4 @@
+import { parseMajorAmount } from "@/payments/money";
 import { authorizeBranchRead, type ServerActor } from "@/lib/seramet-auth";
 import {
   average,
@@ -1247,13 +1248,24 @@ export class ManagementIntelligenceService {
   }
 
   private async calculateStaff(branch: BranchRow, businessDate: string): Promise<StaffMetric[]> {
-    const [attendance, orders] = await Promise.all([
+    const [legacyAttendance, clockIns, orders] = await Promise.all([
       this.db
         .prepare(
           `SELECT a.employee_id,a.clock_in_at,a.clock_out_at,a.payload_json,
                   e.payload_json AS employee_payload,e.employee_number
            FROM attendance a JOIN employees e ON e.tenant_id=a.tenant_id AND e.id=a.employee_id
            WHERE a.tenant_id=? AND a.branch_id=? AND a.business_date=?`,
+        )
+        .bind(this.actor.tenantId, branch.id, businessDate)
+        .all<JsonRow>(),
+      // Staff clock in and out on the Attendance page; those sessions are the shifts worked.
+      this.db
+        .prepare(
+          `SELECT s.user_id AS employee_id,s.clock_in_at,s.clock_out_at,s.minutes_late,
+                  u.name AS employee_name,u.employee_code AS employee_number
+           FROM employee_attendance_sessions s
+           JOIN users u ON u.tenant_id=s.tenant_id AND u.id=s.user_id
+           WHERE s.tenant_id=? AND s.branch_id=? AND s.business_date=?`,
         )
         .bind(this.actor.tenantId, branch.id, businessDate)
         .all<JsonRow>(),
@@ -1264,6 +1276,50 @@ export class ManagementIntelligenceService {
         .bind(this.actor.tenantId, branch.id, businessDate)
         .all<JsonRow>(),
     ]);
+    const attendance = {
+      results: [
+        ...(legacyAttendance.results ?? []),
+        ...(clockIns.results ?? []).map((row) => ({
+          employee_id: row.employee_id,
+          clock_in_at: row.clock_in_at,
+          clock_out_at: row.clock_out_at,
+          payload_json: JSON.stringify({ lateMinutes: Number(row.minutes_late ?? 0) }),
+          employee_payload: JSON.stringify({ name: row.employee_name }),
+          employee_number: row.employee_number,
+        })),
+      ] as JsonRow[],
+    };
+    // Payroll keeps each person's monthly pay with the audited staff records. Without an
+    // hourly rate on the employee, a worked minute costs monthly pay / scheduled minutes.
+    const payRecords =
+      (attendance.results ?? []).length === 0
+        ? []
+        : ((
+            await this.db
+              .prepare(
+                "SELECT entity_id,payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='state:employees'",
+              )
+              .bind(this.actor.tenantId)
+              .all<{ entity_id: string; payload_json: string }>()
+          ).results ?? []);
+    const monthlyPay = new Map(
+      payRecords.flatMap((row) => {
+        const payload = parseJson(row.payload_json);
+        const pay = Number(payload["netMonthlyPay"]);
+        const days = Number(payload["monthlyWorkDays"] ?? 26);
+        const hours = Number(payload["standardDailyHours"] ?? 8);
+        if (!(pay > 0) || !(days > 0) || !(hours > 0)) return [];
+        return [
+          [
+            row.entity_id,
+            {
+              monthlyMinor: parseMajorAmount(pay, branch.currency),
+              scheduledMinutes: Math.round(days * hours * 60),
+            },
+          ],
+        ];
+      }),
+    );
     const ordersByEmployee = groupRows(orders.results ?? [], (row) => {
       const payload = parseJson(row.payload_json);
       return pickString(payload, ["employeeId", "servedByEmployeeId", "cashierId"]) ?? "UNASSIGNED";
@@ -1288,8 +1344,12 @@ export class ManagementIntelligenceService {
           ["hourlyRateMinor", "labourHourlyRateMinor"],
           -1,
         );
+        const monthly = monthlyPay.get(employeeId);
         if (hourlyRate >= 0 && minutes > 0) {
           labourCostMinor += multiplyRatio(hourlyRate, minutes, 60);
+          priced += 1;
+        } else if (monthly && minutes > 0) {
+          labourCostMinor += multiplyRatio(monthly.monthlyMinor, minutes, monthly.scheduledMinutes);
           priced += 1;
         }
       }

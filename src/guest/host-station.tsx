@@ -1,8 +1,12 @@
-import { activeTableOrders } from "@/lib/service-timing";
+import { activeTableOrders, isCurrentServiceDay } from "@/lib/service-timing";
 import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { BellRing, CalendarDays, Clock3, DoorOpen, RefreshCcw, Users, Table2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { formatDateTime } from "@/lib/currency";
+import { useBusinessToday } from "@/hooks/use-business-today";
+import { GuestBookingDialog } from "@/guest/guest-booking-dialog";
+import { useReasonPrompt } from "@/components/app/ReasonDialog";
 import { Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
 import { DataTable } from "@/components/app/Tabs";
@@ -12,6 +16,7 @@ import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
 import { cn } from "@/lib/utils";
 import { TableManagement } from "@/guest/table-management";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 
 type ReservationRow = {
   id: string;
@@ -77,14 +82,29 @@ const views = [
 
 /** The legacy URLs remain valid bookmarks, but share a single backend-backed workspace. */
 export function HostStation({ view: pathname }: { view: (typeof views)[number]["to"] }) {
-  const { branchId, branchLabel, hasPermission } = useAppContext();
+  const { activeTenantId, branchId, branchRecords, currentUser, hasPermission, timeZone } =
+    useAppContext();
+  const branch = branchRecords.find((record) => record.id === branchId);
+  const zone = branch?.timezone ?? timeZone;
+  const cutoff = branchCutoffMinutes(branch);
+  const today = useBusinessToday(cutoff, zone);
+
+  const stamp = (value: string) => formatDateTime(value, undefined, undefined, zone);
+  const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const [askReason, reasonDialog] = useReasonPrompt();
   const { command } = useCrmApi();
   const { state } = useTransactionEngine();
+  const dayClosed = (state.paymentOperations?.dayCloses ?? []).some(
+    (day) => day.branchId === branchId && day.businessDate === today && day.status === "CLOSED",
+  );
   const [businessDate, setBusinessDate] = useState("");
   const path = `/api/seramet/guest-admin/host?branchId=${encodeURIComponent(branchId)}${businessDate ? `&businessDate=${encodeURIComponent(businessDate)}` : ""}`;
   const query = useCrmQuery<HostResponse>(path);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
+  const closingRef = useRef(false);
   const [walkIn, setWalkIn] = useState({ guestName: "", partySize: 2, tableId: "" });
   const [waitlistTables, setWaitlistTables] = useState<Record<string, string>>({});
   const data = query.data
@@ -186,19 +206,34 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
   };
 
   const closeTable = async (tableSessionId: string) => {
-    if (!canManageTables) return;
+    if (!canManageTables || closingRef.current || busy) return;
+    closingRef.current = true;
+    const reason = await askReason({
+      title: "Clear table",
+      description: "Close this table session. Unpaid orders must be resolved first.",
+      minLength: 3,
+      suggestions: ["Guests have left", "Completed table service"],
+      confirmLabel: "Clear table",
+    });
+    if (!reason || scopeRef.current !== scope) {
+      closingRef.current = false;
+      return;
+    }
     setBusy(tableSessionId);
     try {
       await command("/api/seramet/guest-admin/tables/close", {
         branchId,
         tableSessionId,
-        reason: "Host closed completed table service",
+        reason,
       });
+      if (scopeRef.current !== scope) return;
       setNotice("Table session closed.");
       await query.refresh();
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : "Table could not be closed.");
+      if (scopeRef.current === scope)
+        setNotice(cause instanceof Error ? cause.message : "Table could not be closed.");
     } finally {
+      closingRef.current = false;
       setBusy("");
     }
   };
@@ -206,7 +241,6 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
   return (
     <AppShell
       title="Front of House"
-      subtitle={branchLabel}
       actions={
         <Btn onClick={() => void query.refresh()} disabled={query.status === "loading"}>
           <RefreshCcw className="h-4 w-4" /> Refresh
@@ -287,6 +321,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
         <TableManagement
           key={branchId}
           statuses={data?.tables}
+          onCloseSession={canManageTables ? closeTable : undefined}
           onChanged={() => void query.refresh()}
         />
       )}
@@ -296,17 +331,28 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
           <PanelHead
             title="Reservations & arrivals"
             right={
-              <input
-                type="date"
-                value={businessDate || data?.businessDate || ""}
-                onChange={(event) => setBusinessDate(event.target.value)}
-                className="h-8 rounded-md border border-border bg-card px-2 text-[12px]"
-                aria-label="Reservation business date"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                {hasPermission(permissions.reservationCreate) && (
+                  <GuestBookingDialog
+                    key={`reservation:${scope}`}
+                    kind="reservation"
+                    branchId={branchId}
+                    timeZone={zone}
+                    onCreated={() => void query.refresh()}
+                  />
+                )}
+                <input
+                  type="date"
+                  value={businessDate || data?.businessDate || ""}
+                  onChange={(event) => setBusinessDate(event.target.value)}
+                  className="h-8 rounded-md border border-border bg-card px-2 text-[12px]"
+                  aria-label="Reservation business date"
+                />
+              </div>
             }
           />
           <DataTable
-            cols={["Time", "Guest", { l: "Party", r: true }, "Table", "Status", "Action"]}
+            cols={["Date / time", "Guest", { l: "Party", r: true }, "Table", "Status", "Action"]}
             mobileCards={
               <div className="grid gap-3">
                 {data?.reservations.map((row) => (
@@ -316,6 +362,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
                     busy={busy === row.id}
                     action={reservationAction}
                     canSeat={canSeat}
+                    timeZone={zone}
                     canModify={hasPermission(permissions.reservationModify)}
                   />
                 ))}
@@ -324,7 +371,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
           >
             {data?.reservations.map((row) => (
               <tr key={row.id}>
-                <TD className="num font-semibold">{time(row.starts_at)}</TD>
+                <TD className="num font-semibold">{stamp(row.starts_at)}</TD>
                 <TD>
                   <div className="font-semibold">{row.guest_name}</div>
                   <div className="text-[11px] text-muted-foreground">
@@ -374,19 +421,47 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
                     {table.area ?? "Dining"} · {table.seats} seats
                   </p>
                   <ServiceTimer
-                    openedAt={table.opened_at}
-                    bookedAt={table.status === "RESERVED" ? table.booked_at : null}
-                    orders={state.orders.filter(
-                      (order) => order.branchId === branchId && order.table === table.code,
-                    )}
+                    openedAt={
+                      !dayClosed &&
+                      table.opened_at &&
+                      isCurrentServiceDay(table.opened_at, today, zone, cutoff)
+                        ? table.opened_at
+                        : null
+                    }
+                    bookedAt={
+                      !dayClosed &&
+                      table.status === "RESERVED" &&
+                      table.booked_at &&
+                      isCurrentServiceDay(table.booked_at, today, zone, cutoff)
+                        ? table.booked_at
+                        : null
+                    }
+                    orders={
+                      dayClosed
+                        ? []
+                        : activeTableOrders(state.orders, branchId, table.code).filter((order) =>
+                            isCurrentServiceDay(order.createdAt, today, zone, cutoff),
+                          )
+                    }
                   />
+                  {table.opened_at && (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Opened {stamp(table.opened_at)}
+                    </p>
+                  )}
+                  {table.opened_at &&
+                    !isCurrentServiceDay(table.opened_at, today, zone, cutoff) && (
+                      <p className="text-[11px] text-warning">
+                        Previous-day session · review before clearing
+                      </p>
+                    )}
                   {table.table_session_id && canManageTables && (
                     <Btn
                       className="mt-3 w-full"
                       disabled={busy !== ""}
                       onClick={() => void closeTable(table.table_session_id!)}
                     >
-                      Close session
+                      Clear table
                     </Btn>
                   )}
                 </div>
@@ -470,7 +545,20 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
 
       {currentView?.to === "/waitlist" && (
         <Panel className="mt-4">
-          <PanelHead title="Waitlist" />
+          <PanelHead
+            title="Waitlist"
+            right={
+              canManageWaitlist ? (
+                <GuestBookingDialog
+                  key={`waitlist:${scope}`}
+                  kind="waitlist"
+                  branchId={branchId}
+                  timeZone={zone}
+                  onCreated={() => void query.refresh()}
+                />
+              ) : undefined
+            }
+          />
           <div className="divide-y divide-border">
             {data?.waitlist.map((row) => (
               <div key={row.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_160px_auto]">
@@ -479,7 +567,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
                     {row.guest_name} · {row.party_size} guests <Status>{row.status}</Status>
                   </div>
                   <p className="mt-1 text-[11px] text-muted-foreground">
-                    Joined {time(row.joined_at)} · estimated {row.estimated_wait_minutes} min
+                    Joined {stamp(row.joined_at)} · estimated {row.estimated_wait_minutes} min
                   </p>
                 </div>
                 <select
@@ -538,7 +626,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
                     <Status>{row.status}</Status>
                   </div>
                   <p className="mt-1 text-[11px] text-muted-foreground">
-                    {time(row.created_at)}
+                    {stamp(row.created_at)}
                     {row.note ? ` · ${row.note}` : ""}
                   </p>
                 </div>
@@ -571,6 +659,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
           </div>
         </Panel>
       )}
+      {reasonDialog}
     </AppShell>
   );
 }
@@ -627,12 +716,14 @@ function ReservationCard({
   action,
   canSeat,
   canModify,
+  timeZone,
 }: {
   row: ReservationRow;
   busy: boolean;
   action: (id: string, status: string) => Promise<void>;
   canSeat: boolean;
   canModify: boolean;
+  timeZone: string;
 }) {
   return (
     <article className="rounded-md border border-border bg-card p-4">
@@ -640,7 +731,8 @@ function ReservationCard({
         <div>
           <h3 className="text-[14px] font-semibold">{row.guest_name}</h3>
           <p className="mt-1 flex items-center gap-1 text-[12px] text-muted-foreground">
-            <Clock3 className="h-3.5 w-3.5" /> {time(row.starts_at)} ·{" "}
+            <Clock3 className="h-3.5 w-3.5" />{" "}
+            {formatDateTime(row.starts_at, undefined, undefined, timeZone)} ·{" "}
             <Users className="ml-1 h-3.5 w-3.5" /> {row.party_size}
           </p>
         </div>
@@ -657,11 +749,5 @@ function ReservationCard({
         />
       </div>
     </article>
-  );
-}
-
-function time(value: string) {
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(
-    new Date(value),
   );
 }

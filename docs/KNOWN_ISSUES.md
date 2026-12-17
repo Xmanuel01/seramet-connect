@@ -1,10 +1,13 @@
 # Known issues and evidence
 
-| ID     | Status                                            | Description                                                                                                                 | Evidence / next step                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------ | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| KI-001 | Candidate validated, not deployed                 | Historical CI dependency audit, inventory fixture and interrupted menu-import browser failures.                             | [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), [#290](https://github.com/Xmanuel01/seramet-connect/pull/290); candidate-specific six checks passed on c72947e. Main-based docs PR #291 head 735690b5 failed dependency audit on 13 Dec ([CI run](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208)); cross-spawn critical/high and minimatch moderate findings, downstream checks skipped. Resolve using the separately approved stabilisation candidate, then validate exact release SHA. Do not claim production resolution. |
-| KI-002 | Baseline identity verified; UI acceptance pending | Production at 88223c7a contains #280 unchanged in src/routes/marketplace.tsx. This does not include the new HC corrections. | [#280](https://github.com/Xmanuel01/seramet-connect/pull/280), [release gate](PRODUCTION_READINESS.md), [Worker evidence](PRP_CLOUDFLARE_EVIDENCE.md).                                                                                                                                                                                                                                                                                                                                                                                                                |
-| KI-003 | Reported; needs reproduction                      | Owner reported marketplace integration/order-entry complexity and prior missing Uber Eats orders/connection.                | Reproduce against authorized branch and redacted diagnostics; separate UI discoverability from webhook/connection failures; do not replay live orders.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ID                         | Status                                                                                                      | Description                                                                                                                                                               | Evidence / next step                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| KI-001                     | Candidate validated, not deployed                                                                           | Historical CI dependency audit, inventory fixture and interrupted menu-import browser failures.                                                                           | [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), [#290](https://github.com/Xmanuel01/seramet-connect/pull/290); candidate-specific six checks passed on c72947e. Main-based docs PR #291 head 735690b5 failed dependency audit on 13 Dec ([CI run](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208)); cross-spawn critical/high and minimatch moderate findings, downstream checks skipped. Resolve using the separately approved stabilisation candidate, then validate exact release SHA. Do not claim production resolution. |
+| KI-002                     | Baseline identity verified; UI acceptance pending                                                           | Production at 88223c7a contains #280 unchanged in src/routes/marketplace.tsx. This does not include the new HC corrections.                                               | [#280](https://github.com/Xmanuel01/seramet-connect/pull/280), [release gate](PRODUCTION_READINESS.md), [Worker evidence](PRP_CLOUDFLARE_EVIDENCE.md).                                                                                                                                                                                                                                                                                                                                                                                                                |
+| KI-003                     | Reproduced; fix in review, not deployed                                                                     | Owner reported marketplace integration/order-entry complexity and prior missing Uber Eats orders/connection.                                                              | Root causes and fix in [KI-003 follow-up](#ki-003-follow-up-2026-12-14-high-fix-in-review) below. Do not replay live orders.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| KI-330-RECEIPT-LOGO-RASTER | Fixed in branch `claude/nifty-albattani-f0v4ej`; not released, physical acceptance pending                  | Image-mode (raster) printers printed bills, receipts and invoices without the saved receipt logo since typeset v3 printing (96f1188). Text-mode printers were unaffected. | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| KI-330-SLIP-DETAILS        | Implemented in branch `claude/nifty-albattani-f0v4ej`; not released, owner review of printed output pending | Owner reported bills, invoices and receipts print too short and sparse.                                                                                                   | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| KI-330-PRINTERS-PAGE-CRASH | Fixed in branch `claude/nifty-albattani-f0v4ej`; not released                                               | Printers page showed "This page didn't load" in production when two printers claim the same station.                                                                      | [#330](https://github.com/Xmanuel01/seramet-connect/issues/330); see section below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 Add observed vs expected, reproducible steps, scope, severity, evidence, issue/PR and status. Never mark an issue resolved solely from a merge or a mock.
 
@@ -45,3 +48,254 @@ Baseline `1f326aa`; tracking [#306](https://github.com/Xmanuel01/seramet-connect
 - **HC-306-bank-import** (Medium, Open): Bank statement import posts to the first bank account (`payment-control.tsx` ~L388) instead of letting the user choose.
 - **HC-306-privacy-export** (Low, Open): Privacy export cannot be downloaded from the UI.
 - **HC-306-misc** (Low, Review): Enterprise Finance tab duplicates Overview; feedback NPS computed from a capped page; raw branch ids shown in some selects and a purchase-unit UUID on item detail.
+
+### FIN-305, 2026-12-14: full day of sales could not close (fixed in #305, not deployed)
+
+Found at 1f326aa by running a whole trading day through the server mutation path
+(`src/server/full-day-of-sales.test.ts`).
+
+- **Refund dead end (high).** `requestRefund`/`approveRefund` left legacy refunds at
+  APPROVED and nothing set COMPLETED (`src/lib/transaction-engine.ts`). `closeBusinessDay`
+  rejects any REQUESTED/APPROVED refund in the branch regardless of date, so one approved
+  refund blocked every later close; the cash never left the drawer. #305 adds
+  `payOutRefund` (`src/payments/refund-payout.ts`). Acceptance: approve a cash refund,
+  close is refused naming the refund, pay out, drawer expected cash drops, close succeeds
+  with `refundsMinor` equal to the refund and zero variance.
+- **Two cashiers, supervisor-led close (high).** Since #301 each cashier can open a drawer
+  and cash goes to their own drawer, but supervisor mode refused more than one open drawer
+  and `closeCashierShift` refused in that mode, with no UI to end one drawer. #305 lets a
+  supervisor end one cashier's shift. Acceptance: two open drawers, close refused, supervisor
+  ends one shift, close succeeds with both drawers in the report.
+
+Still open, not fixed in #305:
+
+- **FIN-305a, medium: non-cash refunds cannot be requested.** Settled M-Pesa and card
+  payments keep `settlementStatus: PENDING`; `refundableReceiptMinor`
+  (`src/payments/refund-eligibility.ts`) only counts SETTLED/NOT_REQUIRED, so the refundable
+  amount is zero. Needs an owner decision on when non-cash money is refundable. The payout
+  step already requires a reversal reference for these methods.
+- **FIN-305b, low: day snapshot journal shows each sale twice.** `projectFinancialLifecycle`
+  sums `journalEntries` and `paymentOperations.journals`; `settleInvoice` writes both.
+  Headline totals and tenders are unaffected. Decide which journal the report should show.
+- **FIN-305c, low: browser journey not re-run.** `tests/journey/full-day.spec.ts` was not run
+  for #305 (no browser in the environment). Run it on CI before release.
+
+### FIN-305d: merged and split bills left orders unpaid; item voids on an invoice were refused
+
+- **Merge:** paying a merged bill only marked the first order as paid. The other order stayed "bill requested", so the business day could not close (`OPEN_ORDER`).
+- **Split:** paying the first part of a split bill marked the whole order as paid while the other part was still unpaid.
+- **Item void on an issued invoice:** the ledger refuses to change the amounts of a posted invoice, so voiding some items on an unpaid invoice failed with "Posted invoice amounts cannot change". Now the invoice is voided (its posting is reversed) and a corrected invoice is issued, on the same business date, for the items left (`replacesBillId`).
+- **Dates:** the server already files sales made after midnight under the trading day until the branch cutoff (4 AM in Nairobi). The Invoices page now shows when each invoice was issued, in the branch's time zone. Printed and emailed invoices use the restaurant's calendar date, not the UTC date.
+- Fixed in #305 with server-level tests in `src/server/full-day-of-sales.test.ts`. Not deployed.
+
+### KI-330-RECEIPT-LOGO-RASTER, 2026-12-15, high, fixed in branch / not released
+
+Module: printing (`printing-core`, `local-print-bridge`, `src/server/printing-api.ts`).
+Inspected at a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff. Tracking [#330](https://github.com/Xmanuel01/seramet-connect/issues/330).
+
+- **Observed:** a logo saved on Printers & devices prints on text-mode printers
+  only. On image-mode (`RASTER_ESC_POS`) printers the server sends the typeset
+  v3 document and drops the logo ([printing-api.ts L1139–1144](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/server/printing-api.ts#L1139-L1144));
+  the shared validator refused a logo on any v3 job
+  ([thermal-layout.mjs L150](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/printing-core/thermal-layout.mjs#L150)).
+  The Printers page still said bridge 3.5.0 prints the logo
+  ([ReceiptLogoPanel.tsx L195](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/components/app/ReceiptLogoPanel.tsx#L195)).
+- **Expected:** the effective branch/company logo prints centred above the
+  header of bills, receipts and invoices on every printer mode; never on KOT/BOT.
+- **Fix (this branch):** the logo is drawn into the typeset bitmap above the
+  header (`withLogo`, new `image` rich block) by the bridge and by on-screen
+  previews from the same renderer; it is capped at 384 dots on 80mm and 256 on
+  58mm (aspect kept). The composed bitmap is size-checked against each printer
+  profile; if it does not fit, the server drops only the logo and the document
+  still prints. Bridge 3.6.0 reports `features: ["RICH_LOGO"]` on `/health`;
+  the POS forwards it and the server only attaches a v3 logo for such bridges,
+  so 3.5.0 and older bridges keep printing (without the logo) instead of
+  rejecting the job. `rich.test.mjs` was not run by CI or the bridge release
+  workflow; both now run it.
+- **Evidence:** `node --test` bridge suites 45/45 (incl. new v3 logo, 58mm
+  scaling, size-limit and validation cases decoded from printer bytes);
+  `npm test` 212 files / 2089 tests; typecheck and lint clean. The new server
+  regression test fails against the old gate and passes with the fix.
+- **Still open:** bridge 3.6.0 must be published and installed on each till
+  PC (PRR-330-BRIDGE-ROLLOUT); physical 58mm/80mm image-mode acceptance not
+  done. Do not mark resolved until both are evidenced.
+
+### KI-330-PRINTERS-PAGE-CRASH, 2026-12-15, high, fixed in branch / not released
+
+Observed (owner, production `pos.seramet.co.ke/seramet-printers`, browser
+console): `DISPATCH and CASHIER are both set to print BAR tickets. In Printers &
+devices, edit one so only one printer prints BAR.` thrown from
+`SerametPrintService.resolvePrinter` via `createProductionTicketJobs`, called
+inside a `useMemo` that builds the ticket previews while
+`src/routes/seramet-printers.tsx` renders (lines 331-348 at a0cd16d, unchanged on
+main 596f564). The root error boundary replaced the whole page, so the conflict
+could not be fixed from the page that reports it.
+
+- **Fix:** previews (and the Test buttons) catch the error; the page shows
+  "Printer setup needs fixing: ..." as an alert and stays usable. The
+  conflict check itself is unchanged: an ambiguous BAR route still refuses to
+  print (the POS already surfaces it on send rather than crashing).
+- **Evidence:** new browser test in `tests/e2e/printing-admin.spec.ts`
+  ("two printers claiming the same station ...") recreates DISPATCH and
+  CASHIER both on BAR; it fails without the fix (page crash) and passes with it.
+- **Open:** the printer save API (`src/server/printing-api.ts`, POST
+  `/api/seramet/printing/printers`) accepts a second printer claiming a station
+  another enabled printer already prints, which is how this state arises.
+  Rejecting or warning at save time needs an owner decision (a deliberate
+  shared station vs. fallback printers). Until merged and deployed, the owner
+  must remove BAR from one of the two printers; that is a configuration change
+  only the owner can make.
+
+### KI-330-SLIP-DETAILS, 2026-12-15, medium, implemented in branch / not released
+
+Module: `src/printing/documents` (approved bill/invoice/receipt, text and
+typeset forms), `src/lib/seramet-print-service.ts`, `src/lib/print-order-adapter.ts`.
+Owner chose, from real data only: order details, served by / cashier, footer
+message, item count and VAT detail, plus more spacing.
+
+- **Done:** ORDER, TYPE, TABLE, SERVED BY (only when different from the
+  cashier), CASHIER (honours the template's Show cashier switch) under the
+  document number; "TOTAL EXCL.
+  VAT" with the VAT row under the grand total when prices include VAT (total
+  less recorded tax, cents arithmetic in the print service); the template
+  footer message (falling back to the business footer), skipped when it only
+  repeats "THANK YOU FOR YOUR BUSINESS"; extra section spacing built only from
+  existing gap/padding blocks, so 3.5.0 bridges render the same pixels. Adapter
+  stand-ins ("Branch Operator", "Configured channel") never print. Bills now
+  take the waiter from the linked order rather than the first cashier.
+- **Evidence:** reference 80mm receipt 969 -> 1148 dots tall, 58mm 893 -> 1040;
+  invoice 836 -> 1029 and 712 -> 867. Golden hashes updated for invoice and
+  receipt only (KOT/BOT unchanged); previews in `docs/print-previews/approved`.
+  New tests in `approved.test.ts`; `npm test` 212 files / 2093 tests passed.
+- **Not done:** number of guests (covers) is not printed because there is no
+  authoritative field ([TD-006](TECHNICAL_DEBT.md)).
+  Physical print check on 58mm and 80mm outstanding.
+- **Owner review, 2026-12-15 (after viewing previews):**
+  - Title: bills and invoices both print "INVOICE" (a brief "BILL" title was
+    reverted).
+  - The "ITEMS: n items / n lines" count under the item table was removed from
+    bills, invoices and receipts, text and image forms; a test now asserts it is
+    absent.
+  - Reference samples: the receipt is now the paid receipt of the same order as
+    the invoice, so both previews show the same item table (the layouts were
+    already shared: `itemsTable` / `approvedItemsTable`).
+  - Bold and large titles on text-mode (ESC/POS text) printers: bold was gated
+    by the per-printer "Bold heading" (`emphasis`) setting, which defaulted to
+    off (`printer-configuration.ts` and `PrinterAdministration.tsx` `blank()`),
+    and the bridge's heading list missed PAY WITH M-PESA, the item table header,
+    BALANCE DUE, TABLE, the document number and field labels. Bridge 3.6.0 now
+    bolds those, prints INVOICE / BILL / TAX INVOICE / RECEIPT / KITCHEN ORDER /
+    BAR ORDER at double size (GS ! 0x11, re-centred within the paper width) and
+    new printers default to bold on. **Printers already saved with bold off keep
+    it off**: an administrator must tick "Bold headings and large titles" in
+    each printer's settings. Image-mode printers already print bold fonts and
+    the largest title size available in the embedded atlases; a larger
+    image-mode title needs DejaVu Sans Condensed, which was not installed in the
+    build environment, to regenerate `printing-core/fonts/rich-fonts.mjs`.
+  - Open: the owner mentioned that "subcategories" had been placed previously.
+    No printing code at a0cd16d or on this branch groups or prints item
+    subcategories (only `category` is carried, unprinted, in
+    `seramet-print-service.ts`), and nothing related was removed; needs the
+    owner to confirm what was meant before any change.
+
+### KI-003 follow-up, 2026-12-14, high, fix in review
+
+Read-only production diagnostics (Supabase `provider_events`,
+`integration_dead_letters`, `integration_outbox`, `provider_mappings`) on
+2026-12-14, code inspected at 1f326aa. The only marketplace in use is the Uber
+Eats sandbox connection for Test Store 03. Four of four ORDER_CREATED events
+(2026-11-29 to 2026-11-30) were dead-lettered and no marketplace order reached
+`orders`:
+
+1. Subtotal mismatch (item prices sent as objects). Fixed by 85d2b1d, deployed.
+2. Total mismatch (fee taxes, tips, promotions). Fixed by 3f6f2b7, deployed.
+3. Total mismatch (delivery fee counted twice inside `total_fee`). Fixed by 15ef2a4, deployed.
+4. "Order contains unmapped items or modifiers and was rejected": the connection
+   has no ITEM or MODIFIER mappings (menu never published to the Uber store) and
+   no unmapped-item policy, so the AUTO_REJECT default rejected it to Uber.
+
+All four orders were cancelled by Uber about 11 minutes later, so replaying them
+would create nothing. No events since 2026-11-30.
+
+Further defects found in review and fixed on `fix/marketplace-dead-letters`:
+a redelivery after a temporary failure was answered as a duplicate forever and
+nothing retried inbound RETRY_PENDING events (orders silently lost); replay of an
+Uber notification did not refetch the order and never resolved the dead letter;
+Uber menu publish used the product id while the stored item mapping used the SKU,
+so orders on a published menu would be unmapped; Uber `external_data` was never
+used; and an auto-accept policy dead-lettered orders that needed staff review
+instead of holding them. Inbound order events now retry with backoff (30 s, 1, 2,
+4 minutes, max 5 attempts) through redelivery or the minute recovery job.
+
+Still required to go live: owner-approved deploy, then publish the menu to the
+Uber store (or set the unmapped-item policy to manager review) and place a fresh
+sandbox order end to end.
+
+Owner: Xmanuel01. PR: [#304](https://github.com/Xmanuel01/seramet-connect/pull/304).
+Affected code: `src/integrations/runtime/integration-runtime.ts` (`handleWebhook`,
+`runInboundEvent`, `failInboundAttempt`, `reclaimInboundEvent`,
+`processDueInboundRetries`, `replayEvent`, `mapItems`, `deadLetterEvent`),
+`src/integrations/runtime/integration-repository.ts` (`replaceIdempotency`,
+`listInboundRecoveryEvents`), `src/server/workers.ts` (INTEGRATION_OUTBOX_RECOVERY),
+`src/integrations/delivery/uber-eats/adapter.ts` (`normalizeUberItem`, `serializeUberMenu`).
+Acceptance tests: "Marketplace order delivery hardening" in
+`src/integrations/pass-2-integration-engine.test.ts` and the Uber `external_data`
+case in `src/integrations/pass-3-provider-contracts.test.ts`.
+
+Review of 527fa2c (Sourcery) found further cases, addressed in the next commit:
+a redelivery before the backoff used up attempts; a stale attempt could release or
+overwrite a newer attempt's claim; a claim saved without its event was answered as a
+duplicate forever; RECEIVED/PROCESSING events from a stopped worker were never swept;
+the sweep read only the newest 500 events; setup failures in the sweep retried
+forever; a catalog outage rejected valid orders; a health write failure marked a
+processed order for retry; the dead letter was written after the terminal status;
+replay of an update on an imported order was skipped and left its dead letter open;
+Retry-After was capped at 10 minutes; and the sweep query matched `replayOf` anywhere
+in the payload. A second POS order for one marketplace order is still prevented by
+the unique index `uq_authoritative_marketplace_external_order` (confirmed present in
+production on 2026-12-14); the claim lease is now 5 minutes.
+
+### Uber Eats audit, 2026-12-15 | issue [#335](https://github.com/Xmanuel01/seramet-connect/issues/335)
+
+Inspected at `a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff`. Verified facts unless marked otherwise.
+
+- **KI-335-uber-menu-modifiers** (high, fix on branch, not deployed). [marketplace-service.ts L112, L145](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/marketplace/marketplace-service.ts#L112) sent every item with `modifierGroupIds: []` and no groups, although `menu_catalog_items.payload_json.modifierGroups` holds them (read by the guest menu). Expected: app menus carry the same required/optional choices. Branch: shared parser `src/lib/menu-modifier-groups.ts`, catalogue reader reads `payload_json`, builder exports groups and refuses inconsistent shared ids. Tests: `menu-modifiers.test.ts`. Remaining: inbound orders still need MODIFIER mappings (manual, like items) before acceptance; first publish must be previewed because Uber's full menu PUT replaces the live menu.
+- **KI-335-uber-fulfilment-resolved** (medium, fix on branch, not deployed). `order.fulfillment_issues.resolved` mapped to UNKNOWN. Branch maps it to ORDER_UPDATED (fetch order, apply through `processIncomingOrderUpdate`) and adds the `ORDER_MODIFICATIONS` capability. Acceptance: sandbox resolution flow updates the held order without duplicating kitchen tickets.
+- **KI-335-uber-order-contract** (P0, open, blocked on Uber). [adapter.ts accept/deny/cancel](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/delivery/uber-eats/adapter.ts) post to `/v1/delivery/order/{id}/accept|deny|cancel` with `ready_for_pickup_time`, `deny_reason`. Current public docs: `POST /v1/eats/orders/{id}/accept_pos_order` and `/deny_pos_order`, `POST /v1/eats/orders/{id}/cancel`. Hypothesis: older or partner-specific API family. Next step: owner obtains Uber's written API/version profile for the app; then migrate or document. Acceptance: accept, deny and cancel succeed on an Uber test store.
+- **KI-335-uber-webhook-secret** (P0/P1, open, owner decision). [adapter.ts verifyUberWebhook](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/delivery/uber-eats/adapter.ts) prefers `webhookSigningSecret` over `clientSecret`; Uber Eats documents the client secret as the HMAC key (Uber Direct uses a separate signing key). If the values differ, every genuine webhook fails. Next step: owner confirms the staging/production values match or removes the extra secret. Acceptance: signed sandbox webhook verifies.
+
+### KI-342-menu-import-scanner, 2026-12-15, high | issue [#342](https://github.com/Xmanuel01/seramet-connect/issues/342)
+
+Observed: menu uploads on production stay on "Checking…" and never reach a preview.
+Expected: the file is scanned, read and previewed within a minute, or a clear reason is shown.
+
+Verified at main `90907ac` with read-only production queries:
+
+- `SETUP_IMPORT_PREPARE` jobs created 11:58 and 14:10 UTC ended `DEAD_LETTER` with
+  `last_error = ENGINE_UNAVAILABLE` about 6 minutes later (three scan attempts).
+  `file_import_state_events` shows `SCAN_FAILED` from `seramet-clamav-production`.
+- The last clean scan was 2026-11-27 (ClamAV 1.4.6). `scanner-worker/` and
+  `src/server/scanner-container-runtime.ts` are unchanged since 2026-11-09, so the cause is
+  outside the code.
+
+**KI-342-app (fixed in the PR for #342, not deployed):**
+
+- `src/onboarding/use-setup-centre.ts` stopped waiting after about 2 minutes, before the scan
+  retries finish, with a message that read like an error. It now waits up to 8 minutes.
+- `queueImportPreparation` in `src/onboarding/onboarding-service.ts` returned the failed job
+  for a re-upload of the same file, so that file could never be retried. A failed attempt now
+  starts a new one; a matching request still resolves to the running attempt, and a different
+  request still cannot reuse the identity.
+- The failure message now says when the security scan could not run, or flagged the file.
+- Acceptance: `pass-8-commercial-productization.test.ts` cases "starts a new attempt when the
+  same file is uploaded after its security scan failed" and "explains why a file could not be
+  prepared"; on production, a re-upload after a scanner failure starts a new job.
+
+**KI-342-scanner (open, owner action):** why the ClamAV container cannot answer is not
+verified. Container logs were not available to this session. Hypotheses, unverified:
+Cloudflare Containers need the Workers Paid plan and the account currently gets Free-plan
+limits (see PRR-312); or the container start (signature update plus load on 1/2 vCPU) now
+exceeds the 85 s request window and the 180 s readiness loop in `scanner-worker/start.sh`.
+Next step: in the Cloudflare dashboard, open Containers → `seramet-file-scanner-production`
+and read the instance logs and the account plan. Acceptance: one menu upload on production
+reaches `SCANNED_CLEAN` and `STAGED`. No upload works until this is resolved.

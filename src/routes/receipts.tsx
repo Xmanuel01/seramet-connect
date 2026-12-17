@@ -1,6 +1,7 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { permissions } from "@/platform/permissions";
 import { DocumentEmailDialog } from "@/components/app/DocumentEmailDialog";
 import { DocumentTextPreview } from "@/components/app/DocumentTextPreview";
 import type { RichDocument } from "@/printing/documents";
@@ -62,6 +63,7 @@ function Receipts() {
     branchRecords,
     currentUser,
     matchesBranch,
+    hasPermission,
     timeZone,
   } = useAppContext();
   // Opens on today. Until the user picks or clears a date, the date follows the active
@@ -72,8 +74,12 @@ function Receipts() {
     timeZone,
   );
   const periodDate = chosenDate ?? businessToday;
-  const { state, mutate } = useTransactionEngine();
+  const { state } = useTransactionEngine();
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const canReprint = hasPermission(permissions.receiptsReprint);
+  const printingRef = useRef(false);
   const { configurationError, printCustomerDocument } = useSerametPrintQueue(branchId);
   const configuration = getConfigurationRepository();
   const businessName = configuration.getTenant(activeTenantId).tradingName;
@@ -124,37 +130,50 @@ function Receipts() {
   const reprints = rows.reduce((sum, receipt) => sum + receipt.reprints.length, 0);
 
   const printReceipt = async (receiptId: string) => {
-    const reason = await askReason({
-      title: "Print a copy of this receipt",
-      description: "Copies are logged with their reason.",
-      minLength: 12,
-      suggestions: [
-        "Customer asked for a copy",
-        "Original receipt was lost",
-        "Printer jammed or faded",
-      ],
-      confirmLabel: "Print copy",
-    });
-    if (!reason) return;
-    const receipt = rows.find((item) => item.id === receiptId);
-    if (!receipt) return;
-    const order = receiptRecordToPrintOrder(receipt, state);
-    if (!order) {
-      setPrintNotice("This receipt is still loading on this till. Try again in a moment.");
-      return;
-    }
+    if (!canReprint || printingRef.current) return;
+    printingRef.current = true;
+    try {
+      const reason = await askReason({
+        title: "Print a copy of this receipt",
+        description: "Copies are logged with their reason.",
+        minLength: 12,
+        suggestions: [
+          "Customer asked for a copy",
+          "Original receipt was lost",
+          "Printer jammed or faded",
+        ],
+        confirmLabel: "Print copy",
+      });
+      if (!reason || scopeRef.current !== scope) return;
+      const receipt = rows.find((item) => item.id === receiptId);
+      if (!receipt) return;
+      if (receipt.branchId && receipt.branchId !== branchId) {
+        setPrintNotice("Switch to the receipt’s original branch before printing a copy.");
+        return;
+      }
+      const order = receiptRecordToPrintOrder(receipt, state);
+      if (!order) {
+        setPrintNotice("This receipt is still loading on this till. Try again in a moment.");
+        return;
+      }
 
-    const result = printCustomerDocument(order, "RECEIPT", {
-      reprintReason: reason,
-      authorizationReprintId: crypto.randomUUID(),
-    });
-    if (result.jobs.length === 0) {
-      setPrintNotice(result.skipped[0] ?? "Printing is not configured for this branch.");
-      return;
+      const result = printCustomerDocument(order, "RECEIPT", {
+        reprintReason: reason,
+        authorizationReprintId: crypto.randomUUID(),
+      });
+      if (result.jobs.length === 0) {
+        setPrintNotice(result.skipped[0] ?? "Printing is not configured for this branch.");
+        return;
+      }
+      setPrintNotice("");
+      // The print authorization API persists the operator's reprint authorization
+      // before returning signed evidence; the bridge never trusts this UI alone.
+    } catch (error) {
+      if (scopeRef.current === scope)
+        setPrintNotice(reportError(error, "Could not queue receipt copy."));
+    } finally {
+      printingRef.current = false;
     }
-    setPrintNotice("");
-    // The print authorization API persists the operator's reprint authorization
-    // before returning signed evidence; the bridge never trusts this UI alone.
   };
 
   const sendWhatsApp = (receiptId: string) => {
@@ -245,6 +264,13 @@ function Receipts() {
             Retry
           </button>
         </div>
+      )}
+      {(server.hasMore || !periodDate) && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          {server.hasMore
+            ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+            : "All dates shows currently loaded records. Select a date for server history."}
+        </p>
       )}
       {(printNotice || configurationError) && (
         <div className="mt-4 rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning">
@@ -338,7 +364,9 @@ function Receipts() {
                   >
                     Preview
                   </button>
-                  <button onClick={() => void printReceipt(receipt.id)}>Print</button>
+                  <button disabled={!canReprint} onClick={() => void printReceipt(receipt.id)}>
+                    Print
+                  </button>
                   <button onClick={() => sendWhatsApp(receipt.id)}>WhatsApp</button>
                   <button onClick={() => sendEmail(receipt.id)}>Email</button>
                 </div>

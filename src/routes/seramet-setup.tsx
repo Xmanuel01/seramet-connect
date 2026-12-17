@@ -28,6 +28,12 @@ import type {
 } from "@/onboarding/types";
 import { setupSections } from "@/onboarding/types";
 import { SetupStageIcon, SetupStatus, SetupTab } from "@/onboarding/ui";
+import {
+  journeyStepFor,
+  setupJourneyProgress,
+  setupSectionNames,
+  type JourneyStepState,
+} from "@/onboarding/setup-journey";
 import { useSetupCentre } from "@/onboarding/use-setup-centre";
 import { UberEatsConnect } from "@/components/app/UberEatsConnect";
 import { GlovoConnect } from "@/components/app/GlovoConnect";
@@ -195,6 +201,11 @@ function SetupCentre() {
   const view: SetupSection = LAUNCH_SECTIONS.includes(section) ? "GO_LIVE" : section;
   const displayStages = mergeLaunchStages(centre.setup?.stages ?? []);
   const sectionStage = displayStages.find((stage) => stage.section === view);
+  // Eighteen sections are walked as ten plain steps; a step with several parts shows them as
+  // tabs. Testing, Readiness and Go live are already one view.
+  const journey = setupJourneyProgress(centre.setup?.stages ?? []);
+  const activeStep = journeyStepFor(view);
+  const stepParts = activeStep.key === "launch" ? [] : [...activeStep.sections];
   const sectionResults =
     centre.setup?.results.filter((result) =>
       view === "GO_LIVE" ? LAUNCH_SECTIONS.includes(result.section) : result.section === view,
@@ -476,20 +487,14 @@ function SetupCentre() {
       }
     >
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
-        <Metric label="Readiness" value={`${score}%`} />
+        <Metric label="Steps done" value={`${journey.done} of ${journey.steps.length}`} />
         <Metric label="To fix" value={blockers.length} invert={blockers.length > 0} />
-        <Metric label="Branches" value={centre.setup?.counts.branches ?? 0} />
-        <Metric label="Menu items" value={centre.setup?.counts.menuItems ?? 0} />
-        <Metric
-          label="Integration issues"
-          value={integrationHealthAvailable ? healthFailures : "Unavailable"}
-          invert={integrationHealthAvailable && healthFailures > 0}
-        />
-        <Metric
-          label="Device issues"
-          value={deviceHealthAvailable ? offlineDevices : "Unavailable"}
-          invert={deviceHealthAvailable && offlineDevices > 0}
-        />
+        {integrationHealthAvailable && healthFailures > 0 && (
+          <Metric label="Connections to check" value={healthFailures} invert />
+        )}
+        {deviceHealthAvailable && offlineDevices > 0 && (
+          <Metric label="Devices offline" value={offlineDevices} invert />
+        )}
       </div>
       {centre.onboarding?.status === "COMPLETED" &&
         centre.setup &&
@@ -545,13 +550,13 @@ function SetupCentre() {
       )}
       <div className="mt-4 overflow-x-auto border-b border-border xl:hidden">
         <div className="flex min-w-max">
-          {displayStages.map((stage) => (
+          {journey.steps.map((step, index) => (
             <SetupTab
-              key={stage.section}
-              active={view === stage.section}
-              onClick={() => setSection(stage.section)}
+              key={step.key}
+              active={activeStep.key === step.key}
+              onClick={() => setSection(step.sections[0])}
             >
-              {stage.label}
+              {index + 1}. {step.label}
             </SetupTab>
           ))}
         </div>
@@ -559,29 +564,57 @@ function SetupCentre() {
       <div className="mt-4 grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
         <Panel className="hidden self-start p-2 xl:block">
           <nav className="space-y-0.5">
-            {displayStages.map((stage) => (
+            {journey.steps.map((step, index) => (
               <button
                 type="button"
-                key={stage.section}
-                onClick={() => setSection(stage.section)}
+                key={step.key}
+                aria-current={activeStep.key === step.key ? "step" : undefined}
+                onClick={() => setSection(step.sections[0])}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] font-semibold",
-                  view === stage.section
+                  activeStep.key === step.key
                     ? "bg-accent text-accent-foreground"
                     : "text-muted-foreground hover:bg-secondary hover:text-foreground",
                 )}
               >
-                <SetupStageIcon status={stage.status} />
-                <span className="min-w-0 flex-1 truncate">{stage.label}</span>
-                <span className="num text-[10px]">{Math.round(stage.progressBps / 100)}%</span>
+                <SetupStageIcon status={stageStatusFor(step.state)} />
+                <span className="num w-4 text-[11px]">{index + 1}</span>
+                <span className="min-w-0 flex-1 truncate">{step.label}</span>
               </button>
             ))}
           </nav>
         </Panel>
         <div className="min-w-0 space-y-4">
+          {stepParts.length > 1 && (
+            <div role="tablist" aria-label={activeStep.label} className="flex flex-wrap gap-1">
+              {stepParts.map((part) => (
+                <button
+                  key={part}
+                  type="button"
+                  role="tab"
+                  aria-selected={section === part}
+                  onClick={() => setSection(part)}
+                  className={cn(
+                    "h-8 rounded-md px-3 text-[12px] font-semibold",
+                    section === part
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-secondary text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {setupSectionNames[part]}
+                </button>
+              ))}
+            </div>
+          )}
           <Panel>
             <PanelHead
-              title={sectionStage?.label ?? "Setup"}
+              title={
+                activeStep.key === "launch"
+                  ? activeStep.label
+                  : stepParts.length > 1
+                    ? setupSectionNames[section]
+                    : activeStep.label
+              }
               sub={setupCounts(sectionStage?.blockers ?? 0, sectionStage?.warnings ?? 0)}
               right={<SetupStatus value={sectionStage?.readinessStatus ?? "BLOCKED"} />}
             />
@@ -670,21 +703,26 @@ function SetupCentre() {
                   value={business.locale}
                   onChange={(value) => setBusiness({ ...business, locale: value })}
                 />
-                <label className={labelClass}>
-                  Accounting mode
-                  <select
-                    required
-                    value={business.accountingMode}
-                    onChange={(event) =>
-                      setBusiness({ ...business, accountingMode: event.target.value })
-                    }
-                    className={inputClass}
-                  >
-                    <option value="">Select mode</option>
-                    <option value="PERPETUAL">Perpetual</option>
-                    <option value="PERIODIC">Periodic</option>
-                  </select>
-                </label>
+                <details className="md:col-span-2 rounded-md border border-border px-3 py-2">
+                  <summary className="cursor-pointer text-[12px] font-semibold text-muted-foreground">
+                    Advanced
+                  </summary>
+                  <label className={cn(labelClass, "mt-3")}>
+                    How stock is costed
+                    <select
+                      required
+                      value={business.accountingMode}
+                      onChange={(event) =>
+                        setBusiness({ ...business, accountingMode: event.target.value })
+                      }
+                      className={inputClass}
+                    >
+                      <option value="">Choose</option>
+                      <option value="PERPETUAL">Every sale (perpetual)</option>
+                      <option value="PERIODIC">At stock counts (periodic)</option>
+                    </select>
+                  </label>
+                </details>
                 <Field
                   label="Default document footer"
                   value={business.defaultDocumentFooter}
@@ -2114,4 +2152,15 @@ function mergeLaunchStages(stages: SetupStage[]): SetupStage[] {
     else if (!result.includes(merged)) result.push(merged);
   }
   return result;
+}
+
+/** The status icon a journey step shows. */
+function stageStatusFor(state: JourneyStepState): SetupStage["status"] {
+  return state === "DONE"
+    ? "COMPLETE"
+    : state === "BLOCKED"
+      ? "BLOCKED"
+      : state === "IN_PROGRESS"
+        ? "IN_PROGRESS"
+        : "NOT_STARTED";
 }

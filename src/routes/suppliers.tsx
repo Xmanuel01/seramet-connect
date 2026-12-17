@@ -13,7 +13,7 @@ import {
   useInventoryControlCentre,
 } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
-import { formatNumber, formatMoney } from "@/lib/currency";
+import { formatNumber, formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { majorFromMinor } from "@/payments/money";
 
@@ -201,7 +201,7 @@ function SupplierList() {
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Metric label="Suppliers" value={suppliers.length} />
-        <Metric label="Outstanding" value={Math.round(outstandingMinor / 100)} money />
+        <Metric label="Outstanding" value={Math.round(toMajor(outstandingMinor))} money />
         <Metric label="Purchase orders" value={purchaseOrders} />
         <Metric label="Linked items" value={supplierItems.length} />
       </div>
@@ -305,12 +305,12 @@ function SupplierList() {
               <div className="grid gap-3 border-b border-border p-4 sm:grid-cols-3">
                 <Metric
                   label="Purchase value"
-                  value={Math.round(Number(selected.ordered_minor) / 100)}
+                  value={Math.round(toMajor(Number(selected.ordered_minor)))}
                   money
                 />
                 <Metric
                   label="Outstanding"
-                  value={Math.round(Number(selected.outstanding_minor) / 100)}
+                  value={Math.round(toMajor(Number(selected.outstanding_minor)))}
                   money
                   invert={Number(selected.outstanding_minor) > 0}
                 />
@@ -482,7 +482,7 @@ function CreateSupplierDialog({
     setSupplierCurrency(supplier?.currency || currency);
     setPaymentTerms(String(Number(supplier?.payment_terms_days ?? 0)));
     setLeadTime(String(Number(supplier?.lead_time_days ?? 0)));
-    setMinimumOrder(String(Number(supplier?.minimum_order_minor ?? 0) / 100));
+    setMinimumOrder(String(toMajor(Number(supplier?.minimum_order_minor ?? 0))));
   }, [currency, open, supplier]);
 
   const valid =
@@ -506,7 +506,7 @@ function CreateSupplierDialog({
       currency: supplierCurrency.trim().toUpperCase(),
       paymentTermsDays: Math.round(Number(paymentTerms)),
       leadTimeDays: Math.round(Number(leadTime)),
-      minimumOrderMinor: Math.round(Number(minimumOrder) * 100),
+      minimumOrderMinor: toMinor(Number(minimumOrder)),
     });
   };
 
@@ -736,7 +736,7 @@ function LinkSupplierItemDialog({
                 inventoryItemId: item!.id,
                 purchaseUnitId: item!.purchase_unit_id!,
                 ...(supplierSku.trim() ? { supplierSku: supplierSku.trim() } : {}),
-                contractPriceMinor: Math.round(Number(contractPrice) * 100),
+                contractPriceMinor: toMinor(Number(contractPrice)),
                 minimumQuantityMicro: Math.round(Number(minimumQuantity) * 1_000_000),
                 ...(leadTimeDays.trim() ? { leadTimeDays: Math.round(Number(leadTimeDays)) } : {}),
                 preferred,

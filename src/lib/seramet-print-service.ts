@@ -78,6 +78,8 @@ export type BranchPrintIdentity = {
   email: string;
   pin: string;
   tillNumber: string;
+  /** M-Pesa payment lines for the header: till, paybill and account, or Pochi la Biashara. */
+  payTo?: string[];
   bankName: string;
   bankAccountName: string;
   bankAccountNumber: string;
@@ -295,7 +297,32 @@ export type InstalledBridgeHealth = {
   platform: string;
   dataDir: string;
   version: string;
+  /** Optional abilities, e.g. RICH_LOGO (bridge 3.6.0+). Absent on older bridges. */
+  features?: string[];
 };
+
+const bridgeFeatureCache = new Map<string, { features: string[]; at: number }>();
+
+/**
+ * What the till's bridge reports it can print, cached briefly so every print
+ * does not ask. No answer means no optional features: the server then sends
+ * only what every bridge accepts.
+ */
+async function installedBridgeFeatures(endpoint: string): Promise<string[]> {
+  const cached = bridgeFeatureCache.get(endpoint);
+  if (cached && Date.now() - cached.at < 60000) return cached.features;
+  let features: string[] = [];
+  try {
+    const response = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2000) });
+    const body = (await response.json()) as { features?: unknown };
+    if (response.ok && Array.isArray(body.features))
+      features = body.features.filter((f): f is string => typeof f === "string").slice(0, 20);
+  } catch {
+    features = [];
+  }
+  bridgeFeatureCache.set(endpoint, { features, at: Date.now() });
+  return features;
+}
 
 export type InstalledPrinter = {
   name: string;
@@ -903,6 +930,7 @@ export const SerametLocalPrintBridge = {
       throw new Error("Only an enrolled loopback print bridge is supported");
     }
     const accessToken = getSerametAccessToken();
+    const bridgeFeatures = await installedBridgeFeatures(endpoint);
     const authorized = await authenticatedFetch("/api/seramet/printing/authorize", {
       method: "POST",
       signal: AbortSignal.timeout(10000),
@@ -933,6 +961,7 @@ export const SerametLocalPrintBridge = {
           ? { reprintReason: job.reprintReason, reprintId: job.authorizationReprintId }
           : {}),
         copyIndex: job.copyIndex ?? 0,
+        ...(bridgeFeatures.length ? { bridgeFeatures } : {}),
       }),
     });
     if (!authorized.ok)
@@ -1312,6 +1341,7 @@ function renderApprovedCustomerDocument(
     name: set(brand) ?? identity.businessName,
     ...(set(identity.address) ? { address: set(identity.address) } : {}),
     ...(set(identity.phone) ? { phone: set(identity.phone) } : {}),
+    ...(identity.payTo?.length ? { payTo: identity.payTo } : {}),
   };
   const issued = approvedDateTime(order.createdAt, identity.timeZone);
   const lines = order.lines.map((line) => ({
@@ -1349,6 +1379,11 @@ function renderApprovedCustomerDocument(
     if (exclusive) return rate ? `VAT (${rate})` : "VAT";
     return rate ? `VAT (${rate} incl.)` : "VAT (incl.)";
   })();
+  // With VAT inside the prices, the guest also sees the total without it.
+  const totalExclVat =
+    showVat && !exclusive && cents(order.tax) > 0
+      ? (cents(order.total) - cents(order.tax)) / 100
+      : undefined;
   const totals = {
     subtotal: order.subtotal,
     ...(showVat ? { vat: order.tax, vatLabel } : {}),
@@ -1356,10 +1391,29 @@ function renderApprovedCustomerDocument(
     ...(service ? { serviceCharge: service } : {}),
     ...(discount ? { discount } : {}),
     total: order.total,
+    ...(totalExclVat !== undefined ? { totalExclVat } : {}),
   };
   const ctx = { paper, currency: identity.currency ?? activeCurrency() } as const;
   const customer = ticketCustomer(order);
   const table = set(order.table);
+  // Order details from the till's records. Stand-ins that adapters use when a
+  // record has no value ("Branch Operator", "Configured channel") never print.
+  const real = (value: string | undefined) => {
+    const v = set(value);
+    return v && !/^(branch operator|configured channel)$/i.test(v) ? v : undefined;
+  };
+  const orderNumber = set(order.orderId?.replace(/^#/, ""));
+  const cashier = template.showCashier ? real(order.cashier) : undefined;
+  const servedBy = real(order.waiter);
+  const orderDetails = {
+    ...(orderNumber && orderNumber !== order.invoiceNumber && orderNumber !== order.receiptNumber
+      ? { orderNumber }
+      : {}),
+    ...(real(order.orderType) ? { orderType: real(order.orderType) } : {}),
+    ...(servedBy && servedBy !== cashier ? { servedBy } : {}),
+    ...(cashier ? { cashier } : {}),
+  };
+  const footer = set(template.footerMessage) ?? set(identity.footerMessage);
 
   if (documentType === "RECEIPT") {
     const payments = (
@@ -1397,6 +1451,8 @@ function renderApprovedCustomerDocument(
         time: issued.time,
         customer,
         ...(table ? { table } : {}),
+        order: orderDetails,
+        ...(footer ? { footer } : {}),
         lines,
         totals,
         payments,
@@ -1413,9 +1469,15 @@ function renderApprovedCustomerDocument(
   const bank = [identity.bankName, identity.bankAccountName, identity.bankAccountNumber]
     .map(set)
     .filter((value): value is string => Boolean(value));
-  // Instructions that only repeat the till printed above are dropped.
+  // Instructions that only repeat the till, or the M-Pesa details in the header, are dropped.
+  const headerNumbers = (identity.payTo ?? []).flatMap(
+    (line) => line.match(/\d[\d ]{3,}\d/g) ?? [],
+  );
   const instructions = identity.paymentInstructions.filter(
-    (line) => set(line) && !(till && line.includes(till)),
+    (line) =>
+      set(line) &&
+      !(till && line.includes(till)) &&
+      !headerNumbers.some((number) => line.includes(number)),
   );
   const deliverTo = (order.deliveryDetails ?? [])
     .map((detail) =>
@@ -1435,6 +1497,8 @@ function renderApprovedCustomerDocument(
       customer,
       ...(table ? { table } : {}),
       ...(deliverTo ? { deliverTo } : {}),
+      order: orderDetails,
+      ...(footer ? { footer } : {}),
       lines,
       totals,
       paid: order.paid ?? 0,

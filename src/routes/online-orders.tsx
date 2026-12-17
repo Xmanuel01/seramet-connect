@@ -1,10 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Wifi } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
-import { formatMoney, formatTime } from "@/lib/currency";
+import { formatDateTime, formatMoney } from "@/lib/currency";
+import { OrdersWorkspaceTabs } from "@/components/app/OrdersWorkspaceTabs";
+import { OrderListFilters } from "@/components/app/OrderListFilters";
+import { initialOrderFilters, matchesOrderFilters, orderQuantity } from "@/lib/order-list-filters";
+import { businessDateForTimestamp } from "@/lib/business-date";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -24,34 +29,26 @@ export const Route = createFileRoute("/online-orders")({
 });
 
 function OnlineOrders() {
-  const { activeTenantId, branchLabel, matchesBranch, timeZone } = useAppContext();
+  const { activeTenantId, branchId, branchLabel, matchesBranch, branchRecords, timeZone } =
+    useAppContext();
   const { state, syncFromBackend } = useTransactionEngine();
-  const [syncNotice, setSyncNotice] = useState("");
+  const branch = branchRecords.find((record) => record.id === branchId);
+  const branchTimeZone = branch?.timezone ?? timeZone;
+  const cutoff = branchCutoffMinutes(branch);
+  const today = businessDateForTimestamp(new Date(), branchTimeZone, cutoff);
+  const [filters, setFilters] = useState(() => initialOrderFilters(today));
   const [refreshing, setRefreshing] = useState(false);
-  // Delivery-app orders reach Seramet through the server; this pulls the server's latest
-  // copy onto this till. It does not ask the apps to resend anything.
-  const refreshOrders = async () => {
-    setRefreshing(true);
-    setSyncNotice("");
-    try {
-      const snapshot = await syncFromBackend();
-      setSyncNotice(
-        snapshot
-          ? "Orders refreshed from the server."
-          : "Couldn't reach the server. Orders shown are the ones already on this till.",
-      );
-    } catch {
-      setSyncNotice("Couldn't reach the server. Orders shown are the ones already on this till.");
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  useEffect(() => setFilters(initialOrderFilters(today)), [branchId, today]);
+  const [syncNotice, setSyncNotice] = useState("");
   const repository = getConfigurationRepository();
   const channels = repository.listOrderChannels(activeTenantId, true);
   const resolveChannel = (value: string) => resolveOnlineOrderChannel(channels, value);
-  const rows = state.orders
+  const onlineOrders = state.orders
     .filter((order) => matchesBranch(order.branchId ?? order.branch))
-    .filter((order) => Boolean(resolveChannel(order.channel)))
+    .filter((order) => Boolean(resolveChannel(order.channel)));
+  const rows = onlineOrders
+    .filter((order) => matchesOrderFilters(order, filters, branchTimeZone, cutoff))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((order) => {
       const channel = resolveChannel(order.channel)!;
       const partner = channel.displayName;
@@ -81,27 +78,43 @@ function OnlineOrders() {
       };
     });
   const pending = rows.filter(
-    (order) => order.paymentStatus !== "PAID" || !["PAID", "SERVED"].includes(order.status),
+    (order) => !["PAID", "SERVED", "CANCELLED", "REFUNDED"].includes(order.status),
   ).length;
-  const value = rows.reduce((sum, order) => sum + order.total, 0);
+  const value = rows
+    .filter((order) => !["CANCELLED", "REFUNDED"].includes(order.status))
+    .reduce((sum, order) => sum + order.total, 0);
 
   return (
     <AppShell
-      title="Online orders"
-      subtitle={branchLabel}
+      title="Orders"
       actions={
-        <Btn disabled={refreshing} onClick={() => void refreshOrders()}>
-          {refreshing ? "Refreshing..." : "Refresh orders"}
+        <Btn
+          disabled={refreshing}
+          onClick={async () => {
+            setRefreshing(true);
+            setSyncNotice("");
+            try {
+              const result = await syncFromBackend();
+              setSyncNotice(result ? "Order records refreshed." : "Refresh not confirmed.");
+            } catch {
+              setSyncNotice("Refresh failed. Check connectivity and try again.");
+            } finally {
+              setRefreshing(false);
+            }
+          }}
+        >
+          {refreshing ? "Refreshing…" : "Refresh orders"}
         </Btn>
       }
     >
+      <OrdersWorkspaceTabs active="online" />
       {syncNotice && (
         <div className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[13px] font-medium">
           {syncNotice}
         </div>
       )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Online queue" value={rows.length} />
+        <Metric label="Online orders" value={rows.length} />
         <Metric label="Pending action" value={pending} invert />
         <Metric label="Channel value" value={value} money />
         <Metric
@@ -110,28 +123,42 @@ function OnlineOrders() {
         />
       </div>
       <Panel className="mt-4">
-        <PanelHead title="Channel intake" right={<Wifi className="h-4 w-4 text-primary" />} />
+        <PanelHead
+          title={`Online orders · ${rows.length}`}
+          right={<Wifi className="h-4 w-4 text-primary" />}
+        />
+        <OrderListFilters
+          filters={filters}
+          onChange={setFilters}
+          orders={onlineOrders}
+          today={today}
+          branchLabel={branchLabel}
+        />
         <div className="hidden md:block">
           <DataTable
             cols={[
+              "#",
               "Order",
-              "Time",
+              "Date / time",
               "Customer",
               "Partner",
-              { l: "Online price", r: true },
+              { l: "Qty", r: true },
+              { l: "Order total", r: true },
               "Settlement",
               "Account",
               "Status",
             ]}
           >
-            {rows.map((order) => (
+            {rows.map((order, index) => (
               <tr key={order.id} className="hover:bg-secondary/50">
+                <TD className="num text-muted-foreground">{index + 1}</TD>
                 <TD className="num font-semibold">{order.id}</TD>
                 <TD className="num text-muted-foreground">
-                  {formatTime(order.createdAt, undefined, undefined, timeZone)}
+                  {formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)}
                 </TD>
                 <TD>{order.customer}</TD>
                 <TD>{order.partner}</TD>
+                <TD className="num text-right">{orderQuantity(order)}</TD>
                 <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
                 <TD>
                   <Status>{order.settlement}</Status>
@@ -144,8 +171,8 @@ function OnlineOrders() {
             ))}
             {rows.length === 0 && (
               <tr>
-                <TD className="text-muted-foreground" colSpan={8}>
-                  No orders for channels with online pricing enabled.
+                <TD className="text-muted-foreground" colSpan={10}>
+                  No online orders match the selected filters.
                 </TD>
               </tr>
             )}
@@ -164,10 +191,10 @@ function OnlineOrders() {
                 <Status>{order.status.replaceAll("_", " ")}</Status>
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-                <OrderDetail label="Online price" value={formatMoney(order.total)} />
+                <OrderDetail label="Order total" value={formatMoney(order.total)} />
                 <OrderDetail
                   label="Received"
-                  value={formatTime(order.createdAt, undefined, undefined, timeZone)}
+                  value={formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)}
                 />
                 <OrderDetail label="Settlement" value={order.settlement} />
                 <OrderDetail label="Account" value={order.account} />
@@ -176,7 +203,7 @@ function OnlineOrders() {
           ))}
           {!rows.length && (
             <div className="p-8 text-center text-[12px] text-muted-foreground">
-              No orders for channels with online pricing enabled.
+              No online orders match the selected filters.
             </div>
           )}
         </div>

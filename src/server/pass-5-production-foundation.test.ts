@@ -929,7 +929,11 @@ describe.sequential("Pass 5 production foundation", () => {
       .bind(tenantA)
       .first<{ branch_id: string; business_date: string; total_minor: number }>();
     const events = await database
-      .prepare("SELECT event_type FROM realtime_events WHERE tenant_id=? ORDER BY created_at,id")
+      // Events written in the same millisecond tie on created_at and their ids are
+      // random UUIDs, so order by the transaction revision each event carries.
+      .prepare(
+        "SELECT event_type FROM realtime_events WHERE tenant_id=? ORDER BY CAST(json_extract(payload_json,'$.revision') AS INTEGER),created_at,id",
+      )
       .bind(tenantA)
       .all<{ event_type: string }>();
 

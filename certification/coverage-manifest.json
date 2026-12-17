@@ -299,6 +299,9 @@
     "src/routes/seramet-setup.tsx": {
       "directBrowser": "LOCAL_FIXTURE"
     },
+    "src/routes/setup.tsx": {
+      "directBrowser": "NOT_VERIFIED"
+    },
     "src/routes/settings.tsx": {
       "directBrowser": "LOCAL_FIXTURE"
     },
@@ -358,6 +361,10 @@
     }
   },
   "apis": {
+    "src/server/books-api.ts": {
+      "directHttp": "NOT_VERIFIED",
+      "servicePostgres": "NOT_VERIFIED"
+    },
     "src/server/configuration-api.ts": {
       "directHttp": "NOT_VERIFIED",
       "servicePostgres": "NOT_VERIFIED"

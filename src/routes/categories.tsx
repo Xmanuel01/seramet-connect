@@ -6,7 +6,7 @@ import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 
 type CategoryRow = {
   id: string;
@@ -74,7 +74,7 @@ function Categories() {
             category: category.name,
             description: category.description ?? "",
             items: Number(category.item_count ?? 0),
-            stockValue: Number(category.stock_value_minor ?? 0) / 100,
+            stockValue: toMajor(Number(category.stock_value_minor ?? 0)),
             lowStock: Number(category.low_stock_count ?? 0),
             outOfStock: Number(category.out_of_stock_count ?? 0),
             status: "Healthy",
@@ -82,7 +82,7 @@ function Categories() {
           continue;
         }
         existing.items += Number(category.item_count ?? 0);
-        existing.stockValue += Number(category.stock_value_minor ?? 0) / 100;
+        existing.stockValue += toMajor(Number(category.stock_value_minor ?? 0));
         existing.lowStock += Number(category.low_stock_count ?? 0);
         existing.outOfStock += Number(category.out_of_stock_count ?? 0);
       }

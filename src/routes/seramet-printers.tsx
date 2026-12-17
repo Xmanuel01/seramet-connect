@@ -5,7 +5,9 @@ import { Activity, Printer } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { PrinterAdministration } from "@/components/app/PrinterAdministration";
 import { ReceiptLogoPanel } from "@/components/app/ReceiptLogoPanel";
+import type { PrintableReceiptLogo } from "@/lib/receipt-logo";
 import { KitchenModeChooser } from "@/components/app/KitchenModeChooser";
+import { ReceiptPaymentDetails } from "@/components/app/ReceiptPaymentDetails";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { KitchenPrintBypassPanel } from "@/components/app/KitchenPrintBypassPanel";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
@@ -126,6 +128,8 @@ function SerametPrinters() {
     printers: [],
   });
   const [notice, setNotice] = useState("");
+  // The logo the signed-in branch prints; previews of other branches show none.
+  const [receiptLogo, setReceiptLogo] = useState<PrintableReceiptLogo | undefined>();
   const [kotRecoveryBusy, setKotRecoveryBusy] = useState(false);
   const kotActionRef = useRef(false);
   const [kotRecoveryReason, setKotRecoveryReason] = useState("");
@@ -326,24 +330,33 @@ function SerametPrinters() {
     () => diagnosticOrder(branch, previewPaymentMethod, previewOrderType, currentUser.name),
     [branch, currentUser.name, previewOrderType, previewPaymentMethod],
   );
-  const customerPreviews = useMemo(
-    () =>
-      profile
-        ? {
-            BILL: SerametPrintService.createDocumentJob(profile, previewOrder, "BILL"),
-            RECEIPT: SerametPrintService.createDocumentJob(profile, previewOrder, "RECEIPT"),
-            INVOICE: SerametPrintService.createDocumentJob(profile, previewOrder, "INVOICE"),
-          }
-        : undefined,
-    [previewOrder, profile],
-  );
-  const productionPreviews = useMemo(
-    () =>
-      profile
-        ? SerametPrintService.createProductionTicketJobs(profile, previewOrder, [], "NEW").jobs
-        : [],
-    [previewOrder, profile],
-  );
+  // Previews are built from the saved routing. A routing conflict (two printers
+  // claiming the same station) must show as a warning here, where it is fixed,
+  // instead of taking the whole page down.
+  const previews = useMemo(() => {
+    if (!profile) return { customer: undefined, production: [], error: "" };
+    try {
+      return {
+        customer: {
+          BILL: SerametPrintService.createDocumentJob(profile, previewOrder, "BILL"),
+          RECEIPT: SerametPrintService.createDocumentJob(profile, previewOrder, "RECEIPT"),
+          INVOICE: SerametPrintService.createDocumentJob(profile, previewOrder, "INVOICE"),
+        },
+        production: SerametPrintService.createProductionTicketJobs(profile, previewOrder, [], "NEW")
+          .jobs,
+        error: "",
+      };
+    } catch (error) {
+      return {
+        customer: undefined,
+        production: [],
+        error:
+          error instanceof Error ? error.message : "The printer setup can't produce a preview.",
+      };
+    }
+  }, [previewOrder, profile]);
+  const customerPreviews = previews.customer;
+  const productionPreviews = previews.production;
 
   const refreshInstalledBridge = useCallback(async () => {
     if (!bridgeConfigReady(bridgeConfig)) {
@@ -381,8 +394,13 @@ function SerametPrinters() {
 
   const runTest = (type: "BILL" | "RECEIPT" | "INVOICE" | "KITCHEN") => {
     const order = previewOrder;
-    const result =
-      type === "KITCHEN" ? sendKitchenTickets(order) : printCustomerDocument(order, type);
+    let result: { jobs: unknown[] };
+    try {
+      result = type === "KITCHEN" ? sendKitchenTickets(order) : printCustomerDocument(order, type);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "The test couldn't be sent. Try again.");
+      return;
+    }
     setBridgeStatus(SerametLocalPrintBridge.getStatus());
     const label = type === "KITCHEN" ? "kitchen ticket" : type.toLowerCase();
     setNotice(
@@ -492,6 +510,15 @@ function SerametPrinters() {
       }
     >
       <PrinterAdministration />
+      {previews.error && (
+        <div
+          role="alert"
+          className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px]"
+        >
+          <span className="font-semibold">Printer setup needs fixing: </span>
+          {previews.error}
+        </div>
+      )}
       {notice && (
         <div className="mb-4 rounded-md border border-border bg-card px-3 py-2 text-[13px]">
           {notice}
@@ -607,6 +634,16 @@ function SerametPrinters() {
       )}
 
       <Panel className="mb-4">
+        <PanelHead title="M-Pesa details on receipts" />
+        <div className="p-4">
+          <ReceiptPaymentDetails
+            key={`${activeTenantId}:${selectedBranchId}`}
+            selectedBranchId={selectedBranchId}
+          />
+        </div>
+      </Panel>
+
+      <Panel className="mb-4">
         <PanelHead title="What prints where" />
         <div className="border-b border-border p-4">
           <KitchenModeChooser
@@ -656,7 +693,10 @@ function SerametPrinters() {
         </div>
       </Panel>
 
-      <ReceiptLogoPanel businessName={profile.printIdentity.businessName} />
+      <ReceiptLogoPanel
+        businessName={profile.printIdentity.businessName}
+        onInUseChange={setReceiptLogo}
+      />
 
       <details className="mb-4 rounded-lg border border-border bg-card">
         <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
@@ -680,7 +720,10 @@ function SerametPrinters() {
               </p>
               {customerPreviews?.[template.documentType]?.rich ? (
                 <div className="mt-3 max-h-96 overflow-auto">
-                  <RichDocumentPreview document={customerPreviews[template.documentType].rich!} />
+                  <RichDocumentPreview
+                    document={customerPreviews[template.documentType].rich!}
+                    logo={branch === activeBranch ? receiptLogo : undefined}
+                  />
                 </div>
               ) : (
                 <pre className="mt-3 max-h-56 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-[10px] leading-none text-foreground">

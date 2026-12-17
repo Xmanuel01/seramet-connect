@@ -125,6 +125,7 @@ export function DailyClosingPanel({
   const drawers = drawersForDay(state, activeTenantId, branchId, date);
   const selectedDrawers = targetShift ? drawers.filter((d) => d.id === targetShift) : drawers;
   const countsNeeded = selectedDrawers.filter((d) => d.status === "OPEN");
+  const openDrawerCount = drawers.filter((d) => d.status === "OPEN").length;
   const projection = projectFinancialLifecycle(state, {
     tenantId: activeTenantId,
     branchId,
@@ -417,7 +418,14 @@ export function DailyClosingPanel({
         ))}
       </div>
       {mpesa && <MpesaDaySummaryView summary={mpesa} />}
-      {policy.mode === "MULTI_CASHIER_SHIFTS" &&
+      {policy.mode === "SUPERVISOR_DAILY_CLOSE" && openDrawerCount > 1 && (
+        <p className="text-sm text-muted-foreground">
+          {openDrawerCount} cashiers have open drawers. Count and end each cashier&apos;s shift
+          below, then close the day.
+        </p>
+      )}
+      {(policy.mode === "MULTI_CASHIER_SHIFTS" ||
+        (openDrawerCount > 1 && hasPermission(permissions.reconciliationApprove))) &&
         drawers
           .filter(
             (d) =>
@@ -427,7 +435,9 @@ export function DailyClosingPanel({
           .map((d) => (
             <div key={d.id} className="flex flex-wrap justify-between gap-2 border-t py-3">
               <span>
-                Cashier {d.employeeId} / {d.id}
+                {repository.snapshot().users.find((user) => user.id === d.employeeId)?.name ??
+                  "Cashier"}{" "}
+                / drawer {d.id}
               </span>
               <Btn
                 disabled={unavailable || !hasPermission(permissions.cashClose)}

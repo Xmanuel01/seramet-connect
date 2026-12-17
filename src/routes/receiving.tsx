@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PackageCheck, RefreshCw, RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
-import { formatDate, formatNumber, formatMoney } from "@/lib/currency";
+import { formatDate, formatNumber, formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import {
@@ -84,7 +84,7 @@ function Receiving() {
             {
               received: String(remainingMicro / 1_000_000),
               rejected: "0",
-              unitPrice: String(Number(line.unit_price_minor) / 100),
+              unitPrice: String(toMajor(Number(line.unit_price_minor), po.currency)),
               lotNumber: "",
               expiryDate: "",
               notes: "",
@@ -128,8 +128,8 @@ function Receiving() {
         withinPolicy &&
         unitPrice >= 0 &&
         hasTraceability;
-      const valueMinor = Math.round(accepted * unitPrice * 100);
-      const orderedPrice = Number(line.unit_price_minor) / 100;
+      const valueMinor = toMinor(accepted * unitPrice, po?.currency);
+      const orderedPrice = toMajor(Number(line.unit_price_minor), po?.currency);
       const priceVariance = unitPrice - orderedPrice;
       return {
         ...line,
@@ -189,7 +189,7 @@ function Receiving() {
           receivedPurchaseQuantityMicro: line.receivedMicro,
           acceptedPurchaseQuantityMicro: line.acceptedMicro,
           rejectedPurchaseQuantityMicro: line.rejectedMicro,
-          unitPriceMinor: Math.round(line.unitPrice * 100),
+          unitPriceMinor: toMinor(line.unitPrice, po.currency),
           ...(line.entry.lotNumber.trim() ? { lotNumber: line.entry.lotNumber.trim() } : {}),
           ...(line.entry.expiryDate ? { expiryDate: line.entry.expiryDate } : {}),
           qualityStatus:
@@ -240,8 +240,14 @@ function Receiving() {
       }
     >
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Expected remaining" value={formatMoney(expectedMinor / 100, po?.currency)} />
-        <Metric label="Accepted now" value={formatMoney(acceptedMinor / 100, po?.currency)} />
+        <Metric
+          label="Expected remaining"
+          value={formatMoney(toMajor(expectedMinor, po?.currency), po?.currency)}
+        />
+        <Metric
+          label="Accepted now"
+          value={formatMoney(toMajor(acceptedMinor, po?.currency), po?.currency)}
+        />
         <Metric label="Rejected lines" value={rejectedLines} invert={rejectedLines > 0} />
         <Metric
           label="Lines ready"
@@ -427,7 +433,7 @@ function Receiving() {
                   Accepted value
                 </div>
                 <div className="num text-[18px] font-bold">
-                  {formatMoney(acceptedMinor / 100, po.currency)}
+                  {formatMoney(toMajor(acceptedMinor, po.currency), po.currency)}
                 </div>
               </div>
             </div>
@@ -464,7 +470,10 @@ function Receiving() {
                     <TD className="text-muted-foreground">{formatDate(receipt.business_date)}</TD>
                     <TD className="num text-right">{Number(receipt.line_count)}</TD>
                     <TD className="num text-right font-semibold">
-                      {formatMoney(Number(receipt.total_minor) / 100, receipt.currency)}
+                      {formatMoney(
+                        toMajor(Number(receipt.total_minor), receipt.currency),
+                        receipt.currency,
+                      )}
                     </TD>
                     <TD>
                       <Status>{displayStatus(receipt.status)}</Status>
@@ -500,7 +509,7 @@ function emptyDraft(line?: ProcurementOrderRow["lines"][number]): ReceiptLineDra
   return {
     received: String(remainingMicro / 1_000_000),
     rejected: "0",
-    unitPrice: String(Number(line.unit_price_minor) / 100),
+    unitPrice: String(toMajor(Number(line.unit_price_minor))),
     lotNumber: "",
     expiryDate: "",
     notes: "",
