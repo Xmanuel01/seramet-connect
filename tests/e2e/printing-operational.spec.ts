@@ -128,12 +128,14 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
         (entry: { command: { type: string } }) => entry.command.type === "CutPaper",
       ),
     ).toBe(true);
-    // This emulator does not model ESC 2 (restore default line spacing); nothing else may be unknown.
+    // This emulator does not model ESC 2 (restore default line spacing) or GS ! (character size,
+    // used for large slip titles); nothing else may be unknown.
     expect(
       state.history.filter(
         (entry: { command: { type: string; data?: number[] } }) =>
           entry.command.type === "Unknown" &&
-          !Buffer.from(entry.command.data ?? []).equals(Buffer.from([27, 50])),
+          !Buffer.from(entry.command.data ?? []).equals(Buffer.from([27, 50])) &&
+          !Buffer.from(entry.command.data ?? []).equals(Buffer.from([29, 33])),
       ),
     ).toHaveLength(0);
     if (width === "58mm")
