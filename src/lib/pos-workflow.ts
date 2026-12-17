@@ -28,7 +28,10 @@ type PosOrderChannel = Pick<
 type PosChannelOrder = Pick<TransactionOrder, "channel" | "externalSource">;
 
 function normalizedChannel(value: string) {
-  return value.trim().toLowerCase().replace(/[\\s_-]+/g, "");
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\\s_-]+/g, "");
 }
 
 /** Resolve stored channel codes, IDs and legacy display names without grouping providers. */
@@ -38,7 +41,9 @@ export function resolvePosOrderChannel<T extends PosOrderChannel>(
 ): T | undefined {
   const connectionId = order.externalSource?.connectionId;
   if (connectionId) {
-    const linked = channels.filter((channel) => channel.deliveryProviderConnectionId === connectionId);
+    const linked = channels.filter(
+      (channel) => channel.deliveryProviderConnectionId === connectionId,
+    );
     if (linked.length === 1) return linked[0];
     // An explicitly linked but different provider is not a match by display name.
     if (linked.length > 1) channels = linked;
@@ -67,7 +72,9 @@ export function filterPosOrdersByChannel<T extends PosChannelOrder>(
 ): readonly T[] {
   if (showAll) return orders;
   if (!selectedChannelId) return [];
-  return orders.filter((order) => resolvePosOrderChannel(order, channels)?.id === selectedChannelId);
+  return orders.filter(
+    (order) => resolvePosOrderChannel(order, channels)?.id === selectedChannelId,
+  );
 }
 
 export function mayRecallPosOrder(
