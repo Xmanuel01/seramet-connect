@@ -418,6 +418,64 @@ describe.sequential("Pass 5 production foundation", () => {
     expect(await count("mutation_commits", tenantA)).toBe(1);
   });
 
+  it("persists order follow-up work atomically and does not duplicate it on replay", async () => {
+    const repository = new D1AuthoritativeTransactionRepository(database);
+    const command = {
+      actor: actor(),
+      action: "upsertOrderDraft",
+      payload: { draft: orderDraft("Followup"), targetStatus: "OPEN" },
+      idempotencyKey: "atomic-followup",
+      requestHash: "atomic-followup-hash",
+      correlationId: "atomic-followup-correlation",
+      deviceId: deviceA,
+      prepareFollowup: () => ({
+        domain: { orderEvents: [], availability: [{ branchId: branchA, productId: "product-a" }] },
+        managementBranchIds: [branchA],
+      }),
+    };
+    const before = await count("mutation_commits", tenantA);
+    const saved = await repository.commitMutation(command);
+    expect(saved.orderId).toBe(saved.state.orders[0]?.id);
+    expect(saved.followupJobIds).toHaveLength(2);
+    const jobs = await database.prepare(
+      "SELECT job_type,status FROM worker_jobs WHERE tenant_id=? AND correlation_id=? ORDER BY job_type",
+    ).bind(tenantA, command.correlationId).all<{ job_type: string; status: string }>();
+    expect(jobs.results).toEqual([
+      { job_type: "MANAGEMENT_INTELLIGENCE_RECALCULATION", status: "PENDING" },
+      { job_type: "TRANSACTION_DOMAIN_FOLLOWUP", status: "PENDING" },
+    ]);
+    const replay = await repository.commitMutation(command);
+    expect(replay.duplicate).toBe(true);
+    expect(replay.orderId).toBe(saved.orderId);
+    expect(await count("mutation_commits", tenantA)).toBe(before + 1);
+    const countJobs = await database.prepare(
+      "SELECT COUNT(*) AS total FROM worker_jobs WHERE tenant_id=? AND correlation_id=?",
+    ).bind(tenantA, command.correlationId).first<{ total: number }>();
+    expect(countJobs?.total).toBe(2);
+  });
+
+  it("rejects a forbidden transition before order, receipt or follow-up persistence", async () => {
+    const repository = new D1AuthoritativeTransactionRepository(database);
+    const before = await repository.revision(tenantA);
+    const commits = await count("mutation_commits", tenantA);
+    const orders = (await repository.loadState(tenantA)).orders;
+    const jobs = await count("worker_jobs", tenantA);
+    await expect(repository.commitMutation({
+      actor: actor(), action: "upsertOrderDraft",
+      payload: { draft: orderDraft("Forbidden"), targetStatus: "OPEN" },
+      idempotencyKey: "forbidden-transition", requestHash: "forbidden-hash",
+      correlationId: "forbidden-correlation",
+      validateTransition: () => { throw new Error("Forbidden transition"); },
+      prepareFollowup: () => ({
+        domain: { orderEvents: [], availability: [] }, managementBranchIds: [branchA],
+      }),
+    })).rejects.toThrow("Forbidden transition");
+    expect(await repository.revision(tenantA)).toBe(before);
+    expect((await repository.loadState(tenantA)).orders).toEqual(orders);
+    expect(await count("mutation_commits", tenantA)).toBe(commits);
+    expect(await count("worker_jobs", tenantA)).toBe(jobs);
+  });
+
   it("commits store only a bounded order receipt, not another copy of the full state", async () => {
     const repository = new D1AuthoritativeTransactionRepository(database);
     const committed = await mutation(
