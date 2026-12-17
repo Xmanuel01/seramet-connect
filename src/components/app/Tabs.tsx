@@ -1,4 +1,4 @@
-﻿import { useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export function Tabs({ tabs, children }: { tabs: string[]; children?: (t: string) => ReactNode }) {
@@ -30,9 +30,21 @@ export function Toolbar({ children }: { children: ReactNode }) {
   return <div className="mb-3 flex flex-wrap items-center gap-2">{children}</div>;
 }
 
-export function SearchInput({ placeholder = "Search..." }: { placeholder?: string }) {
+export function SearchInput({
+  placeholder = "Search...",
+  value,
+  onChange,
+}: {
+  placeholder?: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
   return (
     <input
+      type="search"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      aria-label={placeholder}
       placeholder={placeholder}
       className="h-9 w-full max-w-xs rounded-md border border-border bg-card px-3 text-[13px] outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring/40"
     />

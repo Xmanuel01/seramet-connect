@@ -1,4 +1,5 @@
-﻿import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import {
   Btn,
@@ -47,6 +48,7 @@ const tokens = [
 ];
 
 function DS() {
+  const [search, setSearch] = useState("");
   const { branches } = useAppContext();
   return (
     <AppShell title="Seramet UI kit" subtitle="Tokens and components shared by every module">
@@ -125,7 +127,7 @@ function DS() {
                 ))}
               </select>
             </label>
-            <SearchInput placeholder="Search records..." />
+            <SearchInput placeholder="Search records..." value={search} onChange={setSearch} />
             <Segmented options={["Light", "Dark", "System"]} value="Light" onChange={() => {}} />
             <label className="flex items-center gap-2 text-[13px]">
               <input

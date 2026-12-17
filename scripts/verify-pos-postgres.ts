@@ -34,6 +34,7 @@ const secondDb = PostgresD1Database.fromHyperdrive({ connectionString: connectio
 const tenantId = `pos-ci-${randomUUID()}`;
 const branchId = `branch-${randomUUID()}`;
 const userId = `user-${randomUUID()}`;
+const approverId = `${userId}-approver`;
 const cashMethodId = `cash-${randomUUID()}`;
 
 try {
@@ -379,6 +380,8 @@ try {
   });
   const refundId = requested.state.refunds[0]!.id;
   const refundRevision = requested.revision;
+  // Refunds are approved by a different employee from the one who requested them.
+  const approver: ServerActor = { ...actor(), id: approverId, name: "POS CI approver" };
   const refundApprovals = await Promise.allSettled([
     command(
       first,
@@ -387,6 +390,7 @@ try {
       "approveRefund",
       { refundId },
       refundRevision,
+      approver,
     ),
     command(
       second,
@@ -395,6 +399,7 @@ try {
       "approveRefund",
       { refundId },
       refundRevision,
+      approver,
     ),
   ]);
   assert.equal(refundApprovals.filter((result) => result.status === "fulfilled").length, 1);
@@ -621,9 +626,10 @@ function command(
   action: string,
   payload: unknown,
   expectedRevision?: number,
+  by: ServerActor = actor(),
 ) {
   return repository.commitMutation({
-    actor: actor(),
+    actor: by,
     action,
     payload,
     idempotencyKey,
@@ -786,13 +792,18 @@ async function seed(db: PostgresD1Database) {
     .bind(tenantId, userId, `${userId}@test.local`, "POS CI manager", stamp, stamp)
     .run();
   await db
-    .prepare("INSERT INTO user_roles VALUES (?,?,?)")
-    .bind(tenantId, userId, `role-${tenantId}`)
+    .prepare(
+      "INSERT INTO users (tenant_id,id,email,name,password_version,active,payload_json,created_at,updated_at) VALUES (?,?,?,?,1,1,'{}',?,?)",
+    )
+    .bind(tenantId, approverId, `${approverId}@test.local`, "POS CI approver", stamp, stamp)
     .run();
-  await db
-    .prepare("INSERT INTO user_branches VALUES (?,?,?)")
-    .bind(tenantId, userId, branchId)
-    .run();
+  for (const id of [userId, approverId]) {
+    await db
+      .prepare("INSERT INTO user_roles VALUES (?,?,?)")
+      .bind(tenantId, id, `role-${tenantId}`)
+      .run();
+    await db.prepare("INSERT INTO user_branches VALUES (?,?,?)").bind(tenantId, id, branchId).run();
+  }
   for (const account of [
     { id: "cash-on-hand", code: "1100", name: "Cash on hand" },
     { id: "accounts-receivable", code: "1200", name: "Customer receivables" },

@@ -410,6 +410,22 @@ function exportStatement(tab: StatementTab, statement: FinanceStatement) {
     );
     return;
   }
+  if (tab === "cash-flow") {
+    const cash = statement.cashMovement;
+    // Same three figures the tab shows; with no cash accounts marked there is nothing to export.
+    exportVisibleFinancialCsv(
+      name,
+      ["Line", "Amount"],
+      cash
+        ? [
+            ["Opening cash and bank", money(cash.openingMinor)],
+            ["Net movement", money(cash.periodMinor)],
+            ["Closing cash and bank", money(cash.openingMinor + cash.periodMinor)],
+          ]
+        : [],
+    );
+    return;
+  }
   exportVisibleFinancialCsv(
     name,
     ["Code", "Account", "Type", "Currency", "Opening", "Debit", "Credit", "Closing"],

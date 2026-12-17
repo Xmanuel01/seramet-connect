@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
@@ -52,7 +53,7 @@ function Reports() {
       : branchRecords.filter((configuredBranch) => configuredBranch.name === branch);
   const scopedPreview = selectedBranches.map((configuredBranch) => {
     const branchTimeZone = configuredBranch.timezone ?? timeZone;
-    const cutoffMinutes = Number(configuredBranch.metadata["businessDayCutoffMinutes"] ?? 0);
+    const cutoffMinutes = branchCutoffMinutes(configuredBranch);
     const businessDate = businessDateForTimestamp(new Date(), branchTimeZone, cutoffMinutes);
     const projection = projectFinancialLifecycle(state, {
       tenantId: activeTenantId,

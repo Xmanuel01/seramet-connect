@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useMemo, useRef, useState } from "react";
 import { EnterpriseTable, type EnterpriseColumn } from "@/components/app/EnterpriseTable";
 import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
@@ -41,20 +42,11 @@ const columns: EnterpriseColumn<Rider>[] = [
 
 const eligibility = [
   "Assigned to the branch",
-  "On the current shift",
   "Clocked in / not marked absent",
-  "Available (not on break)",
-  "Not overloaded",
   "Not on leave or off day",
 ];
 
-const strategies = [
-  "Manual dispatcher assignment",
-  "Auto round-robin",
-  "First available",
-  "Least active deliveries",
-  "First rider to accept",
-];
+const strategies = ["Manual dispatcher assignment"];
 
 export function DeliveryRiders({
   engine,
@@ -109,7 +101,7 @@ export function DeliveryRiders({
         legacyBranch: employee.branch,
         rider: employee.name,
         timezone: employeeBranch?.timezone ?? timeZone,
-        cutoffMinutes: Number(employeeBranch?.metadata["businessDayCutoffMinutes"] ?? 0),
+        cutoffMinutes: branchCutoffMinutes(employeeBranch),
       });
       const attendance = state.attendanceRecords.find(
         (record) => record.employeeId === employee.id && record.date === today,
@@ -123,7 +115,7 @@ export function DeliveryRiders({
             branchId: scopedBranch,
             businessDate: today,
             timeZone: employeeBranch?.timezone ?? timeZone,
-            cutoffMinutes: Number(employeeBranch?.metadata["businessDayCutoffMinutes"] ?? 0),
+            cutoffMinutes: branchCutoffMinutes(employeeBranch),
             currency,
           }),
         );
@@ -136,11 +128,13 @@ export function DeliveryRiders({
             feeRows.find((row) => row.riderId === employee.id)?.payableMinor ?? 0,
             currency,
           );
-      let status = attendance?.clockIn
-        ? activeTasks > 0
-          ? "In progress"
-          : "Available"
-        : "Not clocked in";
+      let status =
+        attendance?.clockIn && !attendance.clockOut
+          ? activeTasks > 0
+            ? "In progress"
+            : "Available"
+          : "Not clocked in";
+      if (attendance?.clockOut) status = "Clocked out";
       if (attendance?.status === "ABSENT") status = "Absent";
       if (attendance?.status === "ON_LEAVE") status = "On leave";
       if (attendance?.status === "OFF") status = "Off shift";
@@ -304,8 +298,8 @@ export function DeliveryRiders({
         <EnterpriseTable
           rows={scopedRows}
           columns={columns}
-          filters={[`Branch: ${branch}`, "Shift: Today"]}
-          savedViews={["All"]}
+          filters={[`Branch: ${branch}`]}
+          exportName="delivery-riders"
           renderExpanded={(row) => (
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">

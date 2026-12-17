@@ -34,7 +34,7 @@ import {
   type LocalBridgeProbe,
 } from "@/lib/print-bridge-pairing";
 import { SerametLocalPrintBridge, type PrintJob } from "@/lib/seramet-print-service";
-import type { PrinterConfiguration } from "@/printing/printer-configuration";
+import { stationConflicts, type PrinterConfiguration } from "@/printing/printer-configuration";
 import { Btn, Panel, PanelHead, TD, TH } from "@/components/app/ui";
 import {
   bridgeStageLabel,
@@ -111,6 +111,10 @@ export function PrinterAdministration() {
   }, [formRequest]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  // Two printers on one station stops that station's tickets from printing, so
+  // saving that setup asks first. Any edit to the form clears the question.
+  const [conflictWarning, setConflictWarning] = useState<ReturnType<typeof stationConflicts>>([]);
+  useEffect(() => setConflictWarning([]), [draft, open]);
   const [deleting, setDeleting] = useState<SavedPrinter | null>(null);
   const [bridge, setBridge] = useState(loadInstalledPrintBridgeConfig);
   const [installedBridge, setInstalledBridge] = useState(loadInstalledPrintBridgeConfig);
@@ -700,7 +704,9 @@ export function PrinterAdministration() {
             ref={formRef}
             onSubmit={(event) => {
               event.preventDefault();
-              void save(draft);
+              const conflicts = stationConflicts(draft, printers, stations);
+              if (conflicts.length) setConflictWarning(conflicts);
+              else void save(draft);
             }}
             className="grid gap-3 border-t border-border pt-4 sm:grid-cols-2"
           >
@@ -1056,6 +1062,31 @@ export function PrinterAdministration() {
                 )}
               </div>
             </details>
+            {conflictWarning.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm sm:col-span-2"
+              >
+                <p className="font-semibold">Another printer already prints these tickets</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {conflictWarning.map((conflict) => (
+                    <li key={conflict.printer}>
+                      {conflict.printer} also prints {conflict.stations.join(", ")} tickets.
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1">
+                  While two printers share a station, that station&apos;s tickets won&apos;t print.
+                  Untick the station here or on the other printer, or save anyway and fix it later.
+                </p>
+                <div className="mt-2 flex gap-2">
+                  <Btn disabled={busy} onClick={() => void save(draft)}>
+                    Save anyway
+                  </Btn>
+                  <Btn onClick={() => setConflictWarning([])}>Go back</Btn>
+                </div>
+              </div>
+            )}
             <div className="flex gap-2 sm:col-span-2">
               <Btn type="submit" disabled={busy}>
                 <Save className="h-4 w-4" />

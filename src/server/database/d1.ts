@@ -24,6 +24,8 @@ export type D1Database = {
   prepare: (query: string) => D1PreparedStatement;
   batch: <T = unknown>(statements: D1PreparedStatement[]) => Promise<D1Result<T>[]>;
   exec?: (query: string) => Promise<D1Result>;
+  /** Run related reads and writes on one rollback-capable database transaction. */
+  transaction?: <T>(operation: (database: D1Database) => Promise<T>) => Promise<T>;
 };
 
 export async function assertDatabaseAvailable(db: D1Database) {

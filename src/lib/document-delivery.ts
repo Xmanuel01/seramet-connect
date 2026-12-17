@@ -32,10 +32,6 @@ export type DeliveryLogEntry = {
   status: "Prepared" | "Opened";
 };
 
-const defaultLines: InvoiceLine[] = [
-  { description: "Catering package", quantity: 1, unitPrice: 0 },
-];
-
 export function createInvoicePdfBlob(invoice: InvoiceDeliveryRecord) {
   return new Blob([createInvoicePdfBytes(invoice)], { type: "application/pdf" });
 }
@@ -122,9 +118,9 @@ export function createDeliveryLog(
 }
 
 function renderInvoiceLines(invoice: InvoiceDeliveryRecord) {
-  const sourceLines = invoice.lines?.length
-    ? invoice.lines
-    : defaultLines.map((line) => ({ ...line, unitPrice: invoice.amount }));
+  // An invoice with no recorded lines says so; it never invents a line to fill the space.
+  if (!invoice.lines?.length) return ["No line items recorded on this invoice"];
+  const sourceLines = invoice.lines;
   return sourceLines.map((line) => {
     const description = `${line.quantity}    ${line.description}`.padEnd(38);
     const unit = formatMoney(line.unitPrice).padStart(12);

@@ -3147,7 +3147,12 @@ export class IntegrationRuntime {
     // An order that cannot be accepted automatically is held for staff to decide, never dropped.
     const automaticAcceptanceBlocked = acceptancePolicy !== "MANUAL" && !validForAcceptance;
     const state = await this.dependencies.transactions.loadState(event.tenantId);
+    const menu = await this.menuRouting(event.tenantId, store.branchId);
     const lines: TransactionLine[] = mappedItems.map((item, index) => {
+      const routing = marketplaceLineRouting(
+        item.internalItemId ? menu.get(item.internalItemId) : undefined,
+        marketplaceConfig.fallbackStationId,
+      );
       const itemNote = [
         item.notes,
         ...item.modifiers.map((modifier) =>
@@ -3160,10 +3165,10 @@ export class IntegrationRuntime {
         id: `EXT-${event.id}-${index + 1}`,
         ...(item.internalItemId ? { productId: item.internalItemId } : {}),
         name: item.name,
-        category: "External order",
+        category: routing.category,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        productionStation: String(marketplaceConfig.fallbackStationId ?? "MAIN KITCHEN"),
+        productionStation: routing.productionStation,
         ...(itemNote ? { itemNote } : {}),
       };
     });
@@ -3365,6 +3370,20 @@ export class IntegrationRuntime {
     };
   }
 
+  /**
+   * Where each menu item is made (its station on this branch) and its category, so a
+   * marketplace order reaches the same kitchen or bar screen as the same item sold at the till.
+   */
+  private async menuRouting(tenantId: string, branchId: string) {
+    const routing = new Map<string, MenuRouting>();
+    for (const product of await this.dependencies.catalog(tenantId, branchId))
+      routing.set(product.id, {
+        productionStation: product.productionStation ?? "NONE",
+        category: product.category,
+      });
+    return routing;
+  }
+
   private async mapItems(
     tenantId: string,
     connectionId: string,
@@ -3457,18 +3476,28 @@ export class IntegrationRuntime {
     }
     validateOrderTotals(normalized.value);
     const state = await this.dependencies.transactions.loadState(event.tenantId);
+    const localOrder = state.orders.find((order) => order.id === mapping.internalId);
+    const menuBranchId = mapping.branchId ?? localOrder?.branchId ?? connection.branchId;
+    const menu = menuBranchId
+      ? await this.menuRouting(event.tenantId, menuBranchId)
+      : new Map<string, MenuRouting>();
+    const fallbackStationId = parseMarketplaceConnectionConfig(
+      connection.configuration,
+    ).fallbackStationId;
     const lines: TransactionLine[] = mappedItems.map((item, index) => {
-      const existing = state.orders
-        .find((order) => order.id === mapping.internalId)
-        ?.lines.find((line) => line.productId === item.internalItemId && line.name === item.name);
+      const existing = localOrder?.lines.find(
+        (line) => line.productId === item.internalItemId && line.name === item.name,
+      );
+      // A line added by the update goes where the menu sends that item, like a new order's.
+      const routing = marketplaceLineRouting(menu.get(item.internalItemId!), fallbackStationId);
       return {
         id: existing?.id ?? `EXT-${event.id}-${index + 1}`,
         productId: item.internalItemId!,
         name: item.name,
-        category: existing?.category ?? "External order",
+        category: existing?.category ?? routing.category,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        productionStation: existing?.productionStation ?? "MAIN KITCHEN",
+        productionStation: existing?.productionStation ?? routing.productionStation,
         ...(existing?.productionStatus ? { productionStatus: existing.productionStatus } : {}),
         ...([item.notes, ...item.modifiers.map((modifier) => modifier.name)].filter(Boolean).length
           ? {
@@ -4490,4 +4519,22 @@ function openIntentForReference(
 
 function normalizedReference(value: string | undefined) {
   return (value ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
+
+type MenuRouting = { productionStation: string; category: string };
+
+/**
+ * A marketplace line follows its menu item's station and category. An item the menu does not
+ * know goes to the connection's chosen station, else the branch kitchen.
+ */
+export function marketplaceLineRouting(
+  menuItem: MenuRouting | undefined,
+  fallbackStationId: string | undefined,
+): MenuRouting {
+  const fallback = fallbackStationId?.trim() || "KITCHEN";
+  if (!menuItem) return { productionStation: fallback, category: "External order" };
+  return {
+    productionStation: menuItem.productionStation.trim() || fallback,
+    category: menuItem.category.trim() || "External order",
+  };
 }

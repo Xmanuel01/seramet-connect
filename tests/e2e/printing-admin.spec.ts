@@ -289,7 +289,7 @@ test("kitchen display follows the saved branch mode without changing other kitch
   }
 });
 
-test("two printers claiming the same station show a fix-it warning instead of breaking the page", async ({
+test("two printers claiming the same station show a fix-it warning instead of breaking the page, and saving one asks first", async ({
   browser,
 }) => {
   if (
@@ -359,6 +359,20 @@ test("two printers claiming the same station show a fix-it warning instead of br
     // The page stays usable, so the conflict can be fixed where it is reported.
     await expect(page.getByRole("button", { name: "Add printer", exact: true })).toBeVisible();
     await expect(page.getByText("This page didn't load")).toHaveCount(0);
+    // Saving a printer whose station another printer already prints warns first,
+    // and still lets the owner save if they choose to.
+    await page
+      .getByRole("row", { name: /CASHIER/ })
+      .getByRole("button", { name: "Edit printer" })
+      .click();
+    await page.getByRole("button", { name: "Save printer" }).click();
+    const warning = page.getByRole("alert").filter({ hasText: "Another printer already prints" });
+    await expect(warning).toContainText(/DISPATCH also prints .+ tickets/);
+    await warning.getByRole("button", { name: "Go back" }).click();
+    await expect(warning).toHaveCount(0);
+    await page.getByRole("button", { name: "Save printer" }).click();
+    await warning.getByRole("button", { name: "Save anyway" }).click();
+    await expect(page.getByText("Printer saved.")).toBeVisible();
   } finally {
     for (const id of ids)
       await call("DELETE", `/api/seramet/printing/printers/${id}`).catch(() => undefined);

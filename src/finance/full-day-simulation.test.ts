@@ -49,6 +49,9 @@ const actor: ServerActor = {
   branchScope: { type: "BRANCH", branchId },
 };
 
+// Refunds are approved by a different employee from the one who requested them.
+const approver: ServerActor = { ...actor, id: "day-manager", name: "Flow manager" };
+
 let businessDate = "";
 let command = 0;
 
@@ -94,10 +97,10 @@ function invoice(id: string, totalMinor: number): BillingRecord {
   };
 }
 
-async function run(action: string, payload: unknown) {
+async function run(action: string, payload: unknown, by: ServerActor = actor) {
   command += 1;
   return repo.commitMutation({
-    actor,
+    actor: by,
     action,
     payload,
     idempotencyKey: `day-command-${command}`,
@@ -294,7 +297,7 @@ describe("a full trading day", () => {
       },
     });
     const refundId = requested.state.refunds[0]!.id;
-    await run("approveRefund", { refundId });
+    await run("approveRefund", { refundId }, approver);
     expect(await accountMinor("drawer-cash")).toBe(430_000);
     await expect(closeDay(drawerId)).rejects.toThrow(/approved but not paid out/);
     const paidOut = await run("payOutRefund", { refundId });

@@ -17,7 +17,12 @@ test.beforeAll(() => {
     throw new Error("Disposable loopback cashier/channel acceptance only");
 });
 
-async function prepare(browser: Browser, admin: BrowserContext, channelType: string) {
+async function prepare(
+  browser: Browser,
+  admin: BrowserContext,
+  channelType: string,
+  withFilterChannel = false,
+) {
   const headers = {
     authorization: `Bearer ${fixture.managerAccessToken}`,
     "x-seramet-tenant-id": fixture.tenantId,
@@ -56,6 +61,19 @@ async function prepare(browser: Browser, admin: BrowserContext, channelType: str
     reason: "Disposable configured sales channel acceptance",
   });
   expect(channel).toBeTruthy();
+  // Provision both filter-test channels before the employee session is established.
+  // That test exercises the cart/filter, not a concurrent configuration refresh.
+  const filterChannel = withFilterChannel
+    ? (
+        await api("configuration/order-channels", {
+          displayName: `Other takeaway ${suffix}`,
+          code: `OTHER_${suffix}`,
+          channelType: "TAKEAWAY",
+          useOnlinePrice: false,
+          reason: "Disposable active-order filter acceptance",
+        })
+      ).orderChannel
+    : undefined;
   const tableCode = channelType === "DINE_IN" ? `S-${suffix}` : undefined;
   if (tableCode) await api("tables/configuration", { code: tableCode, seats: 2 });
   await api("printing/printers", {
@@ -142,6 +160,7 @@ async function prepare(browser: Browser, admin: BrowserContext, channelType: str
       api,
       actor,
       otherChannel: configuration.orderChannels[0],
+      filterChannel,
     };
   } catch (error) {
     await staff.close();
@@ -358,6 +377,61 @@ for (const channelType of ["TAKEAWAY", "DINE_IN", "OWN_DELIVERY"]) {
     }
   });
 }
+
+test("active orders follow the highlighted channel and All preserves an unsaved cart", async ({
+  browser,
+  context,
+}) => {
+  const {
+    staff,
+    page,
+    snapshot,
+    channel,
+    filterChannel: other,
+  } = await prepare(browser, context, "TAKEAWAY", true);
+  page.setDefaultTimeout(10_000);
+  try {
+    expect(other).toBeTruthy();
+    await expect(page.getByRole("button", { name: other.displayName, exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Hold", exact: true }).click();
+    await expect(page.getByText("Order held.", { exact: true })).toBeVisible();
+    const held = (await snapshot()).state.orders.find((order) => order.channel === channel.code)!;
+    expect(held).toBeTruthy();
+
+    await page.getByRole("button", { name: other.displayName, exact: true }).click();
+    await page.getByPlaceholder("Search dishes or scan barcode").fill("Pilot meal");
+    await page.getByRole("button", { name: "Add Pilot meal to order", exact: true }).click();
+    await page.getByPlaceholder("Item note").fill("Preserve this unsaved cart");
+    await page.getByRole("button", { name: /^Orders\s+\d+$/ }).click();
+    const list = page.getByRole("region", { name: "Active orders" });
+    const heldButton = list.getByRole("button", { name: new RegExp(held.id) });
+    await expect(heldButton).toHaveCount(0);
+    await expect(list.getByText("No open orders for this channel.")).toBeVisible();
+    await list.getByRole("button", { name: /^All orders/ }).click();
+    await expect(heldButton).toBeVisible();
+    await heldButton.click();
+    await expect(list.getByRole("alert")).toContainText("Send or hold your unsaved items");
+    await expect(page.getByPlaceholder("Item note")).toHaveValue("Preserve this unsaved cart");
+    await list.getByRole("button", { name: "Close active orders" }).click();
+    await page.getByRole("button", { name: "Hold", exact: true }).click();
+    await expect(page.getByText("Order held.", { exact: true })).toBeVisible();
+    const second = (await snapshot()).state.orders.find((order) => order.channel === other.code)!;
+    expect(second.lines[0]?.itemNote).toBe("Preserve this unsaved cart");
+
+    await page.getByRole("button", { name: /^Orders\s+\d+$/ }).click();
+    await expect(list.getByRole("button", { name: new RegExp(second.id) })).toBeVisible();
+    await expect(heldButton).toHaveCount(0);
+    await list.getByRole("button", { name: /^All orders/ }).click();
+    await expect(heldButton).toBeVisible();
+    await list.getByRole("button", { name: "Close active orders" }).click();
+    await page.getByRole("button", { name: channel.displayName, exact: true }).click();
+    await page.getByRole("button", { name: /^Orders\s+\d+$/ }).click();
+    await expect(heldButton).toBeVisible();
+    await expect(list.getByRole("button", { name: new RegExp(second.id) })).toHaveCount(0);
+  } finally {
+    await staff.close();
+  }
+});
 
 test("legacy delivery orders can complete missing contact details without unlocking their channel", async ({
   browser,

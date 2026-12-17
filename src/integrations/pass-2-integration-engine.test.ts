@@ -607,10 +607,11 @@ describe("Pass 2 acceptance A-V", () => {
     await f.ready;
     await f.runtime.handleWebhook(webhook());
     const created = f.transactions.state.orders[0]!;
+    // Marketplace orders arrive held; the kitchen sees them once they are released and sent.
     const preparing = TransactionEngine.setProductionStationStatus(
-      f.transactions.state,
+      dispatchToKitchen(f.transactions.state, created.id),
       created.id,
-      "MAIN KITCHEN",
+      created.lines[0]!.productionStation!,
       "PREPARING",
       "Chef",
     );
@@ -1597,6 +1598,42 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(f.transactions.state.orders[0]?.lines[0]?.itemNote).toContain("Extra gravy");
   });
 
+  it("sends each marketplace item to its menu station, like the till", async () => {
+    const f = fixture(
+      {},
+      {
+        catalog: async () =>
+          [
+            {
+              id: internalItemId,
+              name: "Passion Juice",
+              category: "Drinks",
+              price: 300,
+              prep: 3,
+              productionStation: "BAR",
+              importSource: "menu-import",
+            },
+          ] as typeof products,
+      },
+    );
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    expect(f.transactions.state.orders[0]?.lines[0]).toMatchObject({
+      productionStation: "BAR",
+      category: "Drinks",
+    });
+  });
+
+  it("sends a marketplace item missing from the menu to the branch kitchen", async () => {
+    const f = fixture({}, { catalog: async () => [] });
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    expect(f.transactions.state.orders[0]?.lines[0]).toMatchObject({
+      productionStation: "KITCHEN",
+      category: "External order",
+    });
+  });
+
   it("J-K. queues READY only after every production station is ready", async () => {
     const f = fixture();
     await f.ready;
@@ -1610,11 +1647,15 @@ describe("Pass 3 marketplace acceptance", () => {
       productionStation: "BAR",
       productionStatus: "NEW",
     });
-    const previous = structuredClone(f.transactions.state);
+    // Marketplace orders arrive held; the kitchen sees them once they are released and sent.
+    const previous = dispatchToKitchen(
+      structuredClone(f.transactions.state),
+      f.transactions.state.orders[0]!.id,
+    );
     const kitchenPreparing = TransactionEngine.setProductionStationStatus(
       previous,
       previous.orders[0]!.id,
-      "MAIN KITCHEN",
+      previous.orders[0]!.lines[0]!.productionStation!,
       "PREPARING",
       "Chef",
     );
@@ -1627,7 +1668,7 @@ describe("Pass 3 marketplace acceptance", () => {
     const kitchenReady = TransactionEngine.setProductionStationStatus(
       billed,
       billed.orders[0]!.id,
-      "MAIN KITCHEN",
+      "KITCHEN",
       "READY",
       "Chef",
     );
@@ -2362,3 +2403,14 @@ describe("Marketplace order delivery hardening", () => {
     expect(menu.categories[0]?.entities).toEqual([{ id: "SKU-1", type: "ITEM" }]);
   });
 });
+
+function dispatchToKitchen(
+  state: ReturnType<typeof createInitialTransactionState>,
+  orderId: string,
+) {
+  return TransactionEngine.sendToKitchen(
+    TransactionEngine.releaseHeldOrder(state, orderId, "Cashier"),
+    orderId,
+    "Cashier",
+  );
+}

@@ -1,6 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { BookOpen, Copy, Pencil, RefreshCw, Send } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,17 +25,33 @@ export const Route = createFileRoute("/cookbook")({
 });
 
 function Cookbook() {
+  const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
+  return (
+    <CookbookWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}:${isAllBranches}`} />
+  );
+}
+
+function CookbookWorkspace() {
   const { activeTenantId, branchId, branchLabel, hasPermission, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const cookbook = useCookbook(authoritative && !isAllBranches);
-  const canManage = hasPermission(permissions.cookbookManage) && !isAllBranches;
-  const canPublish = hasPermission(permissions.cookbookPublish) && !isAllBranches;
+  const canManage =
+    cookbook.status === "ready" &&
+    authoritative &&
+    hasPermission(permissions.cookbookManage) &&
+    !isAllBranches;
+  const canPublish =
+    cookbook.status === "ready" &&
+    authoritative &&
+    hasPermission(permissions.cookbookPublish) &&
+    !isAllBranches;
   const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<CookbookRecipe | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
 
   const recipes = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -66,6 +82,8 @@ function Cookbook() {
     : null;
 
   const run = async (task: () => Promise<unknown>, success: string) => {
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -74,6 +92,7 @@ function Cookbook() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Cookbook operation failed");
     } finally {
+      actionLock.current = false;
       setBusy(false);
     }
   };
@@ -161,6 +180,13 @@ function Cookbook() {
             {!recipes.length && (
               <div className="p-8 text-center text-[12px] text-muted-foreground">
                 {cookbook.status === "loading" ? "Loading cookbook…" : "No recipes found."}
+                {cookbook.status === "ready" && !cookbook.recipes.length && (
+                  <div className="mt-2">
+                    <Link to="/recipes" className="text-primary underline">
+                      Create or import recipes
+                    </Link>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -196,7 +222,10 @@ function Cookbook() {
                     </Btn>
                   ) : null}
                   <Btn disabled={busy} onClick={() => setEditing(selected)}>
-                    <Pencil className="h-4 w-4" /> Edit method
+                    <Pencil className="h-4 w-4" />{" "}
+                    {selected.latestContent || selected.publishedContent
+                      ? "Edit method"
+                      : "Add method"}
                   </Btn>
                 </div>
               ) : undefined
@@ -360,6 +389,26 @@ function CookbookEditor({
   );
   const [error, setError] = useState("");
 
+  const importMethod = async (file: File) => {
+    setError("");
+    try {
+      if (file.size > 800_000 || !file.name.toLowerCase().endsWith(".txt"))
+        throw new Error("Choose a UTF-8 text file under 800 KB.");
+      const content = await file.text();
+      const steps = content
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      if (!steps.length || steps.length > 200 || steps.some((step) => step.length > 4000))
+        throw new Error("Import must contain 1–200 steps, each no more than 4,000 characters.");
+      setMethodText(steps.join("\n"));
+      setSourceDocument(file.name.slice(0, 500));
+      setChangeSummary("Imported method for review");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not import method");
+    }
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setError("");
@@ -426,6 +475,23 @@ function CookbookEditor({
               />
             </Field>
           </div>
+          <Field label="Import method (.txt, one step per line)">
+            <input
+              className={inputClass}
+              type="file"
+              accept=".txt,text/plain"
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void importMethod(file);
+                event.target.value = "";
+              }}
+            />
+            <span className="text-xs text-muted-foreground">
+              Imported instructions replace the editor text only. Review and save a draft before
+              publishing.
+            </span>
+          </Field>
           <Field label="Method — one step per line">
             <textarea
               className={textareaClass}

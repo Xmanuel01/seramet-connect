@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrepService } from "@/prep/prep-service";
+import { InventoryIntelligenceService } from "@/inventory/inventory-intelligence-service";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { allPermissionCodes } from "@/platform/permissions";
 import {
@@ -31,6 +32,39 @@ describe("authoritative prep execution", () => {
   afterEach(() => {
     vi.useRealTimers();
     db.close();
+  });
+
+  it("creates a manual prep task with scaled ingredients and rejects duplicate or invalid requests", async () => {
+    const input = {
+      recipeId,
+      targetQuantityMicro: 3_000_000,
+      stationId,
+      reason: "Manual lunch prep",
+    };
+    const library = await service.library(branchId, "2026-09-25");
+    expect(library.recipes).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: recipeId })]),
+    );
+    const task = await service.createManual(branchId, "2026-09-25", input);
+    expect(task).toMatchObject({
+      status: "ADJUSTED",
+      effectiveTargetMicro: 3_000_000,
+      recipeVersionCurrent: true,
+    });
+    expect(task.ingredients[0]).toMatchObject({ scaledQuantityMicro: 1_500_000 });
+    await expect(service.createManual(branchId, "2026-09-25", input)).rejects.toThrow(
+      "already exists",
+    );
+    await expect(
+      service.createManual(branchId, "2026-09-26", { ...input, targetQuantityMicro: 0 }),
+    ).rejects.toThrow("positive integer");
+    await expect(
+      service.createManual(branchId, "2026-09-26", { ...input, recipeId: "not-a-recipe" }),
+    ).rejects.toThrow("active production recipe");
+    const denied = new PrepService(db, { ...actor(), permissions: [] });
+    await expect(denied.createManual(branchId, "2026-09-26", input)).rejects.toThrow(
+      "permission is required",
+    );
   });
 
   it("scales ingredients, controls revision changes and executes through production", async () => {
@@ -138,6 +172,87 @@ describe("authoritative prep execution", () => {
       "PREP_PRODUCTION_STARTED",
       "PREP_PRODUCTION_COMPLETED",
     ]);
+  });
+
+  it("rejects stale completion and dismissal before any production side effects", async () => {
+    const approved = await service.approve(recommendationId, { expectedRevision: 1, warehouseId });
+    await expect(
+      service.dismiss(recommendationId, { expectedRevision: 1, reason: "Stale dismissal" }),
+    ).rejects.toThrow(/refresh/);
+    const standalone = new InventoryIntelligenceService(db, actor());
+    await expect(standalone.startProduction(approved.productionBatchId!)).rejects.toThrow(
+      /linked to Prep/,
+    );
+    const started = await service.start(recommendationId, approved.revision);
+    await expect(
+      service.complete(recommendationId, {
+        expectedRevision: approved.revision,
+        actualOutputQuantityMicro: 2_000_000,
+      }),
+    ).rejects.toThrow(/refresh/);
+    await expect(
+      service.dismiss(recommendationId, {
+        expectedRevision: started.revision,
+        reason: "Started task",
+      }),
+    ).rejects.toThrow(/cannot be dismissed/);
+    expect((await service.library(branchId, "2026-09-24")).tasks[0]).toMatchObject({
+      status: "STARTED",
+      productionStatus: "IN_PROGRESS",
+    });
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT COUNT(*) count FROM inventory_movements WHERE source_type='PRODUCTION_BATCH'",
+        )
+        .get()?.["count"],
+    ).toBe(0);
+  });
+
+  it("rolls back production and stock if the final prep audit fails", async () => {
+    const approved = await service.approve(recommendationId, { expectedRevision: 1, warehouseId });
+    const started = await service.start(recommendationId, approved.revision);
+    db.sqlite.exec(
+      "CREATE TRIGGER fail_prep_audit BEFORE INSERT ON audit_events " +
+        "WHEN NEW.action='PREP_PRODUCTION_COMPLETED' BEGIN SELECT RAISE(ABORT,'forced prep audit failure'); END",
+    );
+    await expect(
+      service.complete(recommendationId, {
+        expectedRevision: started.revision,
+        actualOutputQuantityMicro: 2_000_000,
+      }),
+    ).rejects.toThrow(/forced prep audit failure/);
+    expect((await service.library(branchId, "2026-09-24")).tasks[0]).toMatchObject({
+      status: "STARTED",
+      revision: started.revision,
+      productionStatus: "IN_PROGRESS",
+    });
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT COUNT(*) count FROM inventory_movements WHERE source_type='PRODUCTION_BATCH'",
+        )
+        .get()?.["count"],
+    ).toBe(0);
+    db.sqlite.exec("DROP TRIGGER fail_prep_audit");
+    const completed = await service.complete(recommendationId, {
+      expectedRevision: started.revision,
+      actualOutputQuantityMicro: 2_000_000,
+    });
+    expect(completed.status).toBe("COMPLETED");
+    await expect(
+      service.complete(recommendationId, {
+        expectedRevision: started.revision,
+        actualOutputQuantityMicro: 3_000_000,
+      }),
+    ).rejects.toThrow(/differs/);
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT COUNT(*) count FROM inventory_movements WHERE source_type='PRODUCTION_BATCH'",
+        )
+        .get()?.["count"],
+    ).toBe(2);
   });
 
   it("blocks approval when the exact recipe version has no published Cookbook method", async () => {

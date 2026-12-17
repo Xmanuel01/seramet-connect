@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Printer } from "lucide-react";
@@ -143,7 +144,7 @@ function SerametPrinters() {
       today: businessDateForTimestamp(
         new Date(),
         selectedBranchRecord?.timezone ?? timeZone,
-        Number(selectedBranchRecord?.metadata["businessDayCutoffMinutes"] ?? 0),
+        branchCutoffMinutes(selectedBranchRecord),
       ),
     },
   );
