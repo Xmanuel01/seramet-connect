@@ -17,12 +17,16 @@ $repo = "Xmanuel01/seramet-connect"
 # Not shipped on purpose:
 #  325, 329, 333, 334 - consolidated into #336 (would duplicate it)
 #  315 - its migrations reuse 0042/0043 (already used in production); must be renumbered first
-#  336 stays behind its certification gate: it blocks kitchen updates while offline, which main allows
+#  336 stays behind its certification gate: offline KDS replay and server acknowledgement must both pass.
 $order = @(347, 314, 340, 345, 324, 307, 327, 326, 336)
 $excluded = @(315, 325, 329, 333, 334, 346)
 # Operator must certify documented non-CI release gates on the current head.
 $manualGates = @(314, 324, 307, 327, 326, 336)
-$dependencies = @{ 327 = @(307); 326 = @(307, 327); 336 = @(307, 327, 326) }
+# All feature releases depend on the certified security baseline.
+$dependencies = @{
+  314 = @(347); 340 = @(347); 345 = @(347); 324 = @(347); 307 = @(347)
+  327 = @(347, 307); 326 = @(347, 307, 327); 336 = @(347, 307, 327, 326)
+}
 $expected = @{
   347 = @("Seramet CI", "Seramet Certification Contract (cheap PR guard)", "Verify Financials PostgreSQL", "Verify POS PostgreSQL", "Verify menu import PostgreSQL", "Verify Pilot Browser Workflows")
   314 = @("Seramet CI", "Seramet Certification Contract (cheap PR guard)", "Verify Pilot Browser Workflows")
