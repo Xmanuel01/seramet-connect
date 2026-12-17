@@ -969,6 +969,23 @@ export class ManagementIntelligenceService {
    * monthly pay set on the Payroll page (pay / (work days x daily hours)). -1 means no pay set.
    */
   private async attendanceFacts(branch: BranchRow, businessDate: string) {
+    // Older branches still record shifts in the attendance table, priced by the employee's rate.
+    const legacy = await this.db
+      .prepare(
+        `SELECT a.employee_id,a.clock_in_at,a.clock_out_at,e.payload_json AS employee_payload
+         FROM attendance a JOIN employees e ON e.tenant_id=a.tenant_id AND e.id=a.employee_id
+         WHERE a.tenant_id=? AND a.branch_id=? AND a.business_date=?`,
+      )
+      .bind(this.actor.tenantId, branch.id, businessDate)
+      .all<JsonRow>();
+    const legacyShifts = (legacy.results ?? []).map((row) => ({
+      clockInAt: String(row.clock_in_at),
+      clockOutAt: row.clock_out_at ? String(row.clock_out_at) : null,
+      hourlyRateMinor: payrollHourlyRateMinor(
+        parseJson(String(row.employee_payload ?? "{}")),
+        branch.currency,
+      ),
+    }));
     const result = await this.db
       .prepare(
         `SELECT s.user_id AS employee_id,s.clock_in_at,s.clock_out_at,s.minutes_late,
@@ -982,17 +999,15 @@ export class ManagementIntelligenceService {
       )
       .bind(this.actor.tenantId, branch.id, businessDate)
       .all<JsonRow>();
-    return (result.results ?? []).map((row) => {
-      const pay = parseJson(String(row.pay_payload ?? "{}"));
-      return {
-        employeeId: String(row.employee_id),
-        employeeName: String(row.employee_name ?? row.employee_code ?? row.employee_id),
-        clockInAt: String(row.clock_in_at),
-        clockOutAt: row.clock_out_at ? String(row.clock_out_at) : null,
-        lateMinutes: Math.max(0, Number(row.minutes_late ?? 0)),
-        hourlyRateMinor: payrollHourlyRateMinor(pay, branch.currency),
-      };
-    });
+    const clockIns = (result.results ?? []).map((row) => ({
+      clockInAt: String(row.clock_in_at),
+      clockOutAt: row.clock_out_at ? String(row.clock_out_at) : null,
+      hourlyRateMinor: payrollHourlyRateMinor(
+        parseJson(String(row.pay_payload ?? "{}")),
+        branch.currency,
+      ),
+    }));
+    return [...legacyShifts, ...clockIns];
   }
 
   private async branchPrepTime(branchId: string, businessDate: string) {

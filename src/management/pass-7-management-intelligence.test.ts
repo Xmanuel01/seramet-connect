@@ -108,7 +108,7 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
       netRevenueMinor: 9_900,
       cogsMinor: 3_000,
       grossProfitMinor: 6_900,
-      // Eight clocked hours at the payroll rate of 12.00 an hour.
+      // Eight clocked hours at the employee rate of 12.00 an hour.
       labourCostMinor: 9_600,
       quality: "COMPLETE",
     });
@@ -323,6 +323,7 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
       lateMinutes: 5,
       labourCostMinor: 100_000,
     });
+    expect(control.flashPnl).toMatchObject({ labourCostMinor: 100_000 });
   });
 
   it("calculates supplier lead time, fill rate, rejection and price variance from procurement facts", async () => {
@@ -605,33 +606,6 @@ function seedFoundation(db: SqliteD1TestDatabase) {
        VALUES (?,?,?,'EMP-1','ACTIVE','{"name":"Configured employee","hourlyRateMinor":1200}',?,?)`,
     )
     .run(tenantId, "employee-a", branchId, stamp, stamp);
-  // The same person as a user, with monthly pay as the Payroll page stores it:
-  // 2,496.00 over 26 days of 8 hours is 12.00 an hour.
-  db.sqlite
-    .prepare(
-      `INSERT INTO users
-        (tenant_id,id,name,email,employee_code,employment_status,active,created_at,updated_at)
-       VALUES (?,?,'Configured employee','employee-a@example.test','EMP-1','ACTIVE',1,?,?)`,
-    )
-    .run(tenantId, "employee-a", stamp, stamp);
-  db.sqlite
-    .prepare(
-      `INSERT INTO authoritative_records
-        (tenant_id,entity_type,entity_id,status,payload_json,version,created_at,updated_at)
-       VALUES (?,'state:employees','employee-a','ACTIVE',?,1,?,?)`,
-    )
-    .run(
-      tenantId,
-      JSON.stringify({
-        id: "employee-a",
-        name: "Configured employee",
-        netMonthlyPay: 2496,
-        monthlyWorkDays: 26,
-        standardDailyHours: 8,
-      }),
-      stamp,
-      stamp,
-    );
   db.sqlite
     .prepare(
       `INSERT INTO inventory_items
@@ -711,23 +685,6 @@ function seedDailyFacts(db: SqliteD1TestDatabase) {
       businessDate,
       `${businessDate}T06:00:00.000Z`,
       `${businessDate}T14:00:00.000Z`,
-    );
-  db.sqlite
-    .prepare(
-      `INSERT INTO employee_attendance_sessions
-        (tenant_id,id,user_id,branch_id,business_date,clock_in_at,clock_out_at,clock_in_key,
-         minutes_late,clock_in_source,created_at,updated_at)
-       VALUES (?,?,'employee-a',?,?,?,?,'session-1',5,'SUPERVISOR',?,?)`,
-    )
-    .run(
-      tenantId,
-      "session-1",
-      branchId,
-      businessDate,
-      `${businessDate}T06:00:00.000Z`,
-      `${businessDate}T14:00:00.000Z`,
-      iso(),
-      iso(),
     );
   for (const [id, type, amount] of [
     ["charge-commission", "COMMISSION", -1_000],
