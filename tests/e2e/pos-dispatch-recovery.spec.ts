@@ -13,7 +13,7 @@ test.beforeAll(() => {
     throw new Error("Disposable loopback dispatch acceptance only");
 });
 
-test("POS displays restaurant time and missing routing cannot dispatch a new order", async ({
+test("POS displays restaurant time and saves orders with missing printer routing", async ({
   context,
   page,
 }) => {
@@ -24,17 +24,30 @@ test("POS displays restaurant time and missing routing cannot dispatch a new ord
     "title",
     "Restaurant time (Africa/Nairobi)",
   );
-  const count = () =>
+  const snapshot = () =>
     page.evaluate(
-      async () => (await (await fetch("/api/seramet/transactions")).json()).state.orders.length,
+      async () =>
+        ((await (await fetch("/api/seramet/transactions")).json()) as { state: TransactionState })
+          .state,
     );
-  const before = await count();
+  const before = await snapshot();
   await page.getByRole("button", { name: "Place Order", exact: true }).click();
-  const island = page.getByRole("alert").filter({ hasText: "Order not placed" });
+  const island = page.getByRole("alert").filter({ hasText: "Order saved · not printed" });
   await expect(island).toBeVisible();
-  await expect(island.getByRole("link", { name: "No kitchen route set up" })).toBeVisible();
-  await expect(page.getByPlaceholder("Item note")).toHaveValue("No onion - preserve cashier work");
-  expect(await count()).toBe(before);
+  await expect(island).toContainText("notify the kitchen and check Printers");
+  const after = await snapshot();
+  const newOrders = after.orders.filter(
+    (order) => !before.orders.some((previous) => previous.id === order.id),
+  );
+  expect(newOrders).toHaveLength(1);
+  const saved = newOrders[0]!;
+  expect(saved.status).toBe("SENT_TO_KITCHEN");
+  expect(saved.lines.some((line) => line.itemNote === "No onion - preserve cashier work")).toBe(true);
+  const obligations = (after.kitchenPrintObligations ?? []).filter(
+    (obligation) => obligation.orderId === saved.id,
+  );
+  expect(obligations.length).toBeGreaterThan(0);
+  expect(obligations.every((obligation) => obligation.status === "PENDING")).toBe(true);
 });
 
 test("another terminal's durable acknowledgement clears a recovered order; uncertainty never retries", async ({
