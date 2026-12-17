@@ -70,9 +70,12 @@ describe("page error boundary", () => {
     const stale = new TypeError("Failed to fetch dynamically imported module: /assets/x.js");
     const router = failingRouter(stale);
     await router.load();
-    // The page boundary rethrows; on the server nothing catches it, in the browser the root
-    // route's boundary does, which checks for a new version before offering a refresh.
-    expect(() => renderToString(createElement(RouterProvider, { router }))).toThrow(stale);
+    const html = renderToString(createElement(RouterProvider, { router }));
+    // The page boundary rethrows instead of showing its own message. On the server React
+    // leaves that part for the browser, where the root route's boundary catches it and
+    // checks for a new version before offering a refresh.
+    expect(html).toContain('id="app-frame"');
+    expect(html).not.toContain("This page didn&#x27;t load");
   });
 
   it.each([
