@@ -68,7 +68,11 @@ export function RefundsWorkspace() {
   const [statusFilter, setStatusFilter] = useState("All");
   const branch = branchRecords.find((item) => item.id === branchId);
   const [periodDate, setPeriodDate] = useState(() =>
-    businessDateForTimestamp(new Date(), branch?.timezone ?? timeZone, branchCutoffMinutes(branch)),
+    businessDateForTimestamp(
+      new Date(),
+      branch?.timezone ?? timeZone,
+      Number(branch?.metadata["businessDayCutoffMinutes"] ?? 0),
+    ),
   );
   const canRequest = hasPermission(permissions.paymentsRefundRequest) && !isAllBranches;
   const canApprove = hasPermission(permissions.paymentsRefundApprove) && !isAllBranches;
