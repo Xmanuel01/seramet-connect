@@ -1190,31 +1190,6 @@ function POS() {
         printResult: null,
       };
     }
-    if (!profile && !printBypass) {
-      throw new Error(
-        `Kitchen routing is unavailable: ${configurationError ?? "configure a KDS or printer route first"}.`,
-      );
-    }
-    if (profile && !printBypass) {
-      const preflight = SerametPrintService.createProductionTicketJobs(
-        profile,
-        { ...buildPrintOrder(tableNo), lines: previewLines },
-        printJobs,
-        amendmentType,
-      );
-      const physicalJobs = preflight.jobs.filter((job) => job.printerId !== "KDS-DISPLAY");
-      if (
-        !preflight.jobs.length ||
-        preflight.jobs.some((job) => job.printerId === "UNASSIGNED") ||
-        (physicalJobs.length > 0 && !bridgeConfigReady(bridgeConfig))
-      ) {
-        throw new Error(
-          "Kitchen dispatch requires a configured printer/KDS route and an installed " +
-            "print bridge for physical jobs. Check Printers & Devices before dispatching.",
-        );
-      }
-    }
-
     const resultState = await mutateTransaction("upsertAndSendKitchen", {
       ...(activeOrder?.id ? { orderId: activeOrder.id } : {}),
       draft,
@@ -1280,6 +1255,33 @@ function POS() {
     if (!obligations.length) {
       throw new Error("The kitchen ticket wasn't created. Check Printers before sending again.");
     }
+    // Printer routing is checked only after authoritative order acceptance.
+    // Leave durable obligations pending if no route is ready; do not claim or lose them.
+    if (!profile && !printBypass) {
+      throw new Error(
+        `Kitchen routing is unavailable: ${configurationError ?? "configure a KDS or printer route first"}.`,
+      );
+    }
+    if (profile && !printBypass) {
+      const preflight = SerametPrintService.createProductionTicketJobs(
+        profile,
+        { ...buildPrintOrder(tableNo), lines: previewLines },
+        printJobs,
+        amendmentType,
+      );
+      const physicalJobs = preflight.jobs.filter((job) => job.printerId !== "KDS-DISPLAY");
+      if (
+        !preflight.jobs.length ||
+        preflight.jobs.some((job) => job.printerId === "UNASSIGNED") ||
+        (physicalJobs.length > 0 && !bridgeConfigReady(bridgeConfig))
+      ) {
+        throw new Error(
+          "Kitchen dispatch requires a configured printer/KDS route and an installed " +
+            "print bridge for physical jobs. Check Printers & Devices before dispatching.",
+        );
+      }
+    }
+
     // Claim the entire multi-station dispatch in one authoritative mutation.
     // A partial claim could strand one station in CLAIMED if another station
     // conflicts before any printer handoff, so this is intentionally all-or-none.
@@ -1450,8 +1452,11 @@ function POS() {
         }
       } catch (error) {
         if (kitchenOrderAcceptedRef.current) {
-          clearCurrentOrder("Order saved. Review kitchen ticket status in Printers.", "warning");
-          showOrderIsland("saved", "In Orders · check the ticket in Printers");
+          clearCurrentOrder(
+            "Order saved. Notify the kitchen and review ticket status in Printers.",
+            "warning",
+          );
+          showOrderIsland("saved", "In Orders · notify the kitchen and check Printers");
         } else {
           const reason = kitchenFailureReason(error);
           showOrderIsland(/unconfirmed|previous order|could not be confirmed/i.test(reason.text) ? "uncertain" : "failed", reason.text, reason.printer);
