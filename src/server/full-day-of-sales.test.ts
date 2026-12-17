@@ -105,7 +105,10 @@ async function placeOrder(channel: string, lines: ReturnType<typeof line>[]) {
 /** Kitchen screen: Start, Ready, Served on every station of the order. */
 async function cook(orderId: string) {
   const order = (await repo.loadState(tenantId)).orders.find((row) => row.id === orderId)!;
-  const stations = [...new Set(order.lines.map((row) => row.productionStation!))];
+  // Lines with no production station (NONE) never appear on a kitchen screen.
+  const stations = [...new Set(order.lines.map((row) => row.productionStation!))].filter(
+    (station) => station && station.trim().toUpperCase() !== "NONE",
+  );
   for (const station of stations)
     for (const status of ["IN_PROGRESS", "READY"])
       await run(chef, "setProductionStationStatus", { orderId, station, status });

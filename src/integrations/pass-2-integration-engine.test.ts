@@ -607,8 +607,9 @@ describe("Pass 2 acceptance A-V", () => {
     await f.ready;
     await f.runtime.handleWebhook(webhook());
     const created = f.transactions.state.orders[0]!;
+    // Marketplace orders arrive held; the kitchen sees them once they are released and sent.
     const preparing = TransactionEngine.setProductionStationStatus(
-      f.transactions.state,
+      dispatchToKitchen(f.transactions.state, created.id),
       created.id,
       created.lines[0]!.productionStation!,
       "PREPARING",
@@ -1646,7 +1647,11 @@ describe("Pass 3 marketplace acceptance", () => {
       productionStation: "BAR",
       productionStatus: "NEW",
     });
-    const previous = structuredClone(f.transactions.state);
+    // Marketplace orders arrive held; the kitchen sees them once they are released and sent.
+    const previous = dispatchToKitchen(
+      structuredClone(f.transactions.state),
+      f.transactions.state.orders[0]!.id,
+    );
     const kitchenPreparing = TransactionEngine.setProductionStationStatus(
       previous,
       previous.orders[0]!.id,
@@ -2398,3 +2403,14 @@ describe("Marketplace order delivery hardening", () => {
     expect(menu.categories[0]?.entities).toEqual([{ id: "SKU-1", type: "ITEM" }]);
   });
 });
+
+function dispatchToKitchen(
+  state: ReturnType<typeof createInitialTransactionState>,
+  orderId: string,
+) {
+  return TransactionEngine.sendToKitchen(
+    TransactionEngine.releaseHeldOrder(state, orderId, "Cashier"),
+    orderId,
+    "Cashier",
+  );
+}
