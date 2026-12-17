@@ -128,6 +128,11 @@ export function loadStateRecords(
 /** Trusted service-only predicates, never accepted from the public mutation request. */
 export type TransactionGuard = { predicate: string; bindings: unknown[] };
 export type TransactionMutationCommit = {
+  // Computed from the stable before/after snapshots by the trusted HTTP handler.
+  prepareFollowup?: (
+    current: TransactionState,
+    next: TransactionState,
+  ) => import("@/lib/transaction-followup").TransactionFollowup;
   guards?: TransactionGuard[];
   // Trusted in-process API guard; never deserialized from a browser request.
   validateTransition?: (current: TransactionState, next: TransactionState) => void;
@@ -145,6 +150,8 @@ export type TransactionMutationResult = {
   state: TransactionState;
   revision: number;
   duplicate: boolean;
+  orderId?: string;
+  followupJobIds?: string[];
 };
 
 export type ProviderWebhookEvent = {
@@ -262,6 +269,21 @@ export class MemoryTransactionRepository implements TransactionRepository {
   async appendProviderEvent(event: ProviderWebhookEvent) {
     memory.events.unshift(event);
   }
+}
+
+export function mutationOrderId(
+  current: TransactionState,
+  next: TransactionState,
+  action: string,
+  payload: unknown,
+) {
+  if (!["createOrder", "holdOrder", "upsertOrderDraft", "upsertAndSendKitchen", "updateOrderDraft", "requestBillWithDraft", "amendKitchenOrder"].includes(action))
+    return undefined;
+  const requested = (payload as { orderId?: string } | undefined)?.orderId;
+  if (requested && next.orders.some((order) => order.id === requested)) return requested;
+  const existing = new Set(current.orders.map((order) => order.id));
+  const created = next.orders.filter((order) => !existing.has(order.id));
+  return created.length === 1 ? created[0]!.id : undefined;
 }
 
 export function applyServerMutation(

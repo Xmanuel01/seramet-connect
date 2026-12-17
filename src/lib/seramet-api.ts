@@ -102,7 +102,6 @@ import {
   closingStateForReader,
   DailyClosingError,
 } from "@/payments/daily-closing";
-import { enqueueManagementRecalculation } from "@/server/workers";
 import { handleOnboardingApi } from "@/server/onboarding-api";
 import { handleTableManagementApi } from "@/server/table-management-api";
 import { handleIntelligenceApi } from "@/server/intelligence-api";
@@ -1563,6 +1562,14 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
         validatePosBranch(before);
         assertBranchSafeSnapshotReplace(before, after, actor);
       },
+      ...(!closingMutationActions.has(body.action) && repo.authoritative && env.SERAMET_WORK_QUEUE
+        ? {
+            prepareFollowup: (before: TransactionState, after: TransactionState) => ({
+              domain: createIntegrationRuntime(env).planTransactionDomainEvents(before, after),
+              managementBranchIds: branches.length ? branches : [actor.branchId],
+            }),
+          }
+        : {}),
       ...(actor.deviceId ? { deviceId: actor.deviceId } : {}),
     });
   } catch (error) {
@@ -1594,27 +1601,47 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   // Closing already commits its report/email jobs with the financial state. A later
   // optional management refresh must not turn a successful close into a failed acknowledgement.
   const closingCommand = closingMutationActions.has(body.action);
+  let followupPending = false;
   if (!result.duplicate && !closingCommand) {
-    await createIntegrationRuntime(env).captureTransactionDomainEvents(current, result.state);
-    if (env.SERAMET_DB && env.SERAMET_WORK_QUEUE) {
-      await Promise.all(
-        (branches.length ? branches : [actor.branchId]).map((branchId) =>
-          enqueueManagementRecalculation(env, {
-            tenantId: actor.tenantId,
-            branchId,
-            idempotencyKey: `transaction-management:${body.idempotencyKey}:${branchId}`,
-            correlationId,
-          }),
+    if (repo.authoritative && env.SERAMET_WORK_QUEUE) {
+      // Job rows are already committed. A rejected queue wake-up is recoverable by Cron.
+      const queue = env.SERAMET_WORK_QUEUE;
+      const sends = await Promise.allSettled(
+        (result.followupJobIds ?? []).map((jobId) =>
+          Promise.resolve().then(() => queue.send(
+            { kind: "worker-job", tenantId: actor.tenantId, jobId, correlationId },
+            { contentType: "json" },
+          )),
         ),
       );
+      followupPending = sends.some((send) => send.status === "rejected");
+    } else {
+      // Development/test repository without a durable queue: preserve existing behavior,
+      // but do not tell the caller that an already committed mutation failed.
+      try {
+        await createIntegrationRuntime(env).captureTransactionDomainEvents(current, result.state);
+      } catch {
+        followupPending = true;
+      }
     }
   }
+  if (followupPending) structuredServerLog({
+    environment: env.SERAMET_ENVIRONMENT ?? "production",
+    operation: "transactions:followup-pending",
+    result: "failed",
+    correlationId,
+    tenantId: actor.tenantId,
+    branchId: actor.branchId,
+  });
   return json(
     {
       ok: true,
       state: filterStateForActor(result.state, actor),
       revision: result.revision,
       duplicate: result.duplicate,
+      orderId: result.orderId,
+      followupPending,
+      correlationId,
     },
     200,
     result.duplicate ? { "x-seramet-idempotent-replay": "true" } : undefined,

@@ -28,6 +28,8 @@ import { EnterpriseService } from "@/enterprise/enterprise-service";
 import { TenantObjectStorage } from "@/server/object-storage";
 import { requireValidStoredCleanEvidence } from "@/server/malware-scanner";
 import { ServerOperationError } from "@/server/errors";
+import { transactionFollowupJob, type TransactionDomainPlan } from "@/lib/transaction-followup";
+import { createTransactionRepository } from "@/server/database/create-transaction-repository";
 
 export type SerametWorkerMessage =
   | {
@@ -653,7 +655,7 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
   const pending = await env.SERAMET_DB.prepare(
     `SELECT tenant_id,id,correlation_id FROM worker_jobs
      WHERE (status IN ('PENDING','RETRY_PENDING') AND scheduled_at<=?)
-        OR (job_type IN ('DAILY_CLOSING_EMAIL','DAILY_SUMMARY_EMAIL','CUSTOMER_DOCUMENT_EMAIL') AND status IN ('CLAIMED','RUNNING') AND lease_expires_at<?)
+        OR (job_type IN ('DAILY_CLOSING_EMAIL','DAILY_SUMMARY_EMAIL','CUSTOMER_DOCUMENT_EMAIL','TRANSACTION_DOMAIN_FOLLOWUP','MANAGEMENT_INTELLIGENCE_RECALCULATION') AND status IN ('CLAIMED','RUNNING') AND lease_expires_at<?)
      ORDER BY scheduled_at LIMIT 500`,
   )
     .bind(at.toISOString(), at.toISOString())
@@ -808,6 +810,12 @@ async function claimWorkerJob(
 async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
   const runtime = createIntegrationRuntime(env);
   switch (job.job_type) {
+    case transactionFollowupJob: {
+      const plan = JSON.parse(job.payload_json) as TransactionDomainPlan;
+      const state = await createTransactionRepository(env).loadState(job.tenant_id);
+      await runtime.dispatchTransactionDomainEvents(job.tenant_id, plan, state);
+      return;
+    }
     case "CUSTOMER_DOCUMENT_EMAIL": {
       const { deliverCustomerDocumentEmail } = await import("@/server/document-email-api");
       await deliverCustomerDocumentEmail(env, job.tenant_id, job.id);
