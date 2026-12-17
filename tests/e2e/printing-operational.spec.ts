@@ -401,7 +401,10 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
       .click();
     // The order panel heading shows the bare order number (no "Order" prefix) since the POS cart update.
     await expect(
-      cashier.locator("aside").first().getByText(held.id, { exact: true }),
+      cashier
+        .locator("aside")
+        .filter({ hasText: "Place Order" })
+        .getByText(held.id, { exact: true }),
     ).toBeVisible();
     await cashier.getByRole("button", { name: "Place Order", exact: true }).click();
     await expect
