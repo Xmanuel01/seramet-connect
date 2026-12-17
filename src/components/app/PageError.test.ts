@@ -12,26 +12,31 @@ import { describe, expect, it, vi } from "vitest";
 import { PageError, PageErrorMessage } from "./PageError";
 import { isOutsideApp } from "@/lib/page-frame";
 
+/** A signed-out page whose data fails to load, inside a root route that renders a frame. */
+function failingRouter(error: Error) {
+  const rootRoute = createRootRoute({
+    component: () => createElement("main", { id: "app-frame" }, createElement(Outlet)),
+  });
+  const failingPage = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/login",
+    loader: () => {
+      throw error;
+    },
+    component: () => createElement("p", null, "printers"),
+  });
+  return createRouter({
+    routeTree: rootRoute.addChildren([failingPage]),
+    history: createMemoryHistory({ initialEntries: ["/login"] }),
+    defaultErrorComponent: PageError,
+  });
+}
+
 describe("page error boundary", () => {
   it("keeps the app around a page whose data fails to load", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const rootRoute = createRootRoute({
-        component: () => createElement("main", { id: "app-frame" }, createElement(Outlet)),
-      });
-      const failingPage = createRoute({
-        getParentRoute: () => rootRoute,
-        path: "/login",
-        loader: () => {
-          throw new Error("DISPATCH and CASHIER both print BAR tickets");
-        },
-        component: () => createElement("p", null, "printers"),
-      });
-      const router = createRouter({
-        routeTree: rootRoute.addChildren([failingPage]),
-        history: createMemoryHistory({ initialEntries: ["/login"] }),
-        defaultErrorComponent: PageError,
-      });
+      const router = failingRouter(new Error("DISPATCH and CASHIER both print BAR tickets"));
       await router.load();
 
       const html = renderToString(createElement(RouterProvider, { router }));
@@ -45,21 +50,29 @@ describe("page error boundary", () => {
     }
   });
 
-  it("explains a failed page and offers a retry and the home page", () => {
-    const html = renderToString(
-      createElement(PageErrorMessage, { staleBuild: false, onRetry: () => undefined }),
-    );
+  it("explains a failed page and offers a retry and the home page", async () => {
+    const rootRoute = createRootRoute({
+      component: () => createElement(PageErrorMessage, { onRetry: () => undefined }),
+    });
+    const router = createRouter({
+      routeTree: rootRoute,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    await router.load();
+    const html = renderToString(createElement(RouterProvider, { router }));
     expect(html).toContain('role="alert"');
     expect(html).toContain("This page didn&#x27;t load");
     expect(html).toContain("Try again");
     expect(html).toContain('href="/"');
   });
 
-  it("says the app was updated when a page's code is from an older deploy", () => {
-    const html = renderToString(
-      createElement(PageErrorMessage, { staleBuild: true, onRetry: () => undefined }),
-    );
-    expect(html).toContain("Seramet was updated");
+  it("passes a page from an older deploy on to the root boundary", async () => {
+    const stale = new TypeError("Failed to fetch dynamically imported module: /assets/x.js");
+    const router = failingRouter(stale);
+    await router.load();
+    // The page boundary rethrows; on the server nothing catches it, in the browser the root
+    // route's boundary does, which checks for a new version before offering a refresh.
+    expect(() => renderToString(createElement(RouterProvider, { router }))).toThrow(stale);
   });
 
   it.each([
