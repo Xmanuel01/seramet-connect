@@ -75,9 +75,7 @@ export function PageError({ error, reset }: ErrorComponentProps) {
     reset();
   };
   const message = <PageErrorMessage staleBuild={staleBuild} onRetry={retry} />;
-  const standalone = (
-    <div className="flex min-h-screen items-center bg-background">{message}</div>
-  );
+  const standalone = <div className="flex min-h-screen items-center bg-background">{message}</div>;
   if (outsideApp || staleBuild) return standalone;
   return (
     <Suspense fallback={standalone}>
