@@ -8,7 +8,8 @@ $ErrorActionPreference = "Continue"
 $repo = "Xmanuel01/seramet-connect"
 
 # Ship order (17 Dec 2026). Checked: these merge into main one after another with no conflicts.
-#  314 release asset continuity first, so later deploys keep old assets for open tills
+#  347 vite and semver security update first: the dependency audit fails every PR without it
+#  314 release asset continuity, so later deploys keep old assets for open tills
 #  340 printers page save warning, 345 menu item blank price, 324 QR reliability (small, independent)
 #  307 dead controls and business-day cutoff (large UI change)
 #  327 delivery reliability, 326 refund approval by a different employee
@@ -16,12 +17,14 @@ $repo = "Xmanuel01/seramet-connect"
 # Not shipped on purpose:
 #  325, 329, 333, 334 - consolidated into #336 (would duplicate it)
 #  315 - its migrations reuse 0042/0043 (already used in production); must be renumbered first
-$order = @(314, 340, 345, 324, 307, 327, 326, 336)
+#  336 stays behind its certification gate: it blocks kitchen updates while offline, which main allows
+$order = @(347, 314, 340, 345, 324, 307, 327, 326, 336)
 $excluded = @(315, 325, 329, 333, 334, 346)
 # Operator must certify documented non-CI release gates on the current head.
 $manualGates = @(314, 324, 307, 327, 326, 336)
 $dependencies = @{ 327 = @(307); 326 = @(307, 327); 336 = @(307, 327, 326) }
 $expected = @{
+  347 = @("Seramet CI", "Seramet Certification Contract (cheap PR guard)", "Verify Financials PostgreSQL", "Verify POS PostgreSQL", "Verify menu import PostgreSQL", "Verify Pilot Browser Workflows")
   314 = @("Seramet CI", "Seramet Certification Contract (cheap PR guard)", "Verify Pilot Browser Workflows")
   340 = @("Seramet CI", "Seramet Certification Contract (cheap PR guard)", "Verify POS PostgreSQL", "Verify Pilot Browser Workflows")
   345 = @("Seramet CI", "Seramet Certification Contract (cheap PR guard)", "Verify menu import PostgreSQL", "Verify Pilot Browser Workflows")
