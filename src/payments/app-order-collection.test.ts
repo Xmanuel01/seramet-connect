@@ -123,13 +123,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
   it("keeps partial rider handovers distinct from direct payments and app receivables", () => {
     configure("RIDER");
     let state = appOrder({ total: 950, paidInApp: 350, payOnDelivery: 600 });
-    const orderId = state.orders[0]!.id;
-    state = custodyLedger.assignRider(state, {
-      tenantId,
-      orderId,
-      riderId: "rider-test",
-      riderName: "Test rider",
-    });
+    state = withRestaurantRider(state);
     state = applyServerMutation(
       state,
       "recordRiderCollection",
@@ -194,14 +188,12 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     ).toThrow(/Riders do not carry money/);
 
     configure("RIDER");
-    // Money is only held against a verified rider assigned to the delivery.
-    const assigned = custodyLedger.assignRider(state, {
-      tenantId,
-      orderId: state.orders[0]!.id,
-      riderId: "rider-test",
-      riderName: "Test rider",
-    });
-    const held = applyServerMutation(assigned, "recordRiderCollection", riderCollection, cashier());
+    const held = applyServerMutation(
+      withRestaurantRider(state),
+      "recordRiderCollection",
+      riderCollection,
+      cashier(),
+    );
     expect(held.paymentOperations!.custodyMovements[0]).toMatchObject({
       toHolder: "RIDER",
       amountMinor: 95_000,
@@ -278,6 +270,19 @@ function appOrder(input: { total: number; paidInApp: number; payOnDelivery: numb
     });
   }
   return state;
+}
+
+// The restaurant's own rider delivers this app order, so money can be held against that rider.
+function withRestaurantRider(state: TransactionState) {
+  const next = structuredClone(state);
+  const order = next.orders[0]!;
+  order.externalSource = { ...order.externalSource!, fulfilmentType: "OWN_DELIVERY" };
+  return custodyLedger.assignRider(next, {
+    tenantId,
+    orderId: order.id,
+    riderId: "rider-test",
+    riderName: "Test rider",
+  });
 }
 
 function obligationId(state: TransactionState) {
