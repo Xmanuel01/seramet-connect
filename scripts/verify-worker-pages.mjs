@@ -33,7 +33,8 @@ try {
   let ready = false;
   for (let attempt = 0; attempt < 90; attempt++) {
     if (spawnError) throw spawnError;
-    if (child.exitCode !== null) throw new Error("Local Worker exited before readiness");
+    if (child.exitCode !== null)
+      throw new Error(`Local Worker exited before readiness:\n${logs.slice(-4000)}`);
     try {
       const response = await fetch("http://127.0.0.1:9898/api/seramet/health/live", {
         signal: AbortSignal.timeout(2000),

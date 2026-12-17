@@ -63,6 +63,9 @@ export default defineConfig(({ command }) => ({
               exports: "./src/server/cloudflare-exports.ts",
             },
             plugins: ["./src/server/nitro-cloudflare-events.ts"],
+            // workerd treats every named export of the entry as a handler, so shared helpers
+            // must not be hoisted into it (newer rolldown does this unless the signature is strict).
+            rolldownConfig: { preserveEntrySignatures: "strict" },
           }),
         ]
       : []),
