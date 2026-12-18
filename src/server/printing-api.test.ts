@@ -351,7 +351,7 @@ it("records one receipt reprint on retry and rejects reuse by a different operat
   actor.name = "Second disposable terminal";
   await expect(
     handlePrintingApi(request("authorize", input), env(), repository),
-  ).rejects.toMatchObject({ status: 409, code: "DUPLICATE" });
+  ).rejects.toThrow("IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST");
   expect((await repository.loadState(actor.tenantId)).receipts[0]!.reprints).toHaveLength(1);
   actor.permissions = [];
   await expect(

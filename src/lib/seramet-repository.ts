@@ -1,4 +1,3 @@
-import { ServerOperationError } from "@/server/errors";
 import { payOutRefund } from "@/payments/refund-payout";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { custodyObligationForOrder, resolveDeliveryFulfilment } from "@/delivery/delivery-model";
@@ -219,11 +218,7 @@ export class MemoryTransactionRepository implements TransactionRepository {
     const cached = await this.getIdempotency(input.actor.tenantId, input.idempotencyKey);
     if (cached) {
       if (cached.requestHash !== input.requestHash || cached.actorId !== input.actor.id) {
-        throw new ServerOperationError(
-          "DUPLICATE",
-          409,
-          "Idempotency key was already used for a different request",
-        );
+        throw new Error("IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST");
       }
       // Like the database repository: the commit's own revision with the current state.
       const result = JSON.parse(cached.responseJson) as { revision: number; orderId?: string };
