@@ -116,6 +116,14 @@ Verified:
 Not verified: the exact daily count Cloudflare enforces (only visible in Cloudflare's Hyperdrive
 metrics), and how much of each day falls in busy hours.
 
+2026-12-17: on PostgreSQL a cold-instance reload is now one statement instead of ~21. The
+21 configuration reads run as subqueries of one `SELECT`, each returning its rows with
+`json_agg` (`loadConfigurationRows` in
+[authoritative-configuration.ts](../src/server/database/authoritative-configuration.ts)). If
+that statement fails, the reload falls back to the old table-by-table reads. Measured
+2026-12-14 17:50Z to 2026-12-17 16:27Z (`pg_stat_statements`, read-only): 4,382 reloads, about
+1,500 a day, so roughly 30,000 fewer statements a day out of about 113,000. Test: `authoritative-configuration-postgres.test.ts`.
+
 Next code candidates (not started; each needs its own design and tests):
 
 1. Share the loaded configuration across Worker instances (for example the Workers Cache API

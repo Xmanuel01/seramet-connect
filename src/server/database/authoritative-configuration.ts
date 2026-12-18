@@ -350,7 +350,6 @@ export async function loadTenantConfigurationState(
   env: SerametEnv,
   tenantId: string,
 ): Promise<PlatformState> {
-  const rows = (query: string) => all(db, query, tenantId);
   const [
     tenants,
     brands,
@@ -373,47 +372,7 @@ export async function loadTenantConfigurationState(
     userRoles,
     userBranches,
     accountMappings,
-  ] = await Promise.all([
-    rows(
-      `SELECT t.*,p.country_code FROM tenants t
-       LEFT JOIN tenant_onboarding_profiles p ON p.tenant_id=t.id WHERE t.id=? AND t.active = 1`,
-    ),
-    rows("SELECT * FROM brands WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM branches WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM warehouses WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM departments WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM stations WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM service_areas WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM restaurant_tables WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM payment_methods WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM order_channels WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM provider_connections WHERE tenant_id=?"),
-    rows("SELECT * FROM hardware_devices WHERE tenant_id=? AND trust_status != 'REVOKED'"),
-    rows("SELECT * FROM print_routes WHERE tenant_id=?"),
-    rows("SELECT * FROM document_identities WHERE tenant_id=?"),
-    // Receipt logos are read only when printing; their image bytes stay out of settings snapshots.
-    rows(
-      "SELECT * FROM document_templates WHERE tenant_id=? AND active = 1 AND document_type <> 'RECEIPT_LOGO'",
-    ),
-    rows("SELECT * FROM roles WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM role_permissions WHERE tenant_id=?"),
-    rows("SELECT * FROM users WHERE tenant_id=? AND active = 1"),
-    rows("SELECT * FROM user_roles WHERE tenant_id=?"),
-    rows(
-      `SELECT ub.*,
-              CASE WHEN pb.branch_id=ub.branch_id THEN 1 ELSE 0 END AS is_primary
-       FROM user_branches ub
-       LEFT JOIN user_primary_branches pb
-         ON pb.tenant_id=ub.tenant_id AND pb.user_id=ub.user_id
-       WHERE ub.tenant_id=?
-       ORDER BY is_primary DESC,ub.branch_id`,
-    ),
-    rows(
-      `SELECT tenant_id,mapping_key,account_id FROM setup_account_mappings
-       WHERE tenant_id=? AND branch_id IS NULL AND status='CONFIGURED' AND account_id IS NOT NULL
-         AND mapping_key IN ('CUSTOMER_RECEIVABLE','CASH','PAYMENT_CLEARING','REFUNDS','SALES_REVENUE')`,
-    ),
-  ]);
+  ] = await loadConfigurationRows(db, tenantId);
   // Methods created in onboarding or Settings carry no accounts of their own. They post to
   // the tenant-wide Setup Centre mappings, the same receivable every POS invoice debits.
   const mappedAccount = (tenantId: string, key: string) =>
@@ -718,6 +677,103 @@ export async function loadTenantConfigurationState(
     }),
     updatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * The rows one restaurant's configuration is built from, in the order
+ * `loadTenantConfigurationState` reads them. Every query takes the restaurant as its only
+ * parameter. `orderBy` names columns of the query's own result.
+ */
+const tenantConfigurationQueries: ReadonlyArray<{ sql: string; orderBy?: string }> = [
+  {
+    sql: `SELECT t.*,p.country_code FROM tenants t
+       LEFT JOIN tenant_onboarding_profiles p ON p.tenant_id=t.id WHERE t.id=? AND t.active = 1`,
+  },
+  { sql: "SELECT * FROM brands WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM branches WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM warehouses WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM departments WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM stations WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM service_areas WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM restaurant_tables WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM payment_methods WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM order_channels WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM provider_connections WHERE tenant_id=?" },
+  { sql: "SELECT * FROM hardware_devices WHERE tenant_id=? AND trust_status != 'REVOKED'" },
+  { sql: "SELECT * FROM print_routes WHERE tenant_id=?" },
+  { sql: "SELECT * FROM document_identities WHERE tenant_id=?" },
+  // Receipt logos are read only when printing; their image bytes stay out of settings snapshots.
+  {
+    sql: "SELECT * FROM document_templates WHERE tenant_id=? AND active = 1 AND document_type <> 'RECEIPT_LOGO'",
+  },
+  { sql: "SELECT * FROM roles WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM role_permissions WHERE tenant_id=?" },
+  { sql: "SELECT * FROM users WHERE tenant_id=? AND active = 1" },
+  { sql: "SELECT * FROM user_roles WHERE tenant_id=?" },
+  {
+    sql: `SELECT ub.*,
+              CASE WHEN pb.branch_id=ub.branch_id THEN 1 ELSE 0 END AS is_primary
+       FROM user_branches ub
+       LEFT JOIN user_primary_branches pb
+         ON pb.tenant_id=ub.tenant_id AND pb.user_id=ub.user_id
+       WHERE ub.tenant_id=?`,
+    orderBy: "is_primary DESC,branch_id",
+  },
+  {
+    sql: `SELECT tenant_id,mapping_key,account_id FROM setup_account_mappings
+       WHERE tenant_id=? AND branch_id IS NULL AND status='CONFIGURED' AND account_id IS NOT NULL
+         AND mapping_key IN ('CUSTOMER_RECEIVABLE','CASH','PAYMENT_CLEARING','REFUNDS','SALES_REVENUE')`,
+  },
+];
+
+/**
+ * Reads every configuration table for one restaurant. On PostgreSQL the tables come back as
+ * JSON arrays in a single statement: each statement is a separate round trip and counts once
+ * against the Hyperdrive daily query limit, and these reads were about a fifth of all
+ * production statements (#312). Other databases, and a single statement that fails, read the
+ * tables one query at a time.
+ */
+async function loadConfigurationRows(db: D1Database, tenantId: string): Promise<Row[][]> {
+  if (db.provider === "postgres") {
+    try {
+      return await loadConfigurationRowsInOneStatement(db, tenantId);
+    } catch (error) {
+      console.warn("Configuration single-statement read failed; reading table by table", error);
+    }
+  }
+  return Promise.all(
+    tenantConfigurationQueries.map(({ sql, orderBy }) =>
+      all(db, orderBy ? `${sql}\n       ORDER BY ${orderBy}` : sql, tenantId),
+    ),
+  );
+}
+
+/** The PostgreSQL statement that returns every configuration table as one row of JSON arrays. */
+export function tenantConfigurationStatement() {
+  const columns = tenantConfigurationQueries.map(
+    ({ sql, orderBy }, index) =>
+      `(SELECT COALESCE(json_agg(q${orderBy ? ` ORDER BY ${orderBy}` : ""}), '[]'::json)
+        FROM (${sql}) q) AS c${index}`,
+  );
+  return `SELECT ${columns.join(",\n  ")}`;
+}
+
+async function loadConfigurationRowsInOneStatement(
+  db: D1Database,
+  tenantId: string,
+): Promise<Row[][]> {
+  const row = await db
+    .prepare(tenantConfigurationStatement())
+    .bind(...tenantConfigurationQueries.map(() => tenantId))
+    .first<Record<string, unknown>>();
+  if (!row) throw new Error("Configuration statement returned no row");
+  return tenantConfigurationQueries.map((_query, index) => {
+    const value = row[`c${index}`];
+    // node-postgres parses json columns; a driver that hands back text is parsed here.
+    const rows = typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+    if (!Array.isArray(rows)) throw new Error(`Configuration column c${index} is not a list`);
+    return rows as Row[];
+  });
 }
 
 async function all(db: D1Database, query: string, tenantId: string) {
