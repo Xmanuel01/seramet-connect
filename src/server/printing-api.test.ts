@@ -777,6 +777,7 @@ it("authorizes only the exact claimed immutable station obligation and renders i
   expect(decode(first).content).toBe(decode(second).content);
   expect(decode(first).id).toBe(`${obligationId}:0`);
   expect(decode(first).content).toMatch(/^2 x Persisted meal$/im);
+  expect(decode(first).content).toContain("TYPE: Takeaway\n\n");
   expect(decode(first).content.toUpperCase()).toContain("NO SALT");
   await handlePrintingApi(
     request("consume", { authorization: first.authorization }),
@@ -837,7 +838,7 @@ it("authorizes only the exact claimed immutable station obligation and renders i
     repository,
   ))!.json();
   const text = decode(reprint).content.replace(/\s+/g, " ");
-  expect(decode(reprint).content.split("\n")[1]).toMatch(/^REPRINT\s+KITCHEN$/);
+  expect(decode(reprint).content.split("\n\n")[1]).toMatch(/^REPRINT\s+KITCHEN$/);
   expect(text).toContain("REQUESTED BY: Reviewing manager");
   expect(text).not.toContain(`BY: ${state.orders[0]!.cashier}`);
 });
@@ -1087,12 +1088,19 @@ it("saves how customers pay the branch by M-Pesa for its receipts, with an audit
     return JSON.parse(row!.payload_json).metadata ?? {};
   };
   const contact = {
+    typography: { family: "Classic", size: "large", spacing: 1.5 },
     location: "Kipro Centre",
     phone: "+254 700 000 000",
     socials: ["Instagram @example"],
   };
   await expect(
     put({ method: "NONE", contact: { ...contact, location: "a\nb" } }),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    put({
+      method: "NONE",
+      contact: { ...contact, typography: { ...contact.typography, spacing: 10 } },
+    }),
   ).rejects.toMatchObject({ status: 400 });
   const saved = await put({
     contact,

@@ -3,7 +3,17 @@
  * receipts, bills and invoices. Each branch keeps its own: one restaurant can have a different
  * till per location. Stored in the branch's metadata as `receiptPayment`.
  */
-export type ReceiptContact = { location: string; phone: string; socials: string[] };
+export type { PrintTypography } from "../../printing-core/rich-render.mjs";
+import type { PrintTypography } from "../../printing-core/rich-render.mjs";
+
+export const defaultTypography: PrintTypography = { family: "Roboto", size: "normal", spacing: 2 };
+
+export type ReceiptContact = {
+  typography?: PrintTypography;
+  location: string;
+  phone: string;
+  socials: string[];
+};
 
 export function readReceiptContact(metadata: unknown): ReceiptContact {
   const value = (metadata as { receiptContact?: Partial<ReceiptContact> } | undefined)
@@ -11,6 +21,17 @@ export function readReceiptContact(metadata: unknown): ReceiptContact {
   const line = (raw: unknown) =>
     typeof raw === "string" ? raw.replace(/\p{Cc}/gu, " ").trim() : "";
   return {
+    typography: {
+      family: value?.typography?.family === "Classic" ? "Classic" : "Roboto",
+      size:
+        value?.typography?.size === "small" || value?.typography?.size === "large"
+          ? value.typography.size
+          : "normal",
+      spacing:
+        value?.typography?.spacing === 1 || value?.typography?.spacing === 1.5
+          ? value.typography.spacing
+          : 2,
+    },
     location: line(value?.location),
     phone: line(value?.phone),
     socials: Array.isArray(value?.socials)

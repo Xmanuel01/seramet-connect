@@ -55,21 +55,50 @@ function inkBands(b: RichBitmap) {
  * approved design, then update these hashes.
  */
 const GOLDEN: Record<string, string> = {
-  "kot-80mm": "bb3f08eaef827291",
-  "bot-80mm": "2fdf4355ffe15a95",
-  "invoice-80mm": "87a88555b7f9c409",
-  "receipt-80mm": "673cc85bbef6c3c0",
-  "kot-58mm": "543a3e64e45b8435",
-  "bot-58mm": "8880cfdde23becf3",
-  "invoice-58mm": "407e032a68a9b663",
-  "receipt-58mm": "24e243ab2409c6fc",
+  "kot-80mm": "7c78ce607aa06bd9",
+  "bot-80mm": "6ceb97a37dee6d32",
+  "invoice-80mm": "c5df955c13ad55d0",
+  "receipt-80mm": "f00b879310730df3",
+  "kot-58mm": "638fca36b69ec1bc",
+  "bot-58mm": "e38ce4303e292fe8",
+  "invoice-58mm": "9939971fb0857605",
+  "receipt-58mm": "2409566f4374c834",
 };
 
 describe("approved documents: visual regression", () => {
+  for (const paper of PAPERS) {
+    it("applies branch typography without changing other jobs " + paper, () => {
+      const sample: RichDocument = {
+        v: 1,
+        paper,
+        blocks: [{ t: "text", pad: 0, runs: [{ s: "td", text: "TYPE: Takeaway" }] }],
+      };
+      const render = (
+        size: "small" | "normal" | "large",
+        spacing: 1 | 1.5 | 2,
+        family: "Roboto" | "Classic" = "Roboto",
+      ) => renderRichDocument({ ...sample, typography: { family, size, spacing } }, DOTS[paper]);
+      const normal = render("normal", 1);
+      expect(render("normal", 2).height - 8).toBe(2 * (normal.height - 8));
+      expect(render("normal", 1.5).height).toBeGreaterThan(normal.height);
+      expect(render("small", 1).height).toBeLessThan(normal.height);
+      expect(render("large", 1).height).toBeGreaterThan(normal.height);
+      expect(render("normal", 1, "Classic").data).not.toEqual(normal.data);
+      expect(render("normal", 1).data).toEqual(normal.data);
+      expect(() =>
+        validateRichDocument({
+          ...sample,
+          typography: { family: "Remote", size: "normal", spacing: 4 },
+        }),
+      ).toThrow();
+    });
+  }
   for (const paper of PAPERS)
     for (const { name, job } of approvedReferenceSamples(paper)) {
       it(`${name} on ${paper} renders the approved bitmap`, () => {
         expect(job.rich, "every approved document has a typeset form").toBeDefined();
+        expect(job.rich!.typography).toEqual({ family: "Roboto", size: "normal", spacing: 2 });
+        if (name === "kot" || name === "bot") expect(JSON.stringify(job.rich)).toContain("TYPE: ");
         const bitmap = renderRichForProfile(job.rich!, {
           printableWidthDots: DOTS[paper],
           dpi: 203,

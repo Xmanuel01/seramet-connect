@@ -163,6 +163,7 @@ for (const paper of PAPERS) {
       expect(rows.slice(3, 6)).toEqual(["ORDER #06551", "DATE: 22 Nov 2026", "TIME: 10:24 AM"]);
       expect(rows[6]).toMatch(/^(- )+-?$/);
       expect(rows[7]).toBe("CUSTOMER: Uber Eats");
+      expect(rows[8]).toBe("TYPE: Uber Eats");
       // Item instructions directly under their item, general ones once under all items.
       expect(kot).toMatch(/^2 x Mbuzi Stew \+ Rice\n {4}Item instructions: Extra/m);
       expect(flat(kot!)).toContain("Item instructions: Extra soup on the side");
@@ -737,7 +738,10 @@ describe("M-Pesa details below the grand total", () => {
       DEMO_WESTLANDS_BRANCH_ID,
       DEMO_TENANT_ID,
     );
-    expect(profile.printIdentity.receiptContact).toEqual(branch.metadata["receiptContact"]);
+    expect(profile.printIdentity.receiptContact).toEqual({
+      ...(branch.metadata["receiptContact"] as object),
+      typography: { family: "Roboto", size: "normal", spacing: 2 },
+    });
     expect(profile.printIdentity.payTo).toEqual(["M-Pesa Paybill: 247247", "Account: MONA-01"]);
     // A paybill branch has no till, so the invoice never prints the old one.
     expect(profile.printIdentity.tillNumber).toBe("");
@@ -765,10 +769,11 @@ describe("M-Pesa details below the grand total", () => {
       })),
     });
     const pdf = await PDFDocument.load(bytes);
-    expect(pdf.getPageCount()).toBe(2);
+    expect(pdf.getPageCount()).toBe(3);
     const text = new TextDecoder().decode(bytes);
     expect(text).toContain("Instagram @example");
     expect(text).toContain("Building 10");
+    expect(text).toContain("/BaseFont /Roboto-Regular");
     expect(text).toMatch(/GRAND TOTAL[\s\S]* l S\nBT .*50 .*M-Pesa Paybill: 247247/);
     expect(text).not.toContain("4235484");
   });

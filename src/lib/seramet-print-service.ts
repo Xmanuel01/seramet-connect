@@ -1,3 +1,4 @@
+import { defaultTypography } from "@/printing/receipt-payment";
 import { activeLocale, activeCurrency } from "@/lib/currency";
 import { parseMajorAmount, formatMinor, minorDigits } from "@/payments/money";
 import {
@@ -1068,7 +1069,13 @@ function createJob({
   duplicateKey?: string;
 }): PrintJob {
   const content = typeof rendered === "string" ? rendered : rendered.content;
-  const rich = typeof rendered === "string" ? undefined : rendered.rich;
+  const rich =
+    typeof rendered === "string" || !rendered.rich
+      ? undefined
+      : {
+          ...rendered.rich,
+          typography: profile.printIdentity.receiptContact?.typography ?? defaultTypography,
+        };
   const assignedPrinter =
     resolution.routeMode === "fallback" ? resolution.fallbackPrinter : resolution.printer;
   const isKdsTicket = resolution.destination === "KDS" || documentType === "KDS_TICKET";
@@ -1300,6 +1307,7 @@ function renderApprovedOrderTicket(
       station,
       status: amendmentType,
       orderNumber: cleanOrderId(order.orderId),
+      orderType: set(order.orderType),
       date: issued.date,
       time: issued.time,
       customer: ticketCustomer(order),

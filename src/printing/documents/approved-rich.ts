@@ -130,6 +130,7 @@ export function orderTicketRich(input: OrderTicketInput, paper: RichPaper): Rich
       meta("TIME", input.time),
       line,
       meta("CUSTOMER", clean(input.customer) || "Walk-in"),
+      ...(clean(input.orderType) ? [meta("TYPE", clean(input.orderType))] : []),
       ...(clean(input.table) ? [meta("TABLE", clean(input.table))] : []),
       line,
       ...(voided ? [centred("banner", "DO NOT PREPARE THESE ITEMS", 4)] : []),

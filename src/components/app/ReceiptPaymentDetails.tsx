@@ -8,6 +8,8 @@ import {
   normalizeReceiptPayment,
   readReceiptPayment,
   readReceiptContact,
+  defaultTypography,
+  type PrintTypography,
   receiptPaymentLabels,
   receiptPaymentLines,
   receiptPaymentMethods,
@@ -35,6 +37,9 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
   );
   const current = readReceiptPayment(selectedBranch?.metadata);
   const contact = readReceiptContact(selectedBranch?.metadata);
+  const [typography, setTypography] = useState<PrintTypography>(
+    contact.typography ?? defaultTypography,
+  );
   const [location, setLocation] = useState(contact.location);
   const [phone, setPhone] = useState(contact.phone);
   const [socials, setSocials] = useState(contact.socials.join("\n"));
@@ -87,7 +92,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
         },
         body: JSON.stringify({
           branchId: selectedBranchId,
-          contact: { location: location.trim(), phone: phone.trim(), socials: handles },
+          contact: { typography, location: location.trim(), phone: phone.trim(), socials: handles },
           method,
           ...(method === "NONE" ? {} : { number }),
           ...(method === "PAYBILL" ? { accountNumber } : {}),
@@ -115,6 +120,62 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
 
   return (
     <div className="grid gap-3">
+      <fieldset disabled={!mayManage || busy} className="grid gap-2 sm:grid-cols-3">
+        <legend className="mb-2 text-sm font-semibold">
+          Receipt, invoice and kitchen / bar ticket printing
+        </legend>
+        <label className="grid gap-1 text-xs font-semibold">
+          Font
+          <select
+            className={inputClass}
+            value={typography.family}
+            onChange={(e) => {
+              setTypography({ ...typography, family: e.target.value as PrintTypography["family"] });
+              setNotice("");
+            }}
+          >
+            <option value="Roboto">Roboto</option>
+            <option value="Classic">Classic</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          Font size
+          <select
+            className={inputClass}
+            value={typography.size}
+            onChange={(e) => {
+              setTypography({ ...typography, size: e.target.value as PrintTypography["size"] });
+              setNotice("");
+            }}
+          >
+            <option value="small">Small</option>
+            <option value="normal">Standard</option>
+            <option value="large">Large</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          Line spacing
+          <select
+            className={inputClass}
+            value={typography.spacing}
+            onChange={(e) => {
+              setTypography({
+                ...typography,
+                spacing: Number(e.target.value) as PrintTypography["spacing"],
+              });
+              setNotice("");
+            }}
+          >
+            <option value="1">Single</option>
+            <option value="1.5">1.5 lines</option>
+            <option value="2">Double</option>
+          </select>
+        </label>
+        <p className="text-xs text-muted-foreground sm:col-span-3">
+          Use image mode with the updated print bridge for custom fonts and sizes. Text printers use
+          the built-in font and round 1.5 spacing to double. Larger settings use more paper.
+        </p>
+      </fieldset>
       <p className="text-xs text-muted-foreground">
         These details appear below the restaurant name. Leave location or phone blank to use the
         existing business details.

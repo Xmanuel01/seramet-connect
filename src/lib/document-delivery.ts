@@ -1,3 +1,5 @@
+import robotoFonts from "./roboto-invoice.json";
+import { defaultTypography } from "@/printing/receipt-payment";
 import { formatDateTime, formatMoney } from "@/lib/currency";
 import { SerametPrintService } from "@/lib/seramet-print-service";
 
@@ -41,6 +43,9 @@ export function createInvoicePdfBytes(invoice: InvoiceDeliveryRecord) {
   const identity = SerametPrintService.getBranchHardwareProfile(invoice.branch).printIdentity;
   const outstanding = invoice.amount - invoice.paid;
   const contact = identity.receiptContact;
+  const prefs = contact?.typography ?? defaultTypography;
+  const scale = prefs.size === "large" ? 1.1 : prefs.size === "small" ? 0.9 : 1;
+  const step = Math.round(12 * scale * prefs.spacing);
   const payTo = identity.payTo ?? [];
   const instructions = identity.paymentInstructions.filter(
     (line) =>
@@ -62,19 +67,21 @@ export function createInvoicePdfBytes(invoice: InvoiceDeliveryRecord) {
   const pages: string[] = [];
   const content: string[] = [];
   const write = (x: number, y: number, value: string, size = 10, bold = false) =>
-    content.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${x} ${y} Td (${pdfText(value)}) Tj ET`);
+    content.push(
+      `BT /${bold ? "F2" : "F1"} ${Math.round(size * scale)} Tf ${x} ${y} Td (${pdfText(value)}) Tj ET`,
+    );
   write(50, 790, identity.businessName, 16, true);
   write(405, 790, "TAX INVOICE", 16, true);
-  header.forEach((line, index) => write(50, 768 - index * 14, line));
+  header.forEach((line, index) => write(50, 764 - index * step, line));
   write(405, 768, invoice.id);
-  write(405, 754, `Date: ${invoice.issued}`);
-  write(405, 740, `Due Date: ${invoice.due}`);
-  let y = 768 - Math.max(3, header.length) * 14 - 12;
+  write(405, 768 - step, `Date: ${invoice.issued}`);
+  write(405, 768 - 2 * step, `Due Date: ${invoice.due}`);
+  let y = 764 - Math.max(3, header.length) * step - 12;
   write(50, y, "BILL TO", 10, true);
   write(300, y, "SERVICE INFO", 10, true);
-  write(50, y - 15, invoice.customer);
-  write(300, y - 15, `Branch: ${invoice.branch}`);
-  y -= 45;
+  write(50, y - step, invoice.customer);
+  write(300, y - step, `Branch: ${invoice.branch}`);
+  y -= step * 2 + 10;
   const nextPage = () => {
     pages.push(content.join("\n"));
     content.length = 0;
@@ -89,7 +96,7 @@ export function createInvoicePdfBytes(invoice: InvoiceDeliveryRecord) {
     write(448, y, "AMOUNT", 10, true);
   };
   headings();
-  if (!lines.length) write(50, (y -= 16), "No line items recorded on this invoice");
+  if (!lines.length) write(50, (y -= step), "No line items recorded on this invoice");
   for (const line of lines) {
     const parts = line.description.match(/.{1,30}(?:\s|$)|.{1,30}/g) ?? [""];
     parts.forEach((part, index) => {
@@ -97,7 +104,7 @@ export function createInvoicePdfBytes(invoice: InvoiceDeliveryRecord) {
         nextPage();
         headings();
       }
-      y -= 16;
+      y -= step;
       if (!index) {
         write(50, y, String(line.quantity));
         write(330, y, formatMoney(line.unitPrice));
@@ -106,30 +113,30 @@ export function createInvoicePdfBytes(invoice: InvoiceDeliveryRecord) {
       write(95, y, part);
     });
   }
-  if (y < 210 + payTo.length * 16) nextPage();
+  if (y < 166 + (payTo.length + 3) * step) nextPage();
   y -= 26;
   write(50, y, "GRAND TOTAL", 12, true);
   write(405, y, formatMoney(invoice.amount), 12, true);
   content.push(`0.6 w 50 ${y - 6} m 545 ${y - 6} l S`);
   y -= 6;
-  for (const line of payTo) write(50, (y -= 16), line, 11, true);
+  for (const line of payTo) write(50, (y -= step), line, 11, true);
   y -= 6;
   for (const [label, value] of [
     ["PAID", formatMoney(invoice.paid)],
     ["OUTSTANDING", formatMoney(outstanding)],
     ["STATUS", invoice.status],
   ] as const) {
-    write(50, (y -= 16), label);
+    write(50, (y -= step), label);
     write(405, y, value);
   }
   if (instructions.length) write(50, (y -= 24), "PAYMENT INFORMATION", 10, true);
   for (const line of instructions) {
-    if (y < 115) nextPage();
-    write(50, (y -= 15), line);
+    if (y < 115 + step) nextPage();
+    write(50, (y -= step), line);
   }
   write(390, y - 25, "THANK YOU", 10, true);
   write(390, y - 55, "Authorised Signatory");
-  return buildPdf([...pages, content.join("\n")]);
+  return buildPdf([...pages, content.join("\n")], prefs.family === "Roboto");
 }
 
 export function invoiceEmailLink(invoice: InvoiceDeliveryRecord) {
@@ -179,7 +186,7 @@ export function createDeliveryLog(
   };
 }
 
-function buildPdf(pages: string[]) {
+function buildPdf(pages: string[], roboto: boolean) {
   const encoder = new TextEncoder();
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -191,6 +198,18 @@ function buildPdf(pages: string[]) {
       `<< /Length ${encoder.encode(content).length} >>\nstream\n${content}\nendstream`,
     ]),
   ];
+  if (roboto) {
+    robotoFonts.forEach(({ data, widths }, index) => {
+      const name = index === 0 ? "Roboto-Regular" : "Roboto-Bold";
+      const descriptor = objects.length + 1;
+      objects[2 + index] =
+        `<< /Type /Font /Subtype /TrueType /BaseFont /${name} /FirstChar 32 /LastChar 126 /Widths [${widths.join(" ")}] /Encoding /WinAnsiEncoding /FontDescriptor ${descriptor} 0 R >>`;
+      objects.push(
+        `<< /Type /FontDescriptor /FontName /${name} /Flags 32 /FontBBox [-750 -280 1200 1060] /ItalicAngle 0 /Ascent 928 /Descent -244 /CapHeight 711 /StemV ${index === 0 ? 80 : 140} /FontFile2 ${descriptor + 1} 0 R >>`,
+        `<< /Length ${data.length + 1} /Length1 ${data.length / 2} /Filter /ASCIIHexDecode >>\nstream\n${data}>\nendstream`,
+      );
+    });
+  }
   let pdf = "%PDF-1.4\n";
   const offsets = [0];
   objects.forEach((object, index) => {

@@ -158,6 +158,7 @@ function documentInfo(
 export type OrderTicketStatus = "NEW" | "ADDITION" | "VOID" | "REPRINT";
 
 export interface OrderTicketInput {
+  orderType?: string;
   station: "KITCHEN" | "BAR";
   status: OrderTicketStatus;
   orderNumber: string;
@@ -208,6 +209,7 @@ export function renderOrderTicket(input: OrderTicketInput, ctx: PrintContext): P
     labelled("TIME", input.time, width),
     dashed,
     labelled("CUSTOMER", clean(input.customer) || "Walk-in", width),
+    labelled("TYPE", input.orderType, width),
     labelled("TABLE", input.table, width),
     dashed,
     voided && centered("DO NOT PREPARE THESE ITEMS", width),
