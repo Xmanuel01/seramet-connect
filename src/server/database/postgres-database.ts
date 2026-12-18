@@ -241,6 +241,12 @@ class PostgresPreparedStatement implements D1PreparedStatement {
     return (await this.database.batch<T>([this]))[0]!;
   }
 
+  async runStandalone<T = unknown>(): Promise<D1Result<T>> {
+    // One autocommitted statement: one Hyperdrive query instead of BEGIN + statement + COMMIT.
+    // Callers use it only for tables without balance-checking triggers (see d1.ts).
+    return retryConnectionCapacity(() => this.runWith<T>(this.executor));
+  }
+
   async runWith<T = unknown>(executor: QueryExecutor): Promise<D1Result<T>> {
     const result = await executor.query(this.query, this.values);
     return {
