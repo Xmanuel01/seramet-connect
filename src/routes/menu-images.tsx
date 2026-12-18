@@ -197,9 +197,10 @@ function MenuImages() {
       "x-seramet-user-id": app.currentUser.id,
       "x-seramet-tenant-id": app.activeTenantId,
       "x-seramet-branch-id": app.branchId,
+      "x-seramet-branch-scope": app.isAllBranches ? "ALL" : "BRANCH",
       "x-seramet-role": app.role,
     };
-  }, [app.activeTenantId, app.currentUser.id, app.branchId, app.role]);
+  }, [app.activeTenantId, app.currentUser.id, app.branchId, app.role, app.isAllBranches]);
   const request = useCallback(
     async (payload?: unknown, extra = "", signal?: AbortSignal) => {
       const response = await authenticatedFetch(

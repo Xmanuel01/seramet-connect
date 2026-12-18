@@ -4,6 +4,8 @@ identical pixels without a font engine.
 
     python3 scripts/build-print-fonts.py
 
+Requires Pillow and fonttools. Set ROBOTO_DIR to the folder containing Roboto_400Regular.ttf, Roboto_700Bold.ttf and OFL.txt.
+Roboto is distributed under the SIL OFL (printing-core/fonts/Roboto-OFL.txt).
 Fonts (both licences allow embedding and redistribution; see
 printing-core/fonts/FONT-LICENSES.txt):
   DejaVu Sans Condensed (regular, bold, bold oblique) - Bitstream Vera licence
@@ -13,7 +15,11 @@ import base64, json, os, sys
 from PIL import Image, ImageDraw, ImageFont
 
 FONT_DIRS = ["/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/truetype/liberation"]
+roboto = os.environ.get("ROBOTO_DIR", "/usr/share/fonts/truetype/roboto")
+FONT_DIRS.append(roboto)
 FACES = {
+    "roboto": "Roboto_400Regular.ttf",
+    "robotoBold": "Roboto_700Bold.ttf",
     "sans": "DejaVuSansCondensed.ttf",
     "sansBold": "DejaVuSansCondensed-Bold.ttf",
     "sansBoldItalic": "DejaVuSansCondensed-BoldOblique.ttf",
@@ -21,6 +27,8 @@ FACES = {
 }
 # Every face and pixel size a style in printing-core/rich-render.mjs uses.
 SIZES = {
+    "roboto": [14,16,18,20,22,24,26,28,30,32,36],
+    "robotoBold": [14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,46,48,52,54,58,62],
     "sans": [16, 18, 20, 22, 24, 26, 30, 32],
     "sansBold": [16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 38, 40, 46, 58],
     "sansBoldItalic": [20, 26],
@@ -79,3 +87,23 @@ with open(out, "w") as f:
     json.dump(data, f, separators=(",", ":"))
     f.write(";\n")
 print(out, os.path.getsize(out))
+
+# Small self-contained subsets for the downloadable invoice. No network or OS font dependency.
+from fontTools import subset
+from fontTools.ttLib import TTFont
+from io import BytesIO
+from pathlib import Path
+root = Path(__file__).resolve().parent.parent
+(root / "printing-core/fonts/Roboto-OFL.txt").write_bytes((Path(roboto) / "OFL.txt").read_bytes())
+fonts = []
+for face in ("roboto","robotoBold"):
+    font = TTFont(find(FACES[face]), recalcTimestamp=False)
+    codes = range(32,127)
+    widths = [round(1000 * font["hmtx"][font.getBestCmap()[c]][0] / font["head"].unitsPerEm) for c in codes]
+    subsetter = subset.Subsetter()
+    subsetter.populate(unicodes=codes)
+    subsetter.subset(font)
+    buffer = BytesIO()
+    font.save(buffer)
+    fonts.append(dict(widths=widths, data=buffer.getvalue().hex()))
+(root / "src/lib/roboto-invoice.json").write_text(json.dumps(fonts,separators=(",",":"))+"\n")

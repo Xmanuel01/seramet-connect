@@ -634,7 +634,7 @@ function SerametPrinters() {
       )}
 
       <Panel className="mb-4">
-        <PanelHead title="M-Pesa details on receipts" />
+        <PanelHead title="Receipt and invoice details" />
         <div className="p-4">
           <ReceiptPaymentDetails
             key={`${activeTenantId}:${selectedBranchId}`}

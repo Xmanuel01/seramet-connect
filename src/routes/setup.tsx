@@ -37,7 +37,7 @@ const restaurantLinks: HubLink[] = [
 ];
 const connectionLinks: HubLink[] = [
   { label: "Payment methods", to: "/seramet-setup", section: "PAYMENTS" },
-  { label: "M-Pesa details on receipts", to: "/seramet-printers" },
+  { label: "Receipt and invoice details", to: "/seramet-printers" },
   { label: "Delivery apps", to: "/integrations" },
   { label: "Printers, tills and devices", to: "/seramet-printers" },
 ];

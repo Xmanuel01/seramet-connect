@@ -78,7 +78,13 @@ export type RichBlock =
       align?: Align;
       pad?: number;
     };
+export interface PrintTypography {
+  family: "Roboto" | "Classic";
+  size: "small" | "normal" | "large";
+  spacing: 1 | 1.5 | 2;
+}
 export interface RichDocument {
+  typography?: PrintTypography;
   v: 1;
   paper: RichPaper;
   blocks: RichBlock[];

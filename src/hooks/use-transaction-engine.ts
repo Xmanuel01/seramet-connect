@@ -624,17 +624,25 @@ export function useTransactionEngine() {
         if (
           response.status === 409 &&
           expectedRevision === undefined &&
-          !tracked?.resumed &&
           !closingMutationActions.has(action)
         ) {
           const refused = (await response
             .clone()
             .json()
-            .catch(() => ({}))) as { current?: { revision?: number; state?: TransactionState } };
+            .catch(() => ({}))) as {
+            code?: string;
+            current?: { revision?: number; state?: TransactionState };
+          };
+          // Only a specific revision rejection permits advancing an uncertain command.
+          // Keep the original payload and key. A duplicate-key error must never be rebased.
           const latest = refused.current;
           if (
             latest?.state &&
             latest.revision !== undefined &&
+            (!tracked?.resumed ||
+              (refused.code === "CONFLICT" &&
+                Number.isSafeInteger(latest.revision) &&
+                latest.revision > tracked.pending.revision)) &&
             scopeRef.current === requestScope &&
             commandTargetsUnchanged(state, latest.state, payload)
           ) {

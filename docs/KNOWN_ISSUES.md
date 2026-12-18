@@ -333,3 +333,10 @@ reaches `SCANNED_CLEAN` and `STAGED`. No upload works until this is resolved.
 - Fix: `optionalMoneyString` accepts blank or a valid non-negative amount; malformed and negative values are still rejected. The service already maps blank to no override (`?? ""`).
 - Evidence: new cases in `src/onboarding/manual-menu-item.test.ts`; `vitest run src/onboarding` (10 files, 123 tests), `tsc --noEmit`, eslint and prettier passed locally on the branch.
 - Next step: CI on the PR, then release under existing controls. Acceptance: on production, save a manual item with both optional prices blank, and confirm a malformed price is still rejected.
+
+### KI-289-353-retry and KI-289-353-images — 2026-12-18
+
+Owner: POS and menu maintainers, #289 / #353. Review of 852a5eae found two release issues.
+
+- P1, src/hooks/use-transaction-engine.ts:628. An uncertain kitchen submission could stay on a stale revision after unrelated changes. The candidate permits one same-key retry on an explicit, newer CONFLICT snapshot with unchanged targets and scope. Verify unchanged payload, line IDs and key, and no replay after a scope change or duplicate rejection.
+- P2, src/routes/menu-images.tsx:202. All Branches sent an empty branch without the ALL scope header, causing a 403 for owners. The candidate sends the selected scope and refreshes headers on scope changes. Verify authorized branch switching and rejection of unauthorized ALL access.

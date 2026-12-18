@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearPendingPosCommand,
+  updatePendingPosCommandRevision,
   preparePosCommand,
   readPendingPosCommand,
 } from "./pos-command-recovery";
@@ -41,6 +42,18 @@ describe("uncertain POS command recovery", () => {
     expect(retry.pending).toEqual(first.pending);
     expect(retry.payload).toEqual(first.payload);
     expect([...records.values()].join("")).not.toContain("not-stored");
+  });
+  it("keeps the original key, digest and line IDs when a refused retry advances revision", async () => {
+    fixture();
+    const scope = "tenant:branch:actor:device";
+    const first = await preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-one"), 4);
+    const retry = await preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-two"), 7);
+    expect(retry.pending.revision).toBe(4);
+    expect(() => updatePendingPosCommandRevision(scope, "another-key", 7)).toThrow();
+    updatePendingPosCommandRevision(scope, retry.pending.key, 7);
+    const next = await preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-three"), 8);
+    expect(next.pending).toEqual({ ...first.pending, revision: 7 });
+    expect(next.payload).toEqual(first.payload);
   });
   it("serializes competing preparations in the same tab", async () => {
     fixture();

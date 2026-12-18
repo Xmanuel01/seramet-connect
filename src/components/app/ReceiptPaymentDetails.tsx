@@ -7,6 +7,9 @@ import { Btn } from "@/components/app/ui";
 import {
   normalizeReceiptPayment,
   readReceiptPayment,
+  readReceiptContact,
+  defaultTypography,
+  type PrintTypography,
   receiptPaymentLabels,
   receiptPaymentLines,
   receiptPaymentMethods,
@@ -17,7 +20,7 @@ const inputClass = "h-9 max-w-full rounded-md border border-border bg-card px-2 
 
 /**
  * How customers pay the selected branch by M-Pesa: a Buy Goods till, a paybill and account, or
- * Pochi la Biashara. Printed under the address and phone on receipts, bills and invoices.
+ * Pochi la Biashara. Printed below the grand total on receipts, bills and invoices.
  */
 export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: string }) {
   const {
@@ -33,6 +36,17 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
     (item) => item.tenantId === activeTenantId && item.id === selectedBranchId && item.active,
   );
   const current = readReceiptPayment(selectedBranch?.metadata);
+  const contact = readReceiptContact(selectedBranch?.metadata);
+  const [typography, setTypography] = useState<PrintTypography>(
+    contact.typography ?? defaultTypography,
+  );
+  const [location, setLocation] = useState(contact.location);
+  const [phone, setPhone] = useState(contact.phone);
+  const [socials, setSocials] = useState(contact.socials.join("\n"));
+  const handles = socials
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
   const [method, setMethod] = useState<ReceiptPaymentMethod | "NONE">(current?.method ?? "NONE");
   const [number, setNumber] = useState(current?.number ?? "");
   const [accountNumber, setAccountNumber] = useState(current?.accountNumber ?? "");
@@ -57,6 +71,12 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
       setNotice(draft.message);
       return;
     }
+    if (handles.length > 3 || handles.some((line) => line.length > 64)) {
+      setNotice(
+        "Enter up to three social accounts, each on its own line with up to 64 characters.",
+      );
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setNotice("");
@@ -72,6 +92,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
         },
         body: JSON.stringify({
           branchId: selectedBranchId,
+          contact: { typography, location: location.trim(), phone: phone.trim(), socials: handles },
           method,
           ...(method === "NONE" ? {} : { number }),
           ...(method === "PAYBILL" ? { accountNumber } : {}),
@@ -88,7 +109,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
           detail: { branchId: selectedBranchId },
         }),
       );
-      setNotice(method === "NONE" ? "Removed from receipts." : "Saved. Receipts now show it.");
+      setNotice("Receipt and invoice details saved.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Couldn't save. Try again.");
     } finally {
@@ -99,6 +120,111 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
 
   return (
     <div className="grid gap-3">
+      <fieldset disabled={!mayManage || busy} className="grid gap-2 sm:grid-cols-3">
+        <legend className="mb-2 text-sm font-semibold">
+          Receipt, invoice and kitchen / bar ticket printing
+        </legend>
+        <label className="grid gap-1 text-xs font-semibold">
+          Font
+          <select
+            className={inputClass}
+            value={typography.family}
+            onChange={(e) => {
+              setTypography({ ...typography, family: e.target.value as PrintTypography["family"] });
+              setNotice("");
+            }}
+          >
+            <option value="Roboto">Roboto</option>
+            <option value="Classic">Classic</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          Font size
+          <select
+            className={inputClass}
+            value={typography.size}
+            onChange={(e) => {
+              setTypography({ ...typography, size: e.target.value as PrintTypography["size"] });
+              setNotice("");
+            }}
+          >
+            <option value="small">Small</option>
+            <option value="normal">Standard</option>
+            <option value="large">Large</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          Line spacing
+          <select
+            className={inputClass}
+            value={typography.spacing}
+            onChange={(e) => {
+              setTypography({
+                ...typography,
+                spacing: Number(e.target.value) as PrintTypography["spacing"],
+              });
+              setNotice("");
+            }}
+          >
+            <option value="1">Single</option>
+            <option value="1.5">1.5 lines</option>
+            <option value="2">Double</option>
+          </select>
+        </label>
+        <p className="text-xs text-muted-foreground sm:col-span-3">
+          Use image mode with the updated print bridge for custom fonts and sizes. Text printers use
+          the built-in font and round 1.5 spacing to double. Larger settings use more paper.
+        </p>
+      </fieldset>
+      <p className="text-xs text-muted-foreground">
+        These details appear below the restaurant name. Leave location or phone blank to use the
+        existing business details.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-xs font-semibold">
+          Location
+          <input
+            className={inputClass}
+            value={location}
+            disabled={!mayManage || busy}
+            maxLength={120}
+            placeholder="Building, street, town"
+            onChange={(e) => {
+              setLocation(e.target.value);
+              setNotice("");
+            }}
+          />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          Contact phone
+          <input
+            type="tel"
+            className={inputClass}
+            value={phone}
+            disabled={!mayManage || busy}
+            maxLength={40}
+            placeholder="Business phone number"
+            onChange={(e) => {
+              setPhone(e.target.value);
+              setNotice("");
+            }}
+          />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold sm:col-span-2">
+          Social accounts (up to 3, one per line)
+          <textarea
+            rows={3}
+            className="rounded-md border border-border bg-card p-2 text-xs"
+            value={socials}
+            disabled={!mayManage || busy}
+            placeholder="Instagram @yourrestaurant"
+            onChange={(e) => {
+              setSocials(e.target.value);
+              setNotice("");
+            }}
+          />
+        </label>
+      </div>
       <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-[12px] font-semibold">
           Customers pay by
@@ -174,7 +300,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
       </div>
       {preview.length > 0 && (
         <div className="text-[12px] text-muted-foreground">
-          Prints under your address and phone:{" "}
+          Prints on the left below the grand total:{" "}
           <span className="font-semibold text-foreground">{preview.join(" · ")}</span>
         </div>
       )}

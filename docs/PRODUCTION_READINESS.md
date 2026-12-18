@@ -177,3 +177,7 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
 - Owner action: check Containers → `seramet-file-scanner-production` logs and whether the
   account is on Workers Paid (Containers are not available on the Free plan).
 - Acceptance: one production menu upload reaches `SCANNED_CLEAN` and `STAGED`.
+
+### PRR-289-353-promotion — 2026-12-18
+
+Release owner, high priority, #289 / #353. The earlier 852a5eae release was blocked by GitHub's required owner-approved-production-candidate check. The consolidated branch includes #315 and #354. Do not promote those individually. The release environment lacks an authenticated gh session for the owner verification script. Verify fresh exact-commit tests and review resolution, obtain the exact candidate status using the trusted main script, then verify the protected merge, deployed Worker identity, schema 45 compatibility and recovery evidence. The updated bridge needs physical acceptance. No release claimed.
