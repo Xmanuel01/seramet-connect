@@ -190,11 +190,13 @@ Open, medium priority. Printing QA and release owner, #289. Based on #353 at
 the standard document. The receipt-payment endpoint stores layouts in existing
 branch metadata. No schema change or financial record update is needed.
 
-Targeted local runs passed 132 tests, including thermal widths, API validation,
+Expanded local runs passed 229 tests, including thermal widths, API validation,
 legacy saves, KOT isolation and PDF pagination. Full local type checking is
 inconclusive because the partial checkout lacks unrelated source dependencies.
-Local Chromium has no executable. Run repository CI and the printing-admin
-browser scenario against the candidate. Before rollout, the operator should
+Local Chromium has no executable. GitHub CI passed on eeba87b4. Browser job
+155075238330 timed out waiting for the designer. The incomplete-profile return
+at src/routes/seramet-printers.tsx:428 omitted receipt settings. Both paths now
+share the panel. Verify the printing-admin scenario on the updated candidate. Before rollout, the operator should
 verify a saved template after reload, branch isolation, printed borders and
 reference scanning on 58/80 mm hardware, and text fallback. Text devices
 print a reference in place of the QR. Reset a document and save to remove

@@ -425,11 +425,24 @@ function SerametPrinters() {
     </select>
   );
 
+  const receiptSettings = (
+    <Panel className="mb-4">
+      <PanelHead title="Receipt and invoice details" />
+      <div className="p-4">
+        <ReceiptPaymentDetails
+          key={`${activeTenantId}:${selectedBranchId}`}
+          selectedBranchId={selectedBranchId}
+        />
+      </div>
+    </Panel>
+  );
+
   if (!profile) {
     return (
       <AppShell title="Printers" actions={branchPicker}>
         <PrinterAdministration />
         <KitchenPrintBypassPanel />
+        {receiptSettings}
         <Panel>
           <PanelHead
             title="Finish setting up printing"
@@ -633,15 +646,7 @@ function SerametPrinters() {
         </Panel>
       )}
 
-      <Panel className="mb-4">
-        <PanelHead title="Receipt and invoice details" />
-        <div className="p-4">
-          <ReceiptPaymentDetails
-            key={`${activeTenantId}:${selectedBranchId}`}
-            selectedBranchId={selectedBranchId}
-          />
-        </div>
-      </Panel>
+      {receiptSettings}
 
       <Panel className="mb-4">
         <PanelHead title="What prints where" />
