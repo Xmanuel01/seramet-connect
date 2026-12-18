@@ -181,3 +181,22 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
 ### PRR-289-353-promotion — 2026-12-18
 
 Release owner, high priority, #289 / #353. The earlier 852a5eae release was blocked by GitHub's required owner-approved-production-candidate check. The consolidated branch includes #315 and #354. Do not promote those individually. The release environment lacks an authenticated gh session for the owner verification script. Verify fresh exact-commit tests and review resolution, obtain the exact candidate status using the trusted main script, then verify the protected merge, deployed Worker identity, schema 45 compatibility and recovery evidence. The updated bridge needs physical acceptance. No release claimed.
+
+### PRR-289-print-designer — 2026-12-18
+
+Open, medium priority. Printing QA and release owner, #289. Based on #353 at
+91a369db, `src/lib/seramet-print-service.ts` (createJob, line 1072) and
+`src/components/app/PrintTemplateDesigner.tsx`. Optional branch rows surround
+the standard document. The receipt-payment endpoint stores layouts in existing
+branch metadata. No schema change or financial record update is needed.
+
+Targeted local runs passed 132 tests, including thermal widths, API validation,
+legacy saves, KOT isolation and PDF pagination. Full local type checking is
+inconclusive because the partial checkout lacks unrelated source dependencies.
+Local Chromium has no executable. Run repository CI and the printing-admin
+browser scenario against the candidate. Before rollout, the operator should
+verify a saved template after reload, branch isolation, printed borders and
+reference scanning on 58/80 mm hardware, and text fallback. Text devices
+print a reference in place of the QR. Reset a document and save to remove
+custom rows. Roll back code to the preceding approved build if required.
+Keep #353 unchanged and retarget this work to main after that release.

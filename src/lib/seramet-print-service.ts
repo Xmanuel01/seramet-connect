@@ -1,3 +1,4 @@
+import { textRows, richRows, type TemplateKey } from "@/printing/template-rows";
 import { defaultTypography } from "@/printing/receipt-payment";
 import { activeLocale, activeCurrency } from "@/lib/currency";
 import { parseMajorAmount, formatMinor, minorDigits } from "@/payments/money";
@@ -1068,7 +1069,7 @@ function createJob({
   amendmentType?: PrintJob["amendmentType"];
   duplicateKey?: string;
 }): PrintJob {
-  const content = typeof rendered === "string" ? rendered : rendered.content;
+  let content = typeof rendered === "string" ? rendered : rendered.content;
   const rich =
     typeof rendered === "string" || !rendered.rich
       ? undefined
@@ -1076,6 +1077,50 @@ function createJob({
           ...rendered.rich,
           typography: profile.printIdentity.receiptContact?.typography ?? defaultTypography,
         };
+  const layout = profile.printIdentity.receiptContact?.templates?.[documentType as TemplateKey];
+  if (
+    layout &&
+    kitchenDelivery !== "KDS_DISPLAY" &&
+    resolution.destination !== "KDS" &&
+    (layout.top.length || layout.bottom.length)
+  ) {
+    const customer =
+      documentType === "BILL" || documentType === "RECEIPT" || documentType === "INVOICE";
+    const paper =
+      rich?.paper ?? (customer ? profile.templateSettings[documentType].width : undefined);
+    const width =
+      paper === "A4"
+        ? 78
+        : paper === "58mm"
+          ? 32
+          : paper === "80mm"
+            ? 42
+            : productionTicketWidth(profile, documentType);
+    const values = {
+      Branch: profile.printIdentity.branchName,
+      Reference:
+        (documentType === "RECEIPT"
+          ? order.receiptNumber
+          : customer
+            ? order.invoiceNumber
+            : undefined) || order.orderId,
+      Type: order.orderType,
+      Table: order.table,
+      "Requested by": order.requestedBy,
+      Date: approvedDateTime(order.createdAt, profile.printIdentity.timeZone).date,
+    };
+    content = [
+      ...textRows(layout.top, values, width),
+      content,
+      ...textRows(layout.bottom, values, width),
+    ].join("\n");
+    if (rich)
+      rich.blocks = [
+        ...richRows(layout.top, values),
+        ...rich.blocks,
+        ...richRows(layout.bottom, values),
+      ];
+  }
   const assignedPrinter =
     resolution.routeMode === "fallback" ? resolution.fallbackPrinter : resolution.printer;
   const isKdsTicket = resolution.destination === "KDS" || documentType === "KDS_TICKET";

@@ -1137,6 +1137,15 @@ it("saves how customers pay the branch by M-Pesa for its receipts, with an audit
   expect((await put({ method: "NONE" }))!.status).toBe(200);
   expect((await metadata()).receiptPayment).toBeUndefined();
   expect((await metadata()).receiptContact).toEqual(contact);
+  const templates = { FOOD_KOT: { top: [{ kind: "line" }], bottom: [] } };
+  await expect(
+    put({ method: "NONE", contact: { ...contact, templates: { ...templates, UNKNOWN: {} } } }),
+  ).rejects.toMatchObject({ status: 400 });
+  await put({ method: "NONE", contact: { ...contact, templates } });
+  await put({ method: "NONE", contact });
+  expect((await metadata()).receiptContact.templates).toEqual(templates);
+  await put({ method: "NONE", contact: { ...contact, templates: {} } });
+  expect((await metadata()).receiptContact.templates).toEqual({});
   actor.permissions = [permissions.settingsHardwareView];
   await expect(put({ method: "TILL", number: "4235484" })).rejects.toMatchObject({
     status: 403,

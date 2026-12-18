@@ -1,3 +1,5 @@
+import { PrintTemplateDesigner } from "./PrintTemplateDesigner";
+import { templateSchema, type Templates } from "@/printing/template-rows";
 import { useRef, useState } from "react";
 import { useAppContext } from "@/lib/app-context";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
@@ -40,6 +42,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
   const [typography, setTypography] = useState<PrintTypography>(
     contact.typography ?? defaultTypography,
   );
+  const [templates, setTemplates] = useState<Templates>(contact.templates ?? {});
   const [location, setLocation] = useState(contact.location);
   const [phone, setPhone] = useState(contact.phone);
   const [socials, setSocials] = useState(contact.socials.join("\n"));
@@ -77,6 +80,10 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
       );
       return;
     }
+    if (!templateSchema.safeParse(templates).success) {
+      setNotice("Check the template rows for unsupported characters or fields.");
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setNotice("");
@@ -92,7 +99,13 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
         },
         body: JSON.stringify({
           branchId: selectedBranchId,
-          contact: { typography, location: location.trim(), phone: phone.trim(), socials: handles },
+          contact: {
+            templates,
+            typography,
+            location: location.trim(),
+            phone: phone.trim(),
+            socials: handles,
+          },
           method,
           ...(method === "NONE" ? {} : { number }),
           ...(method === "PAYBILL" ? { accountNumber } : {}),
@@ -176,6 +189,16 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
           the built-in font and round 1.5 spacing to double. Larger settings use more paper.
         </p>
       </fieldset>
+      <PrintTemplateDesigner
+        disabled={!mayManage || busy}
+        branch={selectedBranch?.name ?? ""}
+        typography={typography}
+        templates={templates}
+        onChange={(next) => {
+          setTemplates(next);
+          setNotice("");
+        }}
+      />
       <p className="text-xs text-muted-foreground">
         These details appear below the restaurant name. Leave location or phone blank to use the
         existing business details.

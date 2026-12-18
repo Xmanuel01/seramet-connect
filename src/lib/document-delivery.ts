@@ -1,3 +1,5 @@
+import { cellValue, widths, wrap, type TemplateRow } from "@/printing/template-rows";
+import { qrModules } from "@/printing/documents/approved-rich";
 import robotoFonts from "./roboto-invoice.json";
 import { defaultTypography } from "@/printing/receipt-payment";
 import { formatDateTime, formatMoney } from "@/lib/currency";
@@ -95,6 +97,86 @@ export function createInvoicePdfBytes(invoice: InvoiceDeliveryRecord) {
     write(330, y, "UNIT PRICE", 10, true);
     write(448, y, "AMOUNT", 10, true);
   };
+  const layout = contact?.templates?.INVOICE;
+  const values = { Branch: identity.branchName, Reference: invoice.id, Date: invoice.issued };
+  function customRows(rows: TemplateRow[]) {
+    const rule = () => content.push(`0.6 w 50 ${y + 10} m 545 ${y + 10} l S`);
+    for (const row of rows) {
+      if (y < 60 + step) nextPage();
+      if (row.kind === "space") {
+        y -= step;
+        continue;
+      }
+      if (row.kind === "line") {
+        rule();
+        y -= step;
+        continue;
+      }
+      if (row.kind === "qr") {
+        if (y < 180 + step) nextPage();
+        if (invoice.id && invoice.id.length <= 128) {
+          const modules = qrModules(invoice.id);
+          const unit = Math.min(3, Math.floor(100 / modules.length));
+          const left = Math.floor((595 - unit * modules.length) / 2);
+          modules.forEach((line, r) =>
+            [...line].forEach((bit, c) => {
+              if (bit === "1")
+                content.push(`${left + c * unit} ${y - (r + 1) * unit} ${unit} ${unit} re f`);
+            }),
+          );
+          y -= unit * modules.length + step;
+        }
+        for (const part of wrap(invoice.id, 40)) {
+          write(50, y, part);
+          y -= step;
+        }
+        continue;
+      }
+      const sizes = widths(row.cells, 495);
+      const size = Math.round(10 * scale);
+      const parts = row.cells.map((cell, i) =>
+        wrap(cellValue(cell, values), Math.floor((sizes[i] - 10) / size)),
+      );
+      if (row.border) rule();
+      for (let j = 0; j < Math.max(1, ...parts.map((p) => p.length)); j++) {
+        if (y < 50 + step) {
+          nextPage();
+          if (row.border) rule();
+        }
+        let x = 50;
+        const edge = () => content.push(`0.6 w ${x} ${y + 10} m ${x} ${y + 10 - step} l S`);
+        if (row.border) edge();
+        row.cells.forEach((cell, i) => {
+          const part = parts[i][j] ?? "";
+          const font = robotoFonts[cell.bold ? 1 : 0];
+          const length =
+            prefs.family === "Roboto"
+              ? [...part].reduce(
+                  (sum, c) => sum + (font.widths[c.charCodeAt(0) - 32] * size) / 1000,
+                  0,
+                )
+              : part.length * size * 0.6;
+          const slack = Math.max(0, sizes[i] - 10 - length);
+          write(
+            Math.round(
+              x + 5 + (cell.align === "right" ? slack : cell.align === "center" ? slack / 2 : 0),
+            ),
+            y,
+            part,
+            10,
+            cell.bold,
+          );
+          x += sizes[i];
+          if (row.border) edge();
+        });
+        y -= step;
+      }
+      if (row.border) rule();
+      y -= 6;
+    }
+  }
+  customRows(layout?.top ?? []);
+  if (y < 70 + step) nextPage();
   headings();
   if (!lines.length) write(50, (y -= step), "No line items recorded on this invoice");
   for (const line of lines) {
@@ -133,6 +215,11 @@ export function createInvoicePdfBytes(invoice: InvoiceDeliveryRecord) {
   for (const line of instructions) {
     if (y < 115 + step) nextPage();
     write(50, (y -= step), line);
+  }
+  if (layout?.bottom.length) {
+    y -= step + 10;
+    customRows(layout.bottom);
+    if (y < 95) nextPage();
   }
   write(390, y - 25, "THANK YOU", 10, true);
   write(390, y - 55, "Authorised Signatory");

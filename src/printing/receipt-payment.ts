@@ -1,3 +1,4 @@
+import { templateSchema, type Templates } from "./template-rows";
 /**
  * How customers pay a branch by M-Pesa, printed below the grand total on
  * receipts, bills and invoices. Each branch keeps its own: one restaurant can have a different
@@ -9,6 +10,7 @@ import type { PrintTypography } from "../../printing-core/rich-render.mjs";
 export const defaultTypography: PrintTypography = { family: "Roboto", size: "normal", spacing: 2 };
 
 export type ReceiptContact = {
+  templates?: Templates;
   typography?: PrintTypography;
   location: string;
   phone: string;
@@ -20,7 +22,9 @@ export function readReceiptContact(metadata: unknown): ReceiptContact {
     ?.receiptContact;
   const line = (raw: unknown) =>
     typeof raw === "string" ? raw.replace(/\p{Cc}/gu, " ").trim() : "";
+  const templates = templateSchema.safeParse(value?.templates);
   return {
+    ...(templates.success ? { templates: templates.data } : {}),
     typography: {
       family: value?.typography?.family === "Classic" ? "Classic" : "Roboto",
       size:

@@ -1,3 +1,4 @@
+import { templateSchema } from "@/printing/template-rows";
 import { z } from "zod";
 import {
   authenticateSerametRequest,
@@ -800,6 +801,7 @@ export async function handlePrintingApi(
         branchId: z.string().min(1).optional(),
         contact: z
           .object({
+            templates: templateSchema.optional(),
             typography: z
               .object({
                 family: z.enum(["Roboto", "Classic"]),
@@ -836,9 +838,14 @@ export async function handlePrintingApi(
         accountNumber: z.string().max(40).optional(),
       })
       .strict()
-      .safeParse(await parse(request));
+      .safeParse(await parse(request, 100000));
     if (!parsedInput.success)
-      throw new SerametHttpError(400, "Choose how customers pay you by M-Pesa.");
+      throw new SerametHttpError(
+        400,
+        parsedInput.error.issues.some((i) => i.path.includes("templates"))
+          ? "Invalid print template rows."
+          : "Choose how customers pay you by M-Pesa.",
+      );
     const input = parsedInput.data;
     const branchId = input.branchId ?? actor.branchId;
     if (
@@ -866,6 +873,7 @@ export async function handlePrintingApi(
     if (input.contact)
       otherMetadata["receiptContact"] = {
         ...input.contact,
+        templates: input.contact.templates ?? readReceiptContact(branchPayload.metadata).templates,
         typography:
           input.contact.typography ?? readReceiptContact(branchPayload.metadata).typography,
       };
