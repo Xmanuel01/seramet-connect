@@ -27,6 +27,32 @@ type DeviceContext = {
   lockoutMinutes: number;
 };
 
+/** Where a PIN sign-in happens: an enrolled till, or (deviceId null) any other device. */
+type SignInScope = {
+  tenantId: string;
+  deviceId: string | null;
+  branchId: string;
+  pinLength: 4 | 6;
+  inactivityLockMinutes: number;
+  maximumFailures: number;
+  lockoutMinutes: number;
+};
+
+type AttemptScope = { tenantId: string | null; deviceId: string | null };
+
+/**
+ * A sign-in from a device that is not a till. `refusal` is only told to the person once
+ * their PIN is proven correct, so a stranger can't learn which emails or codes exist.
+ */
+type AnyDeviceSignIn =
+  | {
+      kind: "FOUND";
+      scope: SignInScope;
+      employee: Record<string, unknown>;
+      refusal: "AMBIGUOUS" | "NO_BRANCH" | null;
+    }
+  | { kind: "NONE" };
+
 export type EmployeeCreateInput = {
   idempotencyKey: string;
   fullName: string;
@@ -871,31 +897,71 @@ export class PosIdentityService {
     return { previousOwnerId: actor.id, newOwnerId: target.id, transferredAt: stamp };
   }
 
+  /**
+   * Signs a staff member in with their email or employee code and PIN. On an enrolled till the
+   * session is bound to that device and its branch. On any other phone or computer (no device
+   * credential, or one that no longer resolves) the session has no device and opens at the
+   * employee's primary branch; the staff device policy then withholds selling, invoicing,
+   * payments and cash unless the signed-in person is the account owner. A till that is known
+   * but locked, revoked or retired still refuses sign-in: that is an administrator's decision.
+   */
   async loginEmployee(
     rawDeviceCredential: string | undefined,
     identifier: string,
     pin: string,
     networkHash?: string,
+    options: { beforeAnyDeviceAttempt?: () => Promise<void> } = {},
   ) {
-    const device = rawDeviceCredential
+    const resolved = rawDeviceCredential
       ? await this.resolveDeviceCredential(rawDeviceCredential)
       : undefined;
-    if (!device || device.lifecycleState !== "ACTIVE") {
+    if (resolved && resolved.lifecycleState !== "ACTIVE") {
       throw operation("DEVICE_REVOKED", 401, "Employee sign-in is unavailable on this device");
     }
     const normalizedIdentifier = identifier.trim().toLowerCase();
-    const employee = await this.db
-      .prepare(
-        `SELECT u.id,u.name,u.active,u.employment_status,u.effective_from,u.effective_until,
+    let scope: SignInScope;
+    let employee: Record<string, unknown> | null;
+    let refusal: "AMBIGUOUS" | "NO_BRANCH" | null = null;
+    if (resolved) {
+      scope = {
+        tenantId: resolved.tenantId,
+        deviceId: resolved.deviceId,
+        branchId: resolved.branchId,
+        pinLength: resolved.pinLength,
+        inactivityLockMinutes: resolved.inactivityLockMinutes,
+        maximumFailures: resolved.maximumFailures,
+        lockoutMinutes: resolved.lockoutMinutes,
+      };
+      employee = await this.db
+        .prepare(
+          `SELECT u.id,u.name,u.active,u.employment_status,u.effective_from,u.effective_until,
                 c.algorithm,c.algorithm_version,c.iterations,c.salt_base64,c.hash_base64,c.failed_attempts,c.locked_until,
                 c.must_change,c.version
          FROM users u JOIN user_branches ub
            ON ub.tenant_id=u.tenant_id AND ub.user_id=u.id AND ub.branch_id=?
          LEFT JOIN employee_pin_credentials c ON c.tenant_id=u.tenant_id AND c.user_id=u.id
          WHERE u.tenant_id=? AND (u.normalized_email=? OR LOWER(u.employee_code)=?) LIMIT 1`,
-      )
-      .bind(device.branchId, device.tenantId, normalizedIdentifier, normalizedIdentifier)
-      .first<Record<string, unknown>>();
+        )
+        .bind(resolved.branchId, resolved.tenantId, normalizedIdentifier, normalizedIdentifier)
+        .first<Record<string, unknown>>();
+    } else {
+      await options.beforeAnyDeviceAttempt?.();
+      const found = await this.anyDeviceSignIn(normalizedIdentifier, pin);
+      if (found.kind === "NONE") {
+        await derivePin(pin, zeroSalt());
+        await this.recordAttempt(
+          { tenantId: null, deviceId: null },
+          undefined,
+          "FAILURE",
+          "INVALID_CREDENTIAL",
+          networkHash,
+        );
+        throw operation("AUTHENTICATION_REQUIRED", 401, "Employee identifier or PIN is incorrect");
+      }
+      refusal = found.refusal;
+      scope = found.scope;
+      employee = found.employee;
+    }
     const stamp = now();
     const validEmployee =
       employee &&
@@ -907,12 +973,12 @@ export class PosIdentityService {
         Date.parse(String(employee["effective_until"])) > Date.now());
     if (!validEmployee || !employee?.["hash_base64"]) {
       await derivePin(pin, zeroSalt());
-      await this.recordAttempt(device, undefined, "FAILURE", "INVALID_CREDENTIAL", networkHash);
+      await this.recordAttempt(scope, undefined, "FAILURE", "INVALID_CREDENTIAL", networkHash);
       throw operation("AUTHENTICATION_REQUIRED", 401, "Employee identifier or PIN is incorrect");
     }
     const userId = String(employee["id"]);
     if (employee["locked_until"] && Date.parse(String(employee["locked_until"])) > Date.now()) {
-      await this.recordAttempt(device, userId, "LOCKED", "TEMPORARY_LOCKOUT", networkHash);
+      await this.recordAttempt(scope, userId, "LOCKED", "TEMPORARY_LOCKOUT", networkHash);
       throw operation("AUTHENTICATION_REQUIRED", 429, "Employee sign-in is temporarily locked");
     }
     const correct = await verifyPin(pin, {
@@ -925,18 +991,18 @@ export class PosIdentityService {
     if (!correct) {
       const failures = Number(employee["failed_attempts"] ?? 0) + 1;
       const lockedUntil =
-        failures >= device.maximumFailures
-          ? new Date(Date.now() + device.lockoutMinutes * 60_000).toISOString()
+        failures >= scope.maximumFailures
+          ? new Date(Date.now() + scope.lockoutMinutes * 60_000).toISOString()
           : null;
       await this.db
         .prepare(
           `UPDATE employee_pin_credentials SET failed_attempts=?,locked_until=?
            WHERE tenant_id=? AND user_id=?`,
         )
-        .bind(failures, lockedUntil, device.tenantId, userId)
+        .bind(failures, lockedUntil, scope.tenantId, userId)
         .run();
       await this.recordAttempt(
-        device,
+        scope,
         userId,
         lockedUntil ? "LOCKED" : "FAILURE",
         "INVALID_CREDENTIAL",
@@ -948,12 +1014,28 @@ export class PosIdentityService {
         "Employee identifier or PIN is incorrect",
       );
     }
+    if (refusal) {
+      await this.recordAttempt(
+        scope,
+        userId,
+        "FAILURE",
+        refusal === "AMBIGUOUS" ? "AMBIGUOUS_IDENTIFIER" : "NO_SIGN_IN_BRANCH",
+        networkHash,
+      );
+      throw operation(
+        "CONFLICT",
+        409,
+        refusal === "AMBIGUOUS"
+          ? "This email or code and PIN match more than one business. Sign in on your business's till."
+          : "You work at more than one branch and none is set as your main one. Sign in on your branch's till, or ask a manager to set your main branch.",
+      );
+    }
     const sessionSecret = randomToken();
     const tokenHash = await sha256(sessionSecret);
     const sessionId = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + POS_SESSION_HOURS * 3_600_000).toISOString();
     const inactivityExpiresAt = new Date(
-      Date.now() + device.inactivityLockMinutes * 60_000,
+      Date.now() + scope.inactivityLockMinutes * 60_000,
     ).toISOString();
     await this.db.batch([
       this.db
@@ -961,7 +1043,7 @@ export class PosIdentityService {
           `UPDATE employee_pin_credentials SET failed_attempts=0,locked_until=NULL
            WHERE tenant_id=? AND user_id=?`,
         )
-        .bind(device.tenantId, userId),
+        .bind(scope.tenantId, userId),
       this.db
         .prepare(
           `INSERT INTO pos_sessions
@@ -970,11 +1052,11 @@ export class PosIdentityService {
            VALUES (?,?,?,?,?,?,'POS_PIN',?,?,?,?,NULL,NULL,?,'{}')`,
         )
         .bind(
-          device.tenantId,
+          scope.tenantId,
           sessionId,
           userId,
-          device.deviceId,
-          device.branchId,
+          scope.deviceId,
+          scope.branchId,
           tokenHash,
           stamp,
           expiresAt,
@@ -982,17 +1064,21 @@ export class PosIdentityService {
           inactivityExpiresAt,
           Number(employee["version"]),
         ),
-      this.attemptStatement(device, userId, "SUCCESS", "AUTHENTICATED", networkHash),
+      this.attemptStatement(scope, userId, "SUCCESS", "AUTHENTICATED", networkHash),
     ]);
     return {
       token: sessionSecret,
       expiresAt,
       mustChangePin: Boolean(employee["must_change"]),
+      /** The PIN length this business uses, so a new PIN can be checked before it is sent. */
+      pinLength: scope.pinLength,
+      /** True when signed in on a phone or computer that is not an enrolled till. */
+      anyDevice: scope.deviceId === null,
       employee: {
         id: userId,
         name: String(employee["name"]),
-        branchId: device.branchId,
-        tenantId: device.tenantId,
+        branchId: scope.branchId,
+        tenantId: scope.tenantId,
       },
     };
   }
@@ -1007,7 +1093,7 @@ export class PosIdentityService {
                 b.name AS branch_name
          FROM pos_sessions s
          JOIN users u ON u.tenant_id=s.tenant_id AND u.id=s.user_id
-         JOIN hardware_devices d ON d.tenant_id=s.tenant_id AND d.id=s.device_id
+         LEFT JOIN hardware_devices d ON d.tenant_id=s.tenant_id AND d.id=s.device_id
          JOIN employee_pin_credentials c ON c.tenant_id=s.tenant_id AND c.user_id=s.user_id
          JOIN branches b ON b.tenant_id=s.tenant_id AND b.id=s.branch_id
          JOIN user_branches ub ON ub.tenant_id=s.tenant_id AND ub.user_id=s.user_id AND ub.branch_id=s.branch_id
@@ -1025,7 +1111,9 @@ export class PosIdentityService {
     ) {
       throw operation("SESSION_REVOKED", 401, "POS session is invalid or revoked");
     }
-    if (session["lifecycle_state"] !== "ACTIVE")
+    // A session started on a till stays bound to it; one started on any other device has none.
+    const sessionDeviceId = session["device_id"] == null ? undefined : String(session["device_id"]);
+    if (sessionDeviceId && session["lifecycle_state"] !== "ACTIVE")
       throw operation("DEVICE_REVOKED", 401, "POS device is not active");
     if (Number(session["credential_version"]) !== Number(session["current_credential_version"])) {
       throw operation("SESSION_REVOKED", 401, "POS session was invalidated by a credential change");
@@ -1073,7 +1161,7 @@ export class PosIdentityService {
       name: String(session["name"]),
       tenantId: String(session["tenant_id"]),
       sessionId: String(session["id"]),
-      deviceId: String(session["device_id"]),
+      ...(sessionDeviceId ? { deviceId: sessionDeviceId } : {}),
       roleIds: (roles.results ?? []).map((role) => role.id),
       permissions: (granted.results ?? []).map((row) => row.permission_code),
       assignedBranchIds: [String(session["branch_id"])],
@@ -1096,23 +1184,31 @@ export class PosIdentityService {
     input: { currentPin: string; pin: string; pinConfirmation: string },
   ) {
     const actor = await this.authenticatePosSession(token);
-    const device = deviceCredential
-      ? await this.resolveDeviceCredential(deviceCredential)
-      : undefined;
-    if (
-      !device ||
-      device.lifecycleState !== "ACTIVE" ||
-      device.tenantId !== actor.tenantId ||
-      device.deviceId !== actor.deviceId
-    )
-      throw operation("PERMISSION_DENIED", 403, "The authorized POS device is required");
+    // A session started on a till must finish the PIN change on that till. A session started
+    // on any other device has no till to return to, so the tenant's PIN policy applies.
+    let pinLength: 4 | 6;
+    if (actor.deviceId) {
+      const device = deviceCredential
+        ? await this.resolveDeviceCredential(deviceCredential)
+        : undefined;
+      if (
+        !device ||
+        device.lifecycleState !== "ACTIVE" ||
+        device.tenantId !== actor.tenantId ||
+        device.deviceId !== actor.deviceId
+      )
+        throw operation("PERMISSION_DENIED", 403, "The authorized POS device is required");
+      pinLength = device.pinLength;
+    } else {
+      pinLength = (await this.policy(actor.tenantId)).pinLength;
+    }
     if (!actor.credentialChangeRequired)
       throw operation(
         "CONFLICT",
         409,
         "Sign in again; the temporary credential is no longer pending",
       );
-    validatePin(input.pin, input.pinConfirmation, device.pinLength);
+    validatePin(input.pin, input.pinConfirmation, pinLength);
     const current = await this.db
       .prepare(
         "SELECT version,algorithm,algorithm_version,iterations,salt_base64,hash_base64 FROM employee_pin_credentials WHERE tenant_id=? AND user_id=? AND must_change=1",
@@ -1388,6 +1484,95 @@ export class PosIdentityService {
     return rows.results ?? [];
   }
 
+  /**
+   * Finds the one current employee an identifier names when there is no till to say which
+   * business and branch. Only employees who can sign in (active, employed, with a PIN) count,
+   * so a former employee elsewhere does not block anyone. An identifier that names employees
+   * at two businesses is refused rather than guessed. The branch is the employee's main
+   * branch, or their only branch.
+   */
+  private async anyDeviceSignIn(
+    normalizedIdentifier: string,
+    pin: string,
+  ): Promise<AnyDeviceSignIn> {
+    const stamp = now();
+    // Email and employee code are only unique within one business, so several may match.
+    const candidates = await this.db
+      .prepare(
+        `SELECT u.tenant_id,u.id,u.name,u.active,u.employment_status,u.effective_from,u.effective_until,
+                c.algorithm,c.algorithm_version,c.iterations,c.salt_base64,c.hash_base64,c.failed_attempts,c.locked_until,
+                c.must_change,c.version
+         FROM users u
+         JOIN employee_pin_credentials c ON c.tenant_id=u.tenant_id AND c.user_id=u.id
+         WHERE (u.normalized_email=? OR LOWER(u.employee_code)=?)
+           AND u.active=1 AND u.employment_status='ACTIVE'
+           AND (u.effective_from IS NULL OR u.effective_from<=?)
+           AND (u.effective_until IS NULL OR u.effective_until>?)
+         ORDER BY u.tenant_id,u.id
+         LIMIT ${ANY_DEVICE_CANDIDATE_LIMIT}`,
+      )
+      .bind(normalizedIdentifier, normalizedIdentifier, stamp, stamp)
+      .all<Record<string, unknown>>();
+    const rows = candidates.results ?? [];
+    if (rows.length === 0) return { kind: "NONE" };
+    let employee = rows[0]!;
+    let refusal: "AMBIGUOUS" | "NO_BRANCH" | null = null;
+    if (rows.length > 1) {
+      // The PIN tells them apart. A wrong PIN counts against the first account that is not
+      // locked, so every match is locked in turn and the lockout can't be dodged.
+      const unlocked = rows.filter(
+        (row) => !row["locked_until"] || Date.parse(String(row["locked_until"])) <= Date.now(),
+      );
+      const matching: Record<string, unknown>[] = [];
+      for (const row of unlocked) {
+        if (!row["hash_base64"]) continue;
+        const correct = await verifyPin(pin, {
+          algorithm: String(row["algorithm"]),
+          algorithm_version: Number(row["algorithm_version"]),
+          iterations: Number(row["iterations"]),
+          salt_base64: String(row["salt_base64"]),
+          hash_base64: String(row["hash_base64"]),
+        });
+        if (correct) matching.push(row);
+      }
+      employee = matching[0] ?? unlocked[0] ?? rows[0]!;
+      if (matching.length > 1) refusal = "AMBIGUOUS";
+    }
+    const tenantId = String(employee["tenant_id"]);
+    const userId = String(employee["id"]);
+    const branches = await this.db
+      .prepare(
+        `SELECT ub.branch_id,CASE WHEN pb.branch_id=ub.branch_id THEN 1 ELSE 0 END AS is_primary
+         FROM user_branches ub
+         JOIN branches b ON b.tenant_id=ub.tenant_id AND b.id=ub.branch_id AND b.active=1
+         LEFT JOIN user_primary_branches pb ON pb.tenant_id=ub.tenant_id AND pb.user_id=ub.user_id
+         WHERE ub.tenant_id=? AND ub.user_id=?`,
+      )
+      .bind(tenantId, userId)
+      .all<{ branch_id: string; is_primary: number }>();
+    const assigned = branches.results ?? [];
+    const branchId =
+      assigned.find((branch) => Number(branch.is_primary) === 1)?.branch_id ??
+      (assigned.length === 1 ? assigned[0]!.branch_id : undefined);
+    if (!branchId) refusal ??= "NO_BRANCH";
+    const policy = await this.policy(tenantId);
+    return {
+      kind: "FOUND",
+      employee,
+      refusal,
+      scope: {
+        tenantId,
+        deviceId: null,
+        // Unused when there is a refusal: sign-in stops once the PIN is checked.
+        branchId: branchId ?? "",
+        pinLength: policy.pinLength,
+        inactivityLockMinutes: policy.inactivityLockMinutes,
+        maximumFailures: policy.maximumFailures,
+        lockoutMinutes: policy.lockoutMinutes,
+      },
+    };
+  }
+
   private async resolveDeviceCredential(rawCredential: string): Promise<DeviceContext | undefined> {
     const separator = rawCredential.indexOf(".");
     if (separator < 1) return undefined;
@@ -1452,7 +1637,7 @@ export class PosIdentityService {
   }
 
   private attemptStatement(
-    device: DeviceContext,
+    device: AttemptScope,
     userId: string | undefined,
     result: "SUCCESS" | "FAILURE" | "THROTTLED" | "LOCKED" | "REVOKED",
     reasonCode: string,
@@ -1466,8 +1651,8 @@ export class PosIdentityService {
       )
       .bind(
         crypto.randomUUID(),
-        device.tenantId,
-        device.deviceId,
+        device.tenantId ?? null,
+        device.deviceId ?? null,
         userId ?? null,
         networkHash ?? null,
         result,
@@ -1477,7 +1662,7 @@ export class PosIdentityService {
   }
 
   private async recordAttempt(
-    device: DeviceContext,
+    device: AttemptScope,
     userId: string | undefined,
     result: "SUCCESS" | "FAILURE" | "THROTTLED" | "LOCKED" | "REVOKED",
     reasonCode: string,
@@ -1603,6 +1788,9 @@ export async function verifyPin(
   } else return false;
   return constantTimeEqual(bits, fromBase64(credential.hash_base64));
 }
+
+/** Most businesses that can share one email or employee code on a sign-in from any device. */
+const ANY_DEVICE_CANDIDATE_LIMIT = 5;
 
 function zeroSalt() {
   return new Uint8Array(16);

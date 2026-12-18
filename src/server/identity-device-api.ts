@@ -19,6 +19,7 @@ import {
   employeeInvitationStatus,
 } from "@/server/employee-invitations";
 import { staffStationAccess } from "@/server/staff-station-access";
+import { applyStaffDevicePolicy } from "@/server/staff-device-policy";
 
 const employeeLoginSchema = z
   .object({
@@ -135,6 +136,22 @@ export async function handleIdentityDeviceApi(request: Request, env: SerametEnv)
       body.identifier,
       body.pin,
       networkHash,
+      {
+        // Without an enrolled till a PIN is guessable from anywhere, so these attempts are also
+        // capped per network and per identifier, on top of the per-account lockout.
+        beforeAnyDeviceAttempt: async () => {
+          const limiter = new DatabaseRateLimiter(env.SERAMET_DB!);
+          await limiter.consume(`pos-login-any-device-network:${networkHash}`, {
+            bucket: "pos-login-any-device-network",
+            limit: 30,
+            windowSeconds: 15 * 60,
+          });
+          await limiter.consume(
+            `pos-login-any-device-identifier:${await digest(body.identifier.toLowerCase())}`,
+            { bucket: "pos-login-any-device-identifier", limit: 10, windowSeconds: 15 * 60 },
+          );
+        },
+      },
     );
     const headers = noStore();
     // An old administrator cookie must not override the newly authenticated employee.
@@ -145,10 +162,16 @@ export async function handleIdentityDeviceApi(request: Request, env: SerametEnv)
         ok: true,
         employee: login.employee,
         mustChangePin: login.mustChangePin,
+        pinLength: login.pinLength,
         expiresAt: login.expiresAt,
-        nextPath: (await service.authenticatePosSession(login.token)).permissions.includes(
-          permissions.posAccess,
-        )
+        anyDevice: login.anyDevice,
+        nextPath: (login.anyDevice
+          ? await applyStaffDevicePolicy(
+              await service.authenticatePosSession(login.token),
+              env.SERAMET_DB,
+            )
+          : await service.authenticatePosSession(login.token)
+        ).permissions.includes(permissions.posAccess)
           ? "/pos"
           : "/attendance",
       },

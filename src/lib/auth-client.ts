@@ -58,6 +58,8 @@ export async function employeePinLogin(identifier: string, pin: string) {
     message?: string;
     nextPath?: string;
     mustChangePin?: boolean;
+    pinLength?: 4 | 6;
+    anyDevice?: boolean;
     employee?: { tenantId?: string };
   };
   if (!response.ok) throw new Error(payload.message ?? "Employee identifier or PIN is incorrect");
