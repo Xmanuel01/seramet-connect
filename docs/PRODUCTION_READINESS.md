@@ -177,3 +177,22 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
 - Owner action: check Containers → `seramet-file-scanner-production` logs and whether the
   account is on Workers Paid (Containers are not available on the Free plan).
 - Acceptance: one production menu upload reaches `SCANNED_CLEAN` and `STAGED`.
+
+## Hybrid foundation — #356 (2026-12-18)
+
+- **PRR-356-schema** — BLOCKING production promotion: main base `a74be4c4` expects schema 43;
+  read-only production aggregate and ledger confirm 45 (44 menu_image_manager, 45 shared_menu_images).
+  Reconcile release lineage and exact migration source, then certify protected candidate. Do not
+  downgrade production or bypass schema health checks.
+- **PRR-356-resource** — open measurement follow-up: two read-only SQL samples collected;
+  representative 24-hour Cloudflare/Hyperdrive/Workers telemetry and per-order cost comparisons
+  must be collected before resource savings are claimed.
+- **PRR-356-certification** — dormant feature branch only; existing exact-candidate CI,
+  real PostgreSQL, browser/pilot and explicit promotion approval required prior to deployment.
+  Production has zero hybrid flags at baseline. No active local capability is implemented in P1.
+  See [Phase 1 handoff](hybrid/PHASE_1_FOUNDATION.md).
+- **PRR-356-browser** — blocked locally: 34 focused browser cases could not launch Chromium
+  (system binary missing; Playwright download denied). Run existing browser workflow on the
+  exact candidate before promotion. Local full Vitest 2,249 pass; focused hybrid 12 pass,
+  real-auth HTTP 4 pass, offline 15 pass, concurrency 22 pass, typecheck/build/bundle audit
+  pass; full lint zero errors and 19 existing warnings.

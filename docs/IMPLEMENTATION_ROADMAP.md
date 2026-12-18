@@ -47,3 +47,10 @@ gate hourly recalculations on change events where the owner approves
 (TD-312-hourly-recalculations); decide summary sends inside the sweep (TD-312-summary-dispatch);
 slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after deploy
 (PRR-312-hyperdrive-budget).
+
+## Hybrid programme — #356 (2026-12-18)
+
+See [six-phase architecture and gated migration plan](hybrid/PHASE_1_FOUNDATION.md).
+Phase 1 is isolated on `hybrid/01-foundation`; no on-device transaction authority or production
+deployment is part of this change. Following phases are separate release candidates with
+explicit compatibility, shadow parity, crash recovery and financial reconciliation gates.

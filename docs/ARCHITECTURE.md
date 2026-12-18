@@ -24,3 +24,9 @@ that runs `scheduleDurableWork` is configured in the Cloudflare dashboard, not i
 
 Recommended: Option B, once the owner confirms the live schedule in Cloudflare so the declared
 value matches what runs today.
+
+## Hybrid local-first evolution (2026-12-18)
+
+See [Phase 1 architecture decision and implementation handoff](hybrid/PHASE_1_FOUNDATION.md)
+(#356). Existing cloud transaction authority and runtime remain unchanged; new rollout control
+is deliberately dormant until separately certified adapters are released.

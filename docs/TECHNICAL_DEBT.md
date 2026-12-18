@@ -56,3 +56,13 @@ acknowledgement against sandbox state and reconcile before issuing a new action.
 
 2026-12-15 ([#335](https://github.com/Xmanuel01/seramet-connect/issues/335)):
 **TD-335-order-update-line-defaults** (medium, open) — [integration-runtime.ts processIncomingOrderUpdate](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/runtime/integration-runtime.ts) gives lines added by a provider update category "External order" and station "MAIN KITCHEN" when no existing line matches, instead of the catalogue item's own station. Now reachable from Uber fulfilment resolutions. Remediation: resolve station and category from the catalogue; acceptance: added line routes to the item's configured station.
+
+## Hybrid programme follow-up — #356
+
+- **TD-356-offline-sequence** — open / Phase 4. Existing `src/offline/offline-store.ts`
+  sequence read and write are separate calls. Potential concurrent allocation race; reproduce
+  with concurrent tabs/devices, implement and verify atomic sequence+outbox in durable engine.
+  Not claimed as a reproduced observed incident.
+- **TD-356-edge-recovery** — open / Phase 2–4. Existing printing bridge starts on Windows
+  sign-in; prove unattended boot, installer upgrades, durable local commits, backup/restore
+  and safe authority handoff before authorizing offline financial operations.

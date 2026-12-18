@@ -43,7 +43,8 @@
     "validate": "node scripts/assert-no-lovable-source.mjs && npm run typecheck && npm run lint && npm test && npm run build && npm run audit:bundle && node scripts/verify-cloudflare-events.mjs",
     "format": "prettier --write .",
     "test:pass6-load": "vitest run --config vitest.load.config.ts src/inventory/pass-6-load.test.ts",
-    "bridge:build": "node scripts/build-print-bridge-exe.mjs"
+    "bridge:build": "node scripts/build-print-bridge-exe.mjs",
+    "test:hybrid-foundation": "vitest run src/hybrid/rollout-contract.test.ts src/server/hybrid-rollout-api.test.ts src/server/hybrid-rollout-postgres.test.ts"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",

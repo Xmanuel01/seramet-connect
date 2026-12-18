@@ -1,0 +1,283 @@
+import {
+  authenticateSerametRequest,
+  SerametHttpError,
+  type SerametEnv,
+  type ServerActor,
+} from "@/lib/seramet-auth";
+import { permissions } from "@/platform/permissions";
+import type { D1Database } from "@/server/database/d1";
+import {
+  emptyRollout,
+  HYBRID_POLICY_KEY,
+  HYBRID_PROTOCOL_VERSION,
+  phaseOneStatus,
+  rolloutPolicySchema,
+  rolloutUpdateSchema,
+  type PersistedRollout,
+  type RolloutUpdate,
+} from "@/hybrid/rollout-contract";
+
+const statusPath = "/api/seramet/hybrid/status";
+const adminPath = "/api/seramet/platform/hybrid/rollout";
+const noStore = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+const payloadLimit = 128 * 1024;
+
+export function canManageHybridRollout(
+  env: Pick<SerametEnv, "SERAMET_PLATFORM_ADMINS">,
+  actor: ServerActor,
+) {
+  return (
+    actor.authLevel === "FULL" &&
+    !actor.credentialChangeRequired &&
+    actor.permissions.includes(permissions.platformTenantsProvision) &&
+    (env.SERAMET_PLATFORM_ADMINS ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .includes(`${actor.tenantId}:${actor.id}`)
+  );
+}
+
+async function assertActiveTenant(db: D1Database, tenantId: string) {
+  const found = await db
+    .prepare("SELECT id FROM tenants WHERE id=? AND active=1")
+    .bind(tenantId)
+    .first();
+  if (!found) throw new SerametHttpError(404, "Active restaurant not found");
+}
+
+async function assertActiveBranch(db: D1Database, tenantId: string, branchId: string) {
+  const found = await db
+    .prepare(
+      "SELECT id FROM branches WHERE tenant_id=? AND id=? AND active=1 AND lifecycle_state='ACTIVE'",
+    )
+    .bind(tenantId, branchId)
+    .first();
+  if (!found) throw new SerametHttpError(403, "Branch is not active in this restaurant");
+}
+
+async function assertTrustedDevice(
+  db: D1Database,
+  tenantId: string,
+  branchId: string,
+  deviceId: string,
+) {
+  const found = await db
+    .prepare(
+      `SELECT id FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=?
+      AND trust_status='ACTIVE' AND lifecycle_state='ACTIVE' AND revoked_at IS NULL`,
+    )
+    .bind(tenantId, branchId, deviceId)
+    .first();
+  if (!found) throw new SerametHttpError(403, "Device is not active in this branch");
+}
+
+async function readRolloutRecord(
+  db: D1Database,
+  tenantId: string,
+): Promise<{ rollout: PersistedRollout; rawPolicy: string | null }> {
+  const row = await db
+    .prepare("SELECT enabled,configuration_json FROM feature_flags WHERE tenant_id=? AND key=?")
+    .bind(tenantId, HYBRID_POLICY_KEY)
+    .first<{ enabled: number; configuration_json: string }>();
+  if (!row) return { rollout: emptyRollout(tenantId), rawPolicy: null };
+  try {
+    if (row.enabled !== 0 && row.enabled !== 1) throw new Error("Invalid flag state");
+    const policy = rolloutPolicySchema.parse(JSON.parse(row.configuration_json));
+    if (policy.revision === 0) throw new Error("Invalid persisted revision");
+    return {
+      rollout: { tenantId, enabled: row.enabled === 1, policy },
+      rawPolicy: row.configuration_json,
+    };
+  } catch {
+    // Do not accept corrupted or future policy formats or display a false successful status.
+    throw new SerametHttpError(
+      503,
+      "Hybrid rollout configuration is invalid; activation unavailable",
+    );
+  }
+}
+
+async function readHybridRollout(db: D1Database, tenantId: string) {
+  return (await readRolloutRecord(db, tenantId)).rollout;
+}
+
+async function writeHybridRollout(
+  db: D1Database,
+  actor: ServerActor,
+  tenantId: string,
+  input: RolloutUpdate,
+): Promise<PersistedRollout> {
+  // Require the transaction-capable production adapter; no best-effort partial audit.
+  if (!db.transaction) throw new SerametHttpError(503, "Transactional rollout storage unavailable");
+  return db.transaction(async (tx) => {
+    await assertActiveTenant(tx, tenantId);
+    const { rollout: previous, rawPolicy } = await readRolloutRecord(tx, tenantId);
+    if (previous.policy.revision !== input.expectedRevision) {
+      throw new SerametHttpError(409, "Rollout revision changed; refresh and retry");
+    }
+    // Validate all target scopes. A disabled master switch can always clear stale rules.
+    const branches = new Set(
+      input.rules.filter((value) => value.branchId).map((value) => value.branchId!),
+    );
+    for (const branch of branches) await assertActiveBranch(tx, tenantId, branch);
+    const devices = new Map<string, { branchId: string; deviceId: string }>();
+    for (const entry of input.rules) {
+      if (entry.branchId && entry.deviceId) {
+        devices.set(JSON.stringify([entry.branchId, entry.deviceId]), {
+          branchId: entry.branchId,
+          deviceId: entry.deviceId,
+        });
+      }
+    }
+    for (const device of devices.values())
+      await assertTrustedDevice(tx, tenantId, device.branchId, device.deviceId);
+    const next: PersistedRollout = {
+      tenantId,
+      enabled: input.enabled,
+      policy: {
+        protocolVersion: HYBRID_PROTOCOL_VERSION,
+        revision: input.expectedRevision + 1,
+        rules: input.rules,
+      },
+    };
+    const timestamp = new Date().toISOString();
+    const result =
+      input.expectedRevision === 0
+        ? await tx
+            .prepare(
+              `INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at)
+           VALUES (?,?,?,?,?,?) ON CONFLICT(tenant_id,key) DO NOTHING`,
+            )
+            .bind(
+              tenantId,
+              HYBRID_POLICY_KEY,
+              Number(input.enabled),
+              JSON.stringify(next.policy),
+              actor.id,
+              timestamp,
+            )
+            .run()
+        : await tx
+            .prepare(
+              `UPDATE feature_flags SET enabled=?,configuration_json=?,updated_by=?,updated_at=?
+           WHERE tenant_id=? AND key=? AND configuration_json=? AND enabled=?`,
+            )
+            .bind(
+              Number(input.enabled),
+              JSON.stringify(next.policy),
+              actor.id,
+              timestamp,
+              tenantId,
+              HYBRID_POLICY_KEY,
+              rawPolicy,
+              Number(previous.enabled),
+            )
+            .run();
+    if (!result.success || result.meta?.changes !== 1)
+      throw new SerametHttpError(409, "Rollout revision changed; refresh and retry");
+    const audit = await tx
+      .prepare(
+        `INSERT INTO audit_events (tenant_id,id,branch_id,actor_id,device_id,action,entity_type,entity_id,reason,correlation_id,session_id,metadata_json,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .bind(
+        tenantId,
+        crypto.randomUUID(),
+        null,
+        actor.id,
+        null,
+        "HYBRID_ROLLOUT_CHANGED",
+        "FEATURE_FLAG",
+        HYBRID_POLICY_KEY,
+        input.reason,
+        crypto.randomUUID(),
+        actor.sessionId ?? null,
+        JSON.stringify({ actorTenantId: actor.tenantId, previous, next }),
+        timestamp,
+      )
+      .run();
+    if (!audit.success || audit.meta?.changes !== 1)
+      throw new SerametHttpError(503, "Rollout audit could not be recorded");
+    return next;
+  });
+}
+
+async function readUpdate(request: Request): Promise<RolloutUpdate> {
+  if (Number(request.headers.get("content-length") ?? 0) > payloadLimit)
+    throw new SerametHttpError(413, "Rollout payload too large");
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = "",
+    size = 0;
+  if (reader) {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > payloadLimit) {
+        await reader.cancel();
+        throw new SerametHttpError(413, "Rollout payload too large");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+  }
+  try {
+    return rolloutUpdateSchema.parse(JSON.parse(text));
+  } catch {
+    throw new SerametHttpError(400, "Invalid rollout configuration");
+  }
+}
+
+export async function handleHybridRolloutApi(
+  request: Request,
+  env: SerametEnv,
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (url.pathname !== statusPath && url.pathname !== adminPath) return null;
+  if (!env.SERAMET_DB) throw new SerametHttpError(503, "Hybrid configuration storage unavailable");
+  const db = env.SERAMET_DB;
+  const actor = await authenticateSerametRequest(request, env);
+
+  if (url.pathname === statusPath) {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+    if (url.searchParams.size) throw new SerametHttpError(400, "Use authenticated branch context");
+    // Only authenticated active branch/device identity is used. No client-selected scope.
+    if (!actor.branchId || !actor.assignedBranchIds.includes(actor.branchId))
+      throw new SerametHttpError(403, "Assigned branch required");
+    await assertActiveTenant(db, actor.tenantId);
+    await assertActiveBranch(db, actor.tenantId, actor.branchId);
+    if (actor.deviceId)
+      await assertTrustedDevice(db, actor.tenantId, actor.branchId, actor.deviceId);
+    const rollout = await readHybridRollout(db, actor.tenantId);
+    return Response.json(
+      phaseOneStatus(rollout, {
+        tenantId: actor.tenantId,
+        branchId: actor.branchId,
+        ...(actor.deviceId ? { deviceId: actor.deviceId } : {}),
+      }),
+      { headers: noStore },
+    );
+  }
+
+  if (!canManageHybridRollout(env, actor))
+    throw new SerametHttpError(403, "Platform rollout administrator required");
+  if (request.method !== "GET" && request.method !== "PUT")
+    throw new SerametHttpError(405, "Method not allowed");
+  const tenantId = url.searchParams.get("tenantId");
+  if (
+    !tenantId ||
+    tenantId.length > 200 ||
+    tenantId.trim() !== tenantId ||
+    url.searchParams.size !== 1 ||
+    url.searchParams.getAll("tenantId").length !== 1
+  )
+    throw new SerametHttpError(400, "Exactly one target restaurant is required");
+  if (request.method === "GET") {
+    await assertActiveTenant(db, tenantId);
+    return Response.json(await readHybridRollout(db, tenantId), { headers: noStore });
+  }
+  return Response.json(await writeHybridRollout(db, actor, tenantId, await readUpdate(request)), {
+    headers: noStore,
+  });
+}
