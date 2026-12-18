@@ -1,8 +1,24 @@
 /**
- * How customers pay a branch by M-Pesa, printed under the restaurant's address and phone on
+ * How customers pay a branch by M-Pesa, printed below the grand total on
  * receipts, bills and invoices. Each branch keeps its own: one restaurant can have a different
  * till per location. Stored in the branch's metadata as `receiptPayment`.
  */
+export type ReceiptContact = { location: string; phone: string; socials: string[] };
+
+export function readReceiptContact(metadata: unknown): ReceiptContact {
+  const value = (metadata as { receiptContact?: Partial<ReceiptContact> } | undefined)
+    ?.receiptContact;
+  const line = (raw: unknown) =>
+    typeof raw === "string" ? raw.replace(/\p{Cc}/gu, " ").trim() : "";
+  return {
+    location: line(value?.location),
+    phone: line(value?.phone),
+    socials: Array.isArray(value?.socials)
+      ? value.socials.map(line).filter(Boolean).slice(0, 3)
+      : [],
+  };
+}
+
 export const receiptPaymentMethods = ["TILL", "PAYBILL", "POCHI"] as const;
 export type ReceiptPaymentMethod = (typeof receiptPaymentMethods)[number];
 
@@ -80,10 +96,10 @@ export function readReceiptPayment(metadata: unknown): ReceiptPaymentDetails | u
   return result.ok ? result.details : undefined;
 }
 
-/** The lines printed under the address and phone. */
+/** The lines printed below the grand total. */
 export function receiptPaymentLines(details: ReceiptPaymentDetails | undefined): string[] {
   if (!details) return [];
-  if (details.method === "TILL") return [`M-Pesa Till: ${details.number}`];
+  if (details.method === "TILL") return [`Buy Goods Till: ${details.number}`];
   if (details.method === "PAYBILL")
     return [`M-Pesa Paybill: ${details.number}`, `Account: ${details.accountNumber ?? ""}`];
   return [`Pochi la Biashara: ${details.number}`];

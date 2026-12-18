@@ -1086,7 +1086,20 @@ it("saves how customers pay the branch by M-Pesa for its receipts, with an audit
       .first<{ payload_json: string }>();
     return JSON.parse(row!.payload_json).metadata ?? {};
   };
-  const saved = await put({ method: "PAYBILL", number: "247247", accountNumber: "MONA-01" });
+  const contact = {
+    location: "Kipro Centre",
+    phone: "+254 700 000 000",
+    socials: ["Instagram @example"],
+  };
+  await expect(
+    put({ method: "NONE", contact: { ...contact, location: "a\nb" } }),
+  ).rejects.toMatchObject({ status: 400 });
+  const saved = await put({
+    contact,
+    method: "PAYBILL",
+    number: "247247",
+    accountNumber: "MONA-01",
+  });
   expect(saved!.status).toBe(200);
   expect((await metadata()).receiptPayment).toEqual({
     method: "PAYBILL",
@@ -1111,6 +1124,7 @@ it("saves how customers pay the branch by M-Pesa for its receipts, with an audit
   // Removing it leaves the branch's other settings alone.
   expect((await put({ method: "NONE" }))!.status).toBe(200);
   expect((await metadata()).receiptPayment).toBeUndefined();
+  expect((await metadata()).receiptContact).toEqual(contact);
   actor.permissions = [permissions.settingsHardwareView];
   await expect(put({ method: "TILL", number: "4235484" })).rejects.toMatchObject({
     status: 403,

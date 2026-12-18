@@ -786,7 +786,7 @@ export async function handlePrintingApi(
     return respond(await readReceiptLogos(db, actor.tenantId, actor.branchId));
   }
   if (url.pathname === "/api/seramet/printing/receipt-payment" && request.method === "PUT") {
-    // How customers pay this branch by M-Pesa, printed under the address and phone on
+    // How customers pay this branch by M-Pesa, printed below the grand total on
     // receipts, bills and invoices. Also a setup step, so whoever may run setup can set it.
     requireFullAuthentication(actor);
     if (
@@ -797,6 +797,31 @@ export async function handlePrintingApi(
     const parsedInput = z
       .object({
         branchId: z.string().min(1).optional(),
+        contact: z
+          .object({
+            location: z
+              .string()
+              .trim()
+              .max(120)
+              .regex(/^[^\p{Cc}]*$/u),
+            phone: z
+              .string()
+              .trim()
+              .max(40)
+              .regex(/^[^\p{Cc}]*$/u),
+            socials: z
+              .array(
+                z
+                  .string()
+                  .trim()
+                  .min(1)
+                  .max(64)
+                  .regex(/^[^\p{Cc}]*$/u),
+              )
+              .max(3),
+          })
+          .strict()
+          .optional(),
         method: z.enum(["NONE", ...receiptPaymentMethods]),
         number: z.string().max(40).optional(),
         accountNumber: z.string().max(40).optional(),
@@ -828,6 +853,8 @@ export async function handlePrintingApi(
       metadata?: Record<string, unknown>;
     };
     const { receiptPayment: before, ...otherMetadata } = branchPayload.metadata ?? {};
+    const previousContact = otherMetadata["receiptContact"];
+    if (input.contact) otherMetadata["receiptContact"] = input.contact;
     await db.batch([
       db.prepare("UPDATE branches SET payload_json=? WHERE tenant_id=? AND id=?").bind(
         JSON.stringify({
@@ -843,7 +870,13 @@ export async function handlePrintingApi(
         `RECEIPT-PAYMENT:${crypto.randomUUID()}`,
         "RECEIPT_PAYMENT_SET",
         `Branch ${branchId}: ${details ? receiptPaymentLines(details).join(", ") : "removed"}`,
-        { before: before ?? null, after: details ?? null },
+        {
+          before: before ?? null,
+          after: details ?? null,
+          ...(input.contact
+            ? { previousContact: previousContact ?? null, contact: input.contact }
+            : {}),
+        },
       ),
     ]);
     await invalidateAuthoritativeConfiguration(db, actor.tenantId);

@@ -7,6 +7,7 @@ import { Btn } from "@/components/app/ui";
 import {
   normalizeReceiptPayment,
   readReceiptPayment,
+  readReceiptContact,
   receiptPaymentLabels,
   receiptPaymentLines,
   receiptPaymentMethods,
@@ -17,7 +18,7 @@ const inputClass = "h-9 max-w-full rounded-md border border-border bg-card px-2 
 
 /**
  * How customers pay the selected branch by M-Pesa: a Buy Goods till, a paybill and account, or
- * Pochi la Biashara. Printed under the address and phone on receipts, bills and invoices.
+ * Pochi la Biashara. Printed below the grand total on receipts, bills and invoices.
  */
 export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: string }) {
   const {
@@ -33,6 +34,14 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
     (item) => item.tenantId === activeTenantId && item.id === selectedBranchId && item.active,
   );
   const current = readReceiptPayment(selectedBranch?.metadata);
+  const contact = readReceiptContact(selectedBranch?.metadata);
+  const [location, setLocation] = useState(contact.location);
+  const [phone, setPhone] = useState(contact.phone);
+  const [socials, setSocials] = useState(contact.socials.join("\n"));
+  const handles = socials
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
   const [method, setMethod] = useState<ReceiptPaymentMethod | "NONE">(current?.method ?? "NONE");
   const [number, setNumber] = useState(current?.number ?? "");
   const [accountNumber, setAccountNumber] = useState(current?.accountNumber ?? "");
@@ -57,6 +66,12 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
       setNotice(draft.message);
       return;
     }
+    if (handles.length > 3 || handles.some((line) => line.length > 64)) {
+      setNotice(
+        "Enter up to three social accounts, each on its own line with up to 64 characters.",
+      );
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setNotice("");
@@ -72,6 +87,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
         },
         body: JSON.stringify({
           branchId: selectedBranchId,
+          contact: { location: location.trim(), phone: phone.trim(), socials: handles },
           method,
           ...(method === "NONE" ? {} : { number }),
           ...(method === "PAYBILL" ? { accountNumber } : {}),
@@ -88,7 +104,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
           detail: { branchId: selectedBranchId },
         }),
       );
-      setNotice(method === "NONE" ? "Removed from receipts." : "Saved. Receipts now show it.");
+      setNotice("Receipt and invoice details saved.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Couldn't save. Try again.");
     } finally {
@@ -99,6 +115,55 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
 
   return (
     <div className="grid gap-3">
+      <p className="text-xs text-muted-foreground">
+        These details appear below the restaurant name. Leave location or phone blank to use the
+        existing business details.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-xs font-semibold">
+          Location
+          <input
+            className={inputClass}
+            value={location}
+            disabled={!mayManage || busy}
+            maxLength={120}
+            placeholder="Building, street, town"
+            onChange={(e) => {
+              setLocation(e.target.value);
+              setNotice("");
+            }}
+          />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          Contact phone
+          <input
+            type="tel"
+            className={inputClass}
+            value={phone}
+            disabled={!mayManage || busy}
+            maxLength={40}
+            placeholder="Business phone number"
+            onChange={(e) => {
+              setPhone(e.target.value);
+              setNotice("");
+            }}
+          />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold sm:col-span-2">
+          Social accounts (up to 3, one per line)
+          <textarea
+            rows={3}
+            className="rounded-md border border-border bg-card p-2 text-xs"
+            value={socials}
+            disabled={!mayManage || busy}
+            placeholder="Instagram @yourrestaurant"
+            onChange={(e) => {
+              setSocials(e.target.value);
+              setNotice("");
+            }}
+          />
+        </label>
+      </div>
       <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-[12px] font-semibold">
           Customers pay by
@@ -174,7 +239,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
       </div>
       {preview.length > 0 && (
         <div className="text-[12px] text-muted-foreground">
-          Prints under your address and phone:{" "}
+          Prints on the left below the grand total:{" "}
           <span className="font-semibold text-foreground">{preview.join(" · ")}</span>
         </div>
       )}
