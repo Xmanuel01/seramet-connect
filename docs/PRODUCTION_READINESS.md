@@ -177,3 +177,10 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
 - Owner action: check Containers → `seramet-file-scanner-production` logs and whether the
   account is on Workers Paid (Containers are not available on the Free plan).
 - Acceptance: one production menu upload reaches `SCANNED_CLEAN` and `STAGED`.
+
+## PRR-358-any-device-pin — ready for owner review, not released (2026-12-18, high)
+
+- PR [#358](https://github.com/Xmanuel01/seramet-connect/pull/358) adds migration 0044 and raises `CURRENT_SCHEMA_VERSION` to 44.
+- Release order: owner approves the exact commit; apply the migration with `npm run migrate:postgres` from a trusted machine; deploy the Worker immediately after. Between the two steps the running Worker reports the schema as ahead and fails its health check.
+- PR #315 (menu photos) must renumber its migrations to 0045/0046 before it can follow.
+- Rollback: redeploying the previous Worker needs the schema back at 43; the column change is backward compatible in data, but the exact version check is not. Plan a forward fix rather than a rollback.
