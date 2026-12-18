@@ -3,7 +3,8 @@ import { Link } from "@tanstack/react-router";
 import { Check, X, Printer, AlertTriangle, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type OrderIslandKind = "placed" | "saved" | "failed" | "uncertain" | "success" | "warning" | "info";
+export type OrderIslandKind =
+  "placed" | "saved" | "failed" | "uncertain" | "success" | "warning" | "info";
 
 export interface OrderIslandNotice {
   /** Bumped for every new result so the same outcome twice still animates again. */

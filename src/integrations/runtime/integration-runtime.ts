@@ -2382,7 +2382,10 @@ export class IntegrationRuntime {
     });
   }
 
-  planTransactionDomainEvents(previous: TransactionState, next: TransactionState): TransactionDomainPlan {
+  planTransactionDomainEvents(
+    previous: TransactionState,
+    next: TransactionState,
+  ): TransactionDomainPlan {
     const plan: TransactionDomainPlan = { orderEvents: [], availability: [] };
     const tenantId = next.tenantId ?? previous.tenantId;
     if (!tenantId) return plan;
@@ -2421,27 +2424,51 @@ export class IntegrationRuntime {
     return plan;
   }
 
-  async dispatchTransactionDomainEvents(tenantId: string, plan: TransactionDomainPlan, state: TransactionState) {
+  async dispatchTransactionDomainEvents(
+    tenantId: string,
+    plan: TransactionDomainPlan,
+    state: TransactionState,
+  ) {
     let readyQueued = 0;
     let availabilityQueued = 0;
     let cancellationsQueued = 0;
     for (const event of plan.orderEvents) {
-      const order = state.orders.find((candidate) => candidate.id === event.orderId && candidate.branchId === event.branchId);
+      const order = state.orders.find(
+        (candidate) => candidate.id === event.orderId && candidate.branchId === event.branchId,
+      );
       const source = order?.externalSource;
-      if (!order || !source || source.connectionId !== event.connectionId || source.externalOrderId !== event.externalOrderId) continue;
+      if (
+        !order ||
+        !source ||
+        source.connectionId !== event.connectionId ||
+        source.externalOrderId !== event.externalOrderId
+      )
+        continue;
       // A delayed/retried ready job must not overwrite a later cancellation.
-      if (event.kind === "READY" && (order.status === "CANCELLED" || order.status === "REFUNDED")) continue;
+      if (event.kind === "READY" && (order.status === "CANCELLED" || order.status === "REFUNDED"))
+        continue;
       if (event.kind === "CANCELLED" && order.status !== "CANCELLED") continue;
       const connection = this.requireTenantConnection(tenantId, source.connectionId);
       const adapter = this.dependencies.registry.resolve(connection);
       if (event.kind === "READY" && adapter.definition.capabilities.includes("MARK_ORDER_READY")) {
-        const orderMapping = await this.mappings.resolveExternal(tenantId, source.connectionId, "ORDER", source.externalOrderId);
+        const orderMapping = await this.mappings.resolveExternal(
+          tenantId,
+          source.connectionId,
+          "ORDER",
+          source.externalOrderId,
+        );
         await this.enqueueOutbound({
-          tenantId, branchId: event.branchId, connectionId: source.connectionId,
-          eventType: "ORDER_READY", resourceType: "ORDER", resourceId: source.externalOrderId,
+          tenantId,
+          branchId: event.branchId,
+          connectionId: source.connectionId,
+          eventType: "ORDER_READY",
+          resourceType: "ORDER",
+          resourceId: source.externalOrderId,
           payload: {
             readyAt: source.readyAt ?? event.changedAt,
-            items: Array.isArray(orderMapping?.metadata["externalItems"]) ? orderMapping.metadata["externalItems"] : [],
+            items: Array.isArray(orderMapping?.metadata["externalItems"])
+              ? orderMapping.metadata["externalItems"]
+              : [],
           },
           idempotencyKey: `ready:${source.connectionId}:${source.externalOrderId}`,
         });
@@ -2449,8 +2476,12 @@ export class IntegrationRuntime {
       }
       if (event.kind === "CANCELLED" && adapter.definition.capabilities.includes("CANCEL_ORDER")) {
         await this.enqueueOutbound({
-          tenantId, branchId: event.branchId, connectionId: source.connectionId,
-          eventType: "ORDER_CANCELLED", resourceType: "ORDER", resourceId: source.externalOrderId,
+          tenantId,
+          branchId: event.branchId,
+          connectionId: source.connectionId,
+          eventType: "ORDER_CANCELLED",
+          resourceType: "ORDER",
+          resourceId: source.externalOrderId,
           payload: { reason: order.cancellation?.reason ?? "Restaurant cancellation" },
           idempotencyKey: `cancel:${source.connectionId}:${source.externalOrderId}:${event.changedAt}`,
         });
@@ -2464,8 +2495,13 @@ export class IntegrationRuntime {
       // Recalculate availability at delivery time rather than publishing a stale stock quantity.
       const after = TransactionEngine.getProductAvailability(state, branch.name, item.productId);
       const queued = await this.queueAvailabilitySync({
-        tenantId, branchId: branch.id, internalItemId: item.productId, available: after.available,
-        ...(after.portions === undefined ? {} : { quantityAvailable: Math.max(0, Math.floor(after.portions)) }),
+        tenantId,
+        branchId: branch.id,
+        internalItemId: item.productId,
+        available: after.available,
+        ...(after.portions === undefined
+          ? {}
+          : { quantityAvailable: Math.max(0, Math.floor(after.portions)) }),
       });
       availabilityQueued += queued.length;
     }
@@ -2475,7 +2511,11 @@ export class IntegrationRuntime {
   async captureTransactionDomainEvents(previous: TransactionState, next: TransactionState) {
     const tenantId = next.tenantId ?? previous.tenantId;
     if (!tenantId) return { readyQueued: 0, availabilityQueued: 0, cancellationsQueued: 0 };
-    return this.dispatchTransactionDomainEvents(tenantId, this.planTransactionDomainEvents(previous, next), next);
+    return this.dispatchTransactionDomainEvents(
+      tenantId,
+      this.planTransactionDomainEvents(previous, next),
+      next,
+    );
   }
 
   /** Ready and kitchen times for a scheduled app order; pickup and dine-in need no rider trip. */

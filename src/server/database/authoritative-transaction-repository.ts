@@ -773,16 +773,27 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       const { domain, managementBranchIds } = input.followup;
       if (domain.orderEvents.length || domain.availability.length) {
         const jobId = crypto.randomUUID();
-        statements.push(this.db.prepare(
-          `INSERT INTO worker_jobs
+        statements.push(
+          this.db
+            .prepare(
+              `INSERT INTO worker_jobs
             (tenant_id,id,branch_id,job_type,payload_json,idempotency_key,correlation_id,
              status,attempt_count,max_attempts,scheduled_at,created_at,updated_at)
            VALUES (?,?,?,?,?,?,?,'PENDING',0,8,?,?,?)`,
-        ).bind(
-          tenantId, jobId, input.actor.branchId ?? null, transactionFollowupJob,
-          JSON.stringify(domain), `transaction-domain:${input.idempotencyKey}`,
-          input.correlationId, stamp, stamp, stamp,
-        ));
+            )
+            .bind(
+              tenantId,
+              jobId,
+              input.actor.branchId ?? null,
+              transactionFollowupJob,
+              JSON.stringify(domain),
+              `transaction-domain:${input.idempotencyKey}`,
+              input.correlationId,
+              stamp,
+              stamp,
+              stamp,
+            ),
+        );
         input.followupJobIds?.push(jobId);
       }
       for (const branchId of new Set(managementBranchIds)) {
@@ -790,18 +801,41 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         const key = `transaction-management:${input.idempotencyKey}:${branchId}`;
         const payload = JSON.stringify({ branchId, businessDate: null });
         statements.push(
-          this.db.prepare(
-            `INSERT INTO worker_jobs
+          this.db
+            .prepare(
+              `INSERT INTO worker_jobs
               (tenant_id,id,branch_id,job_type,payload_json,idempotency_key,correlation_id,
                status,attempt_count,max_attempts,scheduled_at,created_at,updated_at)
              VALUES (?,?,?,'MANAGEMENT_INTELLIGENCE_RECALCULATION',?,?,?,'PENDING',0,8,?,?,?)`,
-          ).bind(tenantId, jobId, branchId, payload, key, input.correlationId, stamp, stamp, stamp),
-          this.db.prepare(
-            `INSERT INTO management_recalculation_events
+            )
+            .bind(
+              tenantId,
+              jobId,
+              branchId,
+              payload,
+              key,
+              input.correlationId,
+              stamp,
+              stamp,
+              stamp,
+            ),
+          this.db
+            .prepare(
+              `INSERT INTO management_recalculation_events
               (tenant_id,id,branch_id,event_type,entity_type,entity_id,idempotency_key,status,
                correlation_id,payload_json,created_at)
              VALUES (?,?,?,'RECALCULATION_REQUESTED','WORKER_JOB',?,?,'PENDING',?,?,?)`,
-          ).bind(tenantId, crypto.randomUUID(), branchId, jobId, key, input.correlationId, payload, stamp),
+            )
+            .bind(
+              tenantId,
+              crypto.randomUUID(),
+              branchId,
+              jobId,
+              key,
+              input.correlationId,
+              payload,
+              stamp,
+            ),
         );
         input.followupJobIds?.push(jobId);
       }
@@ -2983,7 +3017,13 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
          FROM mutation_commits WHERE tenant_id = ? AND idempotency_key = ?`,
       )
       .bind(tenantId, idempotencyKey)
-      .first<{ request_hash: string; new_revision: number; actor_id: string; device_id: string | null; receipt: string | null }>();
+      .first<{
+        request_hash: string;
+        new_revision: number;
+        actor_id: string;
+        device_id: string | null;
+        receipt: string | null;
+      }>();
     if (!row) return null;
     const receipt = parseObject(row.receipt ?? "{}");
     return {
@@ -3005,7 +3045,11 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
    */
   private async replayState(tenantId: string, commit: { revision: number; orderId?: string }) {
     const snapshot = await this.currentSnapshot(tenantId);
-    return { state: reconstructState(tenantId, snapshot.rows), revision: commit.revision, orderId: commit.orderId };
+    return {
+      state: reconstructState(tenantId, snapshot.rows),
+      revision: commit.revision,
+      orderId: commit.orderId,
+    };
   }
 
   private async authoritativeMutationInput(

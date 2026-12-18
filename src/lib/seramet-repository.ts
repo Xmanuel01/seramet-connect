@@ -279,7 +279,17 @@ export function mutationOrderId(
   action: string,
   payload: unknown,
 ) {
-  if (!["createOrder", "holdOrder", "upsertOrderDraft", "upsertAndSendKitchen", "updateOrderDraft", "requestBillWithDraft", "amendKitchenOrder"].includes(action))
+  if (
+    ![
+      "createOrder",
+      "holdOrder",
+      "upsertOrderDraft",
+      "upsertAndSendKitchen",
+      "updateOrderDraft",
+      "requestBillWithDraft",
+      "amendKitchenOrder",
+    ].includes(action)
+  )
     return undefined;
   const requested = (payload as { orderId?: string } | undefined)?.orderId;
   if (requested && next.orders.some((order) => order.id === requested)) return requested;

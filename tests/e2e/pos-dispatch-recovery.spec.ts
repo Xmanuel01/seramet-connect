@@ -42,7 +42,9 @@ test("POS displays restaurant time and saves orders with missing printer routing
   expect(newOrders).toHaveLength(1);
   const saved = newOrders[0]!;
   expect(saved.status).toBe("SENT_TO_KITCHEN");
-  expect(saved.lines.some((line) => line.itemNote === "No onion - preserve cashier work")).toBe(true);
+  expect(saved.lines.some((line) => line.itemNote === "No onion - preserve cashier work")).toBe(
+    true,
+  );
   const obligations = (after.kitchenPrintObligations ?? []).filter(
     (obligation) => obligation.orderId === saved.id,
   );

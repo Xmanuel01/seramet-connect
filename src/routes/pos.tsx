@@ -148,7 +148,12 @@ async function digestOrder(order: TransactionOrder) {
 
 function ScopedPOS() {
   const {
-    activeTenantId, branchId, currentUser, isAllBranches, switchableBranchRecords, setBranchScope,
+    activeTenantId,
+    branchId,
+    currentUser,
+    isAllBranches,
+    switchableBranchRecords,
+    setBranchScope,
   } = useAppContext();
   if (isAllBranches) {
     return (
@@ -156,8 +161,8 @@ function ScopedPOS() {
         <section className="mx-auto max-w-lg space-y-4 p-6">
           <h1 className="text-lg font-semibold">Choose the branch for this sale</h1>
           <p className="text-sm text-muted-foreground">
-            All Branches is for oversight. Select a restaurant branch before opening the till.
-            Any saved cart stays with its original branch.
+            All Branches is for oversight. Select a restaurant branch before opening the till. Any
+            saved cart stays with its original branch.
           </p>
           <div className="grid gap-2">
             {switchableBranchRecords.map((candidate) => (
@@ -1063,9 +1068,14 @@ function POS() {
   ) => {
     // Retire a confirmed command only after its old draft cannot be restored on reload.
     const cleared = writePosDraft(draftKey, {
-      lines: {}, itemNotes: {}, kitchenNote: "", activeOrderId: null,
-      selectedTableNo: null, orderSource: preferredChannelId || orderSource,
-      customerId: null, savedAt: Date.now(),
+      lines: {},
+      itemNotes: {},
+      kitchenNote: "",
+      activeOrderId: null,
+      selectedTableNo: null,
+      orderSource: preferredChannelId || orderSource,
+      customerId: null,
+      savedAt: Date.now(),
     });
     if (cleared) completePendingPosCommand();
     setActiveOrderId(null);
@@ -1103,8 +1113,10 @@ function POS() {
       draft,
       targetStatus,
     });
-    const returnedId = result && "orderId" in result && typeof result.orderId === "string"
-      ? result.orderId : activeOrder?.id;
+    const returnedId =
+      result && "orderId" in result && typeof result.orderId === "string"
+        ? result.orderId
+        : activeOrder?.id;
     const order = returnedId
       ? result?.state.orders.find((candidate) => candidate.id === returnedId)
       : result?.state.orders.find((candidate) => !knownOrderIds.has(candidate.id));
@@ -1196,13 +1208,18 @@ function POS() {
       ...(appOrder ? { appOrder } : {}),
     });
     if (resultState && "offline" in resultState && resultState.offline) {
-      clearCurrentOrder("Order queued offline. Do not ring it again; check synchronization.", "warning");
+      clearCurrentOrder(
+        "Order queued offline. Do not ring it again; check synchronization.",
+        "warning",
+      );
       showOrderIsland("warning", "Queued offline · kitchen not confirmed");
       return null;
     }
     kitchenOrderAcceptedRef.current = true;
-    const returnedId = resultState && "orderId" in resultState && typeof resultState.orderId === "string"
-      ? resultState.orderId : activeOrder?.id;
+    const returnedId =
+      resultState && "orderId" in resultState && typeof resultState.orderId === "string"
+        ? resultState.orderId
+        : activeOrder?.id;
     const authoritativeOrder = returnedId
       ? resultState?.state.orders.find((candidate) => candidate.id === returnedId)
       : resultState?.state.orders.find((candidate) => !knownOrderIds.has(candidate.id));
@@ -1452,14 +1469,18 @@ function POS() {
         }
       } catch (error) {
         if (kitchenOrderAcceptedRef.current) {
-          clearCurrentOrder(
-            "Order saved. Notify the kitchen and review ticket status in Printers.",
-            "warning",
-          );
+          // Keep the authoritative saved outcome; a second warning notice would replace it.
+          clearCurrentOrder(IDLE_PRINT_NOTICE);
           showOrderIsland("saved", "In Orders · notify the kitchen and check Printers");
         } else {
           const reason = kitchenFailureReason(error);
-          showOrderIsland(/unconfirmed|previous order|could not be confirmed/i.test(reason.text) ? "uncertain" : "failed", reason.text, reason.printer);
+          showOrderIsland(
+            /unconfirmed|previous order|could not be confirmed/i.test(reason.text)
+              ? "uncertain"
+              : "failed",
+            reason.text,
+            reason.printer,
+          );
         }
       }
     });
@@ -1489,7 +1510,10 @@ function POS() {
         draft: buildTransactionDraft(),
       });
       if ("offline" in billed && billed.offline) {
-        clearCurrentOrder("Billing queued offline. Check synchronization before collecting payment.", "warning");
+        clearCurrentOrder(
+          "Billing queued offline. Check synchronization before collecting payment.",
+          "warning",
+        );
         return;
       }
       billAccepted = true;
@@ -1519,7 +1543,9 @@ function POS() {
       if (billAccepted) {
         clearCurrentOrder("Bill saved. Check Invoices before retrying or printing.", "warning");
       } else {
-        setPrintNotice(cashierErrorMessage(error, "Couldn't confirm billing. Check the previous order."));
+        setPrintNotice(
+          cashierErrorMessage(error, "Couldn't confirm billing. Check the previous order."),
+        );
         setPrintNoticeType("warning");
       }
     } finally {
@@ -1647,12 +1673,18 @@ function POS() {
         </div>
 
         {pendingPosCommand && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm">
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm"
+          >
             <div className="min-w-0 flex-1">
               <strong>Previous order awaiting confirmation.</strong>{" "}
-              {recoveryMessage || "Retry only the identical cart, or check whether it was already saved."}
+              {recoveryMessage ||
+                "Retry only the identical cart, or check whether it was already saved."}
             </div>
-            <button type="button" disabled={checkingCommand || orderActionBusy}
+            <button
+              type="button"
+              disabled={checkingCommand || orderActionBusy}
               className="rounded-md border px-3 py-2 font-semibold"
               onClick={async () => {
                 setCheckingCommand(true);
@@ -1661,18 +1693,29 @@ function POS() {
                   const result = await checkPendingPosCommand();
                   if (result.outcome === "COMMITTED" && "key" in result && result.key) {
                     setConfirmedCommand(result.key);
-                    setRecoveryMessage(`Order ${result.orderId ?? "reference"} is already saved. Review Orders or Invoices; do not recreate it.`);
+                    setRecoveryMessage(
+                      `Order ${result.orderId ?? "reference"} is already saved. Review Orders or Invoices; do not recreate it.`,
+                    );
                   } else {
-                    setRecoveryMessage("No committed record confirmed yet. Retry only the identical cart; ask a manager if it has changed.");
+                    setRecoveryMessage(
+                      "No committed record confirmed yet. Retry only the identical cart; ask a manager if it has changed.",
+                    );
                   }
                 } catch (error) {
-                  setRecoveryMessage(cashierErrorMessage(error, "Unable to check the previous order."));
-                } finally { setCheckingCommand(false); }
-              }}>
+                  setRecoveryMessage(
+                    cashierErrorMessage(error, "Unable to check the previous order."),
+                  );
+                } finally {
+                  setCheckingCommand(false);
+                }
+              }}
+            >
               Check previous order
             </button>
             {confirmedCommand === pendingPosCommand.key && (
-              <button type="button" disabled={checkingCommand || orderActionBusy}
+              <button
+                type="button"
+                disabled={checkingCommand || orderActionBusy}
                 className="rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground"
                 onClick={async () => {
                   setCheckingCommand(true);
@@ -1682,9 +1725,14 @@ function POS() {
                     setRecoveryMessage("");
                     setConfirmedCommand(null);
                   } catch (error) {
-                    setRecoveryMessage(cashierErrorMessage(error, "Previous order still needs review."));
-                  } finally { setCheckingCommand(false); }
-                }}>
+                    setRecoveryMessage(
+                      cashierErrorMessage(error, "Previous order still needs review."),
+                    );
+                  } finally {
+                    setCheckingCommand(false);
+                  }
+                }}
+              >
                 Acknowledge saved order and clear cart
               </button>
             )}

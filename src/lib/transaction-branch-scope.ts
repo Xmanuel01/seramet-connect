@@ -52,18 +52,26 @@ export function explicitPosBranch(input: {
   const matches = (row: ScopedRecord) =>
     (!row.tenantId || row.tenantId === actor.tenantId) &&
     (!row.branchId || row.branchId === selected) &&
-    (!row.branch || (typeof row.branch === "string" && [selected, actual.name].some(
-      (name) => name.trim().toLowerCase() === row.branch!.trim().toLowerCase(),
-    ))) &&
+    (!row.branch ||
+      (typeof row.branch === "string" &&
+        [selected, actual.name].some(
+          (name) => name.trim().toLowerCase() === row.branch!.trim().toLowerCase(),
+        ))) &&
     Boolean(branchReference(row));
   if (draft && !matches(draft))
     return forbidden("The order draft does not belong to the selected branch.");
   if (existingOrderId && !existing)
-    throw new ServerOperationError("INVALID_STATE_TRANSITION", 409, "The selected order is no longer available. Open Orders to recover it.");
-  if (existing && ((existing.tenantId && existing.tenantId !== actor.tenantId) ||
-    (existing.branchId ? existing.branchId !== selected : !matches(existing))))
+    throw new ServerOperationError(
+      "INVALID_STATE_TRANSITION",
+      409,
+      "The selected order is no longer available. Open Orders to recover it.",
+    );
+  if (
+    existing &&
+    ((existing.tenantId && existing.tenantId !== actor.tenantId) ||
+      (existing.branchId ? existing.branchId !== selected : !matches(existing)))
+  )
     return forbidden("This order belongs to another branch.");
-  if (!draft && !existing)
-    return invalid("An order draft or existing order is required.");
+  if (!draft && !existing) return invalid("An order draft or existing order is required.");
   return selected;
 }

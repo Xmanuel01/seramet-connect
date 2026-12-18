@@ -126,10 +126,23 @@ describe("staff role/device HTTP boundaries", () => {
     const repository = new D1AuthoritativeTransactionRepository(db);
     const before = await repository.revision(tenant);
     actor = { ...actor, branchScope: { type: "ALL" } };
-    const response = await handleSerametApiRequest(new Request("http://localhost/api/seramet/transactions/mutate", {
-      method: "POST", headers: { "content-type": "application/json", "x-seramet-branch-id": branch, "x-seramet-branch-scope": "ALL" },
-      body: JSON.stringify({ action: "upsertOrderDraft", payload: { draft: { ...order, branch: "All Branches" }, targetStatus: "OPEN" }, idempotencyKey: `command:${crypto.randomUUID()}`, expectedRevision: before }),
-    }), { SERAMET_DB: db, SERAMET_ENVIRONMENT: "development" });
+    const response = await handleSerametApiRequest(
+      new Request("http://localhost/api/seramet/transactions/mutate", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-seramet-branch-id": branch,
+          "x-seramet-branch-scope": "ALL",
+        },
+        body: JSON.stringify({
+          action: "upsertOrderDraft",
+          payload: { draft: { ...order, branch: "All Branches" }, targetStatus: "OPEN" },
+          idempotencyKey: `command:${crypto.randomUUID()}`,
+          expectedRevision: before,
+        }),
+      }),
+      { SERAMET_DB: db, SERAMET_ENVIRONMENT: "development" },
+    );
     expect(response.status).toBe(400);
     expect(await repository.revision(tenant)).toBe(before);
     expect((await repository.loadState(tenant)).orders).toHaveLength(1);

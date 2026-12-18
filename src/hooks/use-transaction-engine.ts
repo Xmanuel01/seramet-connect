@@ -36,7 +36,14 @@ import {
 } from "@/lib/pos-command-recovery";
 
 export type BackendStatus =
-  "loading" | "synced" | "syncing" | "offline" | "reconnecting" | "conflict" | "error" | "service-error";
+  | "loading"
+  | "synced"
+  | "syncing"
+  | "offline"
+  | "reconnecting"
+  | "conflict"
+  | "error"
+  | "service-error";
 
 type PersistenceMode = "unknown" | "development" | "authoritative";
 
@@ -66,8 +73,11 @@ export function useTransactionEngine() {
   const [pendingPosCommand, setPendingPosCommand] = useState<PendingPosCommand | null>(null);
   const completedPosCommandRef = useRef<{ scope: string; key: string } | null>(null);
   useEffect(() => {
-    try { setPendingPosCommand(readPendingPosCommand(scopeKey)); }
-    catch { setPendingPosCommand(null); }
+    try {
+      setPendingPosCommand(readPendingPosCommand(scopeKey));
+    } catch {
+      setPendingPosCommand(null);
+    }
   }, [scopeKey]);
   const hydrationScopeRef = useRef("");
   const sessionScopeRef = useRef("");
@@ -277,7 +287,13 @@ export function useTransactionEngine() {
         // offline mutations or overwrite a valid working state with stale cache.
         posConnectivity.failure(httpStatus, !navigator.onLine);
         void posConnectivity.requestVerification();
-        setBackendStatus(httpStatus === 409 ? "conflict" : httpStatus !== undefined && httpStatus >= 500 ? "service-error" : "error");
+        setBackendStatus(
+          httpStatus === 409
+            ? "conflict"
+            : httpStatus !== undefined && httpStatus >= 500
+              ? "service-error"
+              : "error",
+        );
         return undefined;
       }
     };
@@ -488,9 +504,15 @@ export function useTransactionEngine() {
       localEffects?: OfflineCommand["localEffects"],
       expectedRevision?: number,
     ) => {
-      const tracked = persistenceMode !== "development" && recoverablePosActions.has(action)
-        ? await preparePosCommand(scopeKey, action, payload, expectedRevision ?? revisionRef.current)
-        : undefined;
+      const tracked =
+        persistenceMode !== "development" && recoverablePosActions.has(action)
+          ? await preparePosCommand(
+              scopeKey,
+              action,
+              payload,
+              expectedRevision ?? revisionRef.current,
+            )
+          : undefined;
       if (tracked) {
         payload = tracked.payload;
         setPendingPosCommand(tracked.pending);
@@ -501,7 +523,9 @@ export function useTransactionEngine() {
         try {
           clearPendingPosCommand(scopeKey, tracked.pending.key);
           if (scopeRef.current === scopeKey) setPendingPosCommand(null);
-        } catch { /* Keep the recovery marker if storage denies removal. */ }
+        } catch {
+          /* Keep the recovery marker if storage denies removal. */
+        }
       };
       const markTrackedCompleted = () => {
         if (tracked) completedPosCommandRef.current = { scope: scopeKey, key: tracked.pending.key };
@@ -532,25 +556,28 @@ export function useTransactionEngine() {
         return { state: next, revision };
       }
       if (!navigator.onLine || posConnectivity.getSnapshot().state === "OFFLINE") {
-        if (tracked?.resumed) throw new UserFacingError("Reconnect and check the previous order before sending another offline command.");
+        if (tracked?.resumed)
+          throw new UserFacingError(
+            "Reconnect and check the previous order before sending another offline command.",
+          );
         try {
-        if (!offlineAllowedCommands.has(action as OfflineAllowedCommand)) {
-          // Shown as is: the command name stays in the console, not on screen.
-          throw new UserFacingError("You're offline. Reconnect, then try again.");
-        }
-        if (
-          !currentUser.deviceId ||
-          Date.now() - posConnectivity.getSnapshot().verifiedAt > 5 * 60_000
-        )
-          throw new Error("Verify this device session online before queuing further commands");
-        const command = await createOfflineCommand(
-          action as OfflineAllowedCommand,
-          payload,
-          idempotencyKey,
-          localEffects,
-          expectedRevision,
-        );
-        await offlineStore.enqueue(command);
+          if (!offlineAllowedCommands.has(action as OfflineAllowedCommand)) {
+            // Shown as is: the command name stays in the console, not on screen.
+            throw new UserFacingError("You're offline. Reconnect, then try again.");
+          }
+          if (
+            !currentUser.deviceId ||
+            Date.now() - posConnectivity.getSnapshot().verifiedAt > 5 * 60_000
+          )
+            throw new Error("Verify this device session online before queuing further commands");
+          const command = await createOfflineCommand(
+            action as OfflineAllowedCommand,
+            payload,
+            idempotencyKey,
+            localEffects,
+            expectedRevision,
+          );
+          await offlineStore.enqueue(command);
         } catch (error) {
           finishTracked(); // No network send was attempted and local enqueue did not acknowledge.
           throw error;
@@ -586,7 +613,9 @@ export function useTransactionEngine() {
             }),
             signal: AbortSignal.timeout(20_000),
           });
-        let response = await send(tracked?.pending.revision ?? expectedRevision ?? revisionRef.current);
+        let response = await send(
+          tracked?.pending.revision ?? expectedRevision ?? revisionRef.current,
+        );
         receivedServerResponse = true;
         // Revisions are restaurant-wide, so any change elsewhere (another table, the kitchen,
         // another till) refuses this command. When nothing it names changed, send it once
@@ -612,7 +641,8 @@ export function useTransactionEngine() {
             setState(latest.state);
             setRevision(latest.revision);
             revisionRef.current = latest.revision;
-            if (tracked) updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
+            if (tracked)
+              updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
             response = await send(latest.revision);
           }
         }
@@ -642,7 +672,11 @@ export function useTransactionEngine() {
             revisionRef.current = currentRevision;
             setBackendStatus("conflict");
           }
-          if (tracked && !tracked.resumed && [400, 401, 403, 404, 405, 409, 422].includes(response.status))
+          if (
+            tracked &&
+            !tracked.resumed &&
+            [400, 401, 403, 404, 405, 409, 422].includes(response.status)
+          )
             finishTracked();
           throw Object.assign(
             new Error(
@@ -652,10 +686,15 @@ export function useTransactionEngine() {
           );
         }
         const body = (await response.json()) as {
-          state: TransactionState; revision?: number; orderId?: string; followupPending?: boolean;
+          state: TransactionState;
+          revision?: number;
+          orderId?: string;
+          followupPending?: boolean;
         };
         if (!body.state || (tracked && !body.orderId))
-          throw new UserFacingError("The order outcome could not be confirmed. Check the previous order before retrying.");
+          throw new UserFacingError(
+            "The order outcome could not be confirmed. Check the previous order before retrying.",
+          );
         markTrackedCompleted();
         if (scopeRef.current !== requestScope) return body;
         setState(body.state);
@@ -707,8 +746,15 @@ export function useTransactionEngine() {
         }
         if (tracked) {
           let unresolved = true;
-          try { unresolved = readPendingPosCommand(scopeKey)?.key === tracked.pending.key; } catch { /* Fail closed. */ }
-          if (unresolved) throw new UserFacingError(`Order outcome unconfirmed. Check previous order before retrying. Reference: ${tracked.pending.key}`);
+          try {
+            unresolved = readPendingPosCommand(scopeKey)?.key === tracked.pending.key;
+          } catch {
+            /* Fail closed. */
+          }
+          if (unresolved)
+            throw new UserFacingError(
+              `Order outcome unconfirmed. Check previous order before retrying. Reference: ${tracked.pending.key}`,
+            );
         }
         throw error;
       } finally {
@@ -770,10 +816,19 @@ export function useTransactionEngine() {
     if (!pending) return { outcome: "UNCONFIRMED" as const };
     const response = await authenticatedFetch(
       `/api/seramet/transactions?branchId=${encodeURIComponent(branchId)}&commandKey=${encodeURIComponent(pending.key)}`,
-      { headers: { ...headers, "x-seramet-branch-scope": "BRANCH" }, signal: AbortSignal.timeout(12_000) },
+      {
+        headers: { ...headers, "x-seramet-branch-scope": "BRANCH" },
+        signal: AbortSignal.timeout(12_000),
+      },
     );
-    if (!response.ok) throw new UserFacingError("The previous order status is unavailable. Do not create a replacement order.");
-    const result = await response.json() as { outcome: "COMMITTED" | "UNCONFIRMED"; orderId?: string };
+    if (!response.ok)
+      throw new UserFacingError(
+        "The previous order status is unavailable. Do not create a replacement order.",
+      );
+    const result = (await response.json()) as {
+      outcome: "COMMITTED" | "UNCONFIRMED";
+      orderId?: string;
+    };
     return { ...result, key: pending.key };
   };
 
@@ -793,7 +848,9 @@ export function useTransactionEngine() {
       clearPendingPosCommand(scopeKey, completed.key);
       completedPosCommandRef.current = null;
       setPendingPosCommand(null);
-    } catch { /* Retain the recovery reference rather than risk a duplicate. */ }
+    } catch {
+      /* Retain the recovery reference rather than risk a duplicate. */
+    }
   };
 
   return {
@@ -813,7 +870,9 @@ export function useTransactionEngine() {
         : connection.state === "RECONNECTING"
           ? "reconnecting"
           : connection.state === "DEGRADED"
-            ? backendStatus === "service-error" ? "service-error" : "error"
+            ? backendStatus === "service-error"
+              ? "service-error"
+              : "error"
             : backendStatus) as BackendStatus,
     persistenceMode,
     pendingSyncCount,

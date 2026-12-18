@@ -104,13 +104,22 @@ export async function queueDailySummaryEmails(env: SerametEnv, tenantId: string,
   const db = env.SERAMET_DB;
   if (!db) throw new Error("DAILY_SUMMARY_DATABASE_REQUIRED");
   // A scheduling probe needs closing policy only, not active sales, stock or history.
-  const { results } = await db.prepare("SELECT payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='payments:closingPolicies'").bind(tenantId).all<{ payload_json: string }>();
-  const policies = (results ?? []).map((row) => JSON.parse(row.payload_json) as import("@/payments/daily-closing").ClosingPolicy);
+  const { results } = await db
+    .prepare(
+      "SELECT payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='payments:closingPolicies'",
+    )
+    .bind(tenantId)
+    .all<{ payload_json: string }>();
+  const policies = (results ?? []).map(
+    (row) => JSON.parse(row.payload_json) as import("@/payments/daily-closing").ClosingPolicy,
+  );
   const branches = getConfigurationRepository().listBranches(tenantId);
   const stamp = now.toISOString();
   let queued = 0;
   for (const branch of branches) {
-    const policy = policies.find((item) => item.tenantId === tenantId && item.branchId === branch.id);
+    const policy = policies.find(
+      (item) => item.tenantId === tenantId && item.branchId === branch.id,
+    );
     if (!policy) continue;
     const recipients = policy.recipientUserIds;
     if (!recipients.length) continue;
