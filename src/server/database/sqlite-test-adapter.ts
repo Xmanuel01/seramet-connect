@@ -149,6 +149,8 @@ export const migrationFiles = [
   "0041_fiscal_period_foundation.sql",
   "0042_closed_day_invoice_collection.sql",
   "0043_month_close_and_payroll.sql",
+  "0044_menu_image_manager.sql",
+  "0045_shared_menu_images.sql",
 ] as const;
 
 export function applyPendingMigrations(database: SqliteD1TestDatabase) {

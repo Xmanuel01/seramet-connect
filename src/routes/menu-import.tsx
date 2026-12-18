@@ -1,4 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { PhotoCredit } from "@/components/app/PhotoCredit";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   CheckCircle2,
@@ -7,6 +8,7 @@ import {
   Download,
   FileSpreadsheet,
   History,
+  Image,
   Loader2,
   Plus,
   RefreshCcw,
@@ -696,6 +698,15 @@ function MenuImport() {
       title="Imports"
       actions={
         <>
+          {hasPermission(permissions.menuImagesView) && (
+            <Link
+              to="/menu-images"
+              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium"
+            >
+              <Image size={16} />
+              Generate Images
+            </Link>
+          )}
           <Btn onClick={() => setManualOpen(true)} disabled={!canManageMenu || busy}>
             <Plus className="h-4 w-4" />
             Add item
@@ -891,7 +902,10 @@ function MenuImport() {
                         )}
                       </TD>
                       <TD className="font-semibold">{item.code}</TD>
-                      <TD>{item.name}</TD>
+                      <TD>
+                        {item.name}
+                        <PhotoCredit credit={item.image_credit} />
+                      </TD>
                       <TD>{item.category_code}</TD>
                       <TD className="num text-right">
                         {formatMoney(

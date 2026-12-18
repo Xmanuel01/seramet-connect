@@ -266,7 +266,7 @@ it("revokes issued delivery when the configured printer changes", async () => {
   ).toEqual({ n: 0 });
 });
 
-it("records one authoritative receipt reprint across separate terminals", async () => {
+it("records one receipt reprint on retry and rejects reuse by a different operator", async () => {
   const printer = (
     await (await handlePrintingApi(request("printers", configuration()), env(), repository))!.json()
   ).printer;
@@ -331,8 +331,6 @@ it("records one authoritative receipt reprint across separate terminals", async 
     env(),
     repository,
   ))!.json();
-  actor.id = crypto.randomUUID();
-  actor.name = "Second disposable terminal";
   const second = await (await handlePrintingApi(
     request("authorize", input),
     env(),
@@ -348,6 +346,12 @@ it("records one authoritative receipt reprint across separate terminals", async 
     ),
   );
   expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect((await repository.loadState(actor.tenantId)).receipts[0]!.reprints).toHaveLength(1);
+  actor.id = crypto.randomUUID();
+  actor.name = "Second disposable terminal";
+  await expect(
+    handlePrintingApi(request("authorize", input), env(), repository),
+  ).rejects.toMatchObject({ status: 409, code: "DUPLICATE" });
   expect((await repository.loadState(actor.tenantId)).receipts[0]!.reprints).toHaveLength(1);
   actor.permissions = [];
   await expect(

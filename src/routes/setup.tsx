@@ -44,6 +44,7 @@ const connectionLinks: HubLink[] = [
 const dataLinks: HubLink[] = [
   { label: "Menu from a spreadsheet", to: "/menu-import" },
   { label: "Past sales from your old POS", to: "/menu-import" },
+  { label: "Menu photos", to: "/menu-images" },
 ];
 
 /**

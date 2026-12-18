@@ -7,6 +7,7 @@ export const accountOwnerPermissions: PermissionCode[] = allPermissionCodes.filt
   (code) =>
     code !== permissions.platformTenantsProvision &&
     code !== permissions.platformEmailView &&
+    code !== permissions.menuImagesPlatform &&
     code !== permissions.setupDemoReset,
 );
 

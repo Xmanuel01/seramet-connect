@@ -117,6 +117,8 @@ import { handleRegistrationApi } from "@/server/registration-api";
 import { handleSupabaseAuthApi } from "@/server/supabase-auth-api";
 import { handleIdentityDeviceApi } from "@/server/identity-device-api";
 import { handleObjectStorageApi } from "@/server/object-storage-api";
+import { handleMenuImagesApi } from "@/server/menu-images-api";
+import { effectiveMenuImage } from "@/menu-images/image-state";
 import { handleRealtimeApi } from "@/server/realtime-api";
 import { findOverdueDurableWork } from "@/server/worker-health";
 import { handlePrintingApi } from "@/server/printing-api";
@@ -344,6 +346,8 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
 
     const objectStorageResponse = await handleObjectStorageApi(request, env);
     if (objectStorageResponse) return objectStorageResponse;
+    const menuImagesResponse = await handleMenuImagesApi(request, env);
+    if (menuImagesResponse) return menuImagesResponse;
 
     const realtimeResponse = await handleRealtimeApi(request, env);
     if (realtimeResponse) return realtimeResponse;
@@ -1421,7 +1425,7 @@ async function getOperationalMenuCatalog(request: Request, env: SerametEnv) {
   // Expose only display/pricing fields, never the full import payload.
   const items = (rows.results ?? []).map(({ payload_json, ...row }) => ({
     ...row,
-    ...menuDisplayFields(payload_json),
+    ...menuDisplayFields(payload_json, branchId),
   }));
   if (!canSell || !rulesQuery) {
     return json({
@@ -1435,15 +1439,18 @@ async function getOperationalMenuCatalog(request: Request, env: SerametEnv) {
   return json({ ok: true, branchId, items, pricingRules: rules.results ?? [] });
 }
 
-function menuDisplayFields(payloadJson: unknown) {
+function menuDisplayFields(payloadJson: unknown, branchId?: string) {
   const empty = { image_url: null, online_price_minor: null };
   if (typeof payloadJson !== "string") return empty;
   try {
     const payload = JSON.parse(payloadJson) as Record<string, unknown> | null;
-    const image = payload?.["imageUrl"];
+    const assignment = effectiveMenuImage(payload ?? {}, branchId);
+    const image = assignment.imageUrl;
     const online = payload?.["onlinePriceMinor"];
     return {
       image_url: typeof image === "string" ? image : null,
+      image_credit: assignment.imageCredit,
+      thumbnail_url: assignment.thumbnailUrl,
       online_price_minor:
         typeof online === "number" && Number.isSafeInteger(online) && online >= 0 ? online : null,
     };
