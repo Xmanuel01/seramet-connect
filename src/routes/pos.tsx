@@ -1,14 +1,11 @@
 import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { PhotoCredit } from "@/components/app/PhotoCredit";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charge";
 import { DeliveryChargeFields } from "@/delivery/DeliveryChargeFields";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Clock,
   Flame,
-  Info,
   Minus,
   Plus,
   Printer,
@@ -2286,30 +2283,6 @@ function POS() {
                               event.currentTarget.style.display = "none";
                             }}
                           />
-                        )}
-                        {imageSrc && p.imageCredit && (
-                          <Popover modal>
-                            <PopoverTrigger
-                              type="button"
-                              aria-label={`Photo credits for ${p.name}`}
-                              title="Representative photo and credits"
-                              className="absolute left-1.5 top-1.5 z-20 grid size-7 place-items-center rounded-full bg-card/90 text-foreground shadow-sm hover:bg-card focus-visible:ring-2 focus-visible:ring-primary"
-                              onClick={(event) => event.stopPropagation()}
-                              onKeyDown={(event) => event.stopPropagation()}
-                            >
-                              <Info className="size-4" />
-                            </PopoverTrigger>
-                            <PopoverContent
-                              aria-label={`Photo credits for ${p.name}`}
-                              align="start"
-                              collisionPadding={12}
-                              className="max-w-[calc(100vw-24px)] p-3 [&>div]:mt-0 [&>div]:text-sm"
-                              onClick={(event) => event.stopPropagation()}
-                              onKeyDown={(event) => event.stopPropagation()}
-                            >
-                              <PhotoCredit credit={p.imageCredit} />
-                            </PopoverContent>
-                          </Popover>
                         )}
                         {p.popular && (
                           <span className="absolute right-2 top-2 z-20 grid h-6 w-6 place-items-center rounded-full border border-border bg-card/90 shadow-sm">

@@ -39,7 +39,7 @@ async function signIn(page: Page, token: () => string) {
   }, fixture);
 }
 
-test("photo credits stay off POS cards and opening them does not add an item", async ({ page }) => {
+test("POS photos load without credit links or an info button", async ({ page }) => {
   await signIn(page, () => fixture.managerAccessToken);
   await page.route("**/api/seramet/menu/catalog?*", async (route) => {
     const response = await route.fetch({
@@ -71,20 +71,15 @@ test("photo credits stay off POS cards and opening them does not add an item", a
   await expect(product).toBeVisible();
   await expect(product.locator("a")).toHaveCount(0);
   await expect(product.getByText("Representative photo.")).toHaveCount(0);
-  const trigger = product.getByRole("button", { name: "Photo credits for Pilot meal" });
-  const credits = page.getByRole("dialog", { name: "Photo credits for Pilot meal" });
-  const remove = product.getByRole("button", { name: "Remove Pilot meal", exact: true });
-  await expect(remove).toBeDisabled();
-  await trigger.click();
-  await expect(credits.getByText("Representative photo.")).toBeVisible();
-  await expect(credits.getByRole("link", { name: "Openverse" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(credits).toBeHidden();
-  await trigger.press("Enter");
-  await expect(credits).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(credits).toBeHidden();
-  await expect(remove).toBeDisabled();
+  await expect(product.getByRole("button")).toHaveCount(2);
+  await expect(
+    product.getByRole("button", { name: "Remove Pilot meal", exact: true }),
+  ).toBeDisabled();
+  await expect(product.getByRole("button", { name: "Add Pilot meal", exact: true })).toBeEnabled();
+  await expect(product.locator("img")).toBeVisible();
+  await expect
+    .poll(() => product.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
   await page.screenshot({ path: ".seramet/pos-photo-credits.png" });
 });
 
@@ -241,6 +236,5 @@ test("manager retrieves real keyless photographs, approves them and sees them on
     .poll(() => product.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBeGreaterThan(0);
   await page.screenshot({ path: ".seramet/menu-images-pos.png", fullPage: true });
-  await product.getByRole("button", { name: "Photo credits for Ugali" }).click();
-  await expect(page.getByRole("dialog").getByText("Representative photo.")).toBeVisible();
+  await expect(products.getByRole("button", { name: /Photo credits/i })).toHaveCount(0);
 });
