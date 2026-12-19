@@ -98,6 +98,7 @@ test("manager retrieves real keyless photographs, approves them and sees them on
     await page.getByText("Platform photo-provider usage", { exact: true }).click();
   }
   await expect(page.getByRole("button", { name: /Generate Images/ })).toBeEnabled();
+  await expect(page.getByText("Openverse does not endorse or certify Seramet.")).toBeVisible();
   await page.getByRole("button", { name: /Generate Images/ }).click();
   await expect(page.getByText("REVIEW", { exact: true })).toHaveCount(2, { timeout: 90_000 });
   const providerCheck = await page.evaluate(async () => {
