@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createLocalDevelopmentDatabase } from "../../src/server/database/local-development-database";
 
 const fixture = JSON.parse(readFileSync(resolve(".seramet/e2e-fixture.json"), "utf8")) as {
@@ -13,9 +13,78 @@ const fixture = JSON.parse(readFileSync(resolve(".seramet/e2e-fixture.json"), "u
 };
 if (process.env.SERAMET_TEST_BROWSER)
   test.use({ launchOptions: { executablePath: process.env.SERAMET_TEST_BROWSER } });
+
+async function signIn(page: Page, token: () => string) {
+  if (process.env.SERAMET_E2E_BASE_URL || !fixture.tenantId.startsWith("e2e-"))
+    throw new Error("Disposable loopback fixture required");
+  await page.context().route("**/api/seramet/**", (route) =>
+    route.continue({
+      headers: {
+        ...route.request().headers(),
+        authorization: `Bearer ${token()}`,
+        "x-seramet-tenant-id": fixture.tenantId,
+        "x-seramet-branch-id": fixture.firstBranchId,
+      },
+    }),
+  );
+  await page.goto("/login");
+  await page.evaluate((f) => {
+    sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+    localStorage.setItem("seramet.session.tenant-id", f.tenantId);
+    localStorage.setItem("seramet.session.user-id", f.userId);
+    localStorage.setItem(
+      "seramet.session.branch-scope.v2",
+      JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
+    );
+  }, fixture);
+}
+
+test("POS photos load without credit links or an info button", async ({ page }) => {
+  await signIn(page, () => fixture.managerAccessToken);
+  await page.route("**/api/seramet/menu/catalog?*", async (route) => {
+    const response = await route.fetch({
+      headers: {
+        ...route.request().headers(),
+        authorization: `Bearer ${fixture.managerAccessToken}`,
+        "x-seramet-tenant-id": fixture.tenantId,
+        "x-seramet-branch-id": fixture.firstBranchId,
+      },
+    });
+    expect(response.ok()).toBe(true);
+    const catalog = await response.json();
+    Object.assign(catalog.items[0], {
+      name: "Pilot meal",
+      image_url: "/guest-cover.webp",
+      image_credit: {
+        representative: true,
+        provider: "openverse",
+        photographer: "Test photographer",
+        sourceUrl: "https://example.test/photo",
+        license: "CC BY 4.0",
+        licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+      },
+    });
+    await route.fulfill({ response, json: catalog });
+  });
+  await page.goto("/pos");
+  const product = page.getByRole("button", { name: "Add Pilot meal to order", exact: true });
+  await expect(product).toBeVisible();
+  await expect(product.locator("a")).toHaveCount(0);
+  await expect(product.getByText("Representative photo.")).toHaveCount(0);
+  await expect(product.getByRole("button")).toHaveCount(2);
+  await expect(
+    product.getByRole("button", { name: "Remove Pilot meal", exact: true }),
+  ).toBeDisabled();
+  await expect(product.getByRole("button", { name: "Add Pilot meal", exact: true })).toBeEnabled();
+  await expect(product.locator("img")).toBeVisible();
+  await expect
+    .poll(() => product.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await page.screenshot({ path: ".seramet/pos-photo-credits.png" });
+});
+
 test("manager retrieves real keyless photographs, approves them and sees them on the POS", async ({
   page,
-  context,
 }) => {
   test.skip(
     process.env.SERAMET_LIVE_PHOTO_CHECK !== "true",
@@ -57,26 +126,7 @@ test("manager retrieves real keyless photographs, approves them and sees them on
     db.close();
   }
   let accessToken = fixture.phoneAccessToken;
-  await context.route("**/api/seramet/**", (route) =>
-    route.continue({
-      headers: {
-        ...route.request().headers(),
-        authorization: `Bearer ${accessToken}`,
-        "x-seramet-tenant-id": fixture.tenantId,
-        "x-seramet-branch-id": fixture.firstBranchId,
-      },
-    }),
-  );
-  await page.goto("/login");
-  await page.evaluate((f) => {
-    sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
-    localStorage.setItem("seramet.session.tenant-id", f.tenantId);
-    localStorage.setItem("seramet.session.user-id", f.userId);
-    localStorage.setItem(
-      "seramet.session.branch-scope.v2",
-      JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
-    );
-  }, fixture);
+  await signIn(page, () => accessToken);
   await page.goto("/menu-images");
   await expect(page.getByRole("heading", { name: "Image Manager", exact: true })).toBeVisible();
   if (process.env.SERAMET_PLATFORM_ADMINS) {
@@ -180,9 +230,11 @@ test("manager retrieves real keyless photographs, approves them and sees them on
   await expect(products).toHaveCount(2);
   const product = products.first();
   await expect(product).toBeVisible();
-  await expect(product.getByText("Representative photo.")).toBeVisible();
+  await expect(products.getByRole("link")).toHaveCount(0);
+  await expect(products.getByText("Representative photo.")).toHaveCount(0);
   await expect
     .poll(() => product.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBeGreaterThan(0);
   await page.screenshot({ path: ".seramet/menu-images-pos.png", fullPage: true });
+  await expect(products.getByRole("button", { name: /Photo credits/i })).toHaveCount(0);
 });
