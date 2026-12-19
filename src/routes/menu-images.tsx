@@ -442,6 +442,20 @@ function MenuImages() {
                 <ImageIcon size={16} /> Generate Images ({targets.length})
               </Btn>
             </div>
+            {data.enabled && data.providers.openverse && (
+              <p className="text-sm">
+                Photo search uses{" "}
+                <a
+                  href="https://openverse.org"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline"
+                >
+                  Openverse
+                </a>
+                . Openverse does not endorse or certify Seramet.
+              </p>
+            )}
             {latest.size > 0 && (
               <div className="border-y border-border py-3 space-y-2">
                 <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
@@ -677,14 +691,6 @@ function MenuImages() {
               </Btn>
             </div>
             <footer className="border-t pt-3 text-xs text-muted-foreground flex flex-wrap gap-3">
-              <a
-                href="https://openverse.org"
-                target="_blank"
-                rel="noreferrer"
-                className="underline"
-              >
-                Discover photos with Openverse
-              </a>
               <a
                 href="https://commons.wikimedia.org"
                 target="_blank"
