@@ -1,6 +1,5 @@
 import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { PhotoCredit } from "@/components/app/PhotoCredit";
 import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charge";
 import { DeliveryChargeFields } from "@/delivery/DeliveryChargeFields";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -2291,7 +2290,6 @@ function POS() {
                           </span>
                         )}
                       </div>
-                      <PhotoCredit credit={p.imageCredit} />
                       <div className="min-w-0 px-0.5">
                         <div className="truncate text-[11px] text-muted-foreground">
                           {p.category}
