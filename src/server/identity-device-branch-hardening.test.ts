@@ -448,6 +448,190 @@ describe.sequential("identity, device and branch hardening", () => {
     expect(ownerAccess?.count).toBe(1);
   });
 
+  it("offers and adds a later branch inside the same business before go-live", async () => {
+    const provisioned = await new RestaurantRegistrationService(db).register(
+      identity(),
+      registration(),
+    );
+    const owner = await ownerActor(provisioned);
+    // The owner's selector shows their one branch: the request is not in all-branch scope.
+    const actor = {
+      ...owner,
+      branchScope: { type: "BRANCH" as const, branchId: provisioned.branchId },
+    } satisfies ServerActor;
+    const service = new OnboardingService(db, actor, {});
+    const input = {
+      idempotencyKey: "same-business-branch-0001",
+      code: "NGONG",
+      name: "Ngong Road",
+      timezone: "Africa/Nairobi",
+      businessDayCutoffMinutes: 240,
+      negativeStockPolicy: "BLOCK" as const,
+    };
+
+    const before = await service.listBrandsAndBranches();
+    expect(before.branchCreation).toEqual({
+      allowed: false,
+      reason: expect.stringMatching(/onboarding/i),
+    });
+    await expect(service.createBranch(input)).rejects.toThrow(/onboarding/i);
+
+    // Onboarding done, business not yet live: the first branch stays CONFIGURING.
+    await db
+      .prepare(
+        "UPDATE onboarding_wizard_progress SET status='COMPLETED',current_step=12 WHERE tenant_id=?",
+      )
+      .bind(provisioned.tenantId)
+      .run();
+    await db
+      .prepare("UPDATE branches SET lifecycle_state='CONFIGURING' WHERE tenant_id=? AND id=?")
+      .bind(provisioned.tenantId, provisioned.branchId)
+      .run();
+    expect((await service.listBrandsAndBranches()).branchCreation).toEqual({
+      allowed: true,
+      reason: null,
+    });
+
+    // No brand is chosen: the business's only brand is used.
+    const created = await service.createBranch(input);
+    expect(await service.createBranch(input)).toEqual(created);
+    const facts = await db
+      .prepare(
+        `SELECT
+        (SELECT COUNT(*) FROM tenants) AS tenants,
+        (SELECT COUNT(*) FROM brands WHERE tenant_id=?) AS brands,
+        (SELECT b.brand_id FROM branches b WHERE b.tenant_id=? AND b.id=?) AS new_brand,
+        (SELECT b.brand_id FROM branches b WHERE b.tenant_id=? AND b.id=?) AS first_brand,
+        (SELECT tenant_id FROM branches WHERE id=?) AS new_tenant,
+        (SELECT COUNT(*) FROM user_branches WHERE tenant_id=? AND user_id=? AND branch_id=?) AS access`,
+      )
+      .bind(
+        provisioned.tenantId,
+        provisioned.tenantId,
+        created.id,
+        provisioned.tenantId,
+        provisioned.branchId,
+        created.id,
+        provisioned.tenantId,
+        provisioned.userId,
+        created.id,
+      )
+      .first<Record<string, unknown>>();
+    expect(facts).toEqual({
+      tenants: 1,
+      brands: 1,
+      new_brand: facts?.["first_brand"],
+      first_brand: facts?.["first_brand"],
+      new_tenant: provisioned.tenantId,
+      access: 1,
+    });
+    const after = await service.listBrandsAndBranches();
+    expect(after.branches.map((branch) => branch.id).sort()).toEqual(
+      [provisioned.branchId, created.id].sort(),
+    );
+  });
+
+  it("asks which brand a branch belongs to once there are several", async () => {
+    const provisioned = await new RestaurantRegistrationService(db).register(
+      identity(),
+      registration(),
+    );
+    const actor = await ownerActor(provisioned);
+    await db
+      .prepare(
+        "UPDATE onboarding_wizard_progress SET status='COMPLETED',current_step=12 WHERE tenant_id=?",
+      )
+      .bind(provisioned.tenantId)
+      .run();
+    const service = new OnboardingService(db, actor, {});
+    await service.createBrand({ code: "SECOND", name: "Second Brand" });
+    const input = {
+      idempotencyKey: "several-brands-branch-0001",
+      code: "TWO",
+      name: "Second Location",
+      timezone: "Africa/Nairobi",
+      businessDayCutoffMinutes: 0,
+      negativeStockPolicy: "BLOCK" as const,
+    };
+    await expect(service.createBranch(input)).rejects.toThrow(/Choose which brand/);
+    const brand = await db
+      .prepare("SELECT id FROM brands WHERE tenant_id=? AND code='SECOND'")
+      .bind(provisioned.tenantId)
+      .first<{ id: string }>();
+    const created = await service.createBranch({
+      ...input,
+      idempotencyKey: "several-brands-branch-0002",
+      brandId: brand!.id,
+    });
+    const row = await db
+      .prepare("SELECT brand_id FROM branches WHERE tenant_id=? AND id=?")
+      .bind(provisioned.tenantId, created.id)
+      .first<{ brand_id: string }>();
+    expect(row?.brand_id).toBe(brand!.id);
+  });
+
+  it("gives the person who adds a branch access to it, and refuses single-branch staff", async () => {
+    const provisioned = await new RestaurantRegistrationService(db).register(
+      identity(),
+      registration(),
+    );
+    const owner = await ownerActor(provisioned);
+    await db
+      .prepare(
+        "UPDATE onboarding_wizard_progress SET status='COMPLETED',current_step=12 WHERE tenant_id=?",
+      )
+      .bind(provisioned.tenantId)
+      .run();
+    const managerId = "branch-manager-user";
+    const stamp = new Date().toISOString();
+    await db
+      .prepare(
+        `INSERT INTO users (tenant_id,id,email,name,password_version,active,payload_json,created_at,updated_at)
+         VALUES (?,?,?,?,1,1,'{}',?,?)`,
+      )
+      .bind(provisioned.tenantId, managerId, "manager@example.test", "Manager", stamp, stamp)
+      .run();
+    const manager = {
+      ...owner,
+      id: managerId,
+      name: "Manager",
+      branchScope: { type: "ALL" as const },
+    } satisfies ServerActor;
+    const created = await new OnboardingService(db, manager, {}).createBranch({
+      idempotencyKey: "manager-branch-create-0001",
+      code: "THIRD",
+      name: "Third Location",
+      timezone: "Africa/Nairobi",
+      businessDayCutoffMinutes: 0,
+      negativeStockPolicy: "BLOCK",
+    });
+    const access = await db
+      .prepare("SELECT user_id FROM user_branches WHERE tenant_id=? AND branch_id=? ORDER BY 1")
+      .bind(provisioned.tenantId, created.id)
+      .all<{ user_id: string }>();
+    expect(access.results?.map((row) => row.user_id).sort()).toEqual(
+      [managerId, provisioned.userId].sort(),
+    );
+
+    const branchOnly = {
+      ...owner,
+      permissions: owner.permissions.filter((code) => code !== permissions.tenantScopeAllBranches),
+      branchScope: { type: "BRANCH" as const, branchId: provisioned.branchId },
+    } satisfies ServerActor;
+    const restricted = new OnboardingService(db, branchOnly, {});
+    expect((await restricted.listBrandsAndBranches()).branchCreation.allowed).toBe(false);
+    await expect(
+      restricted.createBranch({
+        idempotencyKey: "branch-only-create-0001",
+        code: "FOURTH",
+        name: "Fourth Location",
+        timezone: "Africa/Nairobi",
+        businessDayCutoffMinutes: 0,
+        negativeStockPolicy: "BLOCK",
+      }),
+    ).rejects.toThrow(/all-branch/);
+  });
+
   it("transfers ownership only after recent full authentication and preserves an active owner", async () => {
     const provisioned = await new RestaurantRegistrationService(db).register(
       identity(),
