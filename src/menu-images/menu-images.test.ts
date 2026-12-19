@@ -353,6 +353,18 @@ describe("menu photo lifecycle in the existing database and object store", () =>
     expect(objects.size).toBe(0);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM menu_image_library").get()!["n"]).toBe(0);
   });
+  it("uses the dish name for automatic Openverse discovery while retaining ranking terms and custom queries", async () => {
+    keylessDefaults();
+    const { result } = await search();
+    expect(result.query).toBe("East African chicken biryani");
+    const job = await service.queue([itemId], "", "auto", "Biryani rice platter");
+    await runMenuImageSearch(env, tenant, job.ids[0]!, fetcher);
+    const queries = fetcher.mock.calls
+      .map(([url]) => new URL(String(url)))
+      .filter((url) => url.hostname === "api.openverse.org")
+      .map((url) => url.searchParams.get("q"));
+    expect(queries).toEqual(["Chicken Biryani", "Biryani rice platter"]);
+  });
   it.each([429, 503])(
     "falls back from Openverse HTTP %s with no keys and monitors cooldown",
     async (status) => {

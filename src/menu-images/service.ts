@@ -1050,7 +1050,16 @@ export async function runMenuImageSearch(
         error = "Pexels API key is not configured";
         continue;
       }
-      const key = `${provider}:${await hash(search.query.toLowerCase().trim())}`;
+      // Openverse can exclude the dish when the expanded query also requires
+      // regional and ingredient terms. Keep those terms for ranking instead.
+      const providerQuery =
+        provider === "openverse" &&
+        search.provider === "auto" &&
+        search.query === buildPhotoQuery(culinaryItem(item)) &&
+        item.name.trim()
+          ? item.name.trim().slice(0, 200)
+          : search.query;
+      const key = `${provider}:${await hash(providerQuery.toLowerCase().trim())}`;
       const cached = await db
         .prepare(
           "SELECT candidates_json FROM menu_image_cache WHERE tenant_id=? AND cache_key=? AND expires_at>?",
@@ -1086,7 +1095,7 @@ export async function runMenuImageSearch(
             continue;
           }
           providerKey = await reserveProvider(env, provider, tenantId);
-          const result = await searchPhotoProvider(provider, search.query, {
+          const result = await searchPhotoProvider(provider, providerQuery, {
             apiKey: env.PEXELS_API_KEY,
             accessToken: env.OPENVERSE_ACCESS_TOKEN,
             fetcher,
