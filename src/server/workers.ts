@@ -772,7 +772,7 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
   const pending = await env.SERAMET_DB.prepare(
     `SELECT tenant_id,id,correlation_id FROM worker_jobs
      WHERE (status IN ('PENDING','RETRY_PENDING') AND scheduled_at<=?)
-        OR (job_type IN ('DAILY_CLOSING_EMAIL','DAILY_SUMMARY_EMAIL','CUSTOMER_DOCUMENT_EMAIL','TRANSACTION_DOMAIN_FOLLOWUP','MANAGEMENT_INTELLIGENCE_RECALCULATION') AND status IN ('CLAIMED','RUNNING') AND lease_expires_at<?)
+        OR (job_type IN ('DAILY_CLOSING_EMAIL','DAILY_SUMMARY_EMAIL','CUSTOMER_DOCUMENT_EMAIL','TRANSACTION_DOMAIN_FOLLOWUP','MANAGEMENT_INTELLIGENCE_RECALCULATION','MENU_IMAGE_SEARCH') AND status IN ('CLAIMED','RUNNING') AND lease_expires_at<?)
      ORDER BY scheduled_at LIMIT 500`,
   )
     .bind(at.toISOString(), at.toISOString())
@@ -798,8 +798,11 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
     known.add(key);
   }
   if (messages.length) {
-    if (env.SERAMET_WORK_QUEUE.sendBatch) await env.SERAMET_WORK_QUEUE.sendBatch(messages);
-    else for (const message of messages) await env.SERAMET_WORK_QUEUE.send(message.body, message);
+    if (env.SERAMET_WORK_QUEUE.sendBatch) {
+      // A quota reset can release hundreds of photo jobs at once.
+      for (let offset = 0; offset < messages.length; offset += 100)
+        await env.SERAMET_WORK_QUEUE.sendBatch(messages.slice(offset, offset + 100));
+    } else for (const message of messages) await env.SERAMET_WORK_QUEUE.send(message.body, message);
   }
   return { queued: messages.length };
 }
@@ -821,7 +824,8 @@ async function processMessage(message: DurableQueueMessage<SerametWorkerMessage>
     const job = await claimWorkerJob(env, body);
     if (job === "done") return message.ack();
     if (!job) return message.retry({ delaySeconds: 30 });
-    await executeWorkerJob(env, job);
+    const result = await executeWorkerJob(env, job);
+    if (result?.deferredUntil) return message.ack();
     await completeWorkerJob(env, job, Date.now() - started);
     message.ack();
   }
@@ -874,10 +878,14 @@ async function claimWorkerJob(
 ) {
   const db = env.SERAMET_DB!;
   const current = await db
-    .prepare("SELECT status,result_json FROM worker_jobs WHERE tenant_id = ? AND id = ?")
+    .prepare(
+      "SELECT status,result_json,job_type,scheduled_at FROM worker_jobs WHERE tenant_id = ? AND id = ?",
+    )
     .bind(body.tenantId, body.jobId)
-    .first<{ status: string; result_json: string }>();
+    .first<{ status: string; result_json: string; job_type: string; scheduled_at: string }>();
   if (!current || ["SUCCEEDED", "DEAD_LETTER"].includes(current.status)) return "done" as const;
+  if (current.job_type === "MENU_IMAGE_SEARCH" && current.scheduled_at > new Date().toISOString())
+    return "done" as const; // Duplicate delivery; the durable sweep owns the future retry.
   if (current.status === "FAILED") {
     const hold = parsePayload<{
       seramet_recovery_hold?: {
@@ -935,8 +943,7 @@ async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
     }
     case "MENU_IMAGE_SEARCH": {
       const { runMenuImageSearch } = await import("@/menu-images/service");
-      await runMenuImageSearch(env, job.tenant_id, job.id);
-      return;
+      return runMenuImageSearch(env, job.tenant_id, job.id);
     }
     case "CUSTOMER_DOCUMENT_EMAIL": {
       const { deliverCustomerDocumentEmail } = await import("@/server/document-email-api");

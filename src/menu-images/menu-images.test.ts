@@ -4,6 +4,7 @@ import type { SqliteD1TestDatabase } from "@/server/database/sqlite-test-adapter
 import type { SerametEnv, ServerActor } from "@/lib/seramet-auth";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { MenuImageService, runMenuImageSearch } from "./service";
+import { handleWorkerQueue, scheduleDurableWork } from "@/server/workers";
 import { buildPhotoQuery, rankPhotos } from "./matching";
 import { pexelsPhotos, commonsPhotos, openversePhotos, searchPhotoProvider } from "./providers";
 import { providerSettings, searchLibrary, serveSharedPhoto } from "./library";
@@ -377,9 +378,117 @@ describe("menu photo lifecycle in the existing database and object store", () =>
     expect(
       fetcher.mock.calls.filter(([url]) => String(url).includes("api.openverse.org")),
     ).toHaveLength(1);
-    expect((await service.list("")).searches.find((s) => s.id === job.ids[0])?.status).toBe(
-      "FAILED",
+    expect((await service.list("")).searches.find((s) => s.id === job.ids[0])).toMatchObject({
+      status: "QUEUED",
+      error: "Shared photo limit reached",
+      retry_at: expect.any(String),
+    });
+    expect(
+      db.sqlite.prepare("SELECT count FROM rate_limit_buckets WHERE bucket='daily-photos'").get()
+        ?.count,
+    ).toBe(1);
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT SUM(request_count) AS requests FROM menu_image_provider_usage WHERE provider_key='openverse'",
+        )
+        .get()?.requests,
+    ).toBe(2);
+  });
+  it("parks a busy provider without charging quota or exhausting attempts and resumes through the scheduler", async () => {
+    keylessDefaults();
+    const {
+      ids: [id],
+    } = await service.queue([itemId], "", "commons");
+    db.sqlite.exec(
+      "INSERT INTO menu_image_provider_usage(provider_key,period,request_count,blocked_until) VALUES('commons','lease',0,'2099-01-01')",
     );
+    const message = {
+      id: id!,
+      attempts: 1,
+      timestamp: new Date(),
+      ack: vi.fn(),
+      retry: vi.fn(),
+      body: { kind: "worker-job" as const, tenantId: tenant, jobId: id!, correlationId: id! },
+    };
+    const deliver = () => handleWorkerQueue({ queue: "test", messages: [message] }, env);
+    const job = () =>
+      db.sqlite
+        .prepare("SELECT status,attempt_count,scheduled_at FROM worker_jobs WHERE id=?")
+        .get(id!);
+    const original = globalThis.fetch;
+    globalThis.fetch = fetcher;
+    try {
+      await deliver();
+      expect(job()).toMatchObject({ status: "RETRY_PENDING", attempt_count: 0 });
+      expect((await service.list("")).searches[0]).toMatchObject({
+        status: "QUEUED",
+        retry_at: job()?.scheduled_at,
+      });
+      await deliver();
+      expect(message.ack).toHaveBeenCalledTimes(2);
+      expect(message.retry).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(
+        db.sqlite.prepare("SELECT count FROM rate_limit_buckets WHERE bucket='daily-photos'").get(),
+      ).toBeUndefined();
+      db.sqlite.exec(
+        "UPDATE menu_image_provider_usage SET blocked_until='2000-01-01' WHERE provider_key='commons'; UPDATE worker_jobs SET scheduled_at='2000-01-01' WHERE job_type='MENU_IMAGE_SEARCH'",
+      );
+      vi.mocked(env.SERAMET_WORK_QUEUE!.send).mockClear();
+      await scheduleDurableWork(env);
+      expect(env.SERAMET_WORK_QUEUE!.send).toHaveBeenCalledWith(message.body, expect.anything());
+      await deliver();
+      expect(job()).toMatchObject({ status: "SUCCEEDED", attempt_count: 1 });
+      expect((await service.list("")).searches[0]?.status).toBe("REVIEW");
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+  it("keeps the daily budget for real requests and waits until UTC reset when exhausted", async () => {
+    keylessDefaults();
+    env.SERAMET_MENU_IMAGE_BUSINESS_DAILY_LIMIT = "1";
+    db.sqlite.exec(
+      "INSERT INTO menu_image_provider_usage(provider_key,period,request_count,blocked_until) VALUES('openverse','state',0,'2099-01-01')",
+    );
+    expect((await search()).result.status).toBe("REVIEW");
+    const {
+      ids: [id],
+    } = await service.queue([itemId], "", "auto", "Alternative query");
+    await runMenuImageSearch(env, tenant, id!, fetcher);
+    const deferred = (await service.list("")).searches.find((row) => row.id === id);
+    expect(deferred).toMatchObject({ status: "QUEUED", error: "Daily photo search limit reached" });
+    expect(Date.parse(deferred!.retry_at!)).toBeGreaterThanOrEqual(
+      new Date().setUTCHours(24, 0, 0, 0),
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(
+      db.sqlite.prepare("SELECT count FROM rate_limit_buckets WHERE bucket='daily-photos'").get()
+        ?.count,
+    ).toBe(1);
+    expect(
+      db.sqlite
+        .prepare("SELECT SUM(request_count) AS requests FROM menu_image_provider_usage")
+        .get()?.requests,
+    ).toBe(1);
+    await service.cancelPending("");
+    await runMenuImageSearch(env, tenant, id!, fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("retries only failed items and preserves their query and selected provider", async () => {
+    keylessDefaults();
+    fetcher.mockImplementation(async () => new Response(null, { status: 400 }));
+    const first = await service.queue([itemId], "", "commons", "Kenyan rice");
+    await runMenuImageSearch(env, tenant, first.ids[0]!, fetcher);
+    const retry = await service.queue([itemId], "", "auto", undefined, true);
+    expect(retry.ids).toHaveLength(1);
+    expect(
+      db.sqlite
+        .prepare("SELECT query,provider FROM menu_image_searches WHERE id=?")
+        .get(retry.ids[0]!),
+    ).toMatchObject({ query: "Kenyan rice", provider: "commons" });
+    expect((await service.queue([itemId], "", "auto", undefined, true)).ids).toHaveLength(0);
   });
   it("retries a failed fallback rather than claiming no matches after an empty primary response", async () => {
     keylessDefaults();
@@ -389,12 +498,13 @@ describe("menu photo lifecycle in the existing database and object store", () =>
         : new Response(null, { status: 503 }),
     );
     const job = await service.queue([itemId], "", "auto");
-    await expect(runMenuImageSearch(env, tenant, job.ids[0]!, fetcher)).rejects.toThrow(
-      /queued retry/,
-    );
-    expect((await service.list("")).searches.find((s) => s.id === job.ids[0])?.status).toBe(
-      "FAILED",
-    );
+    const result = await runMenuImageSearch(env, tenant, job.ids[0]!, fetcher);
+    expect(result?.deferredUntil).toBeTruthy();
+    expect((await service.list("")).searches.find((s) => s.id === job.ids[0])).toMatchObject({
+      status: "QUEUED",
+      retry_at: result?.deferredUntil,
+      error: "Photo provider unavailable (503)",
+    });
     db.sqlite.exec(
       "UPDATE menu_image_provider_usage SET blocked_until='2000-01-01' WHERE provider_key='commons'",
     );
@@ -665,8 +775,12 @@ describe("menu photo lifecycle in the existing database and object store", () =>
     expect(
       fetcher.mock.calls.filter(([url]) => String(url).includes("api.pexels.com")),
     ).toHaveLength(1);
-    expect((await service.list("")).searches.find((row) => row.id === queued.ids[0])!.status).toBe(
-      "FAILED",
+    expect((await service.list("")).searches.find((row) => row.id === queued.ids[0])).toMatchObject(
+      {
+        status: "QUEUED",
+        error: "Shared photo limit reached",
+        retry_at: expect.any(String),
+      },
     );
   });
   it("does not change the menu or claim approval when object storage fails", async () => {

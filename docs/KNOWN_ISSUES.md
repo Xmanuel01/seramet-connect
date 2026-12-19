@@ -1,5 +1,12 @@
 # Known issues and evidence
 
+## KI-371 — Image Manager bulk quota exhaustion
+
+- 2026-12-19, P1, candidate pending production verification. Owner: platform and menu team, [#371](https://github.com/Xmanuel01/seramet-connect/issues/371), branch `fix/menu-photo-quota-recovery`.
+- Evidence at `c344527c`: `src/menu-images/service.ts:1014` debited the business before provider admission. Cooldowns and lease conflicts became failures, with ordinary job retries consuming more quota. `src/routes/menu-images.tsx:291` counted failed searches as completed. Report: 326 failures, 10 reviews, 100% progress. Read-only production aggregates confirmed daily-limit, cooldown and lease errors. Counts include multiple runs, not unique external requests.
+- Impact: bulk photo sourcing stalls; existing orders and photos need no repair. Candidate reserves counters atomically, staggers jobs, reschedules blocked searches in `src/server/workers.ts` and separates waiting, failed and completed progress. No quota reset, schema change or automatic replay of historical failures.
+- Gate: exact-candidate CI and owner promotion, active durable scheduler and provider capacity. Operator: use **Retry failed** once for unexpired failures. Accept when the previous reviews remain, blocked work resumes after reset without exhausting attempts, and failed rows no longer produce a full progress bar. Live provider recovery not yet verified.
+
 | ID | Status | Description | Evidence / next step |
 | --- | --- | --- | --- |
 | KI-001 | Candidate validated, not deployed | Historical CI dependency audit, inventory fixture and interrupted menu-import browser failures. | [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), [#290](https://github.com/Xmanuel01/seramet-connect/pull/290); candidate-specific six checks passed on c72947e. Main-based docs PR #291 head 735690b5 failed dependency audit on 13 Dec ([CI run](https://github.com/Xmanuel01/seramet-connect/actions/runs/49084874208)); cross-spawn critical/high and minimatch moderate findings, downstream checks skipped. Resolve using the separately approved stabilisation candidate, then validate exact release SHA. Do not claim production resolution. |

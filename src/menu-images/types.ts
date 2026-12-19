@@ -54,6 +54,7 @@ export type ImageSearch = {
     | "APPROVED";
   candidates: PhotoCandidate[];
   error: string | null;
+  retry_at?: string | null;
   created_at: string;
 };
 export type ImageMenuItem = CulinaryItem & {

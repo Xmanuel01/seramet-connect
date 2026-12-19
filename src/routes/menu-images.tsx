@@ -276,21 +276,28 @@ function MenuImages() {
       (!category || item.category === category) &&
       (!term || item.name.toLowerCase().includes(term.toLowerCase())),
   );
-  const targets =
+  const targets = (
     mode === "selected"
       ? shown.filter((item) => selected.has(item.id))
       : mode === "missing"
         ? shown.filter((item) => !item.imageUrl)
-        : shown;
+        : shown
+  ).filter(
+    (entry) => !["REVIEW", "QUEUED", "SEARCHING"].includes(latest.get(entry.id)?.status ?? ""),
+  );
   const queued = [...latest.values()].filter((search) =>
     ["QUEUED", "SEARCHING"].includes(search.status),
   );
   const review = [...latest.values()].filter((search) => search.status === "REVIEW");
   const failed = [...latest.values()].filter((search) => search.status === "FAILED");
   const noMatch = [...latest.values()].filter((search) => search.status === "NO_MATCH");
-  const completed = [...latest.values()].filter(
-    (search) => !["QUEUED", "SEARCHING"].includes(search.status),
-  );
+  const waiting = queued
+    .filter((row) => row.retry_at)
+    .sort((a, b) => a.retry_at!.localeCompare(b.retry_at!));
+  const next = waiting[0];
+  const active = [...latest.values()].filter((row) => row.status !== "CANCELLED");
+  const completed = active.length - queued.length - failed.length;
+  const progress = active.length ? Math.floor((100 * completed) / active.length) : 0;
   const withImages = items.filter((item) => item.imageUrl).length;
   const item = items.find((entry) => entry.id === focused);
   const search = item ? latest.get(item.id) : undefined;
@@ -301,7 +308,7 @@ function MenuImages() {
     setReplace(false);
     setHistory(null);
   };
-  const queue = (ids: string[], custom?: string) =>
+  const queue = (ids: string[], custom?: string, retryFailed = false) =>
     work(async () => {
       const batchSize = data?.bulkLimit ?? 200;
       for (let start = 0; start < ids.length; start += batchSize) {
@@ -310,7 +317,8 @@ function MenuImages() {
           action: "search",
           ids: ids.slice(start, start + batchSize),
           branchId,
-          provider,
+          provider: retryFailed ? "auto" : provider,
+          retryFailed,
           ...(custom ? { query: custom } : {}),
         });
       }
@@ -456,24 +464,36 @@ function MenuImages() {
                 . Openverse does not endorse or certify Seramet.
               </p>
             )}
-            {latest.size > 0 && (
+            {active.length > 0 && (
               <div className="border-y border-border py-3 space-y-2">
                 <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-                  <span>Queued: {queued.length}</span>
+                  <span>Queued: {queued.length - waiting.length}</span>
+                  {next && <span>Waiting: {waiting.length}</span>}
                   <span>
-                    Processed: {completed.length}/{latest.size}
+                    Completed: {completed}/{active.length}
                   </span>
                   <span>Review: {review.length}</span>
                   <span>No match: {noMatch.length}</span>
                   <span>Failed: {failed.length}</span>
-                  <span>{Math.round((completed.length / latest.size) * 100)}%</span>
+                  <span>{progress}%</span>
                 </div>
                 <progress
                   aria-label="Image search progress"
-                  max={latest.size}
-                  value={completed.length}
+                  max={active.length}
+                  value={completed}
                   className="w-full h-2 accent-primary"
                 />
+                {next?.retry_at && (
+                  <p role="status" className="text-sm text-warning">
+                    {next.error}. Next automatic retry: {new Date(next.retry_at).toLocaleString()}.
+                  </p>
+                )}
+                {!!failed.length && (
+                  <p className="text-sm text-destructive">
+                    {failed.length} {failed.length === 1 ? "search needs" : "searches need"} a
+                    retry. {failed[0]?.error}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Btn
                     disabled={
@@ -487,8 +507,20 @@ function MenuImages() {
                     <X size={14} /> Cancel pending
                   </Btn>
                   <Btn
-                    disabled={busy || !failed.length || !can(permissions.menuImagesSearch)}
-                    onClick={() => void queue(failed.map((result) => result.item_id))}
+                    disabled={
+                      busy ||
+                      !data.enabled ||
+                      !failed.length ||
+                      !can(permissions.menuImagesSearch) ||
+                      (failed.length > 1 && !can(permissions.menuImagesBulk))
+                    }
+                    onClick={() =>
+                      void queue(
+                        failed.map((result) => result.item_id),
+                        undefined,
+                        true,
+                      )
+                    }
                   >
                     <RefreshCw size={14} /> Retry failed
                   </Btn>
@@ -585,7 +617,13 @@ function MenuImages() {
                         (entry.imageUrl ? "Photo assigned" : "No photo")}
                     </p>
                     {result?.error && (
-                      <p className="mt-1 text-xs text-destructive break-words">{result.error}</p>
+                      <p
+                        className={`mt-1 text-xs break-words ${result.retry_at ? "text-warning" : "text-destructive"}`}
+                      >
+                        {result.error}
+                        {result.retry_at &&
+                          ` · Retry: ${new Date(result.retry_at).toLocaleString()}`}
+                      </p>
                     )}
                     {suggestion && (
                       <div className="mt-2 flex gap-2 items-center">
@@ -849,6 +887,8 @@ function MenuImages() {
                       disabled={
                         busy ||
                         !data?.enabled ||
+                        search?.status === "QUEUED" ||
+                        search?.status === "SEARCHING" ||
                         query.trim().length < 2 ||
                         !can(permissions.menuImagesSearch)
                       }
@@ -863,7 +903,11 @@ function MenuImages() {
                     </p>
                   )}
                   {search && ["QUEUED", "SEARCHING"].includes(search.status) && (
-                    <p role="status">Searching photographs...</p>
+                    <p role="status">
+                      {search.retry_at
+                        ? `Automatic retry: ${new Date(search.retry_at).toLocaleString()}`
+                        : "Searching photographs..."}
+                    </p>
                   )}
                   {item.imageUrl && (
                     <div className="max-w-36">
