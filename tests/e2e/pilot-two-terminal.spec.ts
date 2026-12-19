@@ -226,6 +226,8 @@ test("disposable cash shift persists hold, kitchen, invoice, receipt, drawer and
       readOnly: true,
     });
     try {
+      // The local server may be committing a job while we snapshot the other branch.
+      database.exec("PRAGMA busy_timeout = 5000");
       return database
         .prepare(
           `SELECT tenant_id, entity_type, entity_id, branch_id, business_date, status,

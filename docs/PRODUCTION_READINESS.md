@@ -209,3 +209,24 @@ Keep #353 unchanged and retarget this work to main after that release.
 - Release order: owner approves the exact commit; apply the migration with `npm run migrate:postgres` from a trusted machine; deploy the Worker immediately after. Between the two steps the running Worker reports the schema as ahead and fails its health check.
 - Production read on 2026-12-19 confirmed #315 migration checksums at 44/45; never replay these. Only 0046 is pending and requires explicit approval.
 - Rollback: redeploying the previous Worker needs the schema at its own expected version; the column change is backward compatible in data, but the exact version check is not. Plan a forward fix rather than a rollback.
+
+## PRR-359-SCHEMA — critical, open (2026-12-19, #289 / #359)
+
+- Owner: release operator. Production Worker `a74be4c491646feaae5d2d2d47eeb2484359e0ca`
+  (`src/server/database/schema-version.ts`) expects 43. Deployment
+  `bfd9c64e-f922-4b18-b0ac-c3e81a926aab` serves version
+  `a09dc834-b553-4796-a4ae-8414a28ddb6a` at 100%. The operational probe
+  reports DATABASE_UNAVAILABLE (actual 45); schema-gated operations may be blocked.
+- Confirmed via read-only ledger: menu-image-manager-0044-v1 and shared-menu-images-0045-v1;
+  pos_sessions.device_id still requires a device. Renumbered only #358 in 577e172b.
+  At 04:16 UTC pg_stat_database reported 13 connections, 5,419,292 commits,
+  1,740 rollbacks and 0 deadlocks (cumulative, not a throughput comparison).
+- Blocked on fresh checks, review resolution, exact production approval and explicit
+  migration authorization. Verify recovery coverage before changing production. Apply
+  only pending 0046, then promote #359 through protected main. Never downgrade the ledger
+  or roll back to the incompatible version. Fix forward with owner oversight.
+- Acceptance: match merged build and schema 46, healthy operational and readiness probes,
+  staff attendance without a device and sales controls on enrolled tills verified.
+  Recheck resource use under comparable workload and validate physical printers separately.
+- Run 50297047404: disposable branch snapshot failed with SQLite lock. Added a bounded
+  busy timeout to the read-only test connection; require a fresh two-terminal pass.
