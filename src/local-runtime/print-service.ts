@@ -3,6 +3,7 @@ import { writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { ServerActor } from "@/lib/seramet-auth";
 import type {
+  BillingRecord,
   KitchenPrintObligation,
   ReceiptRecord,
   TransactionState,
@@ -246,6 +247,15 @@ export class LocalPrintService {
       "SELECT trading_name FROM tenants WHERE id=?",
       installation.tenant_id,
     );
+    // The bill carries the items and the totals the engine computed; the receipt repeats them.
+    const billRow = this.core.database.get<{ payload_json: string }>(
+      "SELECT payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='state:bills' AND entity_id=?",
+      installation.tenant_id,
+      receipt.invoiceId,
+    );
+    const bill = billRow ? (JSON.parse(billRow.payload_json) as BillingRecord) : undefined;
+    const components = bill?.financialComponents;
+    const major = (minor: number | undefined) => (minor ?? 0) / 100;
     const previous = this.core.database.get<{ n: number }>(
       "SELECT COUNT(*) AS n FROM local_print_jobs WHERE source_id=? AND kind='RECEIPT'",
       input.receiptId,
@@ -255,14 +265,27 @@ export class LocalPrintService {
     const document = renderSalesReceipt(
       {
         business: { name: identity?.trading_name ?? "", branch: receipt.branch },
-        tax: { vatRegistered: false },
+        tax: { vatRegistered: (bill?.tax ?? 0) !== 0, pricesIncludeVat: false },
         receiptNumber: receipt.id,
         billNumber: receipt.invoiceId,
         orderNumber: receipt.orderId,
         cashier: receipt.cashier,
         issuedAt: receipt.issuedAt.slice(0, 16).replace("T", " "),
-        lines: [],
-        totals: undefined,
+        lines: (bill?.lines ?? []).map((line) => ({
+          name: line.name,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          ...(line.itemNote ? { note: line.itemNote } : {}),
+        })),
+        totals: {
+          subtotal: bill?.subtotal ?? receipt.total,
+          deliveryCharge: major(components?.deliveryChargeMinor),
+          serviceCharge: major(components?.serviceChargeMinor),
+          discount: major(components?.discountsMinor),
+          ...((bill?.tax ?? 0) !== 0 ? { vat: bill!.tax } : {}),
+          levies: [],
+          total: bill?.total ?? receipt.total,
+        },
         payments: receipt.paymentBreakdown.map((payment) => ({
           method: String(payment.method),
           amount: payment.amount,

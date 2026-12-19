@@ -327,6 +327,15 @@ describe("offline trading through the local API", () => {
     expect(
       (await api("print/receipt", { token: cashier, body: { receiptId } })).body["queued"],
     ).toBe(true);
+    // The receipt repeats the bill's items and total and says it is not yet tax-validated.
+    const receiptJob = runtime.core.database.get<{ document_json: string }>(
+      "SELECT document_json FROM local_print_jobs WHERE kind='RECEIPT' AND source_id=?",
+      receiptId,
+    )!;
+    const receiptBill = final.bills.find((bill) => bill.id === receipts[0]!.invoiceId)!;
+    expect(receiptJob.document_json).toContain("NYAMA");
+    expect(receiptJob.document_json).toContain(receiptBill.total.toLocaleString("en-KE"));
+    expect(receiptJob.document_json).toContain("Tax validation");
     expect((await api("print/receipt", { token: cashier, body: { receiptId } })).status).toBe(500);
     const reprint = await api("print/receipt", {
       token: cashier,
