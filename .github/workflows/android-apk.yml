@@ -31,6 +31,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+      - uses: android-actions/setup-android@v3
       - name: Install pinned Android SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - name: Package and lint Android shell
@@ -73,6 +74,11 @@ jobs:
         with:
           name: seramet-android-unsigned
           path: android-package
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
       - name: Install pinned Android build tools
         run: sdkmanager "build-tools;36.0.0"
       - name: Sign, verify and generate domain association
