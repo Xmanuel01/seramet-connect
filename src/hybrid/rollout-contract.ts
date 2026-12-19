@@ -17,6 +17,10 @@ export const hybridCapabilities = [
   "extended-offline-erp",
   // Phase 2: cloud event stream and synchronisation API for an enrolled local installation.
   "cloud-sync",
+  // Phase 4: the cloud accepts an installation's offline commands (ingestion, branch authority
+  // leases, delegation, payment reference verification, reconciliation). Also needs the
+  // platform switch HYBRID_INGEST_ENABLED in the Worker environment.
+  "cloud-ingest",
 ] as const;
 export type HybridCapability = (typeof hybridCapabilities)[number];
 
@@ -114,11 +118,15 @@ export function requestedCapabilities(rollout: PersistedRollout, scope: RolloutS
 }
 
 /**
- * Capabilities whose server-side implementation is released and certified. Phase 2 releases
- * only the cloud side of synchronisation (read-only event stream, enrollment, checkpoints);
- * every local execution capability stays unreleased.
+ * Capabilities whose server-side implementation is released. Phase 2 released the cloud side
+ * of synchronisation (read-only event stream, enrollment, checkpoints); Phase 4 the cloud side of
+ * ingestion, which a tenant still has to request per branch or device and the platform has to
+ * switch on. Every local execution capability on the till stays unreleased here.
  */
-export const releasedHybridCapabilities: readonly HybridCapability[] = ["cloud-sync"];
+export const releasedHybridCapabilities: readonly HybridCapability[] = [
+  "cloud-sync",
+  "cloud-ingest",
+];
 
 /** No phase-one adapter is shipped. Later phases register their certified adapters
  * server-side; a rollout record or client claim alone must never grant execution.

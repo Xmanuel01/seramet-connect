@@ -101,6 +101,15 @@ export type ProductionRuntimeEnv = {
   HYBRID_SYNC_MIN_RETENTION_HOURS?: string;
   HYBRID_SYNC_MAX_RETENTION_DAYS?: string;
   HYBRID_SYNC_CREDENTIAL_DAYS?: string;
+  /**
+   * Hybrid Phase 4 platform switch: "true" lets the cloud accept installations' offline commands
+   * for restaurants whose rollout also requests it (docs/hybrid/phase-4). Unset: off.
+   */
+  HYBRID_INGEST_ENABLED?: string;
+  /** Freshness thresholds for branch sync status (seconds; pending commands alert). */
+  HYBRID_SYNC_STALE_SECONDS?: string;
+  HYBRID_SYNC_OFFLINE_SECONDS?: string;
+  HYBRID_SYNC_PENDING_ALERT?: string;
   SERAMET_MALWARE_SCANNER?: MalwareScannerBinding;
   SERAMET_SCANNER_EVIDENCE_SECRET?: string;
   SERAMET_DATABASE_PROVIDER?: string;
