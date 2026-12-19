@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -657,7 +658,7 @@ function SerametPrinters() {
           />
         </div>
         <div className="overflow-x-auto">
-          <table aria-label="What prints where" className="w-full">
+          <ResponsiveTable aria-label="What prints where" className="w-full">
             <thead>
               <tr>
                 <TH>Document</TH>
@@ -694,7 +695,7 @@ function SerametPrinters() {
                 );
               })}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       </Panel>
 

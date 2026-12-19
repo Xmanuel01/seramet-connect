@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link2, Pencil, Plus, RefreshCw } from "lucide-react";
@@ -324,7 +325,7 @@ function SupplierList() {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px]">
+                  <ResponsiveTable className="w-full min-w-[760px]">
                     <thead>
                       <tr>
                         <TH>Item</TH>
@@ -371,7 +372,7 @@ function SupplierList() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               )}
             </>

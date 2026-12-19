@@ -907,7 +907,7 @@ export function AppShell({
             )}
           </button>
 
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap">
+          <div className="seramet-header-actions ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap">
             {lockedContext ? null : (
               <>
                 <div className="hidden items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-left lg:flex">
@@ -1266,7 +1266,7 @@ export function AppShell({
         ) : (
           <main className="seramet-mobile-main min-w-0 flex-1 overflow-x-hidden px-4 py-5 md:px-6">
             {title && (
-              <div className="mb-5 grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+              <div className="seramet-page-heading mb-5 grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <h1 className="min-w-0 truncate text-[22px] font-bold tracking-tight">
@@ -1279,7 +1279,7 @@ export function AppShell({
                   )}
                 </div>
                 {actions && (
-                  <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
+                  <div className="seramet-page-actions flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
                     {actions}
                   </div>
                 )}

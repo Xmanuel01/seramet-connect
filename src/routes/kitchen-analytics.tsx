@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -204,7 +205,7 @@ function KitchenAnalyticsWorkspace() {
               title="Station performance"
               right={<ChefHat className="h-4 w-4 text-primary" />}
             />
-            <table className="w-full min-w-[980px]">
+            <ResponsiveTable className="w-full min-w-[980px]">
               <thead>
                 <tr>
                   <TH>Station</TH>
@@ -248,7 +249,7 @@ function KitchenAnalyticsWorkspace() {
                   </tr>
                 ) : null}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </Panel>
 
           <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
@@ -257,7 +258,7 @@ function KitchenAnalyticsWorkspace() {
                 title="Daily kitchen trend"
                 right={<Timer className="h-4 w-4 text-primary" />}
               />
-              <table className="w-full min-w-[700px]">
+              <ResponsiveTable className="w-full min-w-[700px]">
                 <thead>
                   <tr>
                     <TH>Date</TH>
@@ -287,7 +288,7 @@ function KitchenAnalyticsWorkspace() {
                     </tr>
                   ) : null}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </Panel>
 
             <Panel>

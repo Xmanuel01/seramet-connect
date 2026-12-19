@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Download, FilePlus2, X } from "lucide-react";
 import { useState } from "react";
@@ -67,7 +68,7 @@ function JournalLines({ report, empty }: { report: FinanceLedger; empty: string 
   ];
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[720px]">
+      <ResponsiveTable className="w-full min-w-[720px]">
         <thead>
           <tr>
             {columns.map((name) => (
@@ -103,7 +104,7 @@ function JournalLines({ report, empty }: { report: FinanceLedger; empty: string 
             </tr>
           ))}
         </tbody>
-      </table>
+      </ResponsiveTable>
       {report.rows.length === 0 && <p className="p-5 text-[12px] text-muted-foreground">{empty}</p>}
     </div>
   );
@@ -272,7 +273,7 @@ export function ReceivablesPage() {
               title="Unpaid invoices"
               sub={`Dated up to ${dates.to}. Balances are as they stand today.`}
             />
-            <table className="w-full min-w-[640px]">
+            <ResponsiveTable className="w-full min-w-[640px]">
               <thead>
                 <tr>
                   {[
@@ -317,7 +318,7 @@ export function ReceivablesPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
             {!data.rows.length && (
               <p className="p-5 text-[12px] text-muted-foreground">No unpaid invoices.</p>
             )}
@@ -368,7 +369,7 @@ export function PayablesPage() {
               " Showing the first 200 bills; choose an earlier date to narrow the list."}
           </p>
           <Panel className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[700px]">
+            <ResponsiveTable className="w-full min-w-[700px]">
               <thead>
                 <tr>
                   {[
@@ -406,7 +407,7 @@ export function PayablesPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
             {!data.rows.length && (
               <p className="p-5 text-[12px] text-muted-foreground">
                 No supplier bills in this period.

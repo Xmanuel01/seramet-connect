@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useState, type FormEvent } from "react";
 import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { useAppContext } from "@/lib/app-context";
@@ -93,7 +94,7 @@ export function GlovoConnect({ centre }: { centre: ReturnType<typeof useSetupCen
       <Panel>
         <PanelHead title="Glovo" sub={`${connections.length} configured`} />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[480px]">
+          <ResponsiveTable className="w-full min-w-[480px]">
             <thead>
               <tr>
                 <TH>Store</TH>
@@ -121,7 +122,7 @@ export function GlovoConnect({ centre }: { centre: ReturnType<typeof useSetupCen
                 );
               })}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
         {!connections.length && (
           <p className="p-4 text-[13px] text-muted-foreground">No Glovo stores configured yet.</p>

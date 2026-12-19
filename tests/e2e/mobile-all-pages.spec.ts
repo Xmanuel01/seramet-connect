@@ -1,0 +1,136 @@
+import { test, expect } from "@playwright/test";
+import { readFileSync, readdirSync } from "node:fs";
+
+const fixture = JSON.parse(readFileSync(".seramet/e2e-fixture.json", "utf8"));
+const staticRoutes = [
+  ...new Set(
+    readdirSync("src/routes")
+      .filter((name) => name.endsWith(".tsx"))
+      .flatMap((name) =>
+        [
+          ...readFileSync("src/routes/" + name, "utf8").matchAll(/createFileRoute\("([^"$]+)"\)/g),
+        ].map((match) => match[1]!),
+      )
+      .filter((path) => !["/login", "/staff-login", "/pos-login", "/register"].includes(path)),
+  ),
+];
+
+test("all static application routes fit phone widths and retain desktop navigation", async ({
+  browser,
+}) => {
+  test.setTimeout(600_000);
+  if (
+    process.env.CI !== "true" ||
+    process.env.SERAMET_E2E !== "true" ||
+    process.env.SERAMET_E2E_BASE_URL ||
+    !/^e2e-[a-f0-9-]+$/.test(fixture.tenantId)
+  ) {
+    throw new Error("Disposable loopback mobile acceptance only");
+  }
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    await context.route("**/api/seramet/**", (route) =>
+      route.continue({
+        headers: {
+          ...route.request().headers(),
+          authorization: `Bearer ${fixture.managerAccessToken}`,
+          "x-seramet-tenant-id": fixture.tenantId,
+          "x-seramet-branch-id": fixture.firstBranchId,
+        },
+      }),
+    );
+    const page = await context.newPage();
+    await page.goto("/login?account=1");
+    await page.evaluate((f) => {
+      sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+      localStorage.setItem("seramet.session.tenant-id", f.tenantId);
+      localStorage.setItem("seramet.session.user-id", f.userId);
+      localStorage.setItem(
+        "seramet.session.branch-scope.v2",
+        JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
+      );
+    }, fixture);
+    const failures: string[] = [];
+    for (const path of [...staticRoutes, "/items/E2E-001"]) {
+      try {
+        await page.goto(path, { timeout: 20_000 });
+        await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible({
+          timeout: 12_000,
+        });
+        await expect(page.locator("main")).toBeVisible();
+        await expect(page.getByText("This page didn't load", { exact: true })).toHaveCount(0);
+        for (const width of [320, 390, 430]) {
+          await page.setViewportSize({ width, height: 844 });
+          await expect
+            .poll(
+              () =>
+                page.evaluate(
+                  () =>
+                    document.documentElement.scrollWidth <= innerWidth + 1 &&
+                    [...document.querySelectorAll("main.seramet-mobile-main")].every(
+                      (main) => main.scrollWidth <= main.clientWidth + 1,
+                    ),
+                ),
+              { timeout: 3000, message: `${path} at ${width}px` },
+            )
+            .toBe(true);
+        }
+        await expect(page.getByRole("navigation", { name: "Mobile shortcuts" }))
+          .toBeVisible({ timeout: 3000 })
+          .catch(async (error) => {
+            // Bare POS has its own order/menu nav; no extra tab bar should cover its actions.
+            if (new URL(page.url()).pathname !== "/pos") throw error;
+            await expect(page.getByRole("navigation", { name: "POS workspace" })).toBeVisible();
+          });
+        console.info("MOBILE", path, "PASS");
+      } catch (error) {
+        const message = `${path}: ${String(error).slice(0, 350)}`;
+        failures.push(message);
+        console.info("MOBILE", message);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.getByRole("navigation", { name: "Mobile shortcuts" })).toBeHidden();
+    await expect(page.getByRole("navigation", { name: "Main navigation" }).first()).toBeVisible();
+    expect(failures, failures.join("\n")).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("sign-in and public guest entry routes fit narrow phones", async ({ browser }) => {
+  if (
+    process.env.CI !== "true" ||
+    process.env.SERAMET_E2E !== "true" ||
+    process.env.SERAMET_E2E_BASE_URL
+  )
+    throw new Error("Disposable loopback mobile acceptance only");
+  const context = await browser.newContext({ viewport: { width: 320, height: 700 } });
+  try {
+    const page = await context.newPage();
+    for (const path of [
+      "/pos-login",
+      "/login?account=1",
+      "/staff-login",
+      "/register",
+      "/guest/" + fixture.tenantId,
+      "/guest/" + fixture.tenantId + "/menu",
+      "/guest/" + fixture.tenantId + "/reserve",
+      "/guest/" + fixture.tenantId + "/account",
+      "/guest/" + fixture.tenantId + "/track/invalid-token",
+      "/guest/" + fixture.tenantId + "/reservation/invalid-token",
+    ]) {
+      await page.goto(path);
+      await expect(page.locator("body")).toBeVisible();
+      await expect(page.getByText("This page didn't load", { exact: true })).toHaveCount(0);
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), {
+          message: path,
+        })
+        .toBe(true);
+    }
+  } finally {
+    await context.close();
+  }
+});

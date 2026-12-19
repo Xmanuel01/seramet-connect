@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -592,7 +593,7 @@ function DataTable({
   if (!rows.length) return <Empty text={empty} />;
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[680px]">
+      <ResponsiveTable className="w-full min-w-[680px]">
         <thead>
           <tr>
             {columns.map((column) => (
@@ -609,7 +610,7 @@ function DataTable({
             </tr>
           ))}
         </tbody>
-      </table>
+      </ResponsiveTable>
     </div>
   );
 }

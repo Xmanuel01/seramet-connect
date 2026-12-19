@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -155,7 +156,7 @@ function Feedback() {
               />
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full">
+                <ResponsiveTable className="w-full">
                   <thead>
                     <tr>
                       <TH>Submitted</TH>
@@ -224,7 +225,7 @@ function Feedback() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
             )}
           </Panel>

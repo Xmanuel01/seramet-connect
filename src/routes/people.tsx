@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { activeLocale } from "@/lib/currency";
 import { useEffect, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -185,7 +186,7 @@ function People() {
             }
           />
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px]">
+            <ResponsiveTable className="w-full min-w-[560px]">
               <thead>
                 <tr>
                   <TH>Employee</TH>
@@ -215,7 +216,7 @@ function People() {
                   </tr>
                 )}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         </Panel>
       )}

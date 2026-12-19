@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useEffect, useMemo, useState } from "react";
 import { Link2 } from "lucide-react";
 import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
@@ -191,7 +192,7 @@ export function UberEatsConnect({ centre }: { centre: ReturnType<typeof useSetup
           <p className="p-4 text-[13px] text-muted-foreground">No Uber Eats store linked yet.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px]">
+            <ResponsiveTable className="w-full min-w-[560px]">
               <thead>
                 <tr>
                   <TH>Uber store</TH>
@@ -216,7 +217,7 @@ export function UberEatsConnect({ centre }: { centre: ReturnType<typeof useSetup
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         )}
       </Panel>

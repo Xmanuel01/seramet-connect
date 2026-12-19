@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -189,7 +190,7 @@ function GiftCards() {
                 />
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full">
+                  <ResponsiveTable className="w-full">
                     <thead>
                       <tr>
                         <TH>Card</TH>
@@ -218,7 +219,7 @@ function GiftCards() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               )}
             </Panel>

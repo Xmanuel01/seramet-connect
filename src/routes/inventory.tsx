@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { AppShell } from "@/components/app/AppShell";
@@ -140,7 +141,7 @@ function InventoryOverview() {
             }
           />
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px]">
+            <ResponsiveTable className="w-full min-w-[720px]">
               <thead>
                 <tr>
                   <TH>Item</TH>
@@ -194,7 +195,7 @@ function InventoryOverview() {
                   </tr>
                 )}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         </Panel>
 

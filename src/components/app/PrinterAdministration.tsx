@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { discoverInstalledPrinters, type DiscoveredPrinter } from "@/lib/printer-discovery-client";
 import {
@@ -623,7 +624,7 @@ export function PrinterAdministration() {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table aria-label="Your printers" className="w-full text-left text-sm">
+            <ResponsiveTable aria-label="Your printers" className="w-full text-left text-sm">
               <thead>
                 <tr>
                   <TH>Name</TH>
@@ -696,7 +697,7 @@ export function PrinterAdministration() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         )}
         {mayManage && open && (
@@ -1110,7 +1111,7 @@ export function PrinterAdministration() {
                 </Btn>
                 {attempts.length > 0 && (
                   <div className="max-h-64 overflow-auto">
-                    <table className="w-full text-left text-sm">
+                    <ResponsiveTable className="w-full text-left text-sm">
                       <thead>
                         <tr>
                           <th>Updated</th>
@@ -1131,7 +1132,7 @@ export function PrinterAdministration() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
               </section>

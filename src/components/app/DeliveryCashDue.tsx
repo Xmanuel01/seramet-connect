@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useRef, useState } from "react";
 import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import {
@@ -171,7 +172,7 @@ export function DeliveryCashDue({
       <Panel>
         <PanelHead title="Rider cash due" />
         <div className="overflow-x-auto">
-          <table className="w-full text-left">
+          <ResponsiveTable className="w-full text-left">
             <thead>
               <tr>
                 <TH>Rider</TH>
@@ -197,7 +198,7 @@ export function DeliveryCashDue({
                 </tr>
               )}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       </Panel>
       <Panel>
@@ -305,7 +306,7 @@ export function DeliveryCashDue({
           sub={`Showing ${Math.min(handovers.length, 50)} of ${handovers.length} loaded handovers`}
         />
         <div className="overflow-x-auto">
-          <table className="w-full text-left">
+          <ResponsiveTable className="w-full text-left">
             <thead>
               <tr>
                 <TH>Order</TH>
@@ -334,7 +335,7 @@ export function DeliveryCashDue({
                 </tr>
               )}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       </Panel>
     </div>

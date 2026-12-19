@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -225,7 +226,7 @@ function PurchaseOrders() {
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px]">
+                <ResponsiveTable className="w-full min-w-[760px]">
                   <thead>
                     <tr>
                       <TH>Item</TH>
@@ -279,7 +280,7 @@ function PurchaseOrders() {
                       );
                     })}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">

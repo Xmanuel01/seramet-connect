@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "./ResponsiveTable";
 import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -5,10 +6,12 @@ export function Tabs({ tabs, children }: { tabs: string[]; children?: (t: string
   const [active, setActive] = useState(tabs[0] ?? "");
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-1 border-b border-border">
+      <div className="seramet-tab-strip flex flex-wrap items-center gap-1 border-b border-border">
         {tabs.map((t) => (
           <button
             key={t}
+            type="button"
+            aria-pressed={active === t}
             onClick={() => setActive(t)}
             className={cn(
               "-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors",
@@ -27,7 +30,7 @@ export function Tabs({ tabs, children }: { tabs: string[]; children?: (t: string
 }
 
 export function Toolbar({ children }: { children: ReactNode }) {
-  return <div className="mb-3 flex flex-wrap items-center gap-2">{children}</div>;
+  return <div className="seramet-toolbar mb-3 flex flex-wrap items-center gap-2">{children}</div>;
 }
 
 export function SearchInput({
@@ -46,7 +49,7 @@ export function SearchInput({
       onChange={(event) => onChange(event.target.value)}
       aria-label={placeholder}
       placeholder={placeholder}
-      className="h-9 w-full max-w-xs rounded-md border border-border bg-card px-3 text-[13px] outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring/40"
+      className="seramet-search-field h-9 w-full max-w-xs rounded-md border border-border bg-card px-3 text-[13px] outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring/40"
     />
   );
 }
@@ -64,7 +67,10 @@ export function DataTable({
     <>
       {mobileCards && <div className="grid gap-3 md:hidden">{mobileCards}</div>}
       <div className={cn("overflow-x-auto", mobileCards && "hidden md:block")}>
-        <table className="w-full min-w-[720px]">
+        <ResponsiveTable
+          mobileMode={mobileCards ? "matrix" : "auto"}
+          className="w-full min-w-[720px]"
+        >
           <thead>
             <tr>
               {cols.map((c) => {
@@ -85,7 +91,7 @@ export function DataTable({
             </tr>
           </thead>
           <tbody>{children}</tbody>
-        </table>
+        </ResponsiveTable>
       </div>
     </>
   );
