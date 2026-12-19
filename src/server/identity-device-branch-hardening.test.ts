@@ -525,7 +525,8 @@ describe.sequential("identity, device and branch hardening", () => {
       new_tenant: provisioned.tenantId,
       access: 1,
     });
-    const after = await service.listBrandsAndBranches();
+    // Seen from all-branch scope, the business has both branches.
+    const after = await new OnboardingService(db, owner, {}).listBrandsAndBranches();
     expect(after.branches.map((branch) => branch.id).sort()).toEqual(
       [provisioned.branchId, created.id].sort(),
     );
