@@ -50,7 +50,7 @@ returns, and `synchronous=FULL` means the commit is on disk by then.
 - Business record ids keep the engine's readable format with the installation namespace:
   `ORD-LXXXXXXX-00001`, `BILL-LXXXXXXX-00001`, `PAY-…`, `REC-…`, `JE-…`. The cloud keeps `ORD-00001`.
 - The record id is also the number shown to the customer, as it is in the cloud today. Phase 3
-  does not introduce a separate customer-facing number series (TD-PNNN-DOCUMENT-NUMBERS); the
+  does not introduce a separate customer-facing number series (TD-370-DOCUMENT-NUMBERS); the
   namespace makes the local series unique and offline-safe.
 
 ## Outcomes the POS sees

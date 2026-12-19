@@ -1,6 +1,6 @@
 # Hybrid programme Phase 3: local runtime, embedded database and offline transaction engine
 
-Owner request: Manuel, 2026-12-19 ("Phase 3 implementation directive"). Pull request: PR #PNNN.
+Owner request: Manuel, 2026-12-19 ("Phase 3 implementation directive"). Pull request: PR #370.
 Branch: `feature/hybrid-phase-3-local-runtime`. This document set is the implementation record.
 It is not permission to merge, deploy, apply migrations to the live database or switch any
 restaurant to hybrid operation.

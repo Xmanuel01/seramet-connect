@@ -34,7 +34,7 @@ spooler transports.
 
 Node.js 22.16 or later (x64), with the built-in `node:sqlite` module. The runtime is TypeScript
 in `src/local-runtime/`, bundled with `rolldown` (Vite 8's bundler, already installed through `vite`; not a new
-dependency, but imported directly by the build script, see TD-PNNN-BUILD-ROLLDOWN) into
+dependency, but imported directly by the build script, see TD-370-BUILD-ROLLDOWN) into
 `.seramet/local-runtime/seramet-runtime.mjs` (`npm run local-runtime:build`) together with the
 migrations and the Windows scripts. No new npm dependency is added. Electron is not used: the POS
 stays a web application in the browser, which already exists, and the runtime has no UI.

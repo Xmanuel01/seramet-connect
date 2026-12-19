@@ -36,7 +36,7 @@ commit, per-restaurant positions on the read-model row, and the cloud sync API f
 installations. See [Phase 2 architecture and ADRs](hybrid/phase-2/ARCHITECTURE.md). Open
 boundary question: which non-transaction modules publish events, and how (TD-366-EVENT-COVERAGE).
 
-Phase 3 (PR #PNNN, 2026-12-19): a Node.js local runtime with embedded SQLite runs the same
+Phase 3 (PR #370, 2026-12-19): a Node.js local runtime with embedded SQLite runs the same
 authoritative commit path (`commitMutation`, `applyServerMutation`, `TransactionEngine`) on the
 till, behind a loopback API, with single-authority epochs and fencing, offline PIN sign-in,
 local printing and a held outbound queue. The cloud gains only read-only snapshot routes. See

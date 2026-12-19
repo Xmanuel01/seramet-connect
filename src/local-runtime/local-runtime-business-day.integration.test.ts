@@ -70,7 +70,7 @@ function sequence(seed: number) {
 }
 
 // Each basket holds distinct items. Two lines that consume the same stock in one order trip the
-// existing one-movement-per-order index in the cloud and on the till alike (KI-PNNN-STOCK-REFERENCE).
+// existing one-movement-per-order index in the cloud and on the till alike (KI-370-STOCK-REFERENCE).
 function lines(random: () => number, prefix: string) {
   const count = 1 + Math.floor(random() * 3);
   const start = Math.floor(random() * menu.length);

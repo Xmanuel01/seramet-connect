@@ -73,20 +73,20 @@ to make it pass; existing tests run unchanged (`seramet-api*`, `full-day-of-sale
 ## Known limitations
 
 1. **Not verified on Windows**: service registration, ACLs, DPAPI, spooler and USB printing,
-   restart policy (TD-PNNN-WINDOWS-CERT).
+   restart policy (TD-370-WINDOWS-CERT).
 2. **POS screens still call only the cloud.** The routing rules exist and are tested but are not
    wired in; the offline POS shell (TanStack Start SSR app) is not served locally. Without these
-   a cashier cannot yet use the till offline from the existing screens (TD-PNNN-UI-ROUTING).
+   a cashier cannot yet use the till offline from the existing screens (TD-370-UI-ROUTING).
 3. **No upload.** Local commits are HELD. Bidirectional sync is not complete (Phase 4).
 4. **Local authority is refused in production** by design; production restaurants are unaffected
    and cannot use offline selling yet.
 5. **Memory after load** 176–180 MiB RSS after 300 open orders, above the 150 MB idle target;
-   idle is about 80 MiB (TD-PNNN-MEMORY). Commit latency grows with the open working set
-   (TD-PNNN-WORKING-SET).
+   idle is about 80 MiB (TD-370-MEMORY). Commit latency grows with the open working set
+   (TD-370-WORKING-SET).
 6. **Engine money uses JavaScript numbers in major units** with rounding helpers, the same in the
-   cloud and on the till; moving to integer minor units is a cloud-wide change (TD-PNNN-ENGINE-MONEY).
+   cloud and on the till; moving to integer minor units is a cloud-wide change (TD-370-ENGINE-MONEY).
 7. **Customer-facing numbers equal record ids** (namespaced); no separate preallocated document
-   ranges (TD-PNNN-DOCUMENT-NUMBERS). Needs the owner's decision on eTIMS-compatible numbering.
+   ranges (TD-370-DOCUMENT-NUMBERS). Needs the owner's decision on eTIMS-compatible numbering.
 8. **Printing**: text ESC/POS KOT, BOT and receipts only; invoices, delivery notes, reports,
    logos and printer availability probing are not wired; no physical printer tested.
 9. **Not offline**: day close, period close, procurement, production batches, payroll,
@@ -95,11 +95,11 @@ to make it pass; existing tests run unchanged (`seramet-api*`, `full-day-of-sale
     on the till.
 11. **Live database not encrypted at rest** (backups are). BitLocker recommended.
 12. **Stock reference defect (pre-existing, cloud too)**: an order producing two stock movements
-    cannot settle (KI-PNNN-STOCK-REFERENCE). No production recipes use this path today.
+    cannot settle (KI-370-STOCK-REFERENCE). No production recipes use this path today.
 13. **No negative-stock policy** setting (engine floors stock at zero).
-14. **Retention**: local inbound event rows and HELD outbound rows are not pruned (TD-PNNN-LOCAL-RETENTION).
-15. **Backup key** lives only in the till's secret store (TD-PNNN-BACKUP-KEY).
-16. **Build** imports `rolldown` transitively through Vite (TD-PNNN-BUILD-ROLLDOWN).
+14. **Retention**: local inbound event rows and HELD outbound rows are not pruned (TD-370-LOCAL-RETENTION).
+15. **Backup key** lives only in the till's secret store (TD-370-BACKUP-KEY).
+16. **Build** imports `rolldown` transitively through Vite (TD-370-BUILD-ROLLDOWN).
 17. `node:sqlite` prints an experimental warning on Node 22.
 
 ## Readiness assessment

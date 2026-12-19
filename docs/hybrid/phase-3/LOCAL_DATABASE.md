@@ -35,23 +35,23 @@ It is opened only by the runtime process; no network listener exposes it.
 
 ### Local infrastructure tables
 
-| Table                                        | Purpose                                                                                                                             | Retention                                      |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `local_installation`                         | Tenant, branch, device, record namespace, cloud URL, state (BOOTSTRAPPING, READY, SUSPENDED), bootstrap head                        | Single row                                     |
-| `local_bootstrap_progress`                   | Resumable bootstrap cursor per table and for the working set                                                                        | Until re-bootstrap                             |
-| `local_sync_state`                           | Inbound checkpoint, cloud head, configuration revision, backoff state                                                               | Single row                                     |
-| `local_inbound_events`                       | One row per received event: de-duplication, outcome (APPLIED, ALREADY_CURRENT, DEFERRED_LOCAL_AUTHORITY, NOT_VISIBLE, UNKNOWN_TYPE) | Kept; no pruning yet (TD-PNNN-LOCAL-RETENTION) |
-| `local_authority`, `local_authority_history` | Current mode, epoch and fencing token; every change with actor and reason                                                           | History kept                                   |
-| `local_outbound_commands`                    | The durable upload queue: one row per local commit with epoch, token, payload hash, revision span, event span; status HELD          | Kept until Phase 4 uploads and confirms        |
-| `local_owned_records`                        | Records created by this installation; only these may be changed locally                                                             | Kept                                           |
-| `local_sessions`, `local_login_throttle`     | Keyed session hashes; PIN failure counters and locks                                                                                | Sessions deleted 7 days after expiry           |
-| `local_staff_authorisation`                  | When each person's access was last confirmed by the cloud                                                                           | Replaced on refresh                            |
-| `local_audit_log`                            | Sign-ins, authority changes, refusals, restores, print reviews                                                                      | Kept                                           |
-| `local_payment_references`                   | Offline M-Pesa/card references, MANUALLY_RECORDED_UNVERIFIED, unique per (method, normalised reference)                             | Kept                                           |
-| `local_documents`                            | Orders, bills, receipts issued locally with `fiscal_status` NOT_SUBMITTED                                                           | Kept                                           |
-| `local_print_jobs`                           | Durable print queue with de-duplication key and status                                                                              | Kept                                           |
-| `local_backups`, `local_restore_fence`       | Backup catalogue; the last restore and its high-water mark                                                                          | Kept                                           |
-| `local_recovery_log`                         | Stale locks, interrupted print jobs, restores                                                                                       | Kept                                           |
+| Table                                        | Purpose                                                                                                                             | Retention                                     |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `local_installation`                         | Tenant, branch, device, record namespace, cloud URL, state (BOOTSTRAPPING, READY, SUSPENDED), bootstrap head                        | Single row                                    |
+| `local_bootstrap_progress`                   | Resumable bootstrap cursor per table and for the working set                                                                        | Until re-bootstrap                            |
+| `local_sync_state`                           | Inbound checkpoint, cloud head, configuration revision, backoff state                                                               | Single row                                    |
+| `local_inbound_events`                       | One row per received event: de-duplication, outcome (APPLIED, ALREADY_CURRENT, DEFERRED_LOCAL_AUTHORITY, NOT_VISIBLE, UNKNOWN_TYPE) | Kept; no pruning yet (TD-370-LOCAL-RETENTION) |
+| `local_authority`, `local_authority_history` | Current mode, epoch and fencing token; every change with actor and reason                                                           | History kept                                  |
+| `local_outbound_commands`                    | The durable upload queue: one row per local commit with epoch, token, payload hash, revision span, event span; status HELD          | Kept until Phase 4 uploads and confirms       |
+| `local_owned_records`                        | Records created by this installation; only these may be changed locally                                                             | Kept                                          |
+| `local_sessions`, `local_login_throttle`     | Keyed session hashes; PIN failure counters and locks                                                                                | Sessions deleted 7 days after expiry          |
+| `local_staff_authorisation`                  | When each person's access was last confirmed by the cloud                                                                           | Replaced on refresh                           |
+| `local_audit_log`                            | Sign-ins, authority changes, refusals, restores, print reviews                                                                      | Kept                                          |
+| `local_payment_references`                   | Offline M-Pesa/card references, MANUALLY_RECORDED_UNVERIFIED, unique per (method, normalised reference)                             | Kept                                          |
+| `local_documents`                            | Orders, bills, receipts issued locally with `fiscal_status` NOT_SUBMITTED                                                           | Kept                                          |
+| `local_print_jobs`                           | Durable print queue with de-duplication key and status                                                                              | Kept                                          |
+| `local_backups`, `local_restore_fence`       | Backup catalogue; the last restore and its high-water mark                                                                          | Kept                                          |
+| `local_recovery_log`                         | Stale locks, interrupted print jobs, restores                                                                                       | Kept                                          |
 
 ## What data is held locally
 

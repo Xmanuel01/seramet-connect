@@ -46,11 +46,11 @@ commit; they measure orders without recipes.
   working state for every command, as it does in the cloud. In the benchmark the 300 orders are
   never closed, the worst case; a real shift closes most orders. The trend (p95 from about 22 ms
   for the first 100 to about 60 ms for the last 100) is the main performance risk for a busy
-  branch with many open tickets (TD-PNNN-WORKING-SET).
+  branch with many open tickets (TD-370-WORKING-SET).
 - **Memory after load exceeds 150 MB** (176–180 MiB RSS after 300 orders). The V8 heap grows with
   the working state and is not returned to the operating system immediately. Not investigated
   further in Phase 3: options are a heap limit (`--max-old-space-size`), smaller working-set
-  loads, or periodic process recycling at quiet times (TD-PNNN-MEMORY).
+  loads, or periodic process recycling at quiet times (TD-370-MEMORY).
 - `synchronous=FULL` was kept: it is the durable setting and its cost is included above.
 
 ## Cloud usage and savings

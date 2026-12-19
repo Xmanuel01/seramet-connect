@@ -67,10 +67,10 @@ cloud and arrive by sync), reporting beyond the branch working state.
   (`inventory_movements`) in the same commit; verified in the business-day test (44 movements,
   stock reduced by exactly the recipe quantities).
 - Stock never goes below zero in the engine (it floors at zero, as in the cloud). A configurable
-  negative-stock policy does not exist in today's engine and was not added (TD-PNNN-NEGATIVE-STOCK).
+  negative-stock policy does not exist in today's engine and was not added (TD-370-NEGATIVE-STOCK).
 - Stock receipts, transfers, counts, production batches and purchase orders stay cloud-only, so
   the till never competes with another branch or the warehouse for the same stock.
 - Known defect found while testing, **pre-existing in the cloud too**: an order whose recipes
   produce two stock movements (two lines consuming stock) cannot be settled, because a unique
-  index allows one stock movement per order reference (KI-PNNN-STOCK-REFERENCE). Production has
+  index allows one stock movement per order reference (KI-370-STOCK-REFERENCE). Production has
   no recipes in this path today (read-only check, 2026-12-19), so no live sale is affected.

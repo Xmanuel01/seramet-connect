@@ -245,14 +245,14 @@ Keep #353 unchanged and retarget this work to main after that release.
   a normal sale writes no event; Phase 2 resource query recorded before and after a pilot.
 
 
-## PRR-PNNN-LOCAL-RUNTIME — gate, open (2026-12-19, PR #PNNN)
+## PRR-370-LOCAL-RUNTIME — gate, open (2026-12-19, PR #370)
 
 - Hybrid Phase 3 adds the local runtime (`src/local-runtime/`), four read-only device-authenticated
   snapshot routes and pure moves in `seramet-api.ts`. **No migration**; schema stays 47. Merges only
   after #365, Phase 1 and #366.
 - Dormant on release: snapshot routes answer only enrolled installations (none exist); local
   transaction authority is refused for any installation configured as production.
-- Not a pilot gate yet: TD-PNNN-UI-ROUTING, TD-PNNN-WINDOWS-CERT and Phase 4 ingestion must close
+- Not a pilot gate yet: TD-370-UI-ROUTING, TD-370-WINDOWS-CERT and Phase 4 ingestion must close
   first ([Phase 4 requirements](hybrid/phase-3/PHASE_4_REQUIREMENTS.md)).
 - Acceptance on release: the four routes return 401 without a device credential; no change in
   commit statements for restaurants without installations (Phase 2 test still passes).

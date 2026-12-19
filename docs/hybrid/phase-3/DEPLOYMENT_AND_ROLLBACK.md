@@ -36,4 +36,4 @@
   backup ([backup](BACKUP_AND_RECOVERY.md)) or re-bootstrap a new installation if no local
   sales are at stake.
 - Lost credential: re-enrol (new installation).
-- Lost secret store: backups cannot be decrypted (TD-PNNN-BACKUP-KEY); re-bootstrap.
+- Lost secret store: backups cannot be decrypted (TD-370-BACKUP-KEY); re-bootstrap.

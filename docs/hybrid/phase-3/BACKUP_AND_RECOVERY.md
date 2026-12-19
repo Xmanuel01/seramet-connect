@@ -18,7 +18,7 @@
   database.
 
 The backup key must itself be kept: a backup cannot be decrypted without the secret store of
-the till that made it. Off-machine key escrow is a Phase 4/5 installer item (TD-PNNN-BACKUP-KEY).
+the till that made it. Off-machine key escrow is a Phase 4/5 installer item (TD-370-BACKUP-KEY).
 
 ## Restore (service stopped)
 

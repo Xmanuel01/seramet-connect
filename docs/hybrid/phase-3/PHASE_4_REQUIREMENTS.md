@@ -27,8 +27,8 @@ What must exist before any real restaurant trades on the local runtime, in depen
    on real till hardware; power-loss drills; signed installer and update channel (installer and
    updates may be Phase 5).
 8. **Events for remaining modules** (TD-366-EVENT-COVERAGE) where the till needs them.
-9. **Performance**: reduce per-command working-set loading (TD-PNNN-WORKING-SET) and bound memory
-   (TD-PNNN-MEMORY) before a busy branch pilots.
+9. **Performance**: reduce per-command working-set loading (TD-370-WORKING-SET) and bound memory
+   (TD-370-MEMORY) before a busy branch pilots.
 10. **Operational**: retention of local inbound events and uploaded outbound rows, backup key
     escrow, monitoring of HELD backlog age in the cloud.
 

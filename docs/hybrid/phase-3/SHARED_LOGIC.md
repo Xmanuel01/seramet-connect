@@ -41,7 +41,7 @@ The engine stores amounts as JavaScript numbers in major units and rounds with i
 the cloud and the till therefore round identically. The local runtime's own money fields
 (`local_payment_references.amount_minor`, drawer floats) are integer minor units. Moving the
 engine itself to integer minor units is a separate, cloud-wide change and is not part of Phase 3
-(TD-PNNN-ENGINE-MONEY).
+(TD-370-ENGINE-MONEY).
 
 ## Parity evidence
 
