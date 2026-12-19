@@ -200,3 +200,130 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
 }
+
+/* Mobile application chrome uses the existing Seramet semantic theme.
+   Keep desktop layout and bare POS workspaces unchanged. */
+.seramet-mobile-tabs {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .seramet-mobile-header {
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+    padding-left: max(0.75rem, env(safe-area-inset-left));
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+  }
+  .seramet-mobile-header button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .seramet-mobile-drawer {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .seramet-mobile-drawer nav button,
+  .seramet-mobile-drawer nav a > span {
+    min-height: 44px;
+  }
+  .seramet-mobile-main {
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+    padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
+  }
+  .seramet-mobile-tabs {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 35;
+    display: flex;
+    align-items: stretch;
+    border-top: 1px solid var(--border);
+    background: var(--card);
+    padding: 0.25rem max(0.25rem, env(safe-area-inset-right))
+      calc(0.25rem + env(safe-area-inset-bottom)) max(0.25rem, env(safe-area-inset-left));
+  }
+  .seramet-mobile-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 56px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 2px;
+    border-radius: var(--radius);
+    color: var(--muted-foreground);
+    font-size: 0.625rem;
+    font-weight: 600;
+    line-height: 1.15;
+    text-align: center;
+  }
+  .seramet-mobile-tab span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .seramet-mobile-tab-active {
+    color: var(--primary);
+    background: var(--accent);
+  }
+  .seramet-mobile-tab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .seramet-auth-mobile {
+    padding-top: max(1.5rem, env(safe-area-inset-top));
+    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  }
+  .seramet-auth-mobile input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seramet-mobile-tabs *,
+  .seramet-mobile-drawer * {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+@media print {
+  .seramet-mobile-tabs,
+  .seramet-mobile-install {
+    display: none !important;
+  }
+  .seramet-mobile-main {
+    padding-bottom: 0;
+  }
+}
+
+.seramet-pos-mobile-switch {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .seramet-mobile-pos {
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+  .seramet-mobile-pos[data-mobile-workspace="menu"] .seramet-pos-mobile-order,
+  .seramet-mobile-pos[data-mobile-workspace="order"] .seramet-pos-mobile-menu {
+    display: none;
+  }
+  .seramet-pos-mobile-switch {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 35;
+    display: flex;
+    gap: 0.5rem;
+    border-top: 1px solid var(--border);
+    background: var(--card);
+    padding: 0.5rem max(0.75rem, env(safe-area-inset-right))
+      calc(0.5rem + env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+  }
+}
+@media print {
+  .seramet-pos-mobile-switch {
+    display: none !important;
+  }
+}

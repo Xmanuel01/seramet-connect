@@ -230,3 +230,8 @@ Keep #353 unchanged and retarget this work to main after that release.
   Recheck resource use under comparable workload and validate physical printers separately.
 - Run 50297047404: disposable branch snapshot failed with SQLite lock. Added a bounded
   busy timeout to the read-only test connection; require a fresh two-terminal pass.
+
+
+### PR-367 — Mobile delivery verification
+
+Status: open; [#367](https://github.com/Xmanuel01/seramet-connect/issues/367), 2026-12-19, baseline `ea2630b8bc9c4cf584fc305a75c8703d3c9196e7`. The exact GitHub base was read through the connector; direct Git checkout in the execution environment failed certificate verification. Local targeted validation uses current changed files over an older available source snapshot, so exact-candidate full CI and real-device acceptance remain required. Do not merge or deploy until the exact candidate passes existing protection gates and representative mobile/desktop, POS, invitation and printing checks. APK signing, website artifact publishing and physical device installation have not been certified; no APK download link is exposed. Owner: mobile workstream; evidence required: exact head CI, screenshots/device install and invitation checks, signed artifact checksum, rollback instructions.

@@ -14,7 +14,7 @@ export function AuthShell({
   footer: ReactNode;
 }) {
   return (
-    <main className="min-h-screen bg-background px-4 py-8 text-foreground sm:py-14">
+    <main className="seramet-auth-mobile min-h-screen bg-background px-4 py-8 text-foreground sm:py-14">
       <div className="mx-auto w-full max-w-md">
         <Link to="/pos-login" className="mb-7 inline-flex" aria-label="Seramet sign in">
           <Logo />
