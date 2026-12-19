@@ -45,10 +45,14 @@ export type ConnectivitySnapshot = {
 };
 
 export function executionMode(snapshot: ConnectivitySnapshot): ExecutionMode {
-  if (!snapshot.localExecutionReleased || snapshot.localRuntime === "NOT_INSTALLED") return "CLOUD_ONLY";
+  if (!snapshot.localExecutionReleased || snapshot.localRuntime === "NOT_INSTALLED")
+    return "CLOUD_ONLY";
   if (snapshot.localAuthority !== "LOCAL_AUTHORITY") return "CLOUD_ONLY";
-  if (snapshot.localRuntime === "UNAVAILABLE" || snapshot.localDatabase === "FAILED") return "RECOVERY";
-  return snapshot.internet && snapshot.cloudApi === "AVAILABLE" ? "HYBRID_CONNECTED" : "HYBRID_DISCONNECTED";
+  if (snapshot.localRuntime === "UNAVAILABLE" || snapshot.localDatabase === "FAILED")
+    return "RECOVERY";
+  return snapshot.internet && snapshot.cloudApi === "AVAILABLE"
+    ? "HYBRID_CONNECTED"
+    : "HYBRID_DISCONNECTED";
 }
 
 /** Requests the local runtime serves, and its path for each. */
@@ -62,7 +66,11 @@ const localPaths: ReadonlyArray<[method: string, cloud: string, local: string]> 
 export type RouteDecision =
   | { target: "CLOUD"; url: string }
   | { target: "LOCAL"; url: string }
-  | { target: "REFUSE"; code: "CLOUD_REQUIRED_UNDER_LOCAL_AUTHORITY" | "LOCAL_RUNTIME_RECOVERY"; message: string };
+  | {
+      target: "REFUSE";
+      code: "CLOUD_REQUIRED_UNDER_LOCAL_AUTHORITY" | "LOCAL_RUNTIME_RECOVERY";
+      message: string;
+    };
 
 export function routeRequest(input: {
   mode: ExecutionMode;
@@ -83,7 +91,10 @@ export function routeRequest(input: {
   const [path, query = ""] = input.cloudPath.split("?");
   const local = localPaths.find(([method, cloud]) => method === input.method && cloud === path);
   if (local && (input.method !== "POST" || input.locallyEligible))
-    return { target: "LOCAL", url: `${input.localBaseUrl.replace(/\/$/, "")}${local[2]}${query ? `?${query}` : ""}` };
+    return {
+      target: "LOCAL",
+      url: `${input.localBaseUrl.replace(/\/$/, "")}${local[2]}${query ? `?${query}` : ""}`,
+    };
   // Everything the local runtime does not run would race its records if sent to the cloud for
   // this branch now; reads that the cloud alone holds (reports, settings) may still go there.
   if (input.method !== "GET")
