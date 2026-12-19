@@ -159,6 +159,8 @@ async function trade(input: {
   cashier: string;
   supervisorToken?: string;
   openDrawer?: boolean;
+  /** Held orders, served marks and a cash refund, for the full-session test. */
+  extras?: boolean;
 }) {
   const run = runner();
   const random = sequence(input.seed);
@@ -175,14 +177,46 @@ async function trade(input: {
       },
     });
   const settled: string[] = [];
+  const held: string[] = [];
+  const settle = async (orderId: string, state: TransactionState) => {
+    const order = state.orders.find((row) => row.id === orderId)!;
+    const billed = await run(input.token, "requestBillWithDraft", {
+      orderId,
+      draft: draft(order.channel, input.cashier, order.lines as never),
+    });
+    const bill = billed.state.bills.find((row) => row.orderIds.includes(orderId))!;
+    const paid = await run(input.token, "settleInvoice", {
+      input: {
+        tenantId: cloud.tenantId,
+        invoiceId: bill.id,
+        paymentMethodId: "cash",
+        amount: bill.total + (random() > 0.6 ? 500 : 0),
+      },
+    });
+    settled.push(bill.id);
+    return paid.state;
+  };
   for (let index = 0; index < input.orders; index += 1) {
     const channel = ["DINE_IN", "TAKEAWAY", "DELIVERY"][index % 3]!;
+    if (input.extras && index % 9 === 4) {
+      // A held order (a table that will order more later), released and paid at the end.
+      const parked = await run(input.token, "holdOrder", {
+        draft: draft(channel, input.cashier, basket(random, `${input.seed}-${index}`)),
+      });
+      held.push(parked.orderId!);
+      continue;
+    }
     const placed = await run(input.token, "upsertAndSendKitchen", {
       draft: draft(channel, input.cashier, basket(random, `${input.seed}-${index}`)),
     });
     const orderId = placed.orderId!;
     if (random() < 0.1 && input.supervisorToken) {
       await run(input.supervisorToken, "cancelOrder", { orderId, input: { reason: "Guest left" } });
+      continue;
+    }
+    if (input.extras && index % 5 === 0) await run(input.token, "markOrderServed", { orderId });
+    if (input.extras) {
+      await settle(orderId, placed.state);
       continue;
     }
     const order = placed.state.orders.find((row) => row.id === orderId)!;
@@ -201,7 +235,44 @@ async function trade(input: {
     });
     settled.push(bill.id);
   }
-  return { settled };
+  let last: TransactionState | undefined;
+  for (const orderId of held) {
+    const released = await run(input.token, "releaseHeldOrder", { orderId });
+    const sent = await run(input.token, "sendToKitchen", { orderId }).catch(() => released);
+    last = await settle(orderId, sent.state);
+  }
+  let refunded: string | undefined;
+  if (input.extras && input.supervisorToken && settled.length) {
+    // A cash refund: requested by the cashier, approved and paid out by the supervisor.
+    const state = last ?? (await localStateOf());
+    const receipt = state.receipts.find((row) => row.invoiceId === settled[0])!;
+    const requested = await run(input.token, "requestRefund", {
+      input: {
+        tenantId: cloud.tenantId,
+        branchId: cloud.branchId,
+        branch: receipt.branch,
+        orderId: receipt.orderId,
+        invoiceId: receipt.invoiceId,
+        receiptId: receipt.id,
+        amount: 200,
+        method: "CASH",
+        reason: "Dish sent back cold",
+        requestedBy: input.cashier,
+        requestKey: `refund-${input.seed}`,
+      },
+    });
+    refunded = requested.state.refunds.find((row) => row.invoiceId === receipt.invoiceId)!.id;
+    await run(input.supervisorToken, "approveRefund", {
+      refundId: refunded,
+      branchId: cloud.branchId,
+    });
+    await run(input.supervisorToken, "payOutRefund", { refundId: refunded });
+  }
+  return { settled, held, refunded };
+}
+
+async function localStateOf() {
+  return core.transactions.repository.loadState(cloud.tenantId);
 }
 
 async function cloudState() {
@@ -280,13 +351,20 @@ describe("cloud-issued authority and upload", () => {
     const supervisorToken = (await core.auth.signInWithPin({ userId: "user-peter", pin: "7391" }))
       .token;
     const started = performance.now();
-    const { settled } = await trade({
+    const {
+      settled,
+      held: parked,
+      refunded,
+    } = await trade({
       orders: 40,
       seed: 42,
       token,
       cashier: "user-amina",
       supervisorToken,
+      extras: true,
     });
+    expect(parked.length).toBeGreaterThan(0);
+    expect(refunded).toBeDefined();
     const tradingMs = performance.now() - started;
     const held = upload.pending().held;
     expect(held).toBeGreaterThan(100);
@@ -295,8 +373,24 @@ describe("cloud-issued authority and upload", () => {
     cloud.network.offline = false;
     const requestsBefore = cloud.network.requests;
     const uploadStarted = performance.now();
+    const cpuBefore = process.cpuUsage();
+    // Count cloud database statements prepared during the upload (each runs once).
+    const realPrepare = cloud.db.prepare.bind(cloud.db);
+    let statements = 0;
+    cloud.db.prepare = ((query: string) => {
+      statements += 1;
+      return realPrepare(query);
+    }) as typeof cloud.db.prepare;
     const outcome = await upload.runOnce();
     const uploadMs = performance.now() - uploadStarted;
+    // Till and cloud share this process in the test, so this is an upper bound for either.
+    const uploadCpu = process.cpuUsage(cpuBefore);
+    const rssMb = Math.round(process.memoryUsage().rss / 1_048_576);
+    cloud.db.prepare = realPrepare;
+    // An idle till with nothing to send: requests per pass.
+    const idleBefore = cloud.network.requests;
+    expect((await upload.runOnce()).kind).toBe("idle");
+    const idleRequests = cloud.network.requests - idleBefore;
     expect(outcome.kind).toBe("uploaded");
     expect(upload.pending().held).toBe(0);
     const rejected = core.database.all(
@@ -375,6 +469,14 @@ describe("cloud-issued authority and upload", () => {
             uploadMs: Math.round(uploadMs),
             uploadMsPerCommand: Number((uploadMs / held).toFixed(2)),
             uploadRequests: cloud.network.requests - requestsBefore,
+            cloudStatements: statements,
+            cloudStatementsPerCommand: Number((statements / held).toFixed(1)),
+            idleRequestsPerPass: idleRequests,
+            uploadCpuMs: Math.round((uploadCpu.user + uploadCpu.system) / 1000),
+            processRssMb: rssMb,
+            localDatabaseBytes: core.database.get<{ n: number }>(
+              "SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()",
+            )?.n,
             stats: upload.stats,
           },
           null,
@@ -580,6 +682,72 @@ describe("failure drills", () => {
         draft: draft("DINE_IN", "user-amina", basket(sequence(3), "after")),
       }),
     ).rejects.toThrow();
+  }, 120_000);
+});
+
+describe("a month closed in the cloud while the till traded offline", () => {
+  it("holds the late sales and everything after them, then accepts them once finance reopens", async () => {
+    const { held } = await offlineSession(3, 31);
+    const businessDate = businessDates(await localState())[0]!;
+    const month = businessDate.slice(0, 7);
+    const stamp = new Date().toISOString();
+    await cloud.db
+      .prepare(
+        `INSERT INTO period_closes (tenant_id,branch_id,period_start,period_end,status,closed_by,closed_at,snapshot_json)
+         VALUES (?,?,?,?,'CLOSED','Finance',?,'{}')`,
+      )
+      .bind(cloud.tenantId, cloud.branchId, `${month}-01`, `${month}-31`, stamp)
+      .run();
+
+    cloud.network.offline = false;
+    expect((await uploader().runOnce()).kind).toBe("uploaded");
+    const conflicts = await openConflicts();
+    const outcomes = await cloud.db
+      .prepare(
+        "SELECT outcome, COUNT(*) AS n FROM hybrid_ingested_commands WHERE tenant_id=? GROUP BY outcome",
+      )
+      .bind(cloud.tenantId)
+      .all<{ outcome: string; n: number }>();
+    const byOutcome = Object.fromEntries(
+      (outcomes.results ?? []).map((row) => [row.outcome, Number(row.n)]),
+    );
+    // Nothing was posted into the closed month, nothing was dropped, nothing failed the batch.
+    expect(conflicts.some((row) => row["type"] === "CLOSED_PERIOD")).toBe(true);
+    expect((byOutcome["QUARANTINED"] ?? 0) + (byOutcome["BLOCKED"] ?? 0)).toBeGreaterThan(0);
+    expect(
+      (byOutcome["ACCEPTED"] ?? 0) + (byOutcome["QUARANTINED"] ?? 0) + (byOutcome["BLOCKED"] ?? 0),
+    ).toBe(held);
+    expect(
+      (await hybridClosingBlockers(cloud.db, cloud.tenantId, cloud.branchId, businessDate)).map(
+        (row) => row.code,
+      ),
+    ).toContain("COMMANDS_HELD_FOR_REVIEW");
+
+    // Finance reopens the month with a reason; one retry releases the held sale and its followers.
+    await cloud.db
+      .prepare("UPDATE period_closes SET status='REOPENED' WHERE tenant_id=? AND branch_id=?")
+      .bind(cloud.tenantId, cloud.branchId)
+      .run();
+    const first = conflicts.find((row) => row["type"] === "CLOSED_PERIOD")!;
+    const retried = await admin(`conflicts/${String(first["id"])}/resolve`, "POST", {
+      action: "RETRY",
+      reason: "Month reopened by finance for the outage sales",
+    });
+    expect(retried.status).toBe(200);
+    for (const conflict of await openConflicts())
+      await admin(`conflicts/${String(conflict["id"])}/resolve`, "POST", {
+        action: "RETRY",
+        reason: "Month reopened by finance for the outage sales",
+      });
+    expect(await openConflicts()).toEqual([]);
+    expect(
+      await scalar(
+        "SELECT COUNT(*) FROM hybrid_ingested_commands WHERE tenant_id=? AND outcome IN ('QUARANTINED','BLOCKED')",
+        cloud.tenantId,
+      ),
+    ).toBe(0);
+    expect(picked(await cloudState())).toEqual(picked(await localState()));
+    expect((await uploader().reconcile(businessDate)).status).toBe("BALANCED");
   }, 120_000);
 });
 
@@ -984,5 +1152,74 @@ describe("one writer per branch", () => {
         "SELECT COUNT(*) AS n FROM local_outbound_commands WHERE action='cancelOrder'",
       )?.n,
     ).toBe(0);
+  }, 120_000);
+});
+
+describe("cloud-only baseline", () => {
+  it("costs the cloud the same rules per command without a till (statement baseline)", async () => {
+    // The pre-hybrid path: the cloud runs the same sale itself. Used to compare cloud work per
+    // command with the replay path; nothing hybrid is granted here.
+    configureTransactionRecordIdNamespace(undefined);
+    const realPrepare = cloud.db.prepare.bind(cloud.db);
+    let statements = 0;
+    cloud.db.prepare = ((query: string) => {
+      statements += 1;
+      return realPrepare(query);
+    }) as typeof cloud.db.prepare;
+    let commands = 0;
+    const commit = async (action: string, payload: unknown) => {
+      commands += 1;
+      const key = randomUUID();
+      return cloud.cloudRepository.commitMutation({
+        actor: cloud.manager,
+        action,
+        payload,
+        idempotencyKey: `cloud-${key}`,
+        requestHash: `cloud-${key}`,
+        correlationId: `cloud-${key}`,
+      });
+    };
+    try {
+      await commit("openPaymentDrawer", {
+        input: {
+          tenantId: cloud.tenantId,
+          branchId: cloud.branchId,
+          employeeId: "user-peter",
+          openingFloatMinor: 500_000,
+          currency: "KES",
+          deviceId: "cloud-till",
+          actor: "user-peter",
+        },
+      });
+      const random = sequence(42);
+      for (let index = 0; index < 10; index += 1) {
+        const placed = await commit("upsertAndSendKitchen", {
+          draft: draft("DINE_IN", "user-peter", basket(random, `base-${index}`)),
+        });
+        const order = placed.state.orders.find((row) => row.id === placed.orderId)!;
+        const billed = await commit("requestBillWithDraft", {
+          orderId: order.id,
+          draft: draft(order.channel, "user-peter", order.lines as never),
+        });
+        const bill = billed.state.bills.find((row) => row.orderIds.includes(order.id))!;
+        await commit("settleInvoice", {
+          input: {
+            tenantId: cloud.tenantId,
+            invoiceId: bill.id,
+            paymentMethodId: "cash",
+            amount: bill.total,
+          },
+        });
+      }
+    } finally {
+      cloud.db.prepare = realPrepare;
+    }
+    expect(statements).toBeGreaterThan(0);
+    const resultsFile = process.env["SERAMET_PHASE4_BASELINE"];
+    if (resultsFile)
+      writeFileSync(
+        resultsFile,
+        JSON.stringify({ commands, statements, perCommand: statements / commands }, null, 2),
+      );
   }, 120_000);
 });

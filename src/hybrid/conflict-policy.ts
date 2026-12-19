@@ -132,7 +132,7 @@ export function conflictTypeForReplayError(error: { code?: string; message?: str
   const code = error.code ?? "";
   const message = error.message ?? "";
   if (
-    /PERIOD_CLOSED|DAY_CLOSED/.test(code) ||
+    /PERIOD_CLOSED|DAY_CLOSED|BUSINESS_DATE_CLOSED/.test(code) ||
     /PERIOD_CLOSED|closed business (period|day)|day is closed|period is closed/i.test(message)
   )
     return "CLOSED_PERIOD" as const;

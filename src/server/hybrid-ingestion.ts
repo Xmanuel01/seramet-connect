@@ -542,9 +542,13 @@ export class IngestionService {
           message: error.message.slice(0, 300),
         });
       }
-      if (error instanceof Error && /PERIOD_CLOSED/.test(error.message))
+      // The database refuses entries in a closed month (PERIOD_CLOSED) and changes to a closed
+      // day's invoices (BUSINESS_DATE_CLOSED): either holds the command, never fails the batch.
+      if (error instanceof Error && /PERIOD_CLOSED|BUSINESS_DATE_CLOSED/.test(error.message))
         return hold("CLOSED_PERIOD", {
-          code: "PERIOD_CLOSED",
+          code: /BUSINESS_DATE_CLOSED/.test(error.message)
+            ? "BUSINESS_DATE_CLOSED"
+            : "PERIOD_CLOSED",
           message: error.message.slice(0, 300),
         });
       if (error instanceof Error && error.name === "TransactionConflictError")
