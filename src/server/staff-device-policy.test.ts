@@ -107,6 +107,10 @@ describe("staff device and station policy", () => {
     expect((await applyStaffDevicePolicy(actor, db)).salesTerminal).toBe(false);
 
     owner("ACTIVE");
+    const pin = await applyStaffDevicePolicy({ ...actor, authLevel: "POS_PIN" }, db);
+    expect(pin.salesTerminal).toBe(false);
+    expect(pin.permissions).not.toContain(permissions.paymentsCollect);
+    expect(pin.permissions).not.toContain(permissions.ordersCreate);
     const active = await applyStaffDevicePolicy(actor, db);
     expect(active.salesTerminal).toBe(true);
     expect(active.permissions).toEqual(actor.permissions);

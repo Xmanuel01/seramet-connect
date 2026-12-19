@@ -57,13 +57,27 @@ describe("marketplace order alerts", () => {
   });
 
   it("reads nothing while hidden and catches up when shown", () => {
+    live("transactions");
     page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
     live("transactions");
     vi.advanceTimersByTime(3 * MARKETPLACE_ATTENTION_BACKSTOP_MS);
     expect(reads).toBe(1);
     page.visibilityState = "visible";
     page.dispatchEvent(new Event("visibilitychange"));
     expect(reads).toBe(2);
+  });
+
+  it("defers initial reads when mounted in the background", () => {
+    stop();
+    page.visibilityState = "hidden";
+    const load = vi.fn();
+    stop = watchMarketplaceAttention(load, { events, page });
+    vi.advanceTimersByTime(MARKETPLACE_ATTENTION_BACKSTOP_MS);
+    expect(load).not.toHaveBeenCalled();
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it("stops reading once closed", () => {

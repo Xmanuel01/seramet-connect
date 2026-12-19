@@ -1509,12 +1509,13 @@ export class PosIdentityService {
            AND (u.effective_from IS NULL OR u.effective_from<=?)
            AND (u.effective_until IS NULL OR u.effective_until>?)
          ORDER BY u.tenant_id,u.id
-         LIMIT ${ANY_DEVICE_CANDIDATE_LIMIT}`,
+         LIMIT ${ANY_DEVICE_CANDIDATE_LIMIT + 1}`,
       )
       .bind(normalizedIdentifier, normalizedIdentifier, stamp, stamp)
       .all<Record<string, unknown>>();
     const rows = candidates.results ?? [];
-    if (rows.length === 0) return { kind: "NONE" };
+    // Never authenticate from a truncated set: an unseen tenant could have the same PIN.
+    if (rows.length === 0 || rows.length > ANY_DEVICE_CANDIDATE_LIMIT) return { kind: "NONE" };
     let employee = rows[0]!;
     let refusal: "AMBIGUOUS" | "NO_BRANCH" | null = null;
     if (rows.length > 1) {
@@ -1524,7 +1525,9 @@ export class PosIdentityService {
         (row) => !row["locked_until"] || Date.parse(String(row["locked_until"])) <= Date.now(),
       );
       const matching: Record<string, unknown>[] = [];
-      for (const row of unlocked) {
+      // A locked match must not redirect that employee into a different business.
+      // loginEmployee enforces the lock before issuing any session.
+      for (const row of rows) {
         if (!row["hash_base64"]) continue;
         const correct = await verifyPin(pin, {
           algorithm: String(row["algorithm"]),

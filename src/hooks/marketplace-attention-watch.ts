@@ -22,16 +22,19 @@ export function watchMarketplaceAttention(
     if (!visible()) return;
     clearTimeout(soon);
     // One read per burst of events, not one per event.
-    soon = setTimeout(() => void load(), 1_000);
+    soon = setTimeout(() => {
+      if (visible()) void load();
+    }, 1_000);
   };
   const onLive = (event: Event) => {
     if ((event as CustomEvent<{ topic?: unknown } | undefined>).detail?.topic === "transactions")
       loadSoon();
   };
   const onVisible = () => {
+    clearTimeout(soon);
     if (host.page.visibilityState === "visible") void load();
   };
-  void load();
+  if (visible()) void load();
   const timer = setInterval(() => {
     if (visible()) void load();
   }, MARKETPLACE_ATTENTION_BACKSTOP_MS);

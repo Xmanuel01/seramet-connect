@@ -134,6 +134,37 @@ describe.sequential("staff sign-in on any device", () => {
     await expect(service.loginEmployee(undefined, "CASH-01", "602947")).rejects.toThrow(
       /more than one business/i,
     );
+    db.sqlite
+      .prepare("UPDATE employee_pin_credentials SET locked_until=? WHERE tenant_id=?")
+      .run(new Date(Date.now() + 60_000).toISOString(), second.owner.tenantId);
+    await expect(service.loginEmployee(undefined, "CASH-01", "602947")).rejects.toThrow(
+      /locked|more than one business/i,
+    );
+  }, 60_000);
+
+  it("never selects a business from a truncated identifier lookup", async () => {
+    const service = new PosIdentityService(db);
+    const owners = [];
+    for (let i = 0; i < 6; i++) {
+      const { owner, roleId } = await business(`shared${i}`);
+      await service.createEmployee(owner, employeeInput(roleId, owner.branchId));
+      owners.push(owner);
+    }
+    // Only the first and sixth match: checking the first five would issue a session.
+    const sorted = owners.sort((a, b) => a.tenantId.localeCompare(b.tenantId));
+    for (const owner of sorted.slice(1, 5)) {
+      const row = db.sqlite
+        .prepare("SELECT id FROM users WHERE tenant_id=? AND employee_code='CASH-01'")
+        .get(owner.tenantId) as { id: string };
+      await service.resetPin(owner, row.id, {
+        pin: "830275",
+        pinConfirmation: "830275",
+        reason: "Shared employee code test",
+      });
+    }
+    await expect(service.loginEmployee(undefined, "CASH-01", "602947")).rejects.toThrow(
+      /incorrect/i,
+    );
   }, 60_000);
 
   it("only says a branch is missing once the PIN is right", async () => {

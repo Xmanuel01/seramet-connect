@@ -165,7 +165,8 @@ export async function applyStaffDevicePolicy(
   // The active account owner may sell from any signed-in browser (owner decision, 30 Oct 2026).
   // Ownership is read from the authoritative record, never from role names or permissions,
   // so email-invited staff (e.g. cashier phones) still need an enrolled terminal.
-  const accountOwner = enrolledTerminal ? false : facts.accountOwner;
+  // A device-less employee PIN is not a full owner sign-in.
+  const accountOwner = actor.authLevel === "FULL" && facts.accountOwner;
   const salesTerminal = enrolledTerminal || accountOwner;
   const stationIds = facts.stationAccess.get(actor.branchId) ?? [];
   const active = facts.activeStations.filter((station) => station.branch_id === actor.branchId);
