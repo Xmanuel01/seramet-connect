@@ -97,6 +97,10 @@ export type ProductionRuntimeEnv = {
   // Plain variable: Seramet platform administrators as "tenantId:userId", comma separated.
   // Platform-wide email records need both this and the platform.email.view permission.
   SERAMET_PLATFORM_ADMINS?: string;
+  /** Hybrid sync event retention and credential lifetime overrides (docs/hybrid/phase-2). */
+  HYBRID_SYNC_MIN_RETENTION_HOURS?: string;
+  HYBRID_SYNC_MAX_RETENTION_DAYS?: string;
+  HYBRID_SYNC_CREDENTIAL_DAYS?: string;
   SERAMET_MALWARE_SCANNER?: MalwareScannerBinding;
   SERAMET_SCANNER_EVIDENCE_SECRET?: string;
   SERAMET_DATABASE_PROVIDER?: string;
