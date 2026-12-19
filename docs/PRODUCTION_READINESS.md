@@ -202,3 +202,10 @@ reference scanning on 58/80 mm hardware, and text fallback. Text devices
 print a reference in place of the QR. Reset a document and save to remove
 custom rows. Roll back code to the preceding approved build if required.
 Keep #353 unchanged and retarget this work to main after that release.
+
+## PRR-358-any-device-pin — ready for owner review, not released (2026-12-18, high)
+
+- PR [#358](https://github.com/Xmanuel01/seramet-connect/pull/358) is integrated in #359 as migration 0046 with `CURRENT_SCHEMA_VERSION` 46.
+- Release order: owner approves the exact commit; apply the migration with `npm run migrate:postgres` from a trusted machine; deploy the Worker immediately after. Between the two steps the running Worker reports the schema as ahead and fails its health check.
+- Production read on 2026-12-19 confirmed #315 migration checksums at 44/45; never replay these. Only 0046 is pending and requires explicit approval.
+- Rollback: redeploying the previous Worker needs the schema at its own expected version; the column change is backward compatible in data, but the exact version check is not. Plan a forward fix rather than a rollback.
