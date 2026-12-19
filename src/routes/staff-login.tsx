@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { InstallSeramet } from "@/components/app/InstallSeramet";
 import { AuthShell, authButtonClass, authInputClass } from "@/components/auth/AuthShell";
 import {
   authMutation,
@@ -88,9 +89,12 @@ function StaffLogin() {
       title={invitation ? "Choose your PIN" : pinSet ? "Your PIN is set" : "Staff account sign in"}
       subtitle={invitation ? "6 digits, used to sign in on the POS" : undefined}
       footer={
-        <Link to="/pos-login" className="font-semibold text-primary">
-          Back to employee PIN sign in
-        </Link>
+        <>
+          <Link to="/pos-login" className="font-semibold text-primary">
+            Back to employee PIN sign in
+          </Link>
+          {!invitation && <InstallSeramet className="mt-4" />}
+        </>
       }
     >
       {message && (
@@ -101,7 +105,7 @@ function StaffLogin() {
       {pinSet ? (
         <p className="text-sm">
           At the restaurant, sign in on the POS with your employee code and the PIN you just chose.
-          Keep your PIN to yourself.
+          Keep your PIN to yourself. You can install Seramet below after setting your PIN.
         </p>
       ) : invitation ? (
         <form className="grid gap-4" onSubmit={submit}>

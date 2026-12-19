@@ -352,3 +352,14 @@ Owner: POS and menu maintainers, #289 / #353. Review of 852a5eae found two relea
 - Release: consolidated in #359. Preserve the applied #315 migrations 0044/0045. Only migration 0046 is pending; require separate production approval and coordinated promotion.
 - Evidence: `src/server/staff-sign-in-any-device.test.ts` (8 tests), migration compiler tests, updated e2e sign-in tests; full `vitest run` (229 files, 2246 tests), `tsc`, eslint passed locally; `npm run migrate:postgres` applied 0001 to 0044 on a fresh Postgres 16 and a sign-in without a till was checked against it.
 - Acceptance: on production after release, a staff member signs in with email or code and PIN on a phone that isn't a till and lands on attendance; the same person on the enrolled till can still sell; five wrong PINs lock the account.
+
+### KI-367-NARROW — Four narrow-phone routes overflow
+
+- Date: 2026-12-19; priority P1 mobile UX; owner mobile workstream [#367](https://github.com/Xmanuel01/seramet-connect/issues/367).
+- Verified on `890b8288`, [browser run 50474101136](https://github.com/Xmanuel01/seramet-connect/actions/runs/50474101136): `/general-ledger`, `/daily-sales-journal` (redirect), `/seramet-printers`, and `/settings` exceed document or main width at 320px; 104 other addresses passed all checked widths. The log did not identify offending elements.
+- Candidate remediation: constrain implicit grid columns and form minimum widths, ledger account selector, settings nav grid and printer controls/previews in `src/styles.css`, `src/finance/FinancialReports.tsx`, `src/routes/settings.tsx`, `src/routes/seramet-printers.tsx` and printing form components. Added failure element geometry diagnostic. Status: fix proposed in PR #368, exact-head CI pending; do not mark fixed until all four pass.
+
+### KI-367-WORKER-FIXTURE — Foreign-key errors in disposable browser run
+
+- Date: 2026-12-19; priority P1 investigation; owner backend workstream [#367](https://github.com/Xmanuel01/seramet-connect/issues/367). Verified in [browser run 50474101136](https://github.com/Xmanuel01/seramet-connect/actions/runs/50474101136) at `890b8288`: development worker jobs repeatedly reported SQLite FOREIGN KEY constraint failed during the full disposable suite. The logs alone do not demonstrate a production regression or identify the underlying relation.
+- Status open, no production data or transaction edits in mobile PR. Investigate job payload and seed/foreign-key relation in a disposable fixture, verify exact failing command and retry behavior, rectify root cause in the appropriate backend scope, and demonstrate clean job execution in CI before promotion.

@@ -47,3 +47,11 @@ gate hourly recalculations on change events where the owner approves
 (TD-312-hourly-recalculations); decide summary sends inside the sweep (TD-312-summary-dispatch);
 slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after deploy
 (PRR-312-hyperdrive-budget).
+
+
+### ROADMAP-367 — Mobile application delivery and page certification
+
+- Date: 2026-12-19. Owner: mobile experience workstream, [#367](https://github.com/Xmanuel01/seramet-connect/issues/367). Baseline: `ea2630b8bc9c4cf584fc305a75c8703d3c9196e7`.
+- Status: implemented shared adaptive presentation and page-specific refinements on PR #368; browser/device acceptance remains open. The original semantic theme, permissions, desktop layout and hybrid boundaries are retained. See [mobile coverage](mobile-experience.md).
+- Outstanding: rerun all-route browser audit after addressing four 320px findings in the first real CI run (KI-367-NARROW); real-phone install and invitation acceptance, signed Android APK and website distribution (no artifact exists yet). The iPhone install path is the existing web manifest and home-screen web app, not a native application. No offline capability or successful native installation is implied by this UI work.
+- Acceptance: 320–430px viewport and tablet coverage, representative role tests, unchanged desktop/printing/financial behaviours, physical iOS and Android install and launch, invitation tokens consumed only by existing authorised flow, signed APK verified before publication. Do not alter the six-phase hybrid programme.

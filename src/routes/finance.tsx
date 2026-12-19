@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
@@ -160,7 +161,7 @@ function FinanceOverview() {
       {management.status === "ready" && control && control.channels.length > 0 && (
         <Panel className="mt-4 overflow-x-auto">
           <PanelHead title="Profit by channel" sub={liveLabel} />
-          <table className="w-full min-w-[640px]">
+          <ResponsiveTable className="w-full min-w-[640px]">
             <thead>
               <tr>
                 <TH>Channel</TH>
@@ -191,7 +192,7 @@ function FinanceOverview() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </Panel>
       )}
     </AppShell>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Delete, RefreshCcw, Wifi, WifiOff } from "lucide-react";
+import { InstallSeramet } from "@/components/app/InstallSeramet";
 import { Logo } from "@/components/app/Logo";
 import { StartupScreen } from "@/components/auth/StartupScreen";
 import {
@@ -288,7 +289,7 @@ function PosLoginPage() {
     );
 
   return (
-    <main className="min-h-screen bg-background px-4 py-6 text-foreground sm:py-10">
+    <main className="seramet-auth-mobile min-h-screen bg-background px-4 py-6 text-foreground sm:py-10">
       <div className="mx-auto flex min-h-[calc(100vh-3rem)] w-full max-w-5xl flex-col">
         <header className="flex flex-wrap items-center justify-between gap-4">
           <Logo />
@@ -452,6 +453,7 @@ function PosLoginPage() {
             </div>
           </section>
         </div>
+        <InstallSeramet className="mx-auto w-full max-w-md pb-4" />
       </div>
     </main>
   );

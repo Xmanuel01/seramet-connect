@@ -1,4 +1,5 @@
-﻿import { createFileRoute, Link } from "@tanstack/react-router";
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { downloadCsv } from "@/lib/csv-download";
 import { useMemo, useState } from "react";
 import {
@@ -196,7 +197,7 @@ function Home() {
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
+      <div className="seramet-dashboard-kpis grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
         {scopedKpis.map((k) => (
           <Metric key={k.label} {...k} />
         ))}
@@ -303,7 +304,7 @@ function Home() {
             </Panel>
             <Panel>
               <PanelHead title="Ordered by channel" sub={period} />
-              <div className="flex items-center gap-2 p-3">
+              <div className="seramet-channel-summary flex items-center gap-2 p-3">
                 <div className="h-[170px] w-[170px] shrink-0">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
@@ -422,7 +423,7 @@ function Home() {
             />
             {topProducts.length ? (
               <div className="overflow-x-auto">
-                <table className="w-full">
+                <ResponsiveTable className="w-full">
                   <thead>
                     <tr>
                       <TH>Product</TH>
@@ -441,7 +442,7 @@ function Home() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
             ) : (
               <p className="px-4 py-5 text-[13px] text-muted-foreground">
