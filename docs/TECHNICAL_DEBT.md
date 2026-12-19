@@ -84,6 +84,26 @@ Inspected at `33696189` (branch `feature/hybrid-phase-2-cloud-event-foundation`)
   sync endpoints have their own rate limits; TD-356-admin-rate-limit (rollout PUT) is unchanged.
 
 
+## Hybrid Phase 4 follow-up — bidirectional sync (2026-12-19)
+
+Branch `feature/hybrid-phase-4-bidirectional-sync`, based on #370. Details:
+[Phase 4 known limitations](hybrid/phase-4/KNOWN_LIMITATIONS.md).
+
+- **TD-P4-POSTGRES-INGEST** — open / before activation, high. Run the full ingestion and
+  operations-store path on staging PostgreSQL (only the writer guard and grant are covered by
+  the PGlite test).
+- **TD-P4-RECON-LOAD** — open, medium. Cloud reconciliation loads the tenant's full state for the
+  day; replace with bounded per-branch, per-date queries.
+- **TD-P4-RETENTION** — open, medium. No pruning for `hybrid_ingested_commands`,
+  `hybrid_device_inbox` and uploaded till outbound rows; decide retention with the statutory
+  period.
+- **TD-P4-BATCH-POISON** — open, low. A schema-invalid command refuses its whole batch; add a
+  per-command dead letter on the till.
+- **TD-P4-REPLAY-COST** — open, medium. Replay costs ~46 statements per command against ~38 in
+  cloud-only mode (SQLite count); measure on Postgres/Hyperdrive and trim ingestion bookkeeping.
+- **TD-P4-UPLOAD-PRIORITY** — open, low. Uploads are strictly ordered; no priority classes.
+- TD-370-UI-ROUTING, TD-370-WINDOWS-CERT, TD-370-MEMORY and TD-370-WORKING-SET stay open (Phase 5).
+
 ## Hybrid Phase 3 follow-up — PR #370 (2026-12-19)
 
 Branch `feature/hybrid-phase-3-local-runtime`. Details:

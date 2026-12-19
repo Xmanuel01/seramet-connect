@@ -42,3 +42,11 @@ till, behind a loopback API, with single-authority epochs and fencing, offline P
 local printing and a held outbound queue. The cloud gains only read-only snapshot routes. See
 [Phase 3 architecture](hybrid/phase-3/APPLICATION_ARCHITECTURE.md) and
 [ADR-001](hybrid/phase-3/ADR-001-LOCAL-RUNTIME.md).
+
+Phase 4 (2026-12-19, based on #370): the till uploads its commands; the cloud replays each
+through `commitMutation` under the till's clock, seeded identifiers and record namespace, and
+accepts it only if the business results match the till's. A branch has one writer: the cloud by
+default, or one till under a cloud-issued epoch, enforced inside the commit batch. Disputes are
+held for audited review; days are reconciled with one shared summary. See
+[Phase 4 architecture](hybrid/phase-4/SYNCHRONISATION_ARCHITECTURE.md) and
+[ADRs](hybrid/phase-4/ARCHITECTURE_DECISIONS.md).

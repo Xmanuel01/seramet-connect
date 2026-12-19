@@ -32,5 +32,7 @@ What must exist before any real restaurant trades on the local runtime, in depen
 10. **Operational**: retention of local inbound events and uploaded outbound rows, backup key
     escrow, monitoring of HELD backlog age in the cloud.
 
+Phase 4 status (2026-12-19): items 1–4 are implemented in `feature/hybrid-phase-4-bidirectional-sync` ([Phase 4 docs](../phase-4/README.md)); 5–7 and parts of 8–10 move to [Phase 5](../phase-4/PHASE_5_REQUIREMENTS.md).
+
 Only after 1–7 are certified may `environment` be `production` with local authority, and only
 with the owner's explicit approval per restaurant.
