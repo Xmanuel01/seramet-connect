@@ -122,4 +122,27 @@ describe("hybrid rollout on compiled PostgreSQL schema and production adapter", 
       Array.from({ length: 2 }, () => ({ action: "HYBRID_ROLLOUT_CHANGED", reason: input.reason })),
     );
   });
+  it("resets a corrupt record through the PostgreSQL adapter with compare-and-set and audit", async () => {
+    await postgres.query(
+      "UPDATE feature_flags SET configuration_json='not json',enabled=1 WHERE tenant_id=$1 AND key='hybrid.rollout.v1'",
+      [tenantId],
+    );
+    await expect(call("hybrid/status", "GET")).rejects.toMatchObject({ status: 503 });
+    const reset = {
+      expectedRevision: 0,
+      enabled: false,
+      rules: [],
+      reason: "Reset corrupt record",
+    };
+    expect(await (await call(target, "PUT", reset))!.json()).toMatchObject({
+      enabled: false,
+      policy: { revision: 1, rules: [] },
+    });
+    const audit = await postgres.query(
+      "SELECT COUNT(*)::int n FROM audit_events WHERE tenant_id=$1 AND action='HYBRID_ROLLOUT_RESET'",
+      [tenantId],
+    );
+    expect(audit.rows).toEqual([{ n: 1 }]);
+    expect(await (await call("hybrid/status", "GET"))!.json()).toMatchObject({ mode: "cloud" });
+  });
 });

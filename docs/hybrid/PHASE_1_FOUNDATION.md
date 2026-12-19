@@ -106,7 +106,11 @@ financial parity. Establish targets after actual baseline; never trade correctne
   DB adapter, update and audit in the same transaction; no fallback to a nontransactional
   adapter. Reset disabled state using `enabled:false,rules:[]` even if devices are revoked.
   On conflict/uncertain acknowledgement, GET the current revision/audit before retrying. Never
-  blindly overwrite. Invalid persisted data returns 503. Revision starts at 0 for absence;
+  blindly overwrite. Invalid persisted data returns 503 on status and GET, and every PUT is refused
+  except the disabled reset (`enabled:false,rules:[]`). That reset replaces the unreadable record
+  by compare-and-set on its stored raw values (any `expectedRevision`), takes the next revision
+  above any readable stored revision, and audits `HYBRID_ROLLOUT_RESET` with the prior raw value
+  (first 4 KiB), so switching off never needs a manual database edit. Revision starts at 0 for absence;
   first write creates revision 1. Bounded payload/rule count are platform input safety limits.
 - Uses schema that existed at migration 2. **No migration**, no new package, no scheduled jobs,
   no background polling, no UI route changes, no new writes during existing workflows,
@@ -136,13 +140,14 @@ and explicit mode/authority transitions separately. All flags remain absent in p
 
 ## Version and deployment compatibility
 
-Repository baseline schema constant = 43. **Critical discovery:** live read-only schema ledger
-at 10:55 UTC reports version 45; versions 44 `menu_image_manager` and 45 `shared_menu_images`
-were applied 06:38:46 UTC on December 18; current GitHub main is still schema 43. Reconcile
-those release/migration changes with the exact main head and its existing schema gate before
-promotion. Never downgrade, rewrite history, loosen global schema checking or apply a migration
-from this branch. This is independent of Phase 1 implementation; blocks release certification
-until reconciled. No new compatibility range bypasses current checks.
+Phase 1 adds no migration and reads only `feature_flags` (migration 0002), so it is compatible
+with any schema the running Worker accepts. History: when this branch was cut from `a74be4c4`,
+main expected schema 43 while production reported 45 (44 `menu_image_manager`, 45
+`shared_menu_images`). That was reconciled on main by #359 (`ea2630b8`, `CURRENT_SCHEMA_VERSION`
+46, migration 0046 pending owner-approved application; see PRR-359-SCHEMA). Main was merged into
+this branch on 2026-12-19, so the candidate now carries main's schema gate unchanged. Never
+downgrade, rewrite history, loosen global schema checking or apply a migration from this branch.
+No new compatibility range bypasses current checks.
 
 Use feature branches from latest protected main, small PRs and CI for every increment; rebase or
 merge current main into candidate, resolve changes, repeat exact-candidate full gates. The current

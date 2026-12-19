@@ -66,3 +66,16 @@ acknowledgement against sandbox state and reconcile before issuing a new action.
 - **TD-356-edge-recovery** — open / Phase 2–4. Existing printing bridge starts on Windows
   sign-in; prove unattended boot, installer upgrades, durable local commits, backup/restore
   and safe authority handoff before authorizing offline financial operations.
+- **TD-356-flag-visibility** — open / before Phase 2, low. Review of `b9b889a6` on 2026-12-19:
+  the reserved `hybrid.rollout.v1` row is returned with other tenant flags by
+  `src/onboarding/onboarding-service.ts` (flag list, `SELECT key,enabled FROM feature_flags`) and
+  `src/server/module-access-service.ts` (`resolveFeatureFlags`). Tenants cannot write it
+  (setFeatureFlag rejects reserved keys) but can see its key and master switch. Filter reserved
+  `hybrid.` keys from tenant-facing reads; acceptance: a tenant flag list never shows them.
+- **TD-356-pg-runtime-role** — open / before Phase 2, medium. `hybrid-rollout-postgres.test.ts`
+  runs on PGlite as its superuser, so grants and row level security for the production runtime
+  role are not exercised for the cross-tenant platform write. Run the rollout PUT/GET against a
+  disposable PostgreSQL with the real runtime role before any rollout is enabled.
+- **TD-356-admin-rate-limit** — open / before Phase 2, low. The platform rollout PUT is not
+  covered by `sensitiveRateLimits` (`src/server/rate-limit.ts`). Add it with the other
+  sensitive platform operations; acceptance: repeated PUTs are throttled and audited.

@@ -233,10 +233,11 @@ Keep #353 unchanged and retarget this work to main after that release.
 
 ## Hybrid foundation — #356 (2026-12-18)
 
-- **PRR-356-schema** — BLOCKING production promotion: main base `a74be4c4` expects schema 43;
-  read-only production aggregate and ledger confirm 45 (44 menu_image_manager, 45 shared_menu_images).
-  Reconcile release lineage and exact migration source, then certify protected candidate. Do not
-  downgrade production or bypass schema health checks.
+- **PRR-356-schema** — resolved 2026-12-19 for this branch: the base `a74be4c4` expected schema
+  43 while production reported 45. #359 (`ea2630b8`) reconciled main to `CURRENT_SCHEMA_VERSION`
+  46, and main was merged into `hybrid/01-foundation` (all 239 Vitest files / 2,351 tests,
+  typecheck pass locally). Phase 1 adds no migration. Production promotion still follows
+  PRR-359-SCHEMA (pending 0046 and owner approval); nothing here changes that gate.
 - **PRR-356-resource** — open measurement follow-up: two read-only SQL samples collected;
   representative 24-hour Cloudflare/Hyperdrive/Workers telemetry and per-order cost comparisons
   must be collected before resource savings are claimed.
