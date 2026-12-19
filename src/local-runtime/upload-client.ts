@@ -41,6 +41,7 @@ type OutboundRow = {
   clock_at: string | null;
   changes_json: string | null;
   upload_sequence: number | null;
+  namespace_epoch: number | null;
 };
 
 export class UploadClient {
@@ -197,6 +198,16 @@ export class UploadClient {
         return;
       }
       if (!epoch.fencingToken) return; // Confirmed earlier by a database this till no longer has.
+      // After a restore from backup the till may lack sales the cloud already holds (its own,
+      // uploaded after the backup). It sells again only once an inbound pass has caught up since.
+      const restored = this.db.get<{ restored_at: string; caught_up: string | null }>(
+        `SELECT f.restored_at, s.inbound_caught_up_at AS caught_up
+         FROM local_restore_fence f, local_sync_state s WHERE f.id=1 AND s.id=1`,
+      );
+      if (restored && (!restored.caught_up || restored.caught_up <= restored.restored_at)) {
+        this.core.logger.warn("authority.waiting_for_inbound_sync", { epoch: epoch.epoch });
+        return;
+      }
       try {
         const token = epoch.fencingToken;
         await this.core.queue.run(async () =>
@@ -295,7 +306,8 @@ export class UploadClient {
       await this.assignNumbers(batchSize);
       const rows = this.db.all<OutboundRow>(
         `SELECT local_sequence, command_id, idempotency_key, authority_epoch, fencing_token, action,
-                actor_id, payload_json, payload_hash, committed_at, clock_at, changes_json, upload_sequence
+                actor_id, payload_json, payload_hash, committed_at, clock_at, changes_json, upload_sequence,
+                namespace_epoch
          FROM local_outbound_commands WHERE upload_status='HELD' AND upload_sequence IS NOT NULL
          ORDER BY upload_sequence LIMIT ?`,
         batchSize,
@@ -325,6 +337,7 @@ export class UploadClient {
           clockAt: row.clock_at ?? row.committed_at,
           committedAt: row.committed_at,
           changes: row.changes_json ? (JSON.parse(row.changes_json) as unknown[]) : [],
+          namespaceEpoch: Number(row.namespace_epoch ?? 0),
         })),
       });
       this.stats.batches += 1;

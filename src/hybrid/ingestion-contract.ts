@@ -65,6 +65,12 @@ export const localCommandSubmissionSchema = z
     clockAt: iso,
     committedAt: iso,
     changes: z.array(fingerprintedChangeSchema).max(ingestionLimits.maxChangesPerCommand),
+    /**
+     * Restore count of the till when it committed the command (0 before any restore). The cloud
+     * derives the record namespace from the device id and this number, so a till can only ever
+     * name namespaces of its own enrollment.
+     */
+    namespaceEpoch: z.number().int().min(0).max(1_000).default(0),
   })
   .strict();
 export type LocalCommandSubmission = z.infer<typeof localCommandSubmissionSchema>;

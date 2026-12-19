@@ -558,14 +558,15 @@ export class LocalTransactionService {
             (command_id, idempotency_key, tenant_id, branch_id, device_id, authority_epoch,
              fencing_token, action, actor_id, base_revision, new_revision, payload_json,
              payload_hash, first_event_sequence, last_event_sequence, committed_at, clock_at,
-             changes_json)
+             changes_json, namespace_epoch)
            VALUES (?,?,?,?,?,
              (SELECT CASE WHEN mode='LOCAL_AUTHORITY' AND epoch=? AND fencing_token=? THEN epoch END
               FROM local_authority WHERE id=1),
              ?,?,?,?,?,?,?,
              (SELECT MIN(sequence) FROM domain_events WHERE tenant_id=? AND commit_revision=?),
              (SELECT MAX(sequence) FROM domain_events WHERE tenant_id=? AND commit_revision=?),
-             ?,?,?)`,
+             ?,?,?,
+             (SELECT COALESCE(MAX(restore_epoch),0) FROM local_restore_fence))`,
         )
         .bind(
           input.commandId,

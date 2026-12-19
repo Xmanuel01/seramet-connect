@@ -13,3 +13,10 @@ export async function installationRecordNamespace(tenantId: string, deviceId: st
   for (let index = 0; index < 7; index += 1) value += ALPHABET[digest[index]! % 32];
   return value;
 }
+
+/** The namespace after the n-th restore from backup (mirrors the till's restoreBackup). */
+export function restoredRecordNamespace(tenantId: string, deviceId: string, restoreEpoch: number) {
+  return restoreEpoch > 0
+    ? installationRecordNamespace(tenantId, `${deviceId}:restore:${restoreEpoch}`)
+    : installationRecordNamespace(tenantId, deviceId);
+}

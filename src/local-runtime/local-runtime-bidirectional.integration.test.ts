@@ -13,6 +13,7 @@ import { authenticateSerametRequest, type ServerActor } from "@/lib/seramet-auth
 import { parseRuntimeConfig } from "@/local-runtime/config";
 import { createLocalCore, CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
 import { runBootstrap } from "@/local-runtime/bootstrap";
+import { createBackup, restoreBackup } from "@/local-runtime/backup";
 import { silentLogger } from "@/local-runtime/logger";
 import { resolveRuntimePaths } from "@/local-runtime/paths";
 import { createSecretStore } from "@/local-runtime/secret-store";
@@ -748,6 +749,108 @@ describe("a month closed in the cloud while the till traded offline", () => {
     ).toBe(0);
     expect(picked(await cloudState())).toEqual(picked(await localState()));
     expect((await uploader().reconcile(businessDate)).status).toBe("BALANCED");
+  }, 120_000);
+});
+
+describe("a till restored from an outdated backup", () => {
+  it("re-uploads nothing twice, stops selling, and resumes only under a new epoch with new numbers", async () => {
+    const { token, supervisorToken } = await (async () => {
+      await offlineSession(3, 61);
+      return signIn();
+    })();
+    const backup = await createBackup(core, "Before the drill");
+    const { settled: later } = await trade({
+      orders: 3,
+      seed: 62,
+      token,
+      cashier: "user-amina",
+      supervisorToken,
+      openDrawer: false,
+    });
+    cloud.network.offline = false;
+    expect((await uploader().runOnce()).kind).toBe("uploaded");
+    const uploaded = await ingestSequence();
+    const before = picked(await cloudState());
+
+    // The till's disk is restored from the backup taken before the last three sales.
+    core.close();
+    const restored = restoreBackup({
+      databasePath: core.paths.database,
+      backupPath: join(core.paths.backups, backup.fileName),
+      secrets: core.secrets,
+      scratchDirectory: core.paths.backups,
+      acceptLossOfLaterTransactions: true,
+    });
+    expect(restored.lostTransactions).toBeGreaterThan(0);
+    core = openCore();
+    expect(core.authority.current().mode).toBe("SUSPENDED");
+
+    // What the image still holds was already in the cloud: recognised, not applied again.
+    await uploader().runOnce();
+    expect(uploader().pending().held).toBe(0);
+    // The image's commands come back under new upload numbers; the cloud recognises each by its
+    // command id and records it as a duplicate of the original, with no second business effect.
+    const aliases = Number(
+      await scalar(
+        "SELECT COUNT(*) FROM hybrid_ingested_commands WHERE tenant_id=? AND outcome='DUPLICATE'",
+        cloud.tenantId,
+      ),
+    );
+    expect(aliases).toBeGreaterThan(0);
+    expect(await ingestSequence()).toBe(uploaded + aliases);
+    expect(
+      core.database.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM local_outbound_commands WHERE cloud_outcome <> 'DUPLICATE'",
+      )?.n,
+    ).toBe(0);
+    expect(await openConflicts()).toEqual([]);
+    expect(picked(await cloudState())).toEqual(before);
+    // The cloud still has the sales the restored till lost; reconciliation says so.
+    const local = await localState();
+    expect(later.every((id) => local.bills.every((row) => row.id !== id))).toBe(true);
+    expect(core.authority.current().mode).not.toBe("LOCAL_AUTHORITY");
+
+    // A manager ends the old epoch and grants a new one; selling resumes with new record numbers.
+    const current = await admin(`branches/${cloud.branchId}/authority`, "GET");
+    expect(
+      (
+        await admin(`branches/${cloud.branchId}/authority/revoke`, "POST", {
+          reason: "Till restored from backup, epoch retired",
+          expectedEpoch: Number(current.body["epoch"]),
+          forced: true,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await grant("Till restored and reviewed, trade again")).status).toBe(201);
+    // Not before the till has caught up with the cloud, which returns the sales it lost.
+    await uploader().runOnce();
+    expect(core.authority.current().mode).not.toBe("LOCAL_AUTHORITY");
+    for (let pass = 0; pass < 20; pass += 1)
+      if (((await syncer().syncOnce()) as { hasMore?: boolean }).hasMore !== true) break;
+    expect(
+      later.every((id) =>
+        core.database.get(
+          "SELECT 1 FROM authoritative_records WHERE entity_type='state:bills' AND entity_id=?",
+          id,
+        ),
+      ),
+    ).toBe(true);
+    await uploader().runOnce();
+    expect(core.authority.current().mode).toBe("LOCAL_AUTHORITY");
+    const fresh = await signIn();
+    const { settled } = await trade({
+      orders: 2,
+      seed: 63,
+      token: fresh.token,
+      cashier: "user-amina",
+      openDrawer: false,
+    });
+    expect(settled.every((id) => !before.bills.some((row) => row[0] === id))).toBe(true);
+    expect((await uploader().runOnce()).kind).toBe("uploaded");
+    expect(await openConflicts()).toEqual([]);
+    const remote = await cloudState();
+    for (const id of [...later, ...settled])
+      expect(remote.bills.find((row) => row.id === id)?.paymentStatus).toBe("PAID");
   }, 120_000);
 });
 

@@ -236,6 +236,12 @@ CREATE TABLE local_restore_fence (
 -- fingerprints of the records it changed, recorded in the same transaction as the command.
 ALTER TABLE local_outbound_commands ADD COLUMN clock_at TEXT;
 ALTER TABLE local_outbound_commands ADD COLUMN changes_json TEXT;
+-- Which record namespace the command's identifiers came from: 0 at enrollment, n after the n-th
+-- restore from backup (the cloud derives the same namespace from it, never takes it as given).
+ALTER TABLE local_outbound_commands ADD COLUMN namespace_epoch INTEGER NOT NULL DEFAULT 0;
+-- When an inbound pass last reached the cloud's head: after a restore from backup the till must
+-- have caught up (and so recovered its own lost sales from the cloud) before it sells again.
+ALTER TABLE local_sync_state ADD COLUMN inbound_caught_up_at TEXT;
 -- The number the command is uploaded under (1, 2, 3... in commit order). Assigned durably just
 -- before the first upload attempt and never reused by this installation.
 ALTER TABLE local_outbound_commands ADD COLUMN upload_sequence INTEGER;

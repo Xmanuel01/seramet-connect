@@ -31,7 +31,7 @@ import {
   type CommandResult,
   type LocalCommandSubmission,
 } from "@/hybrid/ingestion-contract";
-import { installationRecordNamespace } from "@/hybrid/record-namespace";
+import { restoredRecordNamespace } from "@/hybrid/record-namespace";
 import { localCommandPolicies, referencedRecords } from "@/local-runtime/local-command-policy";
 import {
   auditStatement,
@@ -477,9 +477,10 @@ export class IngestionService {
     const actor = await ingestionActor(this.db, this.device, command.actorId, command.clockAt);
     if ("refused" in actor) return hold("PERMISSION_REVOKED", { code: actor.refused });
 
-    const recordNamespace = await installationRecordNamespace(
+    const recordNamespace = await restoredRecordNamespace(
       this.device.tenantId,
       this.device.deviceId,
+      command.namespaceEpoch ?? 0,
     );
     let cloudChanges: FingerprintedChange[] = [];
     try {
@@ -724,7 +725,11 @@ export class IngestionService {
           outcome.blocked ? "BLOCKED" : "QUARANTINED",
           conflictId,
           JSON.stringify(command.payload ?? null),
-          JSON.stringify({ changes: command.changes, fencingToken: command.fencingToken }),
+          JSON.stringify({
+            changes: command.changes,
+            fencingToken: command.fencingToken,
+            namespaceEpoch: command.namespaceEpoch ?? 0,
+          }),
           stamp,
           stamp,
         ),
@@ -826,6 +831,7 @@ export class IngestionService {
     const stored = JSON.parse(row.changes_json ?? "{}") as {
       changes?: FingerprintedChange[];
       fencingToken?: string;
+      namespaceEpoch?: number;
     };
     return {
       commandId: row.command_id,
@@ -840,6 +846,7 @@ export class IngestionService {
       clockAt: row.clock_at,
       committedAt: row.committed_at,
       changes: stored.changes ?? [],
+      namespaceEpoch: stored.namespaceEpoch ?? 0,
     };
   }
 }
