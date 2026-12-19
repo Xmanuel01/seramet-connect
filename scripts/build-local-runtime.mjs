@@ -9,7 +9,15 @@
 //   node scripts/build-local-runtime.mjs
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { rolldown } from "rolldown";
 
@@ -35,7 +43,10 @@ await bundle.write({
 });
 await bundle.close();
 
-const migrationList = readFileSync("src/server/database/sqlite-test-adapter.ts", "utf8").match(/"\d{4}_[a-z0-9_]+\.sql"/g) ?? [];
+const migrationList =
+  readFileSync("src/server/database/sqlite-test-adapter.ts", "utf8").match(
+    /"\d{4}_[a-z0-9_]+\.sql"/g,
+  ) ?? [];
 for (const quoted of migrationList) {
   const file = quoted.slice(1, -1);
   copyFileSync(join("migrations", file), join(out, "migrations", file));
@@ -58,7 +69,9 @@ try {
 } catch {
   commit = null;
 }
-const version = /LOCAL_RUNTIME_VERSION = "([^"]+)"/.exec(readFileSync("src/local-runtime/config.ts", "utf8"))?.[1];
+const version = /LOCAL_RUNTIME_VERSION = "([^"]+)"/.exec(
+  readFileSync("src/local-runtime/config.ts", "utf8"),
+)?.[1];
 writeFileSync(
   join(out, "BUILD.json"),
   JSON.stringify(
@@ -79,4 +92,6 @@ writeFileSync(
   ),
 );
 const size = statSync(join(out, "seramet-runtime.mjs")).size;
-process.stdout.write(`Built ${out} (bundle ${(size / 1024).toFixed(0)} KiB, ${migrationList.length} migrations)\n`);
+process.stdout.write(
+  `Built ${out} (bundle ${(size / 1024).toFixed(0)} KiB, ${migrationList.length} migrations)\n`,
+);

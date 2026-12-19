@@ -138,7 +138,10 @@ describe("resource measurement", () => {
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
-        return { status: response.status, body: (await response.json()) as Record<string, any> };
+        return {
+          status: response.status,
+          body: (await response.json()) as Record<string, unknown>,
+        };
       };
       const signIn = await call("auth/pin", { userId: "user-amina", pin: "4826" });
       const token = signIn.body["token"] as string;

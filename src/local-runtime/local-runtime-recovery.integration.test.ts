@@ -141,7 +141,7 @@ describe("cloud snapshot endpoints", () => {
       }),
       cloud.env,
     );
-    return { status: response!.status, body: (await response!.json()) as Record<string, any> };
+    return { status: response!.status, body: (await response!.json()) as Record<string, unknown> };
   };
 
   it("serves only the enrolled branch, without secrets or contact details, page by page", async () => {
@@ -165,9 +165,9 @@ describe("cloud snapshot endpoints", () => {
     const users = await call("snapshot/table?name=users&limit=1");
     expect(users.body["rows"]).toHaveLength(1);
     expect(users.body["hasMore"]).toBe(true);
-    expect(users.body["rows"][0]["email"]).toBeNull();
+    expect((users.body["rows"] as Array<Record<string, unknown>>)[0]!["email"]).toBeNull();
     const rest = await call(
-      `snapshot/table?name=users&cursor=${encodeURIComponent(users.body["nextCursor"])}`,
+      `snapshot/table?name=users&cursor=${encodeURIComponent(String(users.body["nextCursor"]))}`,
     );
     expect(rest.body["rows"]).toHaveLength(1);
     expect(rest.body["hasMore"]).toBe(false);

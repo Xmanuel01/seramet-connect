@@ -107,7 +107,10 @@ describe("process crash", () => {
           },
           body: JSON.stringify(body),
         });
-        return { status: response.status, body: (await response.json()) as Record<string, any> };
+        return {
+          status: response.status,
+          body: (await response.json()) as Record<string, unknown>,
+        };
       };
       const signIn = await call("auth/pin", { userId: "user-amina", pin: "4826" });
       expect(signIn.status).toBe(200);
