@@ -1725,7 +1725,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
             movementType,
             quantityMicro,
             "TRANSACTION_STATE",
-            stringValue(payload["reference"]) ?? entity.entityId,
+            stringValue(payload["sourceId"]) ??
+              stringValue(payload["reference"]) ??
+              entity.entityId,
             idempotencyKey,
             input.correlationId,
             JSON.stringify({ compatibilitySource: "PASS_5_TRANSACTION_STATE" }),
