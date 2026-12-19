@@ -51,6 +51,10 @@ slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after depl
 ## Hybrid programme — #356 (2026-12-18)
 
 See [six-phase architecture and gated migration plan](hybrid/PHASE_1_FOUNDATION.md).
+Phase 2 (owner directive 2026-12-19) is the cloud event and synchronisation foundation in
+PR #366 ([Phase 2 docs](hybrid/phase-2/README.md)); the Windows companion and later phases move
+one step later. Follow-ups: [Phase 3 requirements](hybrid/phase-2/PHASE_3_REQUIREMENTS.md),
+TD-366-EVENT-COVERAGE, TD-366-SYNC-BUDGET.
 Phase 1 is isolated on `hybrid/01-foundation`; no on-device transaction authority or production
 deployment is part of this change. Following phases are separate release candidates with
 explicit compatibility, shadow parity, crash recovery and financial reconciliation gates.

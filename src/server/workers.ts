@@ -1,3 +1,5 @@
+import { pruneSyncEventHistory } from "@/server/hybrid-sync-store";
+import { syncRuntimePolicy } from "@/hybrid/sync-protocol";
 import { createIntegrationRuntime } from "@/integrations/runtime/create-runtime";
 import { INBOUND_RECOVERY_WINDOW_MS } from "@/integrations/runtime/integration-runtime";
 import type { SerametEnv } from "@/lib/seramet-auth";
@@ -638,6 +640,17 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
     throw new Error("Scheduled work requires authoritative database and durable queue");
   }
   if (at.getUTCMinutes() % 10 === 7) await pruneOperationalHistory(env.SERAMET_DB, at);
+  // Hybrid sync event retention, hourly. With no installation anywhere this is a single read.
+  if (at.getUTCMinutes() === 37)
+    await pruneSyncEventHistory(env.SERAMET_DB, syncRuntimePolicy(env), at).catch((error) =>
+      console.error(
+        JSON.stringify({
+          component: "hybrid-sync",
+          outcome: "retention_failed",
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
   const tenants = await env.SERAMET_DB.prepare("SELECT id FROM tenants WHERE active = 1").all<{
     id: string;
   }>();

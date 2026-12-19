@@ -15,6 +15,8 @@ export const hybridCapabilities = [
   "offline-inventory",
   "hybrid-eod",
   "extended-offline-erp",
+  // Phase 2: cloud event stream and synchronisation API for an enrolled local installation.
+  "cloud-sync",
 ] as const;
 export type HybridCapability = (typeof hybridCapabilities)[number];
 
@@ -111,6 +113,13 @@ export function requestedCapabilities(rollout: PersistedRollout, scope: RolloutS
   ) as Record<HybridCapability, boolean>;
 }
 
+/**
+ * Capabilities whose server-side implementation is released and certified. Phase 2 releases
+ * only the cloud side of synchronisation (read-only event stream, enrollment, checkpoints);
+ * every local execution capability stays unreleased.
+ */
+export const releasedHybridCapabilities: readonly HybridCapability[] = ["cloud-sync"];
+
 /** No phase-one adapter is shipped. Later phases register their certified adapters
  * server-side; a rollout record or client claim alone must never grant execution.
  * Do not use this status endpoint to authorize financial writes.
@@ -125,8 +134,12 @@ export function phaseOneStatus(rollout: PersistedRollout, scope: RolloutScope) {
     capabilities: hybridCapabilities.map((capability) => ({
       capability,
       requested: requested[capability],
-      effective: false,
-      reason: requested[capability] ? "IMPLEMENTATION_NOT_RELEASED" : "POLICY_DISABLED",
+      effective: requested[capability] && releasedHybridCapabilities.includes(capability),
+      reason: !requested[capability]
+        ? "POLICY_DISABLED"
+        : releasedHybridCapabilities.includes(capability)
+          ? "ENABLED"
+          : "IMPLEMENTATION_NOT_RELEASED",
     })),
   };
 }

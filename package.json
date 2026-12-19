@@ -44,7 +44,8 @@
     "format": "prettier --write .",
     "test:pass6-load": "vitest run --config vitest.load.config.ts src/inventory/pass-6-load.test.ts",
     "bridge:build": "node scripts/build-print-bridge-exe.mjs",
-    "test:hybrid-foundation": "vitest run src/hybrid/rollout-contract.test.ts src/server/hybrid-rollout-api.test.ts src/server/hybrid-rollout-postgres.test.ts"
+    "test:hybrid-foundation": "vitest run src/hybrid/rollout-contract.test.ts src/server/hybrid-rollout-api.test.ts src/server/hybrid-rollout-postgres.test.ts",
+    "test:hybrid-sync": "vitest run src/hybrid/domain-events.test.ts src/hybrid/sync-protocol.test.ts src/server/hybrid-sync-api.test.ts src/server/hybrid-sync-postgres.test.ts"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",
