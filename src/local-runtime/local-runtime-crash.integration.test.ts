@@ -13,7 +13,7 @@ import { LocalSqliteDatabase } from "@/local-runtime/database";
 import { silentLogger } from "@/local-runtime/logger";
 import { resolveRuntimePaths } from "@/local-runtime/paths";
 import { createSecretStore } from "@/local-runtime/secret-store";
-import { CLOUD_URL, createCloudFixture } from "@/local-runtime/testing/cloud-fixture";
+import { CLOUD_URL, createCloudFixture } from "@/testing/local-runtime-cloud-fixture";
 
 /**
  * Phase 3 certification: the packaged runtime (`npm run local-runtime:build`) is killed with

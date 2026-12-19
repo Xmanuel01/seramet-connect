@@ -35,7 +35,7 @@ import {
   CLOUD_URL,
   createCloudFixture,
   type CloudFixture,
-} from "@/local-runtime/testing/cloud-fixture";
+} from "@/testing/local-runtime-cloud-fixture";
 
 vi.mock("@/lib/seramet-auth", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/seramet-auth")>()),

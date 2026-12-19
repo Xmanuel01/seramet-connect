@@ -13,7 +13,7 @@ import { runBootstrap } from "@/local-runtime/bootstrap";
 import { silentLogger } from "@/local-runtime/logger";
 import { resolveRuntimePaths } from "@/local-runtime/paths";
 import { createSecretStore } from "@/local-runtime/secret-store";
-import { CLOUD_URL, createCloudFixture } from "@/local-runtime/testing/cloud-fixture";
+import { CLOUD_URL, createCloudFixture } from "@/testing/local-runtime-cloud-fixture";
 
 /**
  * Resource measurement of the packaged runtime (docs/hybrid/phase-3/RESOURCE_BENCHMARKS.md).

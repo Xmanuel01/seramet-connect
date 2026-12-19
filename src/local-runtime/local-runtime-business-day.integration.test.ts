@@ -21,7 +21,7 @@ import {
   CLOUD_URL,
   createCloudFixture,
   type CloudFixture,
-} from "@/local-runtime/testing/cloud-fixture";
+} from "@/testing/local-runtime-cloud-fixture";
 
 /**
  * Phase 3 certification: the same commands give the same money on the till as in the cloud,
