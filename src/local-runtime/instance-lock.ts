@@ -53,7 +53,7 @@ export function acquireInstanceLock(path: string): InstanceLock {
       } catch {
         pid = 0;
       }
-      if (pid && pid !== process.pid && processAlive(pid)) throw new InstanceLockError(pid);
+      if (pid && (pid === process.pid || processAlive(pid))) throw new InstanceLockError(pid);
       recoveredStalePid = pid || -1;
       rmSync(path, { force: true });
     }
