@@ -414,10 +414,80 @@ describe.sequential("Pass 5 production foundation", () => {
     expect(first.duplicate).toBe(false);
     expect(duplicate.duplicate).toBe(true);
     expect(duplicate.state.orders).toHaveLength(1);
+    expect(duplicate.orderId).toBe(first.state.orders[0]?.id);
     expect(await count("mutation_commits", tenantA)).toBe(1);
   });
 
-  it("commits store only the revision, not another copy of the full state", async () => {
+  it("persists order follow-up work atomically and does not duplicate it on replay", async () => {
+    const repository = new D1AuthoritativeTransactionRepository(database);
+    const command = {
+      actor: actor(),
+      action: "upsertOrderDraft",
+      payload: { draft: orderDraft("Followup"), targetStatus: "OPEN" },
+      idempotencyKey: "atomic-followup",
+      requestHash: "atomic-followup-hash",
+      correlationId: "atomic-followup-correlation",
+      deviceId: deviceA,
+      prepareFollowup: () => ({
+        domain: { orderEvents: [], availability: [{ branchId: branchA, productId: "product-a" }] },
+        managementBranchIds: [branchA],
+      }),
+    };
+    const before = await count("mutation_commits", tenantA);
+    const saved = await repository.commitMutation(command);
+    expect(saved.orderId).toBe(saved.state.orders[0]?.id);
+    expect(saved.followupJobIds).toHaveLength(2);
+    const jobs = await database
+      .prepare(
+        "SELECT job_type,status FROM worker_jobs WHERE tenant_id=? AND correlation_id=? ORDER BY job_type",
+      )
+      .bind(tenantA, command.correlationId)
+      .all<{ job_type: string; status: string }>();
+    expect(jobs.results).toEqual([
+      { job_type: "MANAGEMENT_INTELLIGENCE_RECALCULATION", status: "PENDING" },
+      { job_type: "TRANSACTION_DOMAIN_FOLLOWUP", status: "PENDING" },
+    ]);
+    const replay = await repository.commitMutation(command);
+    expect(replay.duplicate).toBe(true);
+    expect(replay.orderId).toBe(saved.orderId);
+    expect(await count("mutation_commits", tenantA)).toBe(before + 1);
+    const countJobs = await database
+      .prepare("SELECT COUNT(*) AS total FROM worker_jobs WHERE tenant_id=? AND correlation_id=?")
+      .bind(tenantA, command.correlationId)
+      .first<{ total: number }>();
+    expect(countJobs?.total).toBe(2);
+  });
+
+  it("rejects a forbidden transition before order, receipt or follow-up persistence", async () => {
+    const repository = new D1AuthoritativeTransactionRepository(database);
+    const before = await repository.revision(tenantA);
+    const commits = await count("mutation_commits", tenantA);
+    const orders = (await repository.loadState(tenantA)).orders;
+    const jobs = await count("worker_jobs", tenantA);
+    await expect(
+      repository.commitMutation({
+        actor: actor(),
+        action: "upsertOrderDraft",
+        payload: { draft: orderDraft("Forbidden"), targetStatus: "OPEN" },
+        idempotencyKey: "forbidden-transition",
+        requestHash: "forbidden-hash",
+        correlationId: "forbidden-correlation",
+        validateTransition: () => {
+          throw new Error("Forbidden transition");
+        },
+        prepareFollowup: () => ({
+          domain: { orderEvents: [], availability: [] },
+          managementBranchIds: [branchA],
+        }),
+      }),
+    ).rejects.toThrow("Forbidden transition");
+    expect(await repository.revision(tenantA)).toBe(before);
+    expect((await repository.loadState(tenantA)).orders).toEqual(orders);
+    expect(await count("mutation_commits", tenantA)).toBe(commits);
+    expect(await count("worker_jobs", tenantA)).toBe(jobs);
+  });
+
+  it("commits store only a bounded order receipt, not another copy of the full state", async () => {
     const repository = new D1AuthoritativeTransactionRepository(database);
     const committed = await mutation(
       repository,
@@ -440,7 +510,12 @@ describe.sequential("Pass 5 production foundation", () => {
       .bind(tenantA)
       .first<{ revision: number; payload_json: string }>();
 
-    expect(JSON.parse(commitRow!.response_json)).toEqual({ revision: committed.revision });
+    expect(committed.orderId).toBe(committed.state.orders[0]?.id);
+    expect(JSON.parse(commitRow!.response_json)).toEqual({
+      revision: committed.revision,
+      orderId: committed.orderId,
+      branchId: branchA,
+    });
     expect(commitRow!.new_revision).toBe(committed.revision);
     // The read model still carries the revision that conflict detection relies on.
     expect(readModel).toEqual({ revision: committed.revision, payload_json: "{}" });
@@ -486,9 +561,13 @@ describe.sequential("Pass 5 production foundation", () => {
     expect(later.revision).toBe(original.revision + 1);
     expect(replay.state.orders).toHaveLength(2);
     // The replay reuses the request's snapshot rather than reading the history again,
-    // and never reads the stored response (old rows hold a full state copy).
+    // and never transfers a legacy full snapshot (only a bounded receipt may be read).
     expect(reads.history).toBe(1);
-    expect(queries.filter((query) => /response_json/.test(query))).toEqual([]);
+    expect(
+      queries
+        .filter((query) => /response_json/.test(query))
+        .every((query) => /CASE WHEN length\(response_json\) <= 4096/.test(query)),
+    ).toBe(true);
     expect(queries.some((query) => /FROM mutation_commits/.test(query))).toBe(true);
     expect(await count("mutation_commits", tenantA)).toBe(2);
     await expect(

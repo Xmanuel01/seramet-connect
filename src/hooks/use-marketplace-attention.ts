@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
 import { getSerametAccessToken } from "@/lib/access-token";
+import { watchMarketplaceAttention } from "@/hooks/marketplace-attention-watch";
 
 // Keep the user-enabled audio context across page navigation, never across identities.
 let sharedAudio: {
@@ -107,21 +108,11 @@ export function useMarketplaceAttention() {
         busy = false;
       }
     };
-    void load();
-    // A hidden tab does not poll (each poll is several database queries); it catches up as
-    // soon as it is shown again.
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") void load();
-    }, 15_000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void load();
-    };
-    document.addEventListener("visibilitychange", onVisible);
+    const stop = watchMarketplaceAttention(load);
     return () => {
       cancelled = true;
       controller.abort();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      stop();
     };
   }, [activeTenantId, branchId, currentUser.id, enabled, sound, key]);
   return {

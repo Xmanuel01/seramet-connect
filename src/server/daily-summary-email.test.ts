@@ -68,6 +68,19 @@ function withRecipients(ids: string[]) {
   return next;
 }
 
+// Scheduling reads the persisted policy directly. Delivery still reads the mocked state.
+function persistPolicy() {
+  const policy = state.paymentOperations!.closingPolicies![0]!;
+  db.sqlite
+    .prepare(
+      `INSERT INTO authoritative_records
+       (tenant_id, entity_type, entity_id, payload_json, version, created_at, updated_at)
+       VALUES (?, 'payments:closingPolicies', ?, ?, 1, ?, ?)
+       ON CONFLICT(tenant_id, entity_type, entity_id) DO UPDATE SET payload_json=excluded.payload_json`,
+    )
+    .run(tenantId, policy.id, JSON.stringify(policy), policy.updatedAt, policy.updatedAt);
+}
+
 beforeEach(() => {
   setConfigurationRepositoryForTests(new ConfigurationRepository(createDefaultDemoPlatformState()));
   db = createDemoFixtureDatabase();
@@ -90,6 +103,7 @@ beforeEach(() => {
     .prepare("INSERT INTO user_roles(tenant_id,user_id,role_id) VALUES(?,?,?)")
     .run(tenantId, recipientId, "daily-summary-role");
   state = withRecipients([recipientId]);
+  persistPolicy();
 });
 afterEach(() => {
   db.close();
@@ -132,6 +146,7 @@ describe("automatic end-of-day summary", () => {
     });
     // Nobody chosen: nothing queued.
     state = withRecipients([]);
+    persistPolicy();
     expect(
       await queueDailySummaryEmails(env(), tenantId, new Date("2026-11-10T12:00:00Z")),
     ).toEqual({ queued: 0 });
@@ -140,6 +155,7 @@ describe("automatic end-of-day summary", () => {
   it("waits for the chosen send time", async () => {
     // Demo branch: Africa/Nairobi (UTC+3), no cutoff set, so the 4:00 AM default applies.
     state.paymentOperations!.closingPolicies![0]!.summarySendMinutes = 23 * 60;
+    persistPolicy();
     const at22 = new Date("2026-11-10T19:00:00Z"); // 22:00 on 10 Nov in Nairobi
     const at2330 = new Date("2026-11-10T20:30:00Z"); // 23:30
     expect(dueSummaryDate(tenantId, branchId, 23 * 60, at22)).toBeNull();

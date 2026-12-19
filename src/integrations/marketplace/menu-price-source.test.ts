@@ -34,6 +34,26 @@ const catalog: Product[] = [
 ];
 
 describe("the price an app's menu carries", () => {
+  it("does not publish sourced representative photos with a menu sync", async () => {
+    const menu = await build({}, {}, [
+      { ...catalog[0]!, imageUrl: "https://restaurant.test/own.jpg" },
+      {
+        ...catalog[1]!,
+        imageUrl: "https://restaurant.test/sourced.jpg",
+        imageCredit: {
+          provider: "commons",
+          representative: true,
+          photographer: "Photographer",
+          sourceUrl: "https://commons.wikimedia.org/wiki/File:Photo.jpg",
+          license: "CC BY 4.0",
+          licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+          attribution: "Photographer / CC BY 4.0",
+        },
+      },
+    ]);
+    expect(menu.items[0]!.imageUrl).toBe("https://restaurant.test/own.jpg");
+    expect(menu.items[1]!.imageUrl).toBeUndefined();
+  });
   it("is the store price when the channel does not use online prices", async () => {
     expect(await prices({ useOnlinePrice: false })).toEqual({ wrap: 900, fries: 300, soda: 150 });
   });

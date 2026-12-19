@@ -3,7 +3,8 @@ import { Link } from "@tanstack/react-router";
 import { Check, X, Printer, AlertTriangle, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type OrderIslandKind = "placed" | "saved" | "failed" | "success" | "warning" | "info";
+export type OrderIslandKind =
+  "placed" | "saved" | "failed" | "uncertain" | "success" | "warning" | "info";
 
 export interface OrderIslandNotice {
   /** Bumped for every new result so the same outcome twice still animates again. */
@@ -20,6 +21,7 @@ const TITLES: Record<OrderIslandKind, string> = {
   // "not placed" here, or the order would be entered a second time.
   saved: "Order saved · not printed",
   failed: "Order not placed",
+  uncertain: "Order outcome unconfirmed",
   success: "Completed",
   warning: "Attention required",
   info: "POS update",
@@ -29,6 +31,7 @@ const HIDE_AFTER_MS: Record<OrderIslandKind, number> = {
   placed: 2_600,
   saved: 6_000,
   failed: 6_000,
+  uncertain: 12_000,
   success: 3_500,
   warning: 12_000,
   info: 3_500,
@@ -64,12 +67,12 @@ export function OrderIsland({
   if (!notice) return null;
   const { kind, detail, linkToPrinters } = notice;
   const positive = kind === "placed" || kind === "success";
-  const warning = kind === "saved" || kind === "warning";
+  const warning = kind === "saved" || kind === "warning" || kind === "uncertain";
   const Icon = positive
     ? Check
     : kind === "saved"
       ? Printer
-      : kind === "warning"
+      : kind === "warning" || kind === "uncertain"
         ? AlertTriangle
         : kind === "info"
           ? Info

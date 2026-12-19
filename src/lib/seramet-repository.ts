@@ -128,7 +128,14 @@ export function loadStateRecords(
 /** Trusted service-only predicates, never accepted from the public mutation request. */
 export type TransactionGuard = { predicate: string; bindings: unknown[] };
 export type TransactionMutationCommit = {
+  // Computed from the stable before/after snapshots by the trusted HTTP handler.
+  prepareFollowup?: (
+    current: TransactionState,
+    next: TransactionState,
+  ) => import("@/lib/transaction-followup").TransactionFollowup;
   guards?: TransactionGuard[];
+  // Trusted in-process API guard; never deserialized from a browser request.
+  validateTransition?: (current: TransactionState, next: TransactionState) => void;
   actor: ServerActor;
   action: string;
   payload: unknown;
@@ -143,6 +150,8 @@ export type TransactionMutationResult = {
   state: TransactionState;
   revision: number;
   duplicate: boolean;
+  orderId?: string;
+  followupJobIds?: string[];
 };
 
 export type ProviderWebhookEvent = {
@@ -208,15 +217,16 @@ export class MemoryTransactionRepository implements TransactionRepository {
   async commitMutation(input: TransactionMutationCommit): Promise<TransactionMutationResult> {
     const cached = await this.getIdempotency(input.actor.tenantId, input.idempotencyKey);
     if (cached) {
-      if (cached.requestHash !== input.requestHash) {
+      if (cached.requestHash !== input.requestHash || cached.actorId !== input.actor.id) {
         throw new Error("IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST");
       }
       // Like the database repository: the commit's own revision with the current state.
-      const result = JSON.parse(cached.responseJson) as { revision: number };
+      const result = JSON.parse(cached.responseJson) as { revision: number; orderId?: string };
       return {
         state: await this.loadState(input.actor.tenantId),
         revision: result.revision,
         duplicate: true,
+        orderId: result.orderId,
       };
     }
     if (input.guards?.length)
@@ -229,6 +239,8 @@ export class MemoryTransactionRepository implements TransactionRepository {
     }
     const current = await this.loadState(input.actor.tenantId);
     const next = applyServerMutation(current, input.action, input.payload, input.actor);
+    input.validateTransition?.(current, next);
+    const orderId = mutationOrderId(current, next, input.action, input.payload);
     await this.saveState(next, input.actor, `Mutation ${input.action}`);
     const revision = currentRevision + 1;
     memoryRevisions.set(input.actor.tenantId, revision);
@@ -238,10 +250,10 @@ export class MemoryTransactionRepository implements TransactionRepository {
       actorId: input.actor.id,
       action: input.action,
       requestHash: input.requestHash,
-      responseJson: JSON.stringify({ revision }),
+      responseJson: JSON.stringify({ revision, orderId }),
       createdAt: new Date().toISOString(),
     });
-    return { state: next, revision, duplicate: false };
+    return { state: next, revision, duplicate: false, orderId };
   }
 
   async revision(tenantId: string) {
@@ -259,6 +271,31 @@ export class MemoryTransactionRepository implements TransactionRepository {
   async appendProviderEvent(event: ProviderWebhookEvent) {
     memory.events.unshift(event);
   }
+}
+
+export function mutationOrderId(
+  current: TransactionState,
+  next: TransactionState,
+  action: string,
+  payload: unknown,
+) {
+  if (
+    ![
+      "createOrder",
+      "holdOrder",
+      "upsertOrderDraft",
+      "upsertAndSendKitchen",
+      "updateOrderDraft",
+      "requestBillWithDraft",
+      "amendKitchenOrder",
+    ].includes(action)
+  )
+    return undefined;
+  const requested = (payload as { orderId?: string } | undefined)?.orderId;
+  if (requested && next.orders.some((order) => order.id === requested)) return requested;
+  const existing = new Set(current.orders.map((order) => order.id));
+  const created = next.orders.filter((order) => !existing.has(order.id));
+  return created.length === 1 ? created[0]!.id : undefined;
 }
 
 export function applyServerMutation(

@@ -121,6 +121,9 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
       .map((line: { line: { text: string } }) => line.line.text)
       // The emulator decodes text as UTF-8, so FS . shows as its own text line.
       .filter((line: string) => line !== "\x1c.")
+      // The emulator does not model GS ! (character size), so its size byte (0x11 for
+      // double-size titles, 0x00 to restore) reaches the text; drop it.
+      .map((line: string) => line.replaceAll("\u0000", "").replaceAll("\u0011", ""))
       .join("\n");
     // A partial cut is GS V 66 0: the printer feeds to its own cutter, so no separate line feed.
     expect(
@@ -128,14 +131,14 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
         (entry: { command: { type: string } }) => entry.command.type === "CutPaper",
       ),
     ).toBe(true);
-    // This emulator does not model ESC 2 (restore default line spacing) or GS ! (character size,
-    // used for large slip titles); nothing else may be unknown.
+    // This emulator does not model ESC 2 (restore default line spacing) or GS ! (character
+    // size, used for double-size titles); nothing else may be unknown.
+    const notModelled = [Buffer.from([27, 50]), Buffer.from([29, 33])];
     expect(
       state.history.filter(
         (entry: { command: { type: string; data?: number[] } }) =>
           entry.command.type === "Unknown" &&
-          !Buffer.from(entry.command.data ?? []).equals(Buffer.from([27, 50])) &&
-          !Buffer.from(entry.command.data ?? []).equals(Buffer.from([29, 33])),
+          !notModelled.some((known) => Buffer.from(entry.command.data ?? []).equals(known)),
       ),
     ).toHaveLength(0);
     if (width === "58mm")
@@ -401,8 +404,13 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
     await cashier
       .getByRole("button", { name: new RegExp(held.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })
       .click();
-    // The cart heading shows the bare order number since the branch-local order time change.
-    await expect(cashier.getByText(held.id, { exact: true }).first()).toBeVisible();
+    // The order panel heading shows the bare order number (no "Order" prefix) since the POS cart update.
+    await expect(
+      cashier
+        .locator("aside")
+        .filter({ hasText: "Place Order" })
+        .getByText(held.id, { exact: true }),
+    ).toBeVisible();
     await cashier.getByRole("button", { name: "Place Order", exact: true }).click();
     await expect
       .poll(

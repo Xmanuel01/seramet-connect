@@ -1,3 +1,5 @@
+import { createInvoicePdfBytes } from "@/lib/document-delivery";
+import { PDFDocument } from "pdf-lib";
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildThermalLayout } from "../../../printing-core/thermal-layout.mjs";
 // @ts-expect-error The bridge is plain JavaScript with no type declarations.
@@ -161,6 +163,7 @@ for (const paper of PAPERS) {
       expect(rows.slice(3, 6)).toEqual(["ORDER #06551", "DATE: 22 Nov 2026", "TIME: 10:24 AM"]);
       expect(rows[6]).toMatch(/^(- )+-?$/);
       expect(rows[7]).toBe("CUSTOMER: Uber Eats");
+      expect(rows[8]).toBe("TYPE: Uber Eats");
       // Item instructions directly under their item, general ones once under all items.
       expect(kot).toMatch(/^2 x Mbuzi Stew \+ Rice\n {4}Item instructions: Extra/m);
       expect(flat(kot!)).toContain("Item instructions: Extra soup on the side");
@@ -325,11 +328,7 @@ for (const paper of PAPERS) {
       expect(rows[grand]).toMatch(/^GRAND TOTAL\s+KES 2,850\.00$/);
       expect(rows[grand - 1]).toMatch(/^-+$/);
       expect(rows[grand + 1]).toMatch(/^-+$/);
-      // The till prints once, in the header under the phone; the payment section keeps the
-      // amount without repeating it.
-      expect(rows.findIndex((row) => row.includes("M-Pesa Till: 4235484"))).toBeLessThan(
-        rows.findIndex((row) => row.trim() === "INVOICE"),
-      );
+      expect(rows[grand + 2]).toBe("Buy Goods Till: 4235484");
       expect(invoice.match(/4235484/g)).toHaveLength(1);
       expect(invoice).toContain("Amount: KES 2,850.00");
       expect(invoice).toContain("Dynamic QR payment unavailable.");
@@ -490,10 +489,10 @@ for (const paper of PAPERS) {
       expect(rows.at(-1)!.trim()).toBe("THANK YOU FOR YOUR BUSINESS");
       // No eTIMS data from an integration, so no fiscal section or placeholder.
       expect(receipt).not.toMatch(/eTIMS|Fiscal|CU Serial|\[(?! PAID \])/);
-      // The branch's M-Pesa till is in the header, under the phone.
-      expect(rows.findIndex((row) => row.includes("M-Pesa Till: 4235484"))).toBeLessThan(
-        rows.findIndex((row) => row.startsWith("RECEIPT")),
-      );
+      const grand = rows.findIndex((row) => row.startsWith("GRAND TOTAL"));
+      expect(rows[grand + 1]).toMatch(/^-+$/);
+      expect(rows[grand + 2]).toBe("Buy Goods Till: 4235484");
+      expect(receipt.match(/4235484/g)).toHaveLength(1);
     });
 
     it("prints cash, card and split payments as recorded", () => {
@@ -609,6 +608,40 @@ for (const paper of PAPERS) {
 }
 
 describe("bill, invoice and receipt order details", () => {
+  for (const paper of PAPERS) {
+    it(`keeps branch contacts in the header and payment below the rule on ${paper}`, () => {
+      const profile = profileFor(paper);
+      profile.printIdentity.receiptContact = {
+        location: "Building 10",
+        phone: "0712 000 000",
+        socials: ["Instagram @example", "TikTok @example"],
+      };
+      profile.printIdentity.payTo = ["M-Pesa Paybill: 247247", "Account: BRANCH-1"];
+      profile.printIdentity.tillNumber = "";
+      for (const kind of ["BILL", "INVOICE", "RECEIPT"] as const) {
+        const job = SerametPrintService.createDocumentJob(profile, baseOrder({}), kind);
+        bounded(job.content, paper);
+        const header = job.content.split("GRAND TOTAL")[0]!;
+        for (const value of [
+          "Building 10",
+          "0712 000 000",
+          "Instagram @example",
+          "TikTok @example",
+        ]) {
+          expect(header).toContain(value);
+          expect(JSON.stringify(job.rich)).toContain(value);
+        }
+        expect(header).not.toContain("247247");
+        expect(job.content).toMatch(/GRAND TOTAL.*\n-+\nM-Pesa Paybill: 247247\nAccount: BRANCH-1/);
+        const blocks = job.rich!.blocks;
+        const index = blocks.findIndex((block) => JSON.stringify(block).includes("GRAND TOTAL"));
+        expect(index).toBeGreaterThan(0);
+        expect(blocks[index + 1]).toMatchObject({ t: "rule" });
+        expect(blocks[index + 2]).toMatchObject({ t: "text", align: "left" });
+        expect(JSON.stringify(blocks[index + 2])).toContain("247247");
+      }
+    });
+  }
   const richText = (doc: unknown) => JSON.stringify(doc);
   for (const paper of PAPERS) {
     it(`prints order number, type, server, cashier and footer, without an item count, on ${paper}`, () => {
@@ -687,12 +720,17 @@ describe("bill, invoice and receipt order details", () => {
   });
 });
 
-describe("M-Pesa details in the header", () => {
-  it("prints the branch's paybill and account under the phone instead of an older till", () => {
+describe("M-Pesa details below the grand total", () => {
+  it("prints the branch's paybill and account below the total instead of an older till", async () => {
     const state = createDefaultDemoPlatformState();
     const branch = state.branches.find((item) => item.id === DEMO_WESTLANDS_BRANCH_ID)!;
     branch.metadata = {
       ...branch.metadata,
+      receiptContact: {
+        location: "Building 10",
+        phone: "0712 000 000",
+        socials: ["Instagram @example"],
+      },
       receiptPayment: { method: "PAYBILL", number: "247247", accountNumber: "MONA-01" },
     };
     setConfigurationRepositoryForTests(new ConfigurationRepository(state));
@@ -700,8 +738,43 @@ describe("M-Pesa details in the header", () => {
       DEMO_WESTLANDS_BRANCH_ID,
       DEMO_TENANT_ID,
     );
+    expect(profile.printIdentity.receiptContact).toEqual({
+      ...(branch.metadata["receiptContact"] as object),
+      typography: { family: "Roboto", size: "normal", spacing: 2 },
+    });
     expect(profile.printIdentity.payTo).toEqual(["M-Pesa Paybill: 247247", "Account: MONA-01"]);
     // A paybill branch has no till, so the invoice never prints the old one.
     expect(profile.printIdentity.tillNumber).toBe("");
+    for (const paper of ["58mm", "80mm", "A4"] as const) {
+      profile.templateSettings.INVOICE.width = paper;
+      profile.documentRoutes.INVOICE.template = paper;
+      const job = SerametPrintService.createDocumentJob(profile, baseOrder(), "INVOICE");
+      expect(job.content).toContain("Instagram @example");
+      expect(job.content).toContain("M-Pesa Paybill: 247247");
+      expect(job.content).not.toContain("4235484");
+    }
+    const bytes = createInvoicePdfBytes({
+      branch: branch.name,
+      id: "INV-1",
+      issued: "Today",
+      due: "Tomorrow",
+      customer: "Example",
+      amount: 500,
+      paid: 0,
+      status: "Due",
+      lines: Array.from({ length: 50 }, () => ({
+        description: "Meal",
+        quantity: 1,
+        unitPrice: 10,
+      })),
+    });
+    const pdf = await PDFDocument.load(bytes);
+    expect(pdf.getPageCount()).toBe(3);
+    const text = new TextDecoder().decode(bytes);
+    expect(text).toContain("Instagram @example");
+    expect(text).toContain("Building 10");
+    expect(text).toContain("/BaseFont /Roboto-Regular");
+    expect(text).toMatch(/GRAND TOTAL[\s\S]* l S\nBT .*50 .*M-Pesa Paybill: 247247/);
+    expect(text).not.toContain("4235484");
   });
 });

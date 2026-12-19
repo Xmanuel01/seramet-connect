@@ -12,6 +12,7 @@ export interface PrintContext {
 }
 
 export interface BusinessIdentity {
+  socials?: readonly string[];
   name: string;
   branch?: string;
   address?: string;

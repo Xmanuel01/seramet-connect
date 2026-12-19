@@ -1,8 +1,49 @@
+import { templateSchema, type Templates } from "./template-rows";
 /**
- * How customers pay a branch by M-Pesa, printed under the restaurant's address and phone on
+ * How customers pay a branch by M-Pesa, printed below the grand total on
  * receipts, bills and invoices. Each branch keeps its own: one restaurant can have a different
  * till per location. Stored in the branch's metadata as `receiptPayment`.
  */
+export type { PrintTypography } from "../../printing-core/rich-render.mjs";
+import type { PrintTypography } from "../../printing-core/rich-render.mjs";
+
+export const defaultTypography: PrintTypography = { family: "Roboto", size: "normal", spacing: 2 };
+
+export type ReceiptContact = {
+  templates?: Templates;
+  typography?: PrintTypography;
+  location: string;
+  phone: string;
+  socials: string[];
+};
+
+export function readReceiptContact(metadata: unknown): ReceiptContact {
+  const value = (metadata as { receiptContact?: Partial<ReceiptContact> } | undefined)
+    ?.receiptContact;
+  const line = (raw: unknown) =>
+    typeof raw === "string" ? raw.replace(/\p{Cc}/gu, " ").trim() : "";
+  const templates = templateSchema.safeParse(value?.templates);
+  return {
+    ...(templates.success ? { templates: templates.data } : {}),
+    typography: {
+      family: value?.typography?.family === "Classic" ? "Classic" : "Roboto",
+      size:
+        value?.typography?.size === "small" || value?.typography?.size === "large"
+          ? value.typography.size
+          : "normal",
+      spacing:
+        value?.typography?.spacing === 1 || value?.typography?.spacing === 1.5
+          ? value.typography.spacing
+          : 2,
+    },
+    location: line(value?.location),
+    phone: line(value?.phone),
+    socials: Array.isArray(value?.socials)
+      ? value.socials.map(line).filter(Boolean).slice(0, 3)
+      : [],
+  };
+}
+
 export const receiptPaymentMethods = ["TILL", "PAYBILL", "POCHI"] as const;
 export type ReceiptPaymentMethod = (typeof receiptPaymentMethods)[number];
 
@@ -80,10 +121,10 @@ export function readReceiptPayment(metadata: unknown): ReceiptPaymentDetails | u
   return result.ok ? result.details : undefined;
 }
 
-/** The lines printed under the address and phone. */
+/** The lines printed below the grand total. */
 export function receiptPaymentLines(details: ReceiptPaymentDetails | undefined): string[] {
   if (!details) return [];
-  if (details.method === "TILL") return [`M-Pesa Till: ${details.number}`];
+  if (details.method === "TILL") return [`Buy Goods Till: ${details.number}`];
   if (details.method === "PAYBILL")
     return [`M-Pesa Paybill: ${details.number}`, `Account: ${details.accountNumber ?? ""}`];
   return [`Pochi la Biashara: ${details.number}`];

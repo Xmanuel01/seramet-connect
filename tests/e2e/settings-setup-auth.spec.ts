@@ -37,7 +37,7 @@ test("employee entry is default and administrator access is explicit on any devi
     await page.goto(path);
     await expect(page).toHaveURL(/\/pos-login(?:\?|$)/);
     await expect(page.getByRole("heading", { name: "Employee sign in" })).toBeVisible();
-    await expect(page.getByText("Device not activated.")).toBeVisible();
+    await expect(page.getByText("This device isn't a till.", { exact: false })).toBeVisible();
     await expect(page.getByLabel("Email or employee code")).toBeEnabled();
     await expect(page.getByRole("button", { name: "1", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeDisabled();

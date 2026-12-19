@@ -6,6 +6,7 @@ DATE: 22 Nov 2026
 TIME: 10:24 AM
 - - - - - - - - - - - - - - - - - - - - -
 CUSTOMER: Uber Eats
+TYPE: Uber Eats
 - - - - - - - - - - - - - - - - - - - - -
 2 x Mbuzi Stew + Rice
     Item instructions: Extra soup on the

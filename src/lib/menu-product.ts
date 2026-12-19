@@ -16,6 +16,7 @@ export type Product = {
   prep: number;
   imageFilename?: string;
   imageUrl?: string;
+  imageCredit?: import("@/menu-images/types").ImageCredit;
   popular?: boolean;
   out?: boolean;
   productionStation?: string;

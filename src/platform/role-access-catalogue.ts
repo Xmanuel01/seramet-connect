@@ -372,6 +372,14 @@ export const accessSections: readonly AccessSection[] = [
     label: "Setup",
     areas: [
       {
+        key: "menu-images",
+        label: "Menu photographs",
+        hint: "Use: search and upload photos. Manage: approve, replace, remove and run bulk searches",
+        view: [p.menuImagesView],
+        use: [p.menuImagesSearch, p.menuImagesUpload],
+        manage: [p.menuImagesApprove, p.menuImagesReplace, p.menuImagesDelete, p.menuImagesBulk],
+      },
+      {
         key: "business-setup",
         label: "Business setup",
         hint: "Use: change company, branch, channel and payment settings, import data. Manage: approve opening stock and go-live",
@@ -482,6 +490,7 @@ export const accessSections: readonly AccessSection[] = [
 export const advancedOnlyPermissions: readonly PermissionCode[] = [
   p.platformTenantsProvision,
   p.platformEmailView,
+  p.menuImagesPlatform,
   p.ownershipTransfer,
   p.setupEntitlementsManage,
 ];
