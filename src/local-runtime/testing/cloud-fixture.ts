@@ -316,6 +316,58 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
     "platform-admin",
     stamp,
   );
+  // Stock: one warehouse for the till's branch, rice as an inventory item, and a recipe that
+  // consumes 0.25 kg of rice per PILAU, so sales post stock movements like a real restaurant.
+  await exec(
+    "INSERT INTO warehouses (tenant_id,id,branch_id,code,name,active,payload_json) VALUES (?,?,?,?,?,1,'{}')",
+    tenantId,
+    "wh-west",
+    branchId,
+    "MAIN",
+    "Westlands store",
+  );
+  await exec(
+    "INSERT INTO inventory_items (tenant_id,id,sku,name,unit,active,payload_json) VALUES (?,?,?,?,?,1,'{}')",
+    tenantId,
+    "item-rice",
+    "RICE",
+    "Rice",
+    "kg",
+  );
+  const stateRecord = (entityType: string, id: string, payload: Record<string, unknown>) =>
+    exec(
+      `INSERT INTO authoritative_records (tenant_id,entity_type,entity_id,branch_id,payload_json,version,created_at,updated_at)
+       VALUES (?,?,?,?,?,1,?,?)`,
+      tenantId,
+      entityType,
+      id,
+      (payload["branchId"] as string | undefined) ?? null,
+      JSON.stringify({ id, ...payload }),
+      stamp,
+      stamp,
+    );
+  await stateRecord("state:inventory", "INV-RICE-WEST", {
+    tenantId,
+    branchId,
+    sku: "RICE",
+    name: "Rice",
+    category: "Dry store",
+    branch: branchId,
+    stock: 1_000,
+    par: 50,
+    unit: "kg",
+    averageCost: 180,
+    supplier: "Test Supplier",
+    updatedAt: stamp,
+  });
+  await stateRecord("state:recipes", "RCP-PILAU", {
+    tenantId,
+    productId: "menu-pilau",
+    dish: "PILAU",
+    yieldLabel: "1 plate",
+    ingredients: [{ sku: "RICE", quantity: 0.25 }],
+    updatedAt: stamp,
+  });
   await hydrateSeededTenantsForTests(db, env);
 
   const manager: ServerActor = {

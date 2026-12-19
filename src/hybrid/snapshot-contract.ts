@@ -51,6 +51,18 @@ export const snapshotTables: readonly SnapshotTable[] = [
     key: ["tenant_id", "id"],
     purpose: "Stock locations",
   },
+  {
+    name: "inventory_items",
+    scope: "tenant",
+    key: ["tenant_id", "id"],
+    purpose: "Stock items that sale consumption and wastage post against",
+  },
+  {
+    name: "inventory_balances",
+    scope: "branch",
+    key: ["tenant_id", "branch_id", "warehouse_id", "item_id"],
+    purpose: "On-hand quantities in the branch's stock locations",
+  },
   { name: "departments", scope: "branch-or-tenant", key: ["tenant_id", "id"], purpose: "Routing" },
   {
     name: "stations",

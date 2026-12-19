@@ -69,10 +69,13 @@ function sequence(seed: number) {
   };
 }
 
+// Each basket holds distinct items. Two lines that consume the same stock in one order trip the
+// existing one-movement-per-order index in the cloud and on the till alike (KI-PNNN-STOCK-REFERENCE).
 function lines(random: () => number, prefix: string) {
   const count = 1 + Math.floor(random() * 3);
+  const start = Math.floor(random() * menu.length);
   return Array.from({ length: count }, (_, index) => {
-    const item = menu[Math.floor(random() * menu.length)]!;
+    const item = menu[(start + index) % menu.length]!;
     return {
       id: `line-${prefix}-${index}`,
       productId: `menu-${item.name.toLowerCase()}`,
@@ -386,6 +389,38 @@ describe("a full offline trading day", () => {
       state.receipts.filter((row) => state.bills.some((bill) => bill.id === row.invoiceId)).length,
     ).toBe(expected.settled.size);
 
+    // Stock: recipe consumption posted once per order, in the transaction state and in the
+    // relational inventory ledger, with no unmapped movement.
+    const consumption = state.stockMovements.filter(
+      (row) => row.type === "SALE_CONSUMPTION" && row.sku === "RICE",
+    );
+    expect(consumption.length).toBeGreaterThan(0);
+    let expectedRice = 0;
+    for (const order of state.orders.filter((row) => row.inventoryPostedAt)) {
+      const plates = order.lines
+        .filter((row) => row.productId === "menu-pilau")
+        .reduce((sum, row) => sum + row.quantity, 0);
+      const posted = consumption
+        .filter((row) => row.reference === order.id)
+        .reduce((sum, row) => sum - row.quantity, 0);
+      expect(posted).toBeCloseTo(plates * 0.25, 6);
+      expectedRice += plates * 0.25;
+    }
+    const rice = state.inventory.find((row) => row.sku === "RICE")!;
+    expect(rice.stock).toBeCloseTo(1_000 - expectedRice, 6);
+    const ledger = core.database.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM inventory_movements WHERE tenant_id=? AND item_id='item-rice'",
+      cloud.tenantId,
+    );
+    expect(ledger?.n).toBe(consumption.length);
+    // Every movement found its branch, item and warehouse locally. (The test restaurant has no
+    // inventory accounting mapping, which the cloud reports the same way: INVENTORY_ACCOUNT_MAPPING_MISSING.)
+    const unmapped = core.database.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM inventory_data_quality_issues WHERE tenant_id=? AND issue_code LIKE 'LEGACY_MOVEMENT%'",
+      cloud.tenantId,
+    );
+    expect(unmapped?.n).toBe(0);
+
     // Outbox: one held upload per committed command, numbered without gaps, with its events.
     const outbound = core.database.all<{ local_sequence: number; upload_status: string }>(
       "SELECT local_sequence, upload_status FROM local_outbound_commands ORDER BY local_sequence",
@@ -420,6 +455,8 @@ describe("a full offline trading day", () => {
       cancelled: expected.cancelled.size,
       held: held.length,
       cashKes: billed,
+      riceConsumedKg: Number(expectedRice.toFixed(2)),
+      stockMovements: consumption.length,
       commandMsP50: Number(percentile(timings, 0.5).toFixed(1)),
       commandMsP95: Number(percentile(timings, 0.95).toFixed(1)),
       commandMsMax: Number(Math.max(...timings).toFixed(1)),
