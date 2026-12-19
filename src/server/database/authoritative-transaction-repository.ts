@@ -1,5 +1,6 @@
 import {
   applyServerMutation,
+  mutationOrderId,
   type IdempotencyRecord,
   type ProviderWebhookEvent,
   type StateRecordRef,
@@ -37,6 +38,7 @@ import {
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import { orderStationRows, type StationReference } from "@/server/database/order-station-status";
 import { PosInvoiceLedger } from "@/server/database/pos-invoice-ledger";
+import { transactionFollowupJob, type TransactionFollowup } from "@/lib/transaction-followup";
 
 const ROOT_ENTITY = "state:root";
 const IDEMPOTENCY_ENTITY = "system:api-idempotency";
@@ -407,7 +409,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
   async commitMutation(input: TransactionMutationCommit): Promise<TransactionMutationResult> {
     const cached = await this.readMutationCommit(input.actor.tenantId, input.idempotencyKey);
     if (cached) {
-      if (cached.requestHash !== input.requestHash) {
+      if (cached.requestHash !== input.requestHash || cached.actorId !== input.actor.id) {
         throw new ServerOperationError(
           "DUPLICATE",
           409,
@@ -433,6 +435,10 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const next = businessRuleErrors(() =>
       applyServerMutation(current, input.action, authoritative, input.actor),
     );
+    input.validateTransition?.(current, next);
+    const orderId = mutationOrderId(current, next, input.action, input.payload);
+    const followup = input.prepareFollowup?.(current, next);
+    const followupJobIds: string[] = [];
     try {
       const revision = await this.persistState({
         state: next,
@@ -445,13 +451,16 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         requiredBaseRevision: baseRevision,
         currentRows,
         guards: input.guards,
+        orderId,
+        followup,
+        followupJobIds,
         ...(input.deviceId ? { deviceId: input.deviceId } : {}),
       });
-      return { state: next, revision, duplicate: false };
+      return { state: next, revision, duplicate: false, orderId, followupJobIds };
     } catch (error) {
       const duplicate = await this.readMutationCommit(input.actor.tenantId, input.idempotencyKey);
       if (duplicate) {
-        if (duplicate.requestHash !== input.requestHash) {
+        if (duplicate.requestHash !== input.requestHash || duplicate.actorId !== input.actor.id) {
           throw new ServerOperationError(
             "DUPLICATE",
             409,
@@ -550,6 +559,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     // still current, and the batch's unique base revision rejects a commit that lands after it.
     currentRows?: AuthoritativeRow[];
     deviceId?: string;
+    orderId?: string;
+    followup?: TransactionFollowup;
+    followupJobIds?: string[];
     reason: string;
   }) {
     await this.assertTenant(input.actor.tenantId);
@@ -579,7 +591,10 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const newRevision = baseRevision + 1;
     // Replay answers from the current state (see replayState), so a commit stores only
     // its revision rather than another full copy of the tenant's state.
-    const responseJson = JSON.stringify({ revision: newRevision });
+    const responseJson = JSON.stringify({
+      revision: newRevision,
+      ...(input.orderId ? { orderId: input.orderId, branchId: input.actor.branchId } : {}),
+    });
     const statements: D1PreparedStatement[] = [];
 
     statements.push(
@@ -751,6 +766,80 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           stamp,
         ),
     );
+
+    // Persist downstream work in the same transaction as the sale. The queue is only a
+    // wake-up hint; the scheduled recovery sweep can deliver any committed pending job.
+    if (input.followup) {
+      const { domain, managementBranchIds } = input.followup;
+      if (domain.orderEvents.length || domain.availability.length) {
+        const jobId = crypto.randomUUID();
+        statements.push(
+          this.db
+            .prepare(
+              `INSERT INTO worker_jobs
+            (tenant_id,id,branch_id,job_type,payload_json,idempotency_key,correlation_id,
+             status,attempt_count,max_attempts,scheduled_at,created_at,updated_at)
+           VALUES (?,?,?,?,?,?,?,'PENDING',0,8,?,?,?)`,
+            )
+            .bind(
+              tenantId,
+              jobId,
+              input.actor.branchId ?? null,
+              transactionFollowupJob,
+              JSON.stringify(domain),
+              `transaction-domain:${input.idempotencyKey}`,
+              input.correlationId,
+              stamp,
+              stamp,
+              stamp,
+            ),
+        );
+        input.followupJobIds?.push(jobId);
+      }
+      for (const branchId of new Set(managementBranchIds)) {
+        const jobId = crypto.randomUUID();
+        const key = `transaction-management:${input.idempotencyKey}:${branchId}`;
+        const payload = JSON.stringify({ branchId, businessDate: null });
+        statements.push(
+          this.db
+            .prepare(
+              `INSERT INTO worker_jobs
+              (tenant_id,id,branch_id,job_type,payload_json,idempotency_key,correlation_id,
+               status,attempt_count,max_attempts,scheduled_at,created_at,updated_at)
+             VALUES (?,?,?,'MANAGEMENT_INTELLIGENCE_RECALCULATION',?,?,?,'PENDING',0,8,?,?,?)`,
+            )
+            .bind(
+              tenantId,
+              jobId,
+              branchId,
+              payload,
+              key,
+              input.correlationId,
+              stamp,
+              stamp,
+              stamp,
+            ),
+          this.db
+            .prepare(
+              `INSERT INTO management_recalculation_events
+              (tenant_id,id,branch_id,event_type,entity_type,entity_id,idempotency_key,status,
+               correlation_id,payload_json,created_at)
+             VALUES (?,?,?,'RECALCULATION_REQUESTED','WORKER_JOB',?,?,'PENDING',?,?,?)`,
+            )
+            .bind(
+              tenantId,
+              crypto.randomUUID(),
+              branchId,
+              jobId,
+              key,
+              input.correlationId,
+              payload,
+              stamp,
+            ),
+        );
+        input.followupJobIds?.push(jobId);
+      }
+    }
 
     // Whether the batch commits or fails, the rows read before it are no longer known current.
     this.snapshots.delete(tenantId);
@@ -2922,13 +3011,28 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     await this.assertTenant(tenantId);
     const row = await this.db
       .prepare(
-        // response_json is not selected: older rows still hold a full state copy.
-        `SELECT request_hash, new_revision FROM mutation_commits
-         WHERE tenant_id = ? AND idempotency_key = ?`,
+        // Older commits held a full snapshot. Read only bounded, new-format receipts.
+        `SELECT request_hash, new_revision, actor_id, device_id,
+                CASE WHEN length(response_json) <= 4096 THEN response_json ELSE NULL END AS receipt
+         FROM mutation_commits WHERE tenant_id = ? AND idempotency_key = ?`,
       )
       .bind(tenantId, idempotencyKey)
-      .first<{ request_hash: string; new_revision: number }>();
-    return row ? { requestHash: row.request_hash, revision: row.new_revision } : null;
+      .first<{
+        request_hash: string;
+        new_revision: number;
+        actor_id: string;
+        device_id: string | null;
+        receipt: string | null;
+      }>();
+    if (!row) return null;
+    const receipt = parseObject(row.receipt ?? "{}");
+    return {
+      requestHash: row.request_hash,
+      revision: row.new_revision,
+      actorId: row.actor_id,
+      deviceId: row.device_id,
+      orderId: stringValue(receipt["orderId"]),
+    };
   }
 
   /**
@@ -2939,9 +3043,13 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
    * request's snapshot when it is current, so a replay normally adds no history read, and it
    * needs no stable revision, so a busy tenant can't turn a committed retry into a conflict.
    */
-  private async replayState(tenantId: string, commit: { revision: number }) {
+  private async replayState(tenantId: string, commit: { revision: number; orderId?: string }) {
     const snapshot = await this.currentSnapshot(tenantId);
-    return { state: reconstructState(tenantId, snapshot.rows), revision: commit.revision };
+    return {
+      state: reconstructState(tenantId, snapshot.rows),
+      revision: commit.revision,
+      orderId: commit.orderId,
+    };
   }
 
   private async authoritativeMutationInput(

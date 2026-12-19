@@ -21,6 +21,8 @@ type ReservationView = {
 };
 
 export const Route = createFileRoute("/guest/$restaurant/reservation/$token")({
+  // Personal pages: never in search results.
+  head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow" }] }),
   component: ManageReservation,
 });
 

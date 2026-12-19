@@ -11,9 +11,10 @@ import {
   ShoppingBag,
   Utensils,
 } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { formatMinor } from "@/payments/money";
 import type { PublicBranchProfile } from "@/guest/types";
+import { guestPageTitle } from "@/guest/page-meta";
 
 export function GuestShell({
   children,
@@ -24,6 +25,10 @@ export function GuestShell({
   profile?: PublicBranchProfile;
   orderingOnly?: boolean;
 }) {
+  const title = guestPageTitle(profile);
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
   const primary = profile?.branding["primary"] ?? "#147d64";
   const accent = profile?.branding["accent"] ?? "#d89b2b";
   return (

@@ -21,6 +21,9 @@ test.beforeAll(() => {
   )
     throw new Error("Disposable loopback store issue acceptance only");
   const db = new DatabaseSync(resolve(".seramet", "development.sqlite"));
+  // This disposable fixture shares SQLite with the running Worker. Wait for a short
+  // concurrent write to finish instead of failing immediately with SQLITE_BUSY.
+  db.exec("PRAGMA busy_timeout = 5000");
   try {
     const t = fixture.tenantId;
     const stamp = new Date().toISOString();
@@ -115,6 +118,9 @@ test.beforeAll(() => {
 
 function onHand() {
   const db = new DatabaseSync(resolve(".seramet", "development.sqlite"));
+  // This disposable fixture shares SQLite with the running Worker. Wait for a short
+  // concurrent write to finish instead of failing immediately with SQLITE_BUSY.
+  db.exec("PRAGMA busy_timeout = 5000");
   try {
     return db
       .prepare(
@@ -128,6 +134,9 @@ function onHand() {
 
 function cogs() {
   const db = new DatabaseSync(resolve(".seramet", "development.sqlite"));
+  // This disposable fixture shares SQLite with the running Worker. Wait for a short
+  // concurrent write to finish instead of failing immediately with SQLITE_BUSY.
+  db.exec("PRAGMA busy_timeout = 5000");
   try {
     const row = db
       .prepare(

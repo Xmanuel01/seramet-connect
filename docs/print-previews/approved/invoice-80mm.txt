@@ -2,7 +2,6 @@
   Kipro Centre, Westlands, Sports Road,
                  Nairobi
           Tel: +254 719 427 919
-           M-Pesa Till: 4235484
 ------------------------------------------
                  INVOICE
 INV #0633U                   | DATE:
@@ -28,6 +27,7 @@ CASHIER: Emmanuel O.         |
 ------------------------------------------
 GRAND TOTAL                   KES 2,850.00
 ------------------------------------------
+Buy Goods Till: 4235484
 
 PAY WITH M-PESA
 Amount: KES 2,850.00

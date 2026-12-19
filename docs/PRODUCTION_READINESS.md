@@ -178,6 +178,59 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
   account is on Workers Paid (Containers are not available on the Free plan).
 - Acceptance: one production menu upload reaches `SCANNED_CLEAN` and `STAGED`.
 
+### PRR-289-353-promotion — 2026-12-18
+
+Release owner, high priority, #289 / #353. The earlier 852a5eae release was blocked by GitHub's required owner-approved-production-candidate check. The consolidated branch includes #315 and #354. Do not promote those individually. The release environment lacks an authenticated gh session for the owner verification script. Verify fresh exact-commit tests and review resolution, obtain the exact candidate status using the trusted main script, then verify the protected merge, deployed Worker identity, schema 45 compatibility and recovery evidence. The updated bridge needs physical acceptance. No release claimed.
+
+### PRR-289-print-designer — 2026-12-18
+
+Open, medium priority. Printing QA and release owner, #289. Based on #353 at
+91a369db, `src/lib/seramet-print-service.ts` (createJob, line 1072) and
+`src/components/app/PrintTemplateDesigner.tsx`. Optional branch rows surround
+the standard document. The receipt-payment endpoint stores layouts in existing
+branch metadata. No schema change or financial record update is needed.
+
+Expanded local runs passed 229 tests, including thermal widths, API validation,
+legacy saves, KOT isolation and PDF pagination. Full local type checking is
+inconclusive because the partial checkout lacks unrelated source dependencies.
+Local Chromium has no executable. GitHub CI passed on eeba87b4. Browser job
+155075238330 timed out waiting for the designer. The incomplete-profile return
+at src/routes/seramet-printers.tsx:428 omitted receipt settings. Both paths now
+share the panel. Verify the printing-admin scenario on the updated candidate. Before rollout, the operator should
+verify a saved template after reload, branch isolation, printed borders and
+reference scanning on 58/80 mm hardware, and text fallback. Text devices
+print a reference in place of the QR. Reset a document and save to remove
+custom rows. Roll back code to the preceding approved build if required.
+Keep #353 unchanged and retarget this work to main after that release.
+
+## PRR-358-any-device-pin — ready for owner review, not released (2026-12-18, high)
+
+- PR [#358](https://github.com/Xmanuel01/seramet-connect/pull/358) is integrated in #359 as migration 0046 with `CURRENT_SCHEMA_VERSION` 46.
+- Release order: owner approves the exact commit; apply the migration with `npm run migrate:postgres` from a trusted machine; deploy the Worker immediately after. Between the two steps the running Worker reports the schema as ahead and fails its health check.
+- Production read on 2026-12-19 confirmed #315 migration checksums at 44/45; never replay these. Only 0046 is pending and requires explicit approval.
+- Rollback: redeploying the previous Worker needs the schema at its own expected version; the column change is backward compatible in data, but the exact version check is not. Plan a forward fix rather than a rollback.
+
+## PRR-359-SCHEMA — critical, open (2026-12-19, #289 / #359)
+
+- Owner: release operator. Production Worker `a74be4c491646feaae5d2d2d47eeb2484359e0ca`
+  (`src/server/database/schema-version.ts`) expects 43. Deployment
+  `bfd9c64e-f922-4b18-b0ac-c3e81a926aab` serves version
+  `a09dc834-b553-4796-a4ae-8414a28ddb6a` at 100%. The operational probe
+  reports DATABASE_UNAVAILABLE (actual 45); schema-gated operations may be blocked.
+- Confirmed via read-only ledger: menu-image-manager-0044-v1 and shared-menu-images-0045-v1;
+  pos_sessions.device_id still requires a device. Renumbered only #358 in 577e172b.
+  At 04:16 UTC pg_stat_database reported 13 connections, 5,419,292 commits,
+  1,740 rollbacks and 0 deadlocks (cumulative, not a throughput comparison).
+- Blocked on fresh checks, review resolution, exact production approval and explicit
+  migration authorization. Verify recovery coverage before changing production. Apply
+  only pending 0046, then promote #359 through protected main. Never downgrade the ledger
+  or roll back to the incompatible version. Fix forward with owner oversight.
+- Acceptance: match merged build and schema 46, healthy operational and readiness probes,
+  staff attendance without a device and sales controls on enrolled tills verified.
+  Recheck resource use under comparable workload and validate physical printers separately.
+- Run 50297047404: disposable branch snapshot failed with SQLite lock. Added a bounded
+  busy timeout to the read-only test connection; require a fresh two-terminal pass.
+
 ## Hybrid foundation — #356 (2026-12-18)
 
 - **PRR-356-schema** — BLOCKING production promotion: main base `a74be4c4` expects schema 43;

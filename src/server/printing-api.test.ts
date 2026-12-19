@@ -266,7 +266,7 @@ it("revokes issued delivery when the configured printer changes", async () => {
   ).toEqual({ n: 0 });
 });
 
-it("records one authoritative receipt reprint across separate terminals", async () => {
+it("records one receipt reprint on retry and rejects reuse by a different operator", async () => {
   const printer = (
     await (await handlePrintingApi(request("printers", configuration()), env(), repository))!.json()
   ).printer;
@@ -331,8 +331,6 @@ it("records one authoritative receipt reprint across separate terminals", async 
     env(),
     repository,
   ))!.json();
-  actor.id = crypto.randomUUID();
-  actor.name = "Second disposable terminal";
   const second = await (await handlePrintingApi(
     request("authorize", input),
     env(),
@@ -348,6 +346,12 @@ it("records one authoritative receipt reprint across separate terminals", async 
     ),
   );
   expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect((await repository.loadState(actor.tenantId)).receipts[0]!.reprints).toHaveLength(1);
+  actor.id = crypto.randomUUID();
+  actor.name = "Second disposable terminal";
+  await expect(handlePrintingApi(request("authorize", input), env(), repository)).rejects.toThrow(
+    "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST",
+  );
   expect((await repository.loadState(actor.tenantId)).receipts[0]!.reprints).toHaveLength(1);
   actor.permissions = [];
   await expect(
@@ -777,6 +781,7 @@ it("authorizes only the exact claimed immutable station obligation and renders i
   expect(decode(first).content).toBe(decode(second).content);
   expect(decode(first).id).toBe(`${obligationId}:0`);
   expect(decode(first).content).toMatch(/^2 x Persisted meal$/im);
+  expect(decode(first).content).toContain("TYPE: Takeaway\n\n");
   expect(decode(first).content.toUpperCase()).toContain("NO SALT");
   await handlePrintingApi(
     request("consume", { authorization: first.authorization }),
@@ -837,7 +842,7 @@ it("authorizes only the exact claimed immutable station obligation and renders i
     repository,
   ))!.json();
   const text = decode(reprint).content.replace(/\s+/g, " ");
-  expect(decode(reprint).content.split("\n")[1]).toMatch(/^REPRINT\s+KITCHEN$/);
+  expect(decode(reprint).content.split("\n\n")[1]).toMatch(/^REPRINT\s+KITCHEN$/);
   expect(text).toContain("REQUESTED BY: Reviewing manager");
   expect(text).not.toContain(`BY: ${state.orders[0]!.cashier}`);
 });
@@ -1086,7 +1091,27 @@ it("saves how customers pay the branch by M-Pesa for its receipts, with an audit
       .first<{ payload_json: string }>();
     return JSON.parse(row!.payload_json).metadata ?? {};
   };
-  const saved = await put({ method: "PAYBILL", number: "247247", accountNumber: "MONA-01" });
+  const contact = {
+    typography: { family: "Classic", size: "large", spacing: 1.5 },
+    location: "Kipro Centre",
+    phone: "+254 700 000 000",
+    socials: ["Instagram @example"],
+  };
+  await expect(
+    put({ method: "NONE", contact: { ...contact, location: "a\nb" } }),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    put({
+      method: "NONE",
+      contact: { ...contact, typography: { ...contact.typography, spacing: 10 } },
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  const saved = await put({
+    contact,
+    method: "PAYBILL",
+    number: "247247",
+    accountNumber: "MONA-01",
+  });
   expect(saved!.status).toBe(200);
   expect((await metadata()).receiptPayment).toEqual({
     method: "PAYBILL",
@@ -1111,6 +1136,16 @@ it("saves how customers pay the branch by M-Pesa for its receipts, with an audit
   // Removing it leaves the branch's other settings alone.
   expect((await put({ method: "NONE" }))!.status).toBe(200);
   expect((await metadata()).receiptPayment).toBeUndefined();
+  expect((await metadata()).receiptContact).toEqual(contact);
+  const templates = { FOOD_KOT: { top: [{ kind: "line" }], bottom: [] } };
+  await expect(
+    put({ method: "NONE", contact: { ...contact, templates: { ...templates, UNKNOWN: {} } } }),
+  ).rejects.toMatchObject({ status: 400 });
+  await put({ method: "NONE", contact: { ...contact, templates } });
+  await put({ method: "NONE", contact });
+  expect((await metadata()).receiptContact.templates).toEqual(templates);
+  await put({ method: "NONE", contact: { ...contact, templates: {} } });
+  expect((await metadata()).receiptContact.templates).toEqual({});
   actor.permissions = [permissions.settingsHardwareView];
   await expect(put({ method: "TILL", number: "4235484" })).rejects.toMatchObject({
     status: 403,

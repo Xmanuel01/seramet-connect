@@ -117,6 +117,7 @@ export async function menuImageUploadFile(file: File, maxSize = 720, quality = 0
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Could not prepare the photo");
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, "image/webp", quality),
   );

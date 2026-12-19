@@ -54,6 +54,7 @@ export function businessHeader(
     ...centered([business.branch, business.address].filter(Boolean).join(", "), width),
     ...contact,
     ...centered(business.email, width),
+    ...(business.socials ?? []).flatMap((line) => centered(line, width)),
   ];
 }
 

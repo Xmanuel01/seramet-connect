@@ -78,6 +78,7 @@ export type PublicMenuItem = {
   categoryCode: string;
   description?: string;
   imageUrl?: string;
+  imageCredit?: import("@/menu-images/types").ImageCredit;
   priceMinor: number;
   currency: string;
   available: boolean;

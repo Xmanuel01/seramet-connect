@@ -16,6 +16,11 @@ import {
   type SqliteD1TestDatabase,
 } from "@/server/database/sqlite-test-adapter";
 import {
+  DAILY_SUMMARY_QUIET_MS,
+  QUIET_RECALCULATION_MAX_AGE_MS,
+  QUIET_RESTAURANT_AFTER_MS,
+  changeDrivenRecalculationTypes,
+  findTenantsNeedingRecalculation,
   findTenantsWithSweepWork,
   probedSweepJobTypes,
   scheduleDurableWork,
@@ -340,6 +345,122 @@ describe("frequent sweeps write a job only when there is work", () => {
     expect(statements).toBe(3);
   });
 
+  it("rests the end-of-day summary check once a branch's summary is queued", async () => {
+    const policyAt = minutesFrom(-120);
+    await db
+      .prepare(
+        `INSERT INTO authoritative_records
+          (tenant_id,entity_type,entity_id,branch_id,status,payload_json,version,created_at,updated_at)
+         VALUES (?,'payments:closingPolicies',?,?,'',?,1,?,?)`,
+      )
+      .bind(
+        busy,
+        branch,
+        branch,
+        JSON.stringify({ recipientUserIds: ["manager"] }),
+        policyAt,
+        policyAt,
+      )
+      .run();
+    const summaryJob = (id: string, key: string, createdAt: string) =>
+      db
+        .prepare(
+          `INSERT INTO worker_jobs
+            (tenant_id,id,branch_id,job_type,payload_json,idempotency_key,correlation_id,status,
+             attempt_count,max_attempts,scheduled_at,created_at,updated_at)
+           VALUES (?,?,?,'DAILY_SUMMARY_EMAIL','{}',?,?,'SUCCEEDED',1,8,?,?,?)`,
+        )
+        .bind(busy, id, branch, key, id, createdAt, createdAt, createdAt)
+        .run();
+    const summaryDue = async () =>
+      (await sweepTenants(db, { dailySummary: true })).DAILY_SUMMARY_DISPATCH;
+    expect(await summaryDue()).toEqual([busy]);
+    // Someone pressing "send now" doesn't stand in for the automatic summary.
+    await summaryJob(
+      "manual",
+      `daily-summary-now:${branch}:2026-11-10:manager:x`,
+      minutesFrom(-10),
+    );
+    expect(await summaryDue()).toEqual([busy]);
+    // The automatic one queued an hour ago: nothing to check until the next business day.
+    await summaryJob("automatic", `daily-summary:${branch}:2026-11-10:manager`, minutesFrom(-60));
+    expect(await summaryDue()).toEqual([]);
+    // A change to the recipients or send time is picked up at once.
+    const changed = minutesFrom(-5);
+    await db
+      .prepare(
+        "UPDATE authoritative_records SET updated_at=? WHERE tenant_id=? AND entity_type='payments:closingPolicies'",
+      )
+      .bind(changed, busy)
+      .run();
+    expect(await summaryDue()).toEqual([busy]);
+    // And the check comes back once the quiet time has passed.
+    await db
+      .prepare(
+        "UPDATE authoritative_records SET updated_at=? WHERE tenant_id=? AND entity_type='payments:closingPolicies'",
+      )
+      .bind(policyAt, busy)
+      .run();
+    await db
+      .prepare("UPDATE worker_jobs SET created_at=? WHERE tenant_id=? AND id='automatic'")
+      .bind(new Date(at.getTime() - DAILY_SUMMARY_QUIET_MS - 60_000).toISOString(), busy)
+      .run();
+    expect(await summaryDue()).toEqual([busy]);
+  });
+
+  it("keeps hourly recalculations for a restaurant in use and slows them for a quiet one", async () => {
+    const hour = (hours: number) =>
+      new Date(Date.parse("2026-11-11T08:20:00.000Z") + hours * 3_600_000);
+    const recalculations = async (tenantId: string) =>
+      (await jobs(tenantId)).filter((type) => type === "MANAGEMENT_INTELLIGENCE_RECALCULATION")
+        .length;
+    const counts = async () => [await recalculations(idle), await recalculations(busy)];
+    const finishAll = () => db.exec("UPDATE worker_jobs SET status='SUCCEEDED'");
+    const changeAt = (tenantId: string, entityType: string, id: string, stamp: Date) =>
+      db
+        .prepare(
+          `INSERT INTO authoritative_records
+            (tenant_id,entity_type,entity_id,status,payload_json,version,created_at,updated_at)
+           VALUES (?,?,?,'OPEN','{}',1,?,?)`,
+        )
+        .bind(tenantId, entityType, id, stamp.toISOString(), stamp.toISOString())
+        .run();
+    expect(QUIET_RESTAURANT_AFTER_MS).toBe(24 * 3_600_000);
+    expect(QUIET_RECALCULATION_MAX_AGE_MS).toBe(6 * 3_600_000);
+    // Never run before: both restaurants get one.
+    await scheduleDurableWork(env, hour(0));
+    expect(await counts()).toEqual([1, 1]);
+    await finishAll();
+    // An order at the busy one; the idle one only gets the system's own end-of-day figures.
+    await changeAt(busy, "state:orders", "new-order", hour(0.5));
+    await changeAt(idle, "system:eod-aggregate", "today", hour(0.5));
+    await scheduleDurableWork(env, hour(1));
+    expect(await counts()).toEqual([1, 2]);
+    await finishAll();
+    // A restaurant in use keeps its hourly run even when nothing new came in that hour.
+    await scheduleDurableWork(env, hour(2));
+    expect(await counts()).toEqual([1, 3]);
+    await finishAll();
+    // A settings change makes the idle one active too.
+    await db
+      .prepare("INSERT INTO configuration_revisions (scope,revision,updated_at) VALUES (?,1,?)")
+      .bind(`tenant:${idle}`, hour(2.5).toISOString())
+      .run();
+    await scheduleDurableWork(env, hour(3));
+    expect(await counts()).toEqual([2, 4]);
+    await finishAll();
+    // A day after the last change both are quiet: their last runs are over six hours old, so
+    // they get one now, and then none until six hours later.
+    await scheduleDurableWork(env, hour(27));
+    expect(await counts()).toEqual([3, 5]);
+    await finishAll();
+    await scheduleDurableWork(env, hour(28));
+    await scheduleDurableWork(env, hour(32));
+    expect(await counts()).toEqual([3, 5]);
+    await scheduleDurableWork(env, hour(33));
+    expect(await counts()).toEqual([4, 6]);
+  });
+
   it("falls back to every restaurant when a check fails", async () => {
     const failing: D1Database = {
       ...db,
@@ -386,6 +507,14 @@ it("runs the sweep checks on PostgreSQL", async () => {
     expect(await sweepTenants(db, { dailySummary: true })).toEqual(
       Object.fromEntries(probedSweepJobTypes.map((type) => [type, [busy]])),
     );
+    // Never recalculated: every restaurant needs each recalculation.
+    const recalculation = await findTenantsNeedingRecalculation(
+      db,
+      at,
+      changeDrivenRecalculationTypes,
+    );
+    for (const type of changeDrivenRecalculationTypes)
+      expect([idle, busy].filter((id) => recalculation[type]?.has(id))).toEqual([idle, busy]);
   } finally {
     await postgres.close();
   }

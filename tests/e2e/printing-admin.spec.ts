@@ -100,6 +100,30 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
       );
     }, fixture);
     await page.goto("/seramet-printers");
+    // Exercise the draft without changing the print setup used by the diagnostic below.
+    const designer = page
+      .locator("details")
+      .filter({ has: page.locator("summary", { hasText: "Print template designer" }) })
+      .last();
+    await designer.locator("summary").click();
+    await designer.getByRole("button", { name: "+ Row", exact: true }).click();
+    await designer.getByLabel("Row 1 cell 1 text").fill("Welcome");
+    await designer.getByText("+ Cell", { exact: true }).click();
+    await designer.getByLabel("Row 1 cell 2 text").fill("back");
+    await designer.getByText("Merge right", { exact: true }).click();
+    await designer.getByText("+ Cell", { exact: true }).click();
+    await designer.getByLabel("Row 1 cell 2 field").selectOption("Reference");
+    await designer.getByLabel("Borders").check();
+    await designer.getByLabel("Preview paper").selectOption("58mm");
+    await expect(designer.locator("canvas")).toHaveAttribute("width", "384");
+    await designer.getByLabel("Text mode").check();
+    await expect(designer.locator("pre")).toContainText("Welcome back");
+    await expect(designer.locator("pre")).toContainText("DEMO-01");
+    await designer.getByLabel("Document", { exact: true }).selectOption("BAR_TICKET");
+    await expect(designer.locator("pre")).not.toContainText("Welcome");
+    await designer.getByLabel("Document", { exact: true }).selectOption("RECEIPT");
+    await designer.getByText("Remove row", { exact: true }).click();
+    await designer.locator("summary").click();
     await page.getByRole("button", { name: "Add printer", exact: true }).click();
     await page.getByLabel("Name", { exact: true }).fill("Disposable TCP printer");
     if (!(await page.getByLabel("Print bridge ID").isVisible()))
