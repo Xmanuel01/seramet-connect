@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { SYNC_PROTOCOL_VERSION, retryDelayMs } from "@/hybrid/sync-protocol";
-import { ingestionLimits, type CommandResult } from "@/hybrid/ingestion-contract";
+import { commandHashInput, ingestionLimits, type CommandResult } from "@/hybrid/ingestion-contract";
 import { summariseBranchDay } from "@/hybrid/reconciliation";
 import { sha256Hex } from "@/hybrid/domain-events";
 import { CloudRequestError, type CloudClient } from "@/local-runtime/cloud-client";
 import type { LocalCore } from "@/local-runtime/core";
+import type { CommandDelegator } from "@/local-runtime/transaction-service";
 
 /**
  * Outbound synchronisation and cloud coordination (docs/hybrid/phase-4/BIDIRECTIONAL_REPLICATION.md).
@@ -635,4 +636,34 @@ export class UploadClient {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
   }
+}
+
+/**
+ * Forwards a command on a record the cloud owns (a marketplace order, for example) to the cloud,
+ * under this till's epoch, while it is online. Offline the request fails and the till refuses
+ * the change with CLOUD_RECORD_NEEDS_CONNECTION.
+ */
+export function commandDelegator(
+  client: CloudClient,
+  afterDelegation?: () => void,
+): CommandDelegator {
+  return async (command) => {
+    const response = await client.request("POST", "commands/delegate", {
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      commandId: randomUUID(),
+      idempotencyKey: command.idempotencyKey,
+      authorityEpoch: command.epoch,
+      fencingToken: command.fencingToken,
+      action: command.action,
+      actorId: command.actorId,
+      payload: command.payload,
+      payloadHash: await sha256Hex(commandHashInput(command.action, command.payload)),
+    });
+    afterDelegation?.();
+    return {
+      revision: Number(response["revision"]),
+      duplicate: response["duplicate"] === true,
+      ...(typeof response["orderId"] === "string" ? { orderId: response["orderId"] } : {}),
+    };
+  };
 }

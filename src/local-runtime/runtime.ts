@@ -11,10 +11,7 @@ import type { RuntimePaths } from "@/local-runtime/paths";
 import { LocalPrintService, type PrintTransport } from "@/local-runtime/print-service";
 import type { SecretStore } from "@/local-runtime/secret-store";
 import { SyncClient } from "@/local-runtime/sync-client";
-import { UploadClient } from "@/local-runtime/upload-client";
-import { SYNC_PROTOCOL_VERSION } from "@/hybrid/sync-protocol";
-import { commandHashInput } from "@/hybrid/ingestion-contract";
-import { sha256Hex } from "@/hybrid/domain-events";
+import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
 
 /**
  * Runtime lifecycle (docs/hybrid/phase-3/WINDOWS_SERVICE.md#lifecycle).
@@ -110,27 +107,8 @@ export async function startRuntime(input: {
     uploadClient = new UploadClient(local, client, {
       batchSize: local.config.sync.uploadBatchSize,
     });
-    local.transactions.delegator = async (command) => {
-      const commandId = randomUUID();
-      const response = await client.request("POST", "commands/delegate", {
-        protocolVersion: SYNC_PROTOCOL_VERSION,
-        commandId,
-        idempotencyKey: command.idempotencyKey,
-        authorityEpoch: command.epoch,
-        fencingToken: command.fencingToken,
-        action: command.action,
-        actorId: command.actorId,
-        payload: command.payload,
-        payloadHash: await sha256Hex(commandHashInput(command.action, command.payload)),
-      });
-      // The change comes back as an event; pull it now rather than at the next poll.
-      void syncClient?.syncOnce();
-      return {
-        revision: Number(response["revision"]),
-        duplicate: response["duplicate"] === true,
-        ...(typeof response["orderId"] === "string" ? { orderId: response["orderId"] } : {}),
-      };
-    };
+    // The change comes back as an event; pull it now rather than at the next poll.
+    local.transactions.delegator = commandDelegator(client, () => void syncClient?.syncOnce());
     return uploadClient;
   };
   const bootstrap = async () => {

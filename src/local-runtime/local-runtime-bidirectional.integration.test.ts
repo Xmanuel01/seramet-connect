@@ -17,8 +17,9 @@ import { silentLogger } from "@/local-runtime/logger";
 import { resolveRuntimePaths } from "@/local-runtime/paths";
 import { createSecretStore } from "@/local-runtime/secret-store";
 import { SyncClient } from "@/local-runtime/sync-client";
-import { UploadClient } from "@/local-runtime/upload-client";
+import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
 import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
+import { hybridClosingBlockers } from "@/server/hybrid-operations-store";
 import { summariseBranchDay } from "@/hybrid/reconciliation";
 import {
   CLOUD_URL,
@@ -40,6 +41,8 @@ vi.mock("@/lib/seramet-auth", async (importActual) => ({
 let cloud: CloudFixture;
 let core: LocalCore;
 let directory: string;
+/** The till's route to the cloud; tests swap it to lose responses or fail mid-upload. */
+let route: typeof fetch;
 
 function openCore(environment: "test" | "production" = "test") {
   const paths = resolveRuntimePaths(directory);
@@ -48,7 +51,7 @@ function openCore(environment: "test" | "production" = "test") {
     paths,
     logger: silentLogger,
     migrationsDirectory: resolve(process.cwd(), "migrations"),
-    fetch: cloud.fetch,
+    fetch: (input, init) => route(input, init),
     secrets: createSecretStore(paths.secrets, { protection: "file-permissions" }),
   });
 }
@@ -125,7 +128,12 @@ function draft(channel: string, cashier: string, lines: ReturnType<typeof basket
   };
 }
 
-type Run = (token: string, action: string, payload: unknown, key?: string) => Promise<{
+type Run = (
+  token: string,
+  action: string,
+  payload: unknown,
+  key?: string,
+) => Promise<{
   state: TransactionState;
   orderId?: string;
   duplicate: boolean;
@@ -222,6 +230,7 @@ async function scalar(sql: string, ...values: unknown[]) {
 
 beforeEach(async () => {
   cloud = await createCloudFixture({ ingest: true });
+  route = cloud.fetch;
   directory = mkdtempSync(join(tmpdir(), "seramet-runtime-p4-"));
   core = openCore();
   core.secrets.set(CREDENTIAL_SECRET, cloud.credential);
@@ -290,11 +299,19 @@ describe("cloud-issued authority and upload", () => {
     const uploadMs = performance.now() - uploadStarted;
     expect(outcome.kind).toBe("uploaded");
     expect(upload.pending().held).toBe(0);
-    const rejected = core.database.all("SELECT * FROM local_outbound_commands WHERE upload_status <> 'UPLOADED'");
+    const rejected = core.database.all(
+      "SELECT * FROM local_outbound_commands WHERE upload_status <> 'UPLOADED'",
+    );
     expect(rejected).toEqual([]);
-    expect(await scalar("SELECT COUNT(*) FROM hybrid_sync_conflicts WHERE tenant_id=?", cloud.tenantId)).toBe(0);
     expect(
-      await scalar("SELECT ingest_sequence FROM sync_devices WHERE tenant_id=? AND id=?", cloud.tenantId, cloud.installationId),
+      await scalar("SELECT COUNT(*) FROM hybrid_sync_conflicts WHERE tenant_id=?", cloud.tenantId),
+    ).toBe(0);
+    expect(
+      await scalar(
+        "SELECT ingest_sequence FROM sync_devices WHERE tenant_id=? AND id=?",
+        cloud.tenantId,
+        cloud.installationId,
+      ),
     ).toBe(held);
 
     // Same ids, same money, nothing doubled.
@@ -307,10 +324,16 @@ describe("cloud-issued authority and upload", () => {
       bills: state.bills.map((row) => [row.id, row.status, row.total, row.paid]).sort(),
       payments: state.payments.map((row) => [row.id, row.invoiceId, row.amount, row.method]).sort(),
       receipts: state.receipts.map((row) => [row.id, row.invoiceId, row.total]).sort(),
-      stock: state.stockMovements.map((row) => [row.id, row.sku, row.quantity, row.reference]).sort(),
+      stock: state.stockMovements
+        .map((row) => [row.id, row.sku, row.quantity, row.reference])
+        .sort(),
     });
     expect(pick(remote)).toEqual(pick(local));
-    expect(remote.bills.filter((row) => settled.includes(row.id)).every((row) => row.paymentStatus === "PAID")).toBe(true);
+    expect(
+      remote.bills
+        .filter((row) => settled.includes(row.id))
+        .every((row) => row.paymentStatus === "PAID"),
+    ).toBe(true);
 
     // Reconciliation of the day balances to the shilling.
     for (const businessDate of businessDates(local)) {
@@ -359,4 +382,607 @@ describe("cloud-issued authority and upload", () => {
         ),
       );
   }, 300_000);
+});
+
+async function signIn() {
+  const token = (await core.auth.signInWithPin({ userId: "user-amina", pin: "4826" })).token;
+  const supervisorToken = (await core.auth.signInWithPin({ userId: "user-peter", pin: "7391" }))
+    .token;
+  return { token, supervisorToken };
+}
+
+/** Grant, confirm, go offline and trade; returns how many commands wait for upload. */
+async function offlineSession(orders: number, seed: number) {
+  expect((await grant()).status).toBe(201);
+  await uploader().runOnce();
+  expect(core.authority.current().cloudConfirmed).toBe(true);
+  cloud.network.offline = true;
+  const { token, supervisorToken } = await signIn();
+  const traded = await trade({ orders, seed, token, cashier: "user-amina", supervisorToken });
+  return { ...traded, held: uploader().pending().held, token, supervisorToken };
+}
+
+function picked(state: TransactionState) {
+  return {
+    orders: state.orders
+      .filter((row) => row.branchId === cloud.branchId)
+      .map((row) => [row.id, row.status, row.total, row.businessDate])
+      .sort(),
+    bills: state.bills.map((row) => [row.id, row.status, row.total, row.paid]).sort(),
+    payments: state.payments.map((row) => [row.id, row.invoiceId, row.amount, row.method]).sort(),
+    stock: state.stockMovements.map((row) => [row.id, row.sku, row.quantity]).sort(),
+  };
+}
+
+async function ingestSequence() {
+  return Number(
+    await scalar(
+      "SELECT ingest_sequence FROM sync_devices WHERE tenant_id=? AND id=?",
+      cloud.tenantId,
+      cloud.installationId,
+    ),
+  );
+}
+
+async function openConflicts() {
+  const listed = await admin("conflicts?status=OPEN", "GET");
+  return (listed.body["conflicts"] as Array<Record<string, unknown>>).sort(
+    (a, b) => Number(a["uploadSequence"]) - Number(b["uploadSequence"]),
+  );
+}
+
+function urlOf(input: Parameters<typeof fetch>[0]) {
+  return input instanceof Request ? input.url : String(input);
+}
+
+describe("failure drills", () => {
+  it("survives lost acknowledgements and a restart mid-upload without doubling anything", async () => {
+    const { held } = await offlineSession(12, 7);
+    cloud.network.offline = false;
+    // The cloud commits each batch, then the response is lost on the way back to the till.
+    let lost = 0;
+    route = async (input, init) => {
+      const response = await cloud.fetch(input, init);
+      if (urlOf(input).endsWith("/commands") && lost < 2) {
+        lost += 1;
+        throw new TypeError("connection reset after the cloud committed");
+      }
+      return response;
+    };
+    expect((await uploader().runOnce()).kind).toBe("offline");
+    const committed = await ingestSequence();
+    expect(committed).toBeGreaterThan(0);
+    expect(uploader().pending().held).toBe(held);
+    // The cloud knows the till still has work, so the day cannot be closed.
+    const businessDate = businessDates(await localState())[0]!;
+    const blockers = await hybridClosingBlockers(
+      cloud.db,
+      cloud.tenantId,
+      cloud.branchId,
+      businessDate,
+    );
+    expect(blockers.map((row) => row.code)).toContain("TRANSACTIONS_PENDING_UPLOAD");
+
+    // Restart the till between the two lost responses.
+    core.close();
+    core = openCore();
+    expect((await uploader().runOnce()).kind).toBe("offline");
+    route = cloud.fetch;
+    expect((await uploader().runOnce()).kind).toBe("uploaded");
+
+    expect(uploader().pending().held).toBe(0);
+    expect(await ingestSequence()).toBe(held);
+    expect(
+      await scalar("SELECT COUNT(*) FROM hybrid_sync_conflicts WHERE tenant_id=?", cloud.tenantId),
+    ).toBe(0);
+    expect(
+      core.database.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM local_outbound_commands WHERE cloud_outcome='DUPLICATE'",
+      )?.n,
+    ).toBeGreaterThan(0);
+    expect(picked(await cloudState())).toEqual(picked(await localState()));
+    const reconciled = await uploader().reconcile(businessDate);
+    expect(reconciled.status).toBe("BALANCED");
+    expect(
+      await hybridClosingBlockers(cloud.db, cloud.tenantId, cloud.branchId, businessDate),
+    ).toEqual([]);
+  }, 120_000);
+
+  it("holds a till's sales for review after a forced revocation, and accepts them on retry", async () => {
+    const { held } = await offlineSession(4, 11);
+    const current = await admin(`branches/${cloud.branchId}/authority`, "GET");
+    const revoked = await admin(`branches/${cloud.branchId}/authority/revoke`, "POST", {
+      reason: "Till unreachable, cloud takes over Westlands",
+      expectedEpoch: Number(current.body["epoch"]),
+      forced: true,
+    });
+    expect(revoked.status).toBe(200);
+    expect((await admin(`branches/${cloud.branchId}/authority`, "GET")).body["mode"]).toBe("CLOUD");
+
+    cloud.network.offline = false;
+    const outcome = await uploader().runOnce();
+    expect(outcome.kind).toBe("uploaded");
+    // The till learned that its epoch ended, and stopped taking sales.
+    expect(core.authority.current().mode).not.toBe("LOCAL_AUTHORITY");
+    const conflicts = await openConflicts();
+    expect(conflicts.length).toBeGreaterThan(0);
+    expect(conflicts.every((row) => row["type"] === "AUTHORITY_FENCED")).toBe(true);
+    // Nothing from the fenced till reached the books.
+    expect((await cloudState()).payments).toEqual([]);
+
+    for (const conflict of conflicts) {
+      const status = await scalar(
+        "SELECT status FROM hybrid_sync_conflicts WHERE tenant_id=? AND id=?",
+        cloud.tenantId,
+        conflict["id"],
+      );
+      if (status !== "OPEN") continue;
+      const resolved = await admin(`conflicts/${String(conflict["id"])}/resolve`, "POST", {
+        action: "RETRY",
+        reason: "Checked the till's paper receipts, these sales happened",
+      });
+      expect(resolved.status).toBe(200);
+    }
+    expect(await openConflicts()).toEqual([]);
+    expect(
+      await scalar(
+        "SELECT COUNT(*) FROM hybrid_ingested_commands WHERE tenant_id=? AND outcome IN ('QUARANTINED','BLOCKED')",
+        cloud.tenantId,
+      ),
+    ).toBe(0);
+    expect(
+      await scalar(
+        "SELECT COUNT(*) FROM hybrid_ingested_commands WHERE tenant_id=? AND outcome IN ('ACCEPTED','RETRIED')",
+        cloud.tenantId,
+      ),
+    ).toBe(held);
+    expect(picked(await cloudState())).toEqual(picked(await localState()));
+    // Every retry is audited.
+    expect(
+      await scalar(
+        "SELECT COUNT(*) FROM audit_events WHERE tenant_id=? AND action='HYBRID_CONFLICT_RETRIED'",
+        cloud.tenantId,
+      ),
+    ).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("hands a branch back to the cloud only after the till uploaded everything", async () => {
+    const { held } = await offlineSession(3, 5);
+    const current = await admin(`branches/${cloud.branchId}/authority`, "GET");
+    const requested = await admin(`branches/${cloud.branchId}/authority/revoke`, "POST", {
+      reason: "End of outage drill, hand Westlands back",
+      expectedEpoch: Number(current.body["epoch"]),
+      forced: false,
+    });
+    expect(requested.status).toBe(200);
+    // The handover is only a request: the branch stays with the till until it releases.
+    expect((await admin(`branches/${cloud.branchId}/authority`, "GET")).body["mode"]).toBe("LOCAL");
+
+    cloud.network.offline = false;
+    await uploader().runOnce();
+    await uploader().runOnce();
+    expect(await ingestSequence()).toBe(held);
+    expect(core.authority.current().mode).toBe("SHADOW");
+    const after = await admin(`branches/${cloud.branchId}/authority`, "GET");
+    expect(after.body["mode"]).toBe("CLOUD");
+    expect(
+      await scalar(
+        "SELECT status FROM hybrid_authority_epochs WHERE tenant_id=? AND epoch=?",
+        cloud.tenantId,
+        Number(current.body["epoch"]),
+      ),
+    ).toBe("RELEASED");
+    expect(await openConflicts()).toEqual([]);
+    // The till is a read-only copy again.
+    const { token } = await signIn();
+    await expect(
+      runner()(token, "upsertAndSendKitchen", {
+        draft: draft("DINE_IN", "user-amina", basket(sequence(3), "after")),
+      }),
+    ).rejects.toThrow();
+  }, 120_000);
+});
+
+describe("forged and altered uploads", () => {
+  const cases: Array<{
+    name: string;
+    tamper: (sequenceNumber: number) => void;
+    type: string;
+    code?: string;
+  }> = [
+    {
+      name: "a payload changed after it was signed",
+      tamper: (n) =>
+        core.database.run(
+          "UPDATE local_outbound_commands SET payload_json=replace(payload_json,'\"amount\":','\"amount\":1') WHERE upload_sequence=?",
+          n,
+        ),
+      type: "BUSINESS_RULE_REJECTED",
+      code: "PAYLOAD_HASH_MISMATCH",
+    },
+    {
+      name: "a forged fencing token",
+      tamper: (n) =>
+        core.database.run(
+          "UPDATE local_outbound_commands SET fencing_token=? WHERE upload_sequence=?",
+          randomUUID(),
+          n,
+        ),
+      type: "AUTHORITY_FENCED",
+      code: "FENCING_TOKEN_MISMATCH",
+    },
+    {
+      name: "an epoch the cloud never issued",
+      tamper: (n) =>
+        core.database.run(
+          "UPDATE local_outbound_commands SET authority_epoch=authority_epoch+7 WHERE upload_sequence=?",
+          n,
+        ),
+      type: "AUTHORITY_FENCED",
+      code: "EPOCH_UNKNOWN",
+    },
+    {
+      name: "a cashier who does not work at this branch",
+      tamper: (n) =>
+        core.database.run(
+          "UPDATE local_outbound_commands SET actor_id='user-eli' WHERE upload_sequence=?",
+          n,
+        ),
+      type: "PERMISSION_REVOKED",
+    },
+    {
+      name: "results that differ from the cloud's own replay",
+      tamper: (n) => {
+        const row = core.database.get<{ changes_json: string }>(
+          "SELECT changes_json FROM local_outbound_commands WHERE upload_sequence=?",
+          n,
+        )!;
+        const changes = JSON.parse(row.changes_json) as Array<{ fingerprint: string | null }>;
+        const target = changes.find((change) => change.fingerprint)!;
+        // A well-formed digest of different results (a till that computed another total).
+        target.fingerprint = `${target.fingerprint!.startsWith("0") ? "1" : "0"}${target.fingerprint!.slice(1)}`;
+        core.database.run(
+          "UPDATE local_outbound_commands SET changes_json=? WHERE upload_sequence=?",
+          JSON.stringify(changes),
+          n,
+        );
+      },
+      type: "BUSINESS_DIVERGENCE",
+    },
+  ];
+
+  for (const testCase of cases)
+    it(`holds ${testCase.name} for review and accepts the rest`, async () => {
+      const { held } = await offlineSession(1, 21);
+      const settle = core.database.get<{ upload_sequence: number | null; local_sequence: number }>(
+        "SELECT upload_sequence, local_sequence FROM local_outbound_commands WHERE action='settleInvoice' ORDER BY local_sequence DESC LIMIT 1",
+      )!;
+      // Numbers are given at upload; give them now so the tamper can name the command.
+      cloud.network.offline = false;
+      route = async (input, init) =>
+        urlOf(input).endsWith("/commands")
+          ? Promise.reject(new TypeError("held back for the tamper"))
+          : cloud.fetch(input, init);
+      await uploader().runOnce();
+      const numbered = core.database.get<{ upload_sequence: number }>(
+        "SELECT upload_sequence FROM local_outbound_commands WHERE local_sequence=?",
+        settle.local_sequence,
+      )!.upload_sequence;
+      expect(numbered).toBe(held);
+      testCase.tamper(numbered);
+      route = cloud.fetch;
+      expect((await uploader().runOnce()).kind).toBe("uploaded");
+
+      const conflicts = await openConflicts();
+      expect(conflicts).toHaveLength(1);
+      expect(conflicts[0]!["type"]).toBe(testCase.type);
+      expect(Number(conflicts[0]!["uploadSequence"])).toBe(numbered);
+      if (testCase.code)
+        expect((conflicts[0]!["detail"] as Record<string, unknown>)["code"]).toBe(testCase.code);
+      expect(await ingestSequence()).toBe(held);
+      // Everything before the settlement was accepted; the settlement itself is not in the books.
+      expect(
+        await scalar(
+          "SELECT COUNT(*) FROM hybrid_ingested_commands WHERE tenant_id=? AND outcome='ACCEPTED'",
+          cloud.tenantId,
+        ),
+      ).toBe(held - 1);
+      expect((await cloudState()).payments).toEqual([]);
+      expect(
+        core.database.get<{ cloud_outcome: string }>(
+          "SELECT cloud_outcome FROM local_outbound_commands WHERE upload_sequence=?",
+          numbered,
+        )?.cloud_outcome,
+      ).toBe("QUARANTINED");
+
+      // A manager dismisses it; the day then shows the money the cloud never took in.
+      const dismissed = await admin(`conflicts/${String(conflicts[0]!["id"])}/resolve`, "POST", {
+        action: "DISMISS",
+        reason: "Altered upload, the cashier recounts the drawer",
+      });
+      expect(dismissed.status).toBe(200);
+      const businessDate = businessDates(await localState())[0]!;
+      const reconciled = await uploader().reconcile(businessDate);
+      expect(reconciled.status).not.toBe("BALANCED");
+      expect(reconciled.discrepancies.length).toBeGreaterThan(0);
+    }, 120_000);
+});
+
+describe("a 72-hour outage", () => {
+  it("trades for three business days offline, then uploads and balances each day", async () => {
+    const start = new Date();
+    expect((await grant()).status).toBe(201);
+    await uploader().runOnce();
+    cloud.network.offline = true;
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    const settledByDay: string[][] = [];
+    for (let day = 0; day < 3; day += 1) {
+      vi.setSystemTime(new Date(start.getTime() + day * 24 * 3_600_000 + 60_000));
+      const { token, supervisorToken } = await signIn();
+      const { settled } = await trade({
+        orders: 8,
+        seed: 100 + day,
+        token,
+        cashier: "user-amina",
+        // Cancelling needs access confirmed online within 12 hours, so only on the first day.
+        ...(day === 0 ? { supervisorToken } : {}),
+        openDrawer: day === 0,
+      });
+      settledByDay.push(settled);
+    }
+    // Past the offline authorisation window, nobody can sign in until the cloud is reached.
+    vi.setSystemTime(new Date(start.getTime() + 73 * 3_600_000));
+    await expect(signIn()).rejects.toThrow();
+
+    const held = uploader().pending().held;
+    cloud.network.offline = false;
+    expect((await uploader().runOnce()).kind).toBe("uploaded");
+    expect(await ingestSequence()).toBe(held);
+    expect(await openConflicts()).toEqual([]);
+    const local = await localState();
+    expect(picked(await cloudState())).toEqual(picked(local));
+    const dates = businessDates(local);
+    expect(dates.length).toBeGreaterThanOrEqual(3);
+    for (const businessDate of dates) {
+      const reconciled = await uploader().reconcile(businessDate);
+      expect(reconciled.discrepancies).toEqual([]);
+      expect(reconciled.status).toBe("BALANCED");
+    }
+    expect(settledByDay.flat().length).toBeGreaterThan(15);
+  }, 300_000);
+});
+
+describe("payment references taken offline", () => {
+  it("settles an M-Pesa bill only after the cloud matched the reference to provider evidence", async () => {
+    expect((await grant()).status).toBe(201);
+    await uploader().runOnce();
+    cloud.network.offline = true;
+    const { token } = await signIn();
+    const run = runner();
+    await run(token, "openPaymentDrawer", {
+      input: {
+        tenantId: cloud.tenantId,
+        branchId: cloud.branchId,
+        employeeId: "user-amina",
+        openingFloatMinor: 100_000,
+        currency: "KES",
+        deviceId: cloud.hardwareDeviceId,
+        actor: "user-amina",
+      },
+    });
+    const bills: Array<{ id: string; total: number }> = [];
+    for (const seed of [1, 2]) {
+      const placed = await run(token, "upsertAndSendKitchen", {
+        draft: draft("DINE_IN", "user-amina", basket(sequence(seed), `mpesa-${seed}`)),
+      });
+      const order = placed.state.orders.find((row) => row.id === placed.orderId)!;
+      const billed = await run(token, "requestBillWithDraft", {
+        orderId: order.id,
+        draft: draft(order.channel, "user-amina", order.lines as never),
+      });
+      const bill = billed.state.bills.find((row) => row.orderIds.includes(order.id))!;
+      bills.push({ id: bill.id, total: bill.total });
+    }
+    const actor = core.auth.authenticate(token);
+    const [proven, unproven] = bills as [(typeof bills)[0], (typeof bills)[0]];
+    await core.transactions.recordPaymentReference({
+      actor,
+      invoiceId: proven.id,
+      paymentMethodId: "mpesa",
+      reference: "QFT4K2L9XA",
+      amountMinor: Math.round(proven.total * 100),
+    });
+    await core.transactions.recordPaymentReference({
+      actor,
+      invoiceId: unproven.id,
+      paymentMethodId: "mpesa",
+      reference: "QFT4K2L9XB",
+      amountMinor: Math.round(unproven.total * 100),
+    });
+    // A cashier's typed code is not proof of payment.
+    await expect(
+      run(token, "settleInvoice", {
+        input: {
+          tenantId: cloud.tenantId,
+          invoiceId: proven.id,
+          paymentMethodId: "mpesa",
+          amount: proven.total,
+          reference: "QFT4K2L9XA",
+        },
+      }),
+    ).rejects.toThrow(/Only cash/);
+    // The same code cannot be used twice on this till.
+    await expect(
+      core.transactions.recordPaymentReference({
+        actor,
+        invoiceId: unproven.id,
+        paymentMethodId: "mpesa",
+        reference: "QFT4K2L9XA",
+        amountMinor: 100,
+      }),
+    ).rejects.toThrow();
+
+    cloud.network.offline = false;
+    await uploader().runOnce();
+    const businessDate = businessDates(await localState())[0]!;
+    expect(
+      (await hybridClosingBlockers(cloud.db, cloud.tenantId, cloud.branchId, businessDate)).map(
+        (row) => row.code,
+      ),
+    ).toContain("PAYMENTS_UNVERIFIED");
+    expect(
+      await scalar(
+        "SELECT COUNT(*) FROM hybrid_payment_references WHERE tenant_id=? AND status='UNVERIFIED'",
+        cloud.tenantId,
+      ),
+    ).toBe(2);
+
+    // Safaricom's statement line arrives in the cloud for the first code, for the exact amount.
+    const stamp = new Date().toISOString();
+    await cloud.db
+      .prepare(
+        `INSERT INTO authoritative_records (tenant_id,entity_type,entity_id,branch_id,payload_json,version,created_at,updated_at)
+         VALUES (?,?,?,?,?,1,?,?)`,
+      )
+      .bind(
+        cloud.tenantId,
+        "payments:bankTransactions",
+        "stmt-line-1",
+        cloud.branchId,
+        JSON.stringify({
+          id: "stmt-line-1",
+          reference: "QFT4K2L9XA",
+          amountMinor: Math.round(proven.total * 100),
+        }),
+        stamp,
+        stamp,
+      )
+      .run();
+    await uploader().runOnce();
+    expect(
+      core.database.get<{ status: string }>(
+        "SELECT status FROM local_payment_references WHERE reference_normalized='QFT4K2L9XA'",
+      )?.status,
+    ).toBe("EXTERNALLY_VERIFIED");
+    expect(
+      core.database.get<{ status: string }>(
+        "SELECT status FROM local_payment_references WHERE reference_normalized='QFT4K2L9XB'",
+      )?.status,
+    ).toBe("MANUALLY_RECORDED_UNVERIFIED");
+
+    // Now the till may settle that bill, for that amount, with that code, and the cloud agrees.
+    await run(token, "settleInvoice", {
+      input: {
+        tenantId: cloud.tenantId,
+        invoiceId: proven.id,
+        paymentMethodId: "mpesa",
+        amount: proven.total,
+        reference: "QFT4K2L9XA",
+      },
+    });
+    await expect(
+      run(token, "settleInvoice", {
+        input: {
+          tenantId: cloud.tenantId,
+          invoiceId: unproven.id,
+          paymentMethodId: "mpesa",
+          amount: unproven.total,
+          reference: "QFT4K2L9XB",
+        },
+      }),
+    ).rejects.toThrow(/Only cash/);
+    expect((await uploader().runOnce()).kind).toBe("uploaded");
+    expect(await openConflicts()).toEqual([]);
+    const remote = await cloudState();
+    expect(remote.bills.find((row) => row.id === proven.id)?.paymentStatus).toBe("PAID");
+    expect(remote.bills.find((row) => row.id === unproven.id)?.paymentStatus).not.toBe("PAID");
+
+    // The second code is decided by a manager, with a reason, and the till hears of it.
+    const pending = await scalar(
+      "SELECT id FROM hybrid_payment_references WHERE tenant_id=? AND status='UNVERIFIED'",
+      cloud.tenantId,
+    );
+    const decided = await admin(`payment-references/${String(pending)}/decide`, "POST", {
+      decision: "REJECT",
+      reason: "No such M-Pesa code on the statement",
+    });
+    expect(decided.status).toBe(200);
+    await uploader().runOnce();
+    expect(
+      core.database.get<{ status: string }>(
+        "SELECT status FROM local_payment_references WHERE reference_normalized='QFT4K2L9XB'",
+      )?.status,
+    ).not.toBe("MANUALLY_RECORDED_UNVERIFIED");
+    expect(
+      (await hybridClosingBlockers(cloud.db, cloud.tenantId, cloud.branchId, businessDate)).map(
+        (row) => row.code,
+      ),
+    ).not.toContain("PAYMENTS_UNVERIFIED");
+  }, 120_000);
+});
+
+describe("one writer per branch", () => {
+  it("fences cloud writes while the till holds the branch, and forwards its changes to cloud records", async () => {
+    // An order started on the online system before the outage (a marketplace order, say).
+    configureTransactionRecordIdNamespace(undefined);
+    const commit = (action: string, payload: unknown) => {
+      const key = randomUUID();
+      return cloud.cloudRepository.commitMutation({
+        actor: cloud.manager,
+        action,
+        payload,
+        idempotencyKey: `cloud-${key}`,
+        requestHash: `cloud-${key}`,
+        correlationId: `cloud-${key}`,
+      });
+    };
+    const placed = await commit("upsertAndSendKitchen", {
+      draft: draft("DELIVERY", "user-peter", basket(sequence(9), "cloud")),
+    });
+    const cloudOrderId = placed.orderId!;
+    expect((await syncer().syncOnce()).kind).toBe("applied");
+    expect((await localState()).orders.some((row) => row.id === cloudOrderId)).toBe(true);
+
+    expect((await grant()).status).toBe(201);
+    const upload = uploader();
+    await upload.runOnce();
+    core.transactions.delegator = commandDelegator(core.cloudClient(CLOUD_URL)!);
+
+    // While the till holds Westlands, a cloud screen cannot sell there too.
+    await expect(
+      commit("upsertAndSendKitchen", {
+        draft: draft("DINE_IN", "user-peter", basket(sequence(10), "cloud-2")),
+      }),
+    ).rejects.toMatchObject({ code: "HYBRID_WRITER_FENCED" });
+
+    // Offline, the till cannot change the cloud's order.
+    const { supervisorToken } = await signIn();
+    cloud.network.offline = true;
+    await expect(
+      runner()(supervisorToken, "cancelOrder", {
+        orderId: cloudOrderId,
+        input: { reason: "Rider never arrived" },
+      }),
+    ).rejects.toMatchObject({ code: "CLOUD_RECORD_NEEDS_CONNECTION" });
+    // Online, the change is made in the cloud under the till's epoch, once.
+    cloud.network.offline = false;
+    const key = `command:${randomUUID()}`;
+    const cancel = () =>
+      runner()(
+        supervisorToken,
+        "cancelOrder",
+        { orderId: cloudOrderId, input: { reason: "Rider never arrived" } },
+        key,
+      );
+    await cancel();
+    expect((await cancel()).duplicate).toBe(true);
+    const remote = await cloudState();
+    expect(remote.orders.find((row) => row.id === cloudOrderId)?.status).toBe("CANCELLED");
+    // Nothing went to the till's own upload queue for it.
+    expect(
+      core.database.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM local_outbound_commands WHERE action='cancelOrder'",
+      )?.n,
+    ).toBe(0);
+  }, 120_000);
 });

@@ -430,6 +430,10 @@ async function handleIngestionRoute(
         ingestionLimits.maxInboxPage,
       ),
     );
+    // Provider evidence can arrive after the till uploaded a reference (a statement imported
+    // later), so each inbox read re-checks this till's unverified references first. With none
+    // pending it is one indexed read.
+    await verifyPendingReferences(db, device);
     return respond({ ok: true, items: await readInbox(db, device, limit) });
   }
   if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
