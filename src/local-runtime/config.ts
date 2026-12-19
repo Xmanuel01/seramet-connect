@@ -63,6 +63,10 @@ export const runtimeConfigSchema = z
         maximumPollMs: z.number().int().min(10_000).max(3_600_000).default(300_000),
         requestTimeoutMs: z.number().int().min(1_000).max(60_000).default(15_000),
         pageSize: z.number().int().min(1).max(500).default(200),
+        /** Phase 4: wait this long after a commit before uploading, to batch a busy moment. */
+        uploadDebounceMs: z.number().int().min(0).max(60_000).default(1_000),
+        /** Phase 4: commands per upload request (the cloud accepts at most 50). */
+        uploadBatchSize: z.number().int().min(1).max(50).default(50),
       })
       .strict()
       .default({
@@ -71,6 +75,8 @@ export const runtimeConfigSchema = z
         maximumPollMs: 300_000,
         requestTimeoutMs: 15_000,
         pageSize: 200,
+        uploadDebounceMs: 1_000,
+        uploadBatchSize: 50,
       }),
     backup: z
       .object({

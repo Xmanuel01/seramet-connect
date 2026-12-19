@@ -4,7 +4,7 @@
  * repository's own migrations so the shared transaction repository runs on the same tables.
  * Each version runs in one transaction; an interrupted migration leaves the previous version.
  */
-export const LOCAL_SCHEMA_VERSION = 1;
+export const LOCAL_SCHEMA_VERSION = 2;
 
 export const localMigrations: ReadonlyArray<{ version: number; name: string; sql: string }> = [
   {
@@ -225,6 +225,61 @@ CREATE TABLE local_restore_fence (
   outbound_high_water INTEGER NOT NULL,
   restore_epoch INTEGER NOT NULL
 );
+`,
+  },
+  {
+    version: 2,
+    name: "bidirectional_sync",
+    // Hybrid Phase 4 (docs/hybrid/phase-4/BIDIRECTIONAL_REPLICATION.md). Additive.
+    sql: `
+-- The instant the shared rules ran for the command (the replay clock) and the business
+-- fingerprints of the records it changed, recorded in the same transaction as the command.
+ALTER TABLE local_outbound_commands ADD COLUMN clock_at TEXT;
+ALTER TABLE local_outbound_commands ADD COLUMN changes_json TEXT;
+-- The number the command is uploaded under (1, 2, 3... in commit order). Assigned durably just
+-- before the first upload attempt and never reused by this installation.
+ALTER TABLE local_outbound_commands ADD COLUMN upload_sequence INTEGER;
+ALTER TABLE local_outbound_commands ADD COLUMN cloud_outcome TEXT;
+ALTER TABLE local_outbound_commands ADD COLUMN cloud_revision INTEGER;
+ALTER TABLE local_outbound_commands ADD COLUMN conflict_id TEXT;
+ALTER TABLE local_outbound_commands ADD COLUMN uploaded_at TEXT;
+CREATE UNIQUE INDEX local_outbound_commands_upload
+  ON local_outbound_commands (upload_sequence) WHERE upload_sequence IS NOT NULL;
+
+ALTER TABLE local_sync_state ADD COLUMN upload_checkpoint INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE local_sync_state ADD COLUMN upload_failures INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE local_sync_state ADD COLUMN last_upload_at TEXT;
+ALTER TABLE local_sync_state ADD COLUMN last_upload_error TEXT;
+ALTER TABLE local_sync_state ADD COLUMN next_upload_at TEXT;
+
+-- Where the current authority came from: LOCAL (a Phase 3 grant on the till, never in
+-- production) or CLOUD (an epoch the cloud issued). cloud_confirmed: the cloud has been told the
+-- token is stored. handover_requested: the cloud asked for the branch back.
+ALTER TABLE local_authority ADD COLUMN source TEXT NOT NULL DEFAULT 'LOCAL';
+ALTER TABLE local_authority ADD COLUMN cloud_confirmed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE local_authority ADD COLUMN handover_requested INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE local_payment_references ADD COLUMN uploaded_at TEXT;
+ALTER TABLE local_payment_references ADD COLUMN decided_at TEXT;
+
+-- Cloud inbox items already applied, so a repeated delivery changes nothing.
+CREATE TABLE local_inbox_applied (
+  id TEXT PRIMARY KEY,
+  sequence INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  result TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE local_reconciliation_runs (
+  id TEXT PRIMARY KEY,
+  business_date TEXT NOT NULL,
+  status TEXT NOT NULL,
+  discrepancies_json TEXT NOT NULL,
+  summary_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX local_reconciliation_runs_day ON local_reconciliation_runs (business_date, created_at);
 `,
   },
 ];

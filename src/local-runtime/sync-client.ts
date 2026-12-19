@@ -27,7 +27,7 @@ import type { LocalCore } from "@/local-runtime/core";
  * never overwritten from the cloud (there are none in the cloud until Phase 4 uploads them).
  *
  * Outbound: local commits are durably queued (`local_outbound_commands` + `domain_events`) and
- * HELD. Phase 3 never uploads them: the cloud has no certified ingestion endpoint yet.
+ * uploaded by the Phase 4 upload client (upload-client.ts).
  */
 const aggregateToEntity = new Map(
   Object.entries(domainEventCatalogue).map(([entityType, entry]) => [
@@ -229,6 +229,10 @@ export class SyncClient {
         const entityType = aggregateToEntity.get(event.aggregateType);
         let outcome: string;
         if (!entityType || !catalogueEntry(entityType)) outcome = "UNKNOWN_TYPE";
+        else if (event.causationId.startsWith(`hybrid:${installation.device_id}:`))
+          // Phase 4: the cloud's replay of this till's own command. The till already holds that
+          // change (it made it first), so there is nothing to apply and nothing to review.
+          outcome = "ALREADY_CURRENT";
         else if (
           db.get(
             "SELECT 1 FROM local_owned_records WHERE entity_type=? AND entity_id=?",
@@ -236,8 +240,9 @@ export class SyncClient {
             event.aggregateId,
           )
         )
-          // The cloud cannot hold a record this installation created until Phase 4 uploads it;
-          // keep the event for review instead of letting it overwrite the local record.
+          // Another writer changed a record this installation owns (it cannot while the till holds
+          // the branch; it can after a forced revocation). Keep the event for review instead of
+          // letting it overwrite the local record.
           outcome = "DEFERRED_LOCAL_AUTHORITY";
         else if (event.payload.change === "removed") {
           db.run(

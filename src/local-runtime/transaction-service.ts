@@ -13,6 +13,7 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { sha256Hex } from "@/hybrid/domain-events";
+import { fingerprintedChanges, type FingerprintedChange } from "@/hybrid/business-fingerprint";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import type { D1Database } from "@/server/database/d1";
 import { hydrateTenantConfiguration } from "@/server/database/authoritative-configuration";
@@ -88,8 +89,19 @@ export function createdRecords(before: TransactionState, after: TransactionState
   return created;
 }
 
+export type CommandDelegator = (command: {
+  action: string;
+  payload: unknown;
+  actorId: string;
+  idempotencyKey: string;
+  epoch: number;
+  fencingToken: string;
+}) => Promise<{ revision: number; duplicate: boolean; orderId?: string }>;
+
 export class LocalTransactionService {
   readonly repository: D1AuthoritativeTransactionRepository;
+  /** Set by the runtime when the till can reach the cloud (Phase 4 delegation). */
+  delegator: CommandDelegator | undefined;
 
   constructor(
     private readonly database: LocalSqliteDatabase,
@@ -176,7 +188,21 @@ export class LocalTransactionService {
       await this.loadConfiguration();
       const current = await this.repository.loadState(installation.tenant_id);
       this.assertTender(policy, input.payload, installation.tenant_id);
-      this.assertOwnership(input.payload, current);
+      let cloudOwned: LocalCommandError | undefined;
+      try {
+        this.assertOwnership(input.payload, current);
+      } catch (error) {
+        // Phase 4: a record the cloud owns (a marketplace order, for example) is changed in the
+        // cloud, through the installation's epoch, while the till is online. Offline it waits.
+        if (
+          error instanceof LocalCommandError &&
+          error.code === "RECORD_OWNED_BY_CLOUD" &&
+          this.delegator &&
+          authority.source === "CLOUD"
+        )
+          cloudOwned = error;
+        else throw error;
+      }
       const validatePosBranch = (state: TransactionState) => {
         if (!posDraftActions.has(input.action)) return;
         const payload = input.payload as
@@ -206,11 +232,53 @@ export class LocalTransactionService {
       } catch (error) {
         throw this.translate(error);
       }
+      if (cloudOwned) {
+        let delegated: { revision: number; duplicate: boolean; orderId?: string };
+        try {
+          delegated = await this.delegator!({
+            action: input.action,
+            payload: input.payload,
+            actorId: input.actor.id,
+            idempotencyKey: input.idempotencyKey,
+            epoch: authority.epoch,
+            fencingToken: authority.fencingToken,
+          });
+        } catch (error) {
+          this.logger.warn("command.delegation_failed", {
+            action: input.action,
+            message: (error as Error).message,
+          });
+          throw new LocalCommandError(
+            503,
+            "CLOUD_RECORD_NEEDS_CONNECTION",
+            "This was started on the online system; it can be changed here only while the till is connected",
+            cloudOwned.details,
+          );
+        }
+        this.logger.info("command.delegated", {
+          action: input.action,
+          revision: delegated.revision,
+        });
+        return {
+          ok: true as const,
+          state: current,
+          revision: await this.repository.revision(installation.tenant_id),
+          duplicate: delegated.duplicate,
+          orderId: delegated.orderId,
+          localSequence: null,
+          authorityEpoch: authority.epoch,
+          delegated: true as const,
+        };
+      }
       const requestHash = await sha256Hex(
         JSON.stringify({ action: input.action, payload: input.payload ?? null }),
       );
       const commandId = randomUUID();
       const correlationId = randomUUID();
+      // Phase 4: the shared rules run under a fixed clock and an identifier stream seeded by the
+      // command id, exactly as the cloud will replay them (docs/hybrid/phase-4/EVENT_ORDERING.md).
+      const clockAt = new Date().toISOString();
+      let changes: FingerprintedChange[] = [];
       let result: TransactionMutationResult;
       // Records created here carry the installation's namespace (ORD-<NS>-00001), so they can
       // never collide with records the cloud or another installation creates.
@@ -218,6 +286,14 @@ export class LocalTransactionService {
       configureTransactionRecordIdNamespace(installation.record_namespace);
       try {
         result = await this.repository.commitMutation({
+          replayContext: {
+            clock: clockAt,
+            uuidSeed: commandId,
+            recordNamespace: installation.record_namespace,
+          },
+          verifyTransition: async (before, after) => {
+            changes = await fingerprintedChanges(before, after);
+          },
           actor: input.actor,
           action: input.action,
           payload: input.payload,
@@ -246,6 +322,8 @@ export class LocalTransactionService {
               newRevision: commit.newRevision,
               stamp: commit.stamp,
               created: createdRecords(current, commit.state),
+              clockAt,
+              changes,
             }),
         });
       } catch (error) {
@@ -401,12 +479,34 @@ export class LocalTransactionService {
       );
       category = method?.category;
     }
-    if (category !== "CASH")
-      throw new LocalCommandError(
-        409,
-        "EXTERNAL_PAYMENT_UNAVAILABLE_OFFLINE",
-        "Only cash can be settled on the local till. Record the reference for later verification instead.",
-      );
+    if (category === "CASH") return;
+    // Phase 4: a reference the cloud verified against provider evidence may settle the invoice it
+    // was recorded for, for exactly its amount and method (docs/hybrid/phase-4/PAYMENT_VERIFICATION.md).
+    const settle = ((payload ?? {}) as { input?: Record<string, unknown> }).input ?? {};
+    const verified =
+      policy.tender === "settleInvoice" && tender.methodId !== undefined
+        ? this.database.get<{ id: string }>(
+            `SELECT r.id FROM local_payment_references r JOIN payment_methods m
+               ON m.tenant_id=? AND m.id=r.payment_method_id
+             WHERE r.status='EXTERNALLY_VERIFIED' AND r.invoice_id=? AND (m.id=? OR m.code=?)
+               AND r.amount_minor=? AND r.reference_normalized=?`,
+            tenantId,
+            String(settle["invoiceId"] ?? ""),
+            tender.methodId,
+            tender.methodId,
+            Math.round(Number(settle["amount"] ?? 0) * 100),
+            String(settle["reference"] ?? "")
+              .trim()
+              .toUpperCase()
+              .replace(/\s+/g, ""),
+          )
+        : undefined;
+    if (verified) return;
+    throw new LocalCommandError(
+      409,
+      "EXTERNAL_PAYMENT_UNAVAILABLE_OFFLINE",
+      "Only cash can be settled on the local till. Record the reference for later verification instead.",
+    );
   }
 
   /** Phase 3 single-writer rule: change only records this installation created. */
@@ -444,6 +544,8 @@ export class LocalTransactionService {
       newRevision: number;
       stamp: string;
       created: Array<{ entityType: string; entityId: string }>;
+      clockAt: string;
+      changes: FingerprintedChange[];
     },
   ) {
     const { installation } = input;
@@ -455,14 +557,15 @@ export class LocalTransactionService {
           `INSERT INTO local_outbound_commands
             (command_id, idempotency_key, tenant_id, branch_id, device_id, authority_epoch,
              fencing_token, action, actor_id, base_revision, new_revision, payload_json,
-             payload_hash, first_event_sequence, last_event_sequence, committed_at)
+             payload_hash, first_event_sequence, last_event_sequence, committed_at, clock_at,
+             changes_json)
            VALUES (?,?,?,?,?,
              (SELECT CASE WHEN mode='LOCAL_AUTHORITY' AND epoch=? AND fencing_token=? THEN epoch END
               FROM local_authority WHERE id=1),
              ?,?,?,?,?,?,?,
              (SELECT MIN(sequence) FROM domain_events WHERE tenant_id=? AND commit_revision=?),
              (SELECT MAX(sequence) FROM domain_events WHERE tenant_id=? AND commit_revision=?),
-             ?)`,
+             ?,?,?)`,
         )
         .bind(
           input.commandId,
@@ -484,6 +587,8 @@ export class LocalTransactionService {
           installation.tenant_id,
           input.newRevision,
           input.stamp,
+          input.clockAt,
+          JSON.stringify(input.changes),
         ),
     ];
     for (const record of input.created) {

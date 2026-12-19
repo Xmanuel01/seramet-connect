@@ -520,6 +520,8 @@ describe("local diagnostics", () => {
     const authority = result.body["authority"] as Record<string, unknown>;
     expect(authority["mode"]).toBe("LOCAL_AUTHORITY");
     const outbound = result.body["outbound"] as Record<string, unknown>;
-    expect(outbound["uploadEnabled"]).toBe(false);
+    // Phase 4 uploads held commands (Phase 3 kept them all on the till).
+    expect(outbound["uploadEnabled"]).toBe(true);
+    expect(Array.isArray(outbound["byOutcome"])).toBe(true);
   });
 });
