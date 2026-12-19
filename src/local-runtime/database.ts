@@ -261,8 +261,10 @@ export function checkDatabaseIntegrity(database: LocalSqliteDatabase, full = fal
   );
   const messages = rows.map((row) => String(Object.values(row)[0]));
   const foreignKeys = database.all<Record<string, unknown>>("PRAGMA foreign_key_check").length;
+  // Referential gaps are reported, not fatal: the bootstrap copies one branch's slice of the
+  // cloud, where a row may reference another branch's record (docs: LOCAL_DATABASE.md).
   return {
-    ok: messages.length === 1 && messages[0] === "ok" && foreignKeys === 0,
+    ok: messages.length === 1 && messages[0] === "ok",
     messages,
     foreignKeyViolations: foreignKeys,
   };

@@ -283,6 +283,107 @@ export class LocalTransactionService {
     });
   }
 
+  /**
+   * Records an external payment reference (M-Pesa code, card slip) taken while offline. It is
+   * kept as MANUALLY_RECORDED_UNVERIFIED and does not settle the invoice: only the payment
+   * provider or the approved reconciliation workflow, online, can confirm it. A reference can
+   * be recorded once per payment method.
+   */
+  async recordPaymentReference(input: {
+    actor: ServerActor;
+    invoiceId: string;
+    paymentMethodId: string;
+    reference: string;
+    amountMinor: number;
+  }) {
+    return this.queue.run(async () => {
+      const installation = this.installation();
+      const authority = this.authority.requireLocalAuthority();
+      if (!input.actor.permissions.includes("payments.collect"))
+        throw new LocalCommandError(
+          403,
+          "PERMISSION_DENIED",
+          "Payment collection permission is required",
+        );
+      const reference = input.reference.trim().toUpperCase().replace(/\s+/g, "");
+      if (!/^[A-Z0-9-]{6,40}$/.test(reference))
+        throw new LocalCommandError(
+          400,
+          "INVALID_REFERENCE",
+          "Enter the payment reference as printed",
+        );
+      if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0)
+        throw new LocalCommandError(400, "INVALID_AMOUNT", "Enter a positive amount");
+      const method = this.database.get<{ id: string; category: string }>(
+        "SELECT id, category FROM payment_methods WHERE tenant_id=? AND active=1 AND (id=? OR code=?)",
+        installation.tenant_id,
+        input.paymentMethodId,
+        input.paymentMethodId,
+      );
+      if (!method)
+        throw new LocalCommandError(404, "PAYMENT_METHOD_UNKNOWN", "Unknown payment method");
+      if (method.category === "CASH")
+        throw new LocalCommandError(
+          400,
+          "CASH_NEEDS_NO_REFERENCE",
+          "Settle cash on the till instead",
+        );
+      const state = await this.repository.loadState(installation.tenant_id);
+      const bill = state.bills.find((row) => row.id === input.invoiceId);
+      if (!bill) throw new LocalCommandError(404, "INVOICE_NOT_FOUND", "Invoice not found");
+      this.assertOwnership({ invoiceId: input.invoiceId }, state);
+      const outstandingMinor = Math.round((bill.total - bill.paid) * 100);
+      const pendingMinor = Number(
+        this.database.get<{ n: number }>(
+          "SELECT COALESCE(SUM(amount_minor),0) AS n FROM local_payment_references WHERE invoice_id=? AND status='MANUALLY_RECORDED_UNVERIFIED'",
+          input.invoiceId,
+        )?.n ?? 0,
+      );
+      if (input.amountMinor + pendingMinor > outstandingMinor)
+        throw new LocalCommandError(
+          409,
+          "AMOUNT_EXCEEDS_OUTSTANDING",
+          "This is more than the invoice still owes",
+        );
+      const currency = this.database.get<{ default_currency: string }>(
+        "SELECT default_currency FROM tenants WHERE id=?",
+        installation.tenant_id,
+      )?.default_currency;
+      const id = randomUUID();
+      try {
+        this.database.run(
+          `INSERT INTO local_payment_references (id,invoice_id,payment_method_id,payment_category,reference_normalized,amount_minor,currency,status,recorded_by,recorded_at,authority_epoch)
+           VALUES (?,?,?,?,?,?,?,'MANUALLY_RECORDED_UNVERIFIED',?,?,?)`,
+          id,
+          input.invoiceId,
+          method.id,
+          method.category,
+          reference,
+          input.amountMinor,
+          currency ?? "",
+          input.actor.id,
+          new Date().toISOString(),
+          authority.epoch,
+        );
+      } catch (error) {
+        if (/UNIQUE/i.test((error as Error).message))
+          throw new LocalCommandError(
+            409,
+            "DUPLICATE_PAYMENT_REFERENCE",
+            "This reference was already recorded",
+          );
+        throw error;
+      }
+      return {
+        ok: true as const,
+        id,
+        status: "MANUALLY_RECORDED_UNVERIFIED" as const,
+        invoiceSettled: false,
+        message: "Recorded for verification online. The invoice stays unpaid until then.",
+      };
+    });
+  }
+
   private assertTender(
     policy: (typeof localCommandPolicies)[string],
     payload: unknown,

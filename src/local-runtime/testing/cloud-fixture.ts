@@ -3,7 +3,10 @@ import { vi } from "vitest";
 import { authenticateSerametRequest, type SerametEnv, type ServerActor } from "@/lib/seramet-auth";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { HYBRID_POLICY_KEY } from "@/hybrid/rollout-contract";
-import { createMigratedTestDatabase, type SqliteD1TestDatabase } from "@/server/database/sqlite-test-adapter";
+import {
+  createMigratedTestDatabase,
+  type SqliteD1TestDatabase,
+} from "@/server/database/sqlite-test-adapter";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import { derivePin } from "@/server/pos-auth-service";
 import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
@@ -67,7 +70,17 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
       id,
       code,
       name,
-      JSON.stringify({ id, tenantId, code, name, address: "", phone: "", email: "", active: true, metadata: {} }),
+      JSON.stringify({
+        id,
+        tenantId,
+        code,
+        name,
+        address: "",
+        phone: "",
+        email: "",
+        active: true,
+        metadata: {},
+      }),
     );
     await exec(
       `INSERT INTO stations (tenant_id,id,branch_id,code,name,station_type,active,payload_json)
@@ -115,7 +128,13 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
   }
   const methods = [
     { id: "cash", code: "CASH", displayName: "Cash", category: "CASH", requiresReference: false },
-    { id: "mpesa", code: "MPESA", displayName: "M-Pesa", category: "DIGITAL_WALLET", requiresReference: true },
+    {
+      id: "mpesa",
+      code: "MPESA",
+      displayName: "M-Pesa",
+      category: "DIGITAL_WALLET",
+      requiresReference: true,
+    },
     { id: "card", code: "CARD", displayName: "Card", category: "CARD", requiresReference: true },
   ];
   for (const [index, method] of methods.entries())
@@ -224,11 +243,30 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
         code,
       );
   }
-  const staff: Array<{ id: string; name: string; role: string; branches: string[]; pin: string }> = [
-    { id: "user-amina", name: "Amina Cashier", role: "role-cashier", branches: [branchId], pin: "4826" },
-    { id: "user-peter", name: "Peter Supervisor", role: "role-supervisor", branches: [branchId, otherBranchId], pin: "7391" },
-    { id: "user-eli", name: "Eli East", role: "role-cashier", branches: [otherBranchId], pin: "5173" },
-  ];
+  const staff: Array<{ id: string; name: string; role: string; branches: string[]; pin: string }> =
+    [
+      {
+        id: "user-amina",
+        name: "Amina Cashier",
+        role: "role-cashier",
+        branches: [branchId],
+        pin: "4826",
+      },
+      {
+        id: "user-peter",
+        name: "Peter Supervisor",
+        role: "role-supervisor",
+        branches: [branchId, otherBranchId],
+        pin: "7391",
+      },
+      {
+        id: "user-eli",
+        name: "Eli East",
+        role: "role-cashier",
+        branches: [otherBranchId],
+        pin: "5173",
+      },
+    ];
   for (const person of staff) {
     await exec(
       "INSERT INTO users (tenant_id,id,email,name,password_version,active,payload_json,created_at,updated_at) VALUES (?,?,?,?,1,1,'{}',?,?)",
@@ -239,9 +277,19 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
       stamp,
       stamp,
     );
-    await exec("INSERT INTO user_roles (tenant_id,user_id,role_id) VALUES (?,?,?)", tenantId, person.id, person.role);
+    await exec(
+      "INSERT INTO user_roles (tenant_id,user_id,role_id) VALUES (?,?,?)",
+      tenantId,
+      person.id,
+      person.role,
+    );
     for (const branch of person.branches)
-      await exec("INSERT INTO user_branches (tenant_id,user_id,branch_id) VALUES (?,?,?)", tenantId, person.id, branch);
+      await exec(
+        "INSERT INTO user_branches (tenant_id,user_id,branch_id) VALUES (?,?,?)",
+        tenantId,
+        person.id,
+        branch,
+      );
     const derived = await derivePin(person.pin);
     await exec(
       `INSERT INTO employee_pin_credentials (tenant_id,user_id,algorithm,algorithm_version,iterations,salt_base64,hash_base64,pin_length,failed_attempts,temporary,must_change,changed_at,changed_by,version)
@@ -260,7 +308,11 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
     "INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at) VALUES (?,?,1,?,?,?)",
     tenantId,
     HYBRID_POLICY_KEY,
-    JSON.stringify({ protocolVersion: 1, revision: 1, rules: [{ capability: "cloud-sync", enabled: true }] }),
+    JSON.stringify({
+      protocolVersion: 1,
+      revision: 1,
+      rules: [{ capability: "cloud-sync", enabled: true }],
+    }),
     "platform-admin",
     stamp,
   );
@@ -298,7 +350,8 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
     env,
   );
   const registered = (await registration!.json()) as { credential: string; deviceId: string };
-  if (registration!.status !== 201) throw new Error(`Registration failed: ${JSON.stringify(registered)}`);
+  if (registration!.status !== 201)
+    throw new Error(`Registration failed: ${JSON.stringify(registered)}`);
 
   const state = { offline: false, requests: 0 };
   const fetchShim: typeof fetch = async (input, init) => {
@@ -306,9 +359,13 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
     if (state.offline) throw new TypeError("fetch failed");
     const request = new Request(input as string | URL, init);
     const response = await handleHybridSyncApi(request, env);
-    return response ?? new Response(JSON.stringify({ ok: false, code: "NOT_FOUND" }), { status: 404 });
+    return (
+      response ?? new Response(JSON.stringify({ ok: false, code: "NOT_FOUND" }), { status: 404 })
+    );
   };
-  const cloudRepository = new D1AuthoritativeTransactionRepository(db, { requireInvoiceLedger: true });
+  const cloudRepository = new D1AuthoritativeTransactionRepository(db, {
+    requireInvoiceLedger: true,
+  });
   return {
     db,
     env,

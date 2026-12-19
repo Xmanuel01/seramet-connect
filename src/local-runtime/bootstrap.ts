@@ -424,11 +424,14 @@ async function finishBootstrap(input: {
       stamp,
     );
     database.run(
-      `INSERT INTO local_sync_state (id, inbound_checkpoint, cloud_head, updated_at) VALUES (1,?,?,?)
+      `INSERT INTO local_sync_state (id, inbound_checkpoint, cloud_head, configuration_revision, updated_at)
+       VALUES (1,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET inbound_checkpoint=excluded.inbound_checkpoint,
-         cloud_head=excluded.cloud_head, updated_at=excluded.updated_at`,
+         cloud_head=excluded.cloud_head, configuration_revision=excluded.configuration_revision,
+         updated_at=excluded.updated_at`,
       startCheckpoint,
       input.manifestHead,
+      Number(fresh["configurationRevision"] ?? 0),
       stamp,
     );
     database.run(

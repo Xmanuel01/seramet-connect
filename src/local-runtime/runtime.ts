@@ -1,0 +1,176 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createBackup } from "@/local-runtime/backup";
+import { BootstrapError, runBootstrap } from "@/local-runtime/bootstrap";
+import type { RuntimeConfig } from "@/local-runtime/config";
+import { createLocalCore, CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
+import { startLocalHttpServer, type LocalHttpServer } from "@/local-runtime/http-server";
+import { acquireInstanceLock, type InstanceLock } from "@/local-runtime/instance-lock";
+import type { RuntimeLogger } from "@/local-runtime/logger";
+import type { RuntimePaths } from "@/local-runtime/paths";
+import { LocalPrintService, type PrintTransport } from "@/local-runtime/print-service";
+import type { SecretStore } from "@/local-runtime/secret-store";
+import { SyncClient } from "@/local-runtime/sync-client";
+
+/**
+ * Runtime lifecycle (docs/hybrid/phase-3/WINDOWS_SERVICE.md#lifecycle).
+ *
+ * Start: take the single-instance lock, open and migrate the database (refusing a corrupt or
+ * newer one), record any recovery (stale lock, interrupted print jobs), start the loopback API,
+ * then the background work: inbound sync (adaptive polling), printing (event-driven with a slow
+ * retry timer), scheduled backups (skipped when nothing changed) and housekeeping.
+ * Stop: stop accepting requests, stop background work, let queued writes finish, checkpoint the
+ * WAL, close the database and release the lock. Business state lives only in committed SQLite
+ * transactions, so an abrupt stop loses nothing that was acknowledged.
+ */
+export type RunningRuntime = {
+  core: LocalCore;
+  http: LocalHttpServer;
+  print: LocalPrintService;
+  sync: () => SyncClient | null;
+  startupMs: number;
+  stop: (reason?: string) => Promise<void>;
+};
+
+export async function startRuntime(input: {
+  config: RuntimeConfig;
+  paths: RuntimePaths;
+  logger: RuntimeLogger;
+  migrationsDirectory: string;
+  fetch?: typeof fetch;
+  secrets?: SecretStore;
+  printTransport?: PrintTransport;
+  /** Background timers off (tests drive sync and printing explicitly). */
+  background?: boolean;
+}): Promise<RunningRuntime> {
+  const started = performance.now();
+  if (!existsSync(input.migrationsDirectory))
+    throw new Error(`Migrations not found at ${input.migrationsDirectory}`);
+  let lock: InstanceLock | undefined;
+  let core: LocalCore | undefined;
+  try {
+    const { ensureRuntimeDirectories } = await import("@/local-runtime/paths");
+    ensureRuntimeDirectories(input.paths);
+    lock = acquireInstanceLock(input.paths.lock);
+    core = createLocalCore({
+      config: input.config,
+      paths: input.paths,
+      logger: input.logger,
+      migrationsDirectory: input.migrationsDirectory,
+      ...(input.fetch ? { fetch: input.fetch } : {}),
+      ...(input.secrets ? { secrets: input.secrets } : {}),
+    });
+  } catch (error) {
+    lock?.release();
+    throw error;
+  }
+  const local = core;
+  const recovery = (kind: string, detail: Record<string, unknown>) =>
+    local.database.run(
+      "INSERT INTO local_recovery_log (id, recorded_at, kind, detail_json) VALUES (?,?,?,?)",
+      randomUUID(),
+      new Date().toISOString(),
+      kind,
+      JSON.stringify(detail),
+    );
+  if (lock.recoveredStalePid !== null)
+    recovery("UNCLEAN_SHUTDOWN", { previousPid: lock.recoveredStalePid });
+  if (local.migrations.appliedCloud.length || local.migrations.appliedLocal.length)
+    recovery("MIGRATED", {
+      cloud: local.migrations.appliedCloud,
+      local: local.migrations.appliedLocal,
+    });
+  const print = new LocalPrintService(
+    local,
+    input.printTransport ? { transport: input.printTransport } : {},
+  );
+  const interrupted = print.recoverInterrupted();
+  if (interrupted) recovery("PRINT_JOBS_UNCERTAIN", { count: interrupted });
+  if (local.installation()?.state === "READY") await local.transactions.loadConfiguration(true);
+
+  let syncClient: SyncClient | null = null;
+  const sync = () => {
+    if (syncClient) return syncClient;
+    const client = local.cloudClient();
+    if (!client || !local.secrets.get(CREDENTIAL_SECRET)) return null;
+    syncClient = new SyncClient(local, client);
+    return syncClient;
+  };
+  const bootstrap = async () => {
+    const baseUrl = local.installation()?.cloud_base_url ?? local.config.cloudBaseUrl;
+    const client = baseUrl ? local.cloudClient(baseUrl) : null;
+    if (!client || !local.secrets.get(CREDENTIAL_SECRET))
+      throw new BootstrapError("ENROLLMENT_REQUIRED", "Enrol this till before initialising it");
+    const result = await local.queue.run(() =>
+      runBootstrap({
+        database: local.database,
+        client,
+        cloudBaseUrl: baseUrl!,
+        logger: local.logger,
+        pageSize: local.config.sync.pageSize,
+      }),
+    );
+    await local.transactions.loadConfiguration(true);
+    if (input.background !== false && local.config.sync.enabled) sync()?.start();
+    return result;
+  };
+  const http = await startLocalHttpServer({
+    core: local,
+    print,
+    sync,
+    bootstrap,
+    // Event-driven printing after each commit; tests drive printing explicitly.
+    onCommitted: () => {
+      if (input.background !== false) print.kick();
+    },
+  });
+
+  const timers: NodeJS.Timeout[] = [];
+  if (input.background !== false) {
+    if (local.config.sync.enabled && local.installation()?.state === "READY") sync()?.start();
+    print.start();
+    let lastBackupMark = "";
+    const backupTimer = setInterval(async () => {
+      if (local.installation()?.state !== "READY") return;
+      const mark = JSON.stringify(
+        local.database.get(
+          "SELECT (SELECT COALESCE(MAX(local_sequence),0) FROM local_outbound_commands) AS o, (SELECT COALESCE(MAX(sequence),0) FROM local_inbound_events) AS i",
+        ),
+      );
+      if (mark === lastBackupMark) return;
+      try {
+        await createBackup(local, "scheduled");
+        lastBackupMark = mark;
+      } catch (error) {
+        local.logger.error("backup.failed", { message: (error as Error).message });
+      }
+    }, local.config.backup.intervalMinutes * 60_000);
+    backupTimer.unref();
+    timers.push(backupTimer);
+    const housekeeping = setInterval(() => local.auth.pruneSessions(), 60 * 60_000);
+    housekeeping.unref();
+    timers.push(housekeeping);
+  }
+  const startupMs = performance.now() - started;
+  local.logger.info("runtime.started", {
+    port: http.port,
+    startupMs: Math.round(startupMs),
+    installation: local.installation()?.state ?? "NOT_ENROLLED",
+  });
+
+  let stopping: Promise<void> | undefined;
+  const stop = (reason = "stop") => {
+    stopping ??= (async () => {
+      local.logger.info("runtime.stopping", { reason });
+      timers.forEach((timer) => clearInterval(timer));
+      syncClient?.stop();
+      print.stop();
+      await http.close();
+      await local.queue.drain();
+      local.close();
+      lock!.release();
+    })();
+    return stopping;
+  };
+  return { core: local, http, print, sync, startupMs, stop };
+}

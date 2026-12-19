@@ -10,7 +10,11 @@ import { runBootstrap } from "@/local-runtime/bootstrap";
 import { silentLogger } from "@/local-runtime/logger";
 import { resolveRuntimePaths } from "@/local-runtime/paths";
 import { createSecretStore } from "@/local-runtime/secret-store";
-import { CLOUD_URL, createCloudFixture, type CloudFixture } from "@/local-runtime/testing/cloud-fixture";
+import {
+  CLOUD_URL,
+  createCloudFixture,
+  type CloudFixture,
+} from "@/local-runtime/testing/cloud-fixture";
 
 vi.mock("@/lib/seramet-auth", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/seramet-auth")>()),
@@ -59,7 +63,9 @@ describe("local runtime core", () => {
     expect(result.tenantId).toBe(cloud.tenantId);
     expect(result.branchId).toBe(cloud.branchId);
     // Only the enrolled branch's staff were downloaded, without contact details.
-    const users = core.database.all<{ id: string; email: string | null }>("SELECT id, email FROM users");
+    const users = core.database.all<{ id: string; email: string | null }>(
+      "SELECT id, email FROM users",
+    );
     expect(users.map((user) => user.id).sort()).toEqual(["user-amina", "user-peter"]);
     expect(users.every((user) => user.email === null)).toBe(true);
 
@@ -70,7 +76,17 @@ describe("local runtime core", () => {
       core.transactions.execute({
         actor,
         action: "upsertAndSendKitchen",
-        payload: { draft: { tenantId: cloud.tenantId, branchId: cloud.branchId, branch: cloud.branchId, customer: "Walk-in", channel: "TAKEAWAY", cashier: actor.id, lines: [] } },
+        payload: {
+          draft: {
+            tenantId: cloud.tenantId,
+            branchId: cloud.branchId,
+            branch: cloud.branchId,
+            customer: "Walk-in",
+            channel: "TAKEAWAY",
+            cashier: actor.id,
+            lines: [],
+          },
+        },
         idempotencyKey: "command:00000000-0000-4000-8000-000000000001",
       }),
     ).rejects.toMatchObject({ code: "LOCAL_WRITE_AUTHORITY_REQUIRED" });
@@ -88,7 +104,15 @@ describe("local runtime core", () => {
           channel: "TAKEAWAY",
           cashier: actor.id,
           lines: [
-            { id: "line-1", productId: "menu-nyama", name: "NYAMA", category: "Food", quantity: 1, unitPrice: 1200, productionStation: "KITCHEN" },
+            {
+              id: "line-1",
+              productId: "menu-nyama",
+              name: "NYAMA",
+              category: "Food",
+              quantity: 1,
+              unitPrice: 1200,
+              productionStation: "KITCHEN",
+            },
           ],
         },
       },

@@ -38,7 +38,11 @@ export function createLocalCore(input: {
   const secrets = input.secrets ?? createSecretStore(input.paths.secrets);
   const queue = new SerialQueue();
   const authority = new AuthorityService(database, input.config);
-  const auth = new LocalAuthService(database, input.config, secrets.getOrCreate(SESSION_PEPPER_SECRET));
+  const auth = new LocalAuthService(
+    database,
+    input.config,
+    secrets.getOrCreate(SESSION_PEPPER_SECRET),
+  );
   const transactions = new LocalTransactionService(
     database,
     input.config,

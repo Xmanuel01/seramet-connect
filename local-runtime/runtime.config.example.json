@@ -1,0 +1,8 @@
+{
+  "environment": "test",
+  "port": 47821,
+  "cloudBaseUrl": "https://pos.seramet.co.ke",
+  "allowedOrigins": ["https://pos.seramet.co.ke"],
+  "auth": { "offlineAuthorisationHours": 72, "maximumFailures": 5, "lockoutMinutes": 15 },
+  "backup": { "intervalMinutes": 60, "retain": 48, "encrypt": true }
+}
