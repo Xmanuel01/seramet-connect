@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { readFileSync, readdirSync } from "node:fs";
 
 const fixture = JSON.parse(readFileSync(".seramet/e2e-fixture.json", "utf8"));
@@ -14,6 +14,34 @@ const staticRoutes = [
       .filter((path) => !["/login", "/staff-login", "/pos-login", "/register"].includes(path)),
   ),
 ];
+
+async function overflowDetails(page: Page) {
+  return page.evaluate(() => {
+    const main = document.querySelector("main.seramet-mobile-main");
+    if (!main) return [];
+    return [...main.querySelectorAll<HTMLElement>("*")]
+      .filter((element) => {
+        const bounds = element.getBoundingClientRect();
+        if (bounds.width === 0 || bounds.right <= innerWidth + 1) return false;
+        // Deliberately scrollable tables/previews/navs are not page-level overflow.
+        for (
+          let parent = element.parentElement;
+          parent && parent !== main;
+          parent = parent.parentElement
+        ) {
+          if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(parent).overflowX)) return false;
+        }
+        return true;
+      })
+      .slice(0, 12)
+      .map((element) => ({
+        tag: element.tagName,
+        classes: element.getAttribute("class"),
+        width: Math.round(element.getBoundingClientRect().width),
+        right: Math.round(element.getBoundingClientRect().right),
+      }));
+  });
+}
 
 test("all static application routes fit phone widths and retain desktop navigation", async ({
   browser,
@@ -86,7 +114,11 @@ test("all static application routes fit phone widths and retain desktop navigati
       } catch (error) {
         const message = `${path}: ${String(error).slice(0, 350)}`;
         failures.push(message);
-        console.info("MOBILE", message);
+        console.info(
+          "MOBILE",
+          message,
+          JSON.stringify(await overflowDetails(page).catch(() => [])),
+        );
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 });

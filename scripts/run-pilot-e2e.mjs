@@ -70,7 +70,13 @@ if (focused.includes(categoryAcceptance) || focused.includes(guestReview))
   run(["exec", "vite-node", "scripts/seed-category-acceptance.ts"], env);
 if (focused.length) run(["exec", "playwright", "test", ...focused], env);
 else {
-  run(["exec", "playwright", "test", ...allowed], env);
+  // GitHub runs the mobile suite in a separate parallel job on the same candidate.
+  // Local/default validation still includes every suite.
+  const suites =
+    process.env.SERAMET_E2E_MOBILE_SEPARATE === "true" && process.env.GITHUB_ACTIONS === "true"
+      ? [...allowed].filter((suite) => suite !== "tests/e2e/mobile-all-pages.spec.ts")
+      : [...allowed];
+  run(["exec", "playwright", "test", ...suites], env);
   // Activation changes branch-wide routing. Keep missing-route baseline tests isolated.
   run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
   run(["exec", "playwright", "test", ...activatedStaff], env);

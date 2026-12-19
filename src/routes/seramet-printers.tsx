@@ -708,11 +708,11 @@ function SerametPrinters() {
         <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
           Preview receipts and tickets
         </summary>
-        <div className="grid gap-3 border-t border-border p-4 md:grid-cols-3">
+        <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border p-4 md:grid-cols-3">
           {Object.values(profile.templateSettings).map((template) => (
             <article
               key={template.id}
-              className="rounded-lg border border-border bg-secondary/30 p-3"
+              className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="text-[13px] font-bold">{template.label}</div>
@@ -741,7 +741,7 @@ function SerametPrinters() {
           {productionPreviews.map((job) => (
             <article
               key={`${job.documentType}-${job.kitchenDelivery}-${job.productionStation}`}
-              className="rounded-lg border border-border bg-secondary/30 p-3"
+              className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
             >
               <div className="mb-2 text-[13px] font-bold">
                 {documentTypeLabels[job.documentType] ?? job.documentType}
@@ -806,7 +806,7 @@ function SerametPrinters() {
             {visiblePrinters.map((printer) => (
               <article
                 key={printer.id}
-                className="rounded-lg border border-border bg-secondary/30 p-3"
+                className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-2 font-bold">

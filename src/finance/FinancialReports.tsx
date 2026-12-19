@@ -197,11 +197,11 @@ export function GeneralLedgerPage({ account, source }: { account?: string; sourc
             <option value="sales">Sales journal</option>
           </select>
         </div>
-        <div className="grid min-w-[220px] gap-1 text-[12px] font-medium">
+        <div className="grid min-w-0 max-w-full gap-1 text-[12px] font-medium max-sm:w-full sm:min-w-[220px]">
           <label htmlFor="ledger-account">Account</label>
           <select
             id="ledger-account"
-            className="h-9 rounded border border-border bg-background px-3"
+            className="h-9 min-w-0 max-w-full rounded border border-border bg-background px-3 max-sm:w-full"
             value={account ?? ""}
             onChange={(event) => setFilters({ account: event.target.value || undefined, source })}
           >

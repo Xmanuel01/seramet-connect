@@ -340,6 +340,18 @@
   .seramet-mobile-main :where(.grid, .flex) > :where(div, section, article):not([class*="min-w-"]) {
     min-width: 0;
   }
+  /* Prevent intrinsic select options, receipt previews and scrollable navigation
+     from expanding an implicit single-column grid at narrow phone widths. */
+  .seramet-mobile-main :where(.grid) {
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .seramet-mobile-main :where(.grid, .flex) > :where(label, fieldset) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .seramet-mobile-main :where(fieldset, select, textarea, input) {
+    min-inline-size: 0;
+  }
   .seramet-mobile-main {
     padding-top: 1rem;
   }

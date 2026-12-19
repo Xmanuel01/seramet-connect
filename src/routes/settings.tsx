@@ -456,7 +456,7 @@ function Settings() {
 
   return (
     <AppShell title="Settings" subtitle={tenant?.tradingName ?? undefined}>
-      <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <Panel className="p-2">
           <nav aria-label="Settings sections" className="seramet-settings-nav space-y-1">
             {visibleGroups.map((group) => (
@@ -478,7 +478,7 @@ function Settings() {
           </nav>
         </Panel>
 
-        <div className="grid min-w-0 gap-4">
+        <div className="grid min-w-0 grid-cols-1 gap-4">
           <Panel>
             <PanelHead title={current.label} />
             <div className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
@@ -600,7 +600,7 @@ function Settings() {
                             return;
                           setSelectedAccessRoleId(event.target.value);
                         }}
-                        className="h-9 min-w-[180px] rounded-md border border-border bg-card px-3"
+                        className="h-9 min-w-0 flex-1 rounded-md border border-border bg-card px-3 sm:min-w-[180px]"
                       >
                         {roleRecords.map((role) => (
                           <option key={role.id} value={role.id}>
