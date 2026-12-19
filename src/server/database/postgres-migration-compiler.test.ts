@@ -60,6 +60,31 @@ CREATE TABLE secure_records (id TEXT PRIMARY KEY);
     expect(compiled.sql).not.toContain("POSTGRES_ONLY");
   });
 
+  it("leaves out SQLite-only statements between the skip markers", () => {
+    const compiled = compileSqliteMigrationForPostgres(`
+-- POSTGRES_ONLY: ALTER TABLE sessions ALTER COLUMN device_id DROP NOT NULL;
+-- POSTGRES_SKIP_BEGIN
+CREATE TABLE sessions_v2 (id TEXT PRIMARY KEY, device_id TEXT);
+DROP TABLE sessions;
+-- POSTGRES_SKIP_END
+CREATE INDEX idx_after ON sessions(id);
+`);
+    expect(compiled.sql).toContain("ALTER TABLE sessions ALTER COLUMN device_id DROP NOT NULL;");
+    expect(compiled.sql).not.toContain("sessions_v2");
+    expect(compiled.sql).not.toContain("DROP TABLE sessions");
+    expect(compiled.sql).not.toContain("POSTGRES_SKIP");
+    expect(compiled.sql).toContain("CREATE INDEX idx_after ON sessions(id);");
+  });
+
+  it("refuses unbalanced skip markers", () => {
+    expect(() => compileSqliteMigrationForPostgres("-- POSTGRES_SKIP_BEGIN\nSELECT 1;")).toThrow(
+      /no matching POSTGRES_SKIP_END/,
+    );
+    expect(() => compileSqliteMigrationForPostgres("SELECT 1;\n-- POSTGRES_SKIP_END")).toThrow(
+      /no matching POSTGRES_SKIP_BEGIN/,
+    );
+  });
+
   it("pins the search_path of compiled trigger functions", () => {
     const compiled = compileSqliteMigrationForPostgres(`
 CREATE TRIGGER pinned_no_delete BEFORE DELETE ON pinned_records
@@ -82,7 +107,12 @@ describe("Row level security in migrations", () => {
     const created = new Map<string, string>();
     const secured = new Set<string>();
     for (const file of migrationFiles) {
-      const source = await readFile(resolve(process.cwd(), "migrations", file), "utf8");
+      const raw = await readFile(resolve(process.cwd(), "migrations", file), "utf8");
+      // Tables made only inside a POSTGRES_SKIP block (SQLite rebuilds) never reach PostgreSQL.
+      const source = raw.replace(
+        /^\s*--\s*POSTGRES_SKIP_BEGIN\s*$[\s\S]*?^\s*--\s*POSTGRES_SKIP_END\s*$/gim,
+        "",
+      );
       if (Number(file.slice(0, 4)) >= 27) {
         for (const match of source.matchAll(
           /^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z0-9_]+)/gim,

@@ -21,6 +21,7 @@ const guestReview = "tests/e2e/guest-order-review.spec.ts";
 const categoryAcceptance = "tests/e2e/category-workflows.spec.ts";
 const activatedStaff = ["tests/e2e/cashier-channels.spec.ts", "tests/e2e/chef-kds.spec.ts"];
 const allowed = new Set([
+  "tests/e2e/menu-images.spec.ts",
   "tests/e2e/front-of-house.spec.ts",
   "tests/e2e/invoice-split.spec.ts",
   "tests/e2e/pos-dispatch-recovery.spec.ts",

@@ -13,6 +13,7 @@ import {
   sum,
   table,
   times,
+  wrap,
   type Column,
 } from "./ruled";
 import {
@@ -452,6 +453,7 @@ export interface InvoiceLine extends SaleLine {
 }
 
 export interface TaxInvoiceInput {
+  payTo?: readonly string[];
   deliveryDetails?: DeliveryDetails[];
   business: BusinessIdentity;
   tax: TaxSettings;
@@ -558,10 +560,17 @@ export function renderTaxInvoice(input: TaxInvoiceInput, ctx: PrintContext): Pri
         money(totals.vat),
       ],
       ...levyRows(totals),
-      ["TOTAL", money(totals.total)],
-      paid !== 0 && ["Paid to date", `(${money(paid)})`],
-      paid !== 0 && ["BALANCE DUE", money(balance)],
+      [input.payTo?.length ? "GRAND TOTAL" : "TOTAL", money(totals.total)],
+      !input.payTo?.length && paid !== 0 && ["Paid to date", `(${money(paid)})`],
+      !input.payTo?.length && paid !== 0 && ["BALANCE DUE", money(balance)],
     ]),
+    ...(input.payTo ?? []).flatMap((line) => wrap(line, width)),
+    !!input.payTo?.length &&
+      paid !== 0 &&
+      amountsTable(width, [
+        ["Paid to date", `(${money(paid)})`],
+        ["BALANCE DUE", money(balance)],
+      ]),
     currencyNote(width, ctx),
     input.payments && input.payments.length > 0 && paymentsTable(width, input.payments),
     balance > 0 && mobileMoneyBlock(width, payment, balance, qrCodes),

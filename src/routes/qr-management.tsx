@@ -71,6 +71,8 @@ function QrWorkspace() {
         "/api/seramet/guest-admin/qr/rotate",
         { branchId, tableId, mode },
       );
+      // Rotation invalidates the old token even if generating the image fails.
+      setIssued(null);
       const absoluteUrl = new URL(response.qr.guestPath, window.location.origin).toString();
       const dataUrl = await QRCode.toDataURL(absoluteUrl, {
         width: 640,
@@ -82,7 +84,12 @@ function QrWorkspace() {
       setNotice("New QR code ready. The old one no longer works.");
       await query.refresh();
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : "QR could not be generated");
+      const message = cause instanceof Error ? cause.message : "QR could not be generated";
+      setNotice(
+        message === "Public branch was not found"
+          ? "This branch has no enabled public guest profile. Ask an administrator to configure public ordering for this branch before issuing a QR code."
+          : message,
+      );
     } finally {
       setBusy(false);
     }
@@ -96,6 +103,7 @@ function QrWorkspace() {
         undefined,
         "DELETE",
       );
+      setIssued((current) => (current?.id === id ? null : current));
       setNotice("QR disabled. Scans of that code no longer open a guest session.");
       await query.refresh();
     } catch (cause) {

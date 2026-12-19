@@ -155,6 +155,28 @@ describe("ruled thermal document layouts", () => {
       const number = paper === "A4" ? "INV-TAX-TEST" : "INV #TAX-TEST";
       for (const value of [number, "100.00", "16.00", "116.00", "Taxable meal"])
         expect(content).toContain(value);
+      profile.printIdentity.receiptContact = {
+        location: "",
+        phone: "",
+        socials: [],
+        templates: {
+          INVOICE: {
+            top: [
+              {
+                kind: "cells",
+                border: true,
+                cells: [{ text: "Ref", field: "Reference", align: "left", span: 1, bold: true }],
+              },
+            ],
+            bottom: [{ kind: "qr" }],
+          },
+        },
+      };
+      const custom = SerametPrintService.createDocumentJob(profile, order, "INVOICE");
+      expect(custom.content).toContain(content);
+      expect(custom.content).toContain("Ref INV-TAX-TEST");
+      expect(custom.content.endsWith("INV-TAX-TEST")).toBe(true);
+      if (paper !== "A4") expect(custom.rich?.blocks.some((b) => b.t === "qr")).toBe(true);
       if (paper !== "A4") expect(content).toMatch(/^\s+VAT\s+16\.00$/m);
     });
 
@@ -274,6 +296,32 @@ describe("ruled thermal document layouts", () => {
     const plain = production.replace(/\s+/g, " ");
     expect(production.split("\n")[1]).toMatch(/^REPRINT\s+KITCHEN$/);
     expect(plain).toContain("REQUESTED BY: Recovery Manager");
+    profile.printIdentity.receiptContact = {
+      location: "",
+      phone: "",
+      socials: [],
+      templates: {
+        FOOD_KOT: {
+          top: [],
+          bottom: [
+            {
+              kind: "cells",
+              border: false,
+              cells: [{ text: "Mode", field: "Type", align: "left", span: 1, bold: true }],
+            },
+          ],
+        },
+      },
+    };
+    const custom = SerametPrintService.createProductionTicketJobs(
+      profile,
+      order,
+      [],
+      "REPRINT",
+    ).jobs.find((job) => job.kitchenDelivery !== "KDS_DISPLAY")!;
+    expect(custom.content).toContain(production);
+    expect(custom.content).toContain("Mode Takeaway");
+    expect(SerametPrintService.createDocumentJob(profile, order, "BILL").content).toBe(bill);
     expect(plain).not.toContain("Original Cashier");
     expect(production).not.toMatch(/Merchant Trading Name/i);
     expect(production).toMatch(/^2 x Side$/m);

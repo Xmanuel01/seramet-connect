@@ -5,7 +5,7 @@ import type { DurableQueueBatch, DurableQueueMessage } from "@/server/environmen
 import { structuredServerLog } from "@/server/logging";
 import { TransactionalEmailError } from "@/server/transactional-email";
 import { pruneEmailDeliveryLog } from "@/server/email/delivery-log";
-import type { D1Database } from "@/server/database/d1";
+import { runStandalone, type D1Database } from "@/server/database/d1";
 import { hydrateTenantConfiguration } from "@/server/database/authoritative-configuration";
 import { InventoryIntelligenceService } from "@/inventory/inventory-intelligence-service";
 import type { ServerActor } from "@/lib/seramet-auth";
@@ -28,6 +28,8 @@ import { EnterpriseService } from "@/enterprise/enterprise-service";
 import { TenantObjectStorage } from "@/server/object-storage";
 import { requireValidStoredCleanEvidence } from "@/server/malware-scanner";
 import { ServerOperationError } from "@/server/errors";
+import { transactionFollowupJob, type TransactionDomainPlan } from "@/lib/transaction-followup";
+import { createTransactionRepository } from "@/server/database/create-transaction-repository";
 
 export type SerametWorkerMessage =
   | {
@@ -370,6 +372,9 @@ const everyTenant: TenantSet = { has: () => true };
 // Bounds the large records table to active restaurants so the lookup uses its primary key.
 const activeTenantFilter = "tenant_id IN (SELECT id FROM tenants WHERE active = 1)";
 
+/** After a branch's automatic daily summary is queued, the dispatch rests this long (TD-312-summary-dispatch). */
+export const DAILY_SUMMARY_QUIET_MS = 20 * 3_600_000;
+
 /**
  * Each check matches at least everything its job would act on (it may match a little more),
  * so a skipped minute never skips real work. A check that fails falls back to scheduling the
@@ -472,11 +477,20 @@ export async function findTenantsWithSweepWork(
   // Restaurants with someone chosen to receive the end-of-day summary.
   const dailySummary = async () => {
     if (!options.dailySummary) return new Set<string>();
+    // Once a branch's automatic summary is queued, the next one is due a business day later:
+    // skip the branch until 20 hours have passed or its policy changes, instead of running the
+    // dispatch (and reloading the restaurant) every five minutes all day for nothing.
     const rows = await db
       .prepare(
-        `SELECT tenant_id, payload_json FROM authoritative_records
-           WHERE ${activeTenantFilter} AND entity_type = 'payments:closingPolicies'`,
+        `SELECT tenant_id, payload_json FROM authoritative_records r
+           WHERE ${activeTenantFilter} AND entity_type = 'payments:closingPolicies'
+             AND NOT EXISTS (
+               SELECT 1 FROM worker_jobs j
+               WHERE j.tenant_id = r.tenant_id AND j.branch_id = r.branch_id
+                 AND j.job_type = 'DAILY_SUMMARY_EMAIL' AND j.idempotency_key LIKE 'daily-summary:%'
+                 AND j.created_at > ? AND j.created_at > r.updated_at)`,
       )
+      .bind(new Date(at.getTime() - DAILY_SUMMARY_QUIET_MS).toISOString())
       .all<{ tenant_id: string; payload_json: string }>();
     return new Set(
       (rows.results ?? [])
@@ -548,6 +562,77 @@ export async function findTenantsWithSweepWork(
   return work;
 }
 
+/** Hourly recalculations that only summarise a restaurant's records and settings. */
+export const changeDrivenRecalculationTypes = [
+  "INVENTORY_INTELLIGENCE_RECALCULATION",
+  "MANAGEMENT_INTELLIGENCE_RECALCULATION",
+  "SETUP_READINESS_RECALCULATION",
+  "CRM_METRICS_RECALCULATION",
+  "ENTERPRISE_READINESS_RECALCULATION",
+  "ENTERPRISE_FRANCHISE_COMPLIANCE_RECALCULATION",
+] as const;
+export type ChangeDrivenRecalculationType = (typeof changeDrivenRecalculationTypes)[number];
+
+/** A restaurant with no change in this long counts as quiet. */
+export const QUIET_RESTAURANT_AFTER_MS = 24 * 3_600_000;
+/** A quiet restaurant's recalculations still run at least this often. */
+export const QUIET_RECALCULATION_MAX_AGE_MS = 6 * 3_600_000;
+
+/**
+ * For the hourly recalculations due now, the restaurants that need one. A restaurant where
+ * something it owns changed (a business record or a setting) in the last day keeps its hourly
+ * run, so clock-based results such as late orders stay as fresh as before. A quiet restaurant,
+ * with no change for QUIET_RESTAURANT_AFTER_MS, gets one when its last successful run is older
+ * than QUIET_RECALCULATION_MAX_AGE_MS (or there is none), instead of every hour: each run
+ * costs tens of database queries and produces the same result. All types share one statement.
+ * On failure every restaurant is returned.
+ */
+export async function findTenantsNeedingRecalculation(
+  db: D1Database,
+  at: Date,
+  types: readonly ChangeDrivenRecalculationType[],
+  environment?: string,
+): Promise<Partial<Record<ChangeDrivenRecalculationType, TenantSet>>> {
+  if (!types.length) return {};
+  const staleBefore = new Date(at.getTime() - QUIET_RECALCULATION_MAX_AGE_MS).toISOString();
+  const activeSince = new Date(at.getTime() - QUIET_RESTAURANT_AFTER_MS).toISOString();
+  const sql = types
+    .map(
+      (type) =>
+        `SELECT '${type}' AS job_type, s.id AS tenant_id FROM (
+           SELECT t.id, (SELECT MAX(j.created_at) FROM worker_jobs j
+                          WHERE j.tenant_id = t.id AND j.job_type = '${type}'
+                            AND j.status = 'SUCCEEDED') AS last_run
+           FROM tenants t WHERE t.active = 1) AS s
+         WHERE s.last_run IS NULL OR s.last_run <= ?
+            OR EXISTS (SELECT 1 FROM authoritative_records r
+                       WHERE r.tenant_id = s.id AND r.entity_type NOT LIKE 'system:%'
+                         AND r.updated_at > ?)
+            OR EXISTS (SELECT 1 FROM configuration_revisions c
+                       WHERE c.scope = 'tenant:' || s.id AND c.updated_at > ?)`,
+    )
+    .join("\nUNION ALL\n");
+  const work: Partial<Record<ChangeDrivenRecalculationType, TenantSet>> = {};
+  try {
+    const rows = await db
+      .prepare(sql)
+      .bind(...types.flatMap(() => [staleBefore, activeSince, activeSince]))
+      .all<{ job_type: ChangeDrivenRecalculationType; tenant_id: string }>();
+    for (const type of types) work[type] = new Set<string>();
+    for (const row of rows.results ?? []) (work[row.job_type] as Set<string>)?.add(row.tenant_id);
+  } catch (error) {
+    structuredServerLog({
+      environment: environment ?? "production",
+      operation: "worker:recalculation-check",
+      result: "failed",
+      correlationId: crypto.randomUUID(),
+      metadata: { error: error instanceof Error ? error.message : String(error) },
+    });
+    for (const type of types) work[type] = everyTenant;
+  }
+  return work;
+}
+
 export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
   if (!env.SERAMET_DB || !env.SERAMET_WORK_QUEUE) {
     throw new Error("Scheduled work requires authoritative database and durable queue");
@@ -561,6 +646,22 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
     dailySummary: at.getUTCMinutes() % 5 === 2,
     environment: env.SERAMET_ENVIRONMENT,
   });
+  const recalculationMinutes: Record<ChangeDrivenRecalculationType, number> = {
+    INVENTORY_INTELLIGENCE_RECALCULATION: 10,
+    MANAGEMENT_INTELLIGENCE_RECALCULATION: 20,
+    CRM_METRICS_RECALCULATION: 25,
+    SETUP_READINESS_RECALCULATION: 30,
+    ENTERPRISE_FRANCHISE_COMPLIANCE_RECALCULATION: 52,
+    ENTERPRISE_READINESS_RECALCULATION: 55,
+  };
+  const recalculationWork = await findTenantsNeedingRecalculation(
+    env.SERAMET_DB,
+    at,
+    changeDrivenRecalculationTypes.filter(
+      (type) => recalculationMinutes[type] === at.getUTCMinutes(),
+    ),
+    env.SERAMET_ENVIRONMENT,
+  );
   const messages: Array<{ body: SerametWorkerMessage; contentType: "json" }> = [];
   for (const tenant of tenants.results ?? []) {
     const jobs = [
@@ -571,15 +672,22 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
       { type: "EOD_AGGREGATION", interval: at.getUTCMinutes() === 5 ? "hour" : null },
       {
         type: "INVENTORY_INTELLIGENCE_RECALCULATION",
-        interval: at.getUTCMinutes() === 10 ? "hour" : null,
+        interval:
+          at.getUTCMinutes() === recalculationMinutes.INVENTORY_INTELLIGENCE_RECALCULATION
+            ? "hour"
+            : null,
       },
       {
         type: "MANAGEMENT_INTELLIGENCE_RECALCULATION",
-        interval: at.getUTCMinutes() === 20 ? "hour" : null,
+        interval:
+          at.getUTCMinutes() === recalculationMinutes.MANAGEMENT_INTELLIGENCE_RECALCULATION
+            ? "hour"
+            : null,
       },
       {
         type: "SETUP_READINESS_RECALCULATION",
-        interval: at.getUTCMinutes() === 30 ? "hour" : null,
+        interval:
+          at.getUTCMinutes() === recalculationMinutes.SETUP_READINESS_RECALCULATION ? "hour" : null,
       },
       // End-of-day summary emails: checked every 5 minutes against each branch's send time.
       {
@@ -596,14 +704,18 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
       },
       {
         type: "CRM_METRICS_RECALCULATION",
-        interval: at.getUTCMinutes() === 25 ? "hour" : null,
+        interval:
+          at.getUTCMinutes() === recalculationMinutes.CRM_METRICS_RECALCULATION ? "hour" : null,
       },
       { type: "CRM_CAMPAIGN_DISPATCH", interval: "minute" },
       { type: "GUEST_LIFECYCLE_MAINTENANCE", interval: "minute" },
       { type: "GUEST_NOTIFICATION_DISPATCH", interval: "minute" },
       {
         type: "ENTERPRISE_READINESS_RECALCULATION",
-        interval: at.getUTCMinutes() === 55 ? "hour" : null,
+        interval:
+          at.getUTCMinutes() === recalculationMinutes.ENTERPRISE_READINESS_RECALCULATION
+            ? "hour"
+            : null,
       },
       {
         type: "ENTERPRISE_POLICY_MAINTENANCE",
@@ -611,7 +723,10 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
       },
       {
         type: "ENTERPRISE_FRANCHISE_COMPLIANCE_RECALCULATION",
-        interval: at.getUTCMinutes() === 52 ? "hour" : null,
+        interval:
+          at.getUTCMinutes() === recalculationMinutes.ENTERPRISE_FRANCHISE_COMPLIANCE_RECALCULATION
+            ? "hour"
+            : null,
       },
       {
         type: "CRM_LOYALTY_MAINTENANCE",
@@ -626,22 +741,26 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
       (job) =>
         job.interval &&
         // A frequent sweep with nothing to do for this restaurant writes no job row.
-        (!(job.type in sweepWork) || sweepWork[job.type as SweepJobType].has(tenant.id)),
+        (!(job.type in sweepWork) || sweepWork[job.type as SweepJobType].has(tenant.id)) &&
+        // Nor does an hourly recalculation for a restaurant where nothing changed.
+        (!(job.type in recalculationWork) ||
+          recalculationWork[job.type as ChangeDrivenRecalculationType]!.has(tenant.id)),
     );
     for (const job of jobs) {
       const idempotencyKey = `${job.type}:${tenant.id}:${job.interval === "hour" ? minute.slice(0, 13) : minute}`;
       const jobId = crypto.randomUUID();
       const correlationId = crypto.randomUUID();
       const stamp = at.toISOString();
-      const result = await env.SERAMET_DB.prepare(
-        `INSERT INTO worker_jobs
+      // Job bookkeeping has no balance triggers: one query, not BEGIN + INSERT + COMMIT.
+      const result = await runStandalone(
+        env.SERAMET_DB.prepare(
+          `INSERT INTO worker_jobs
             (tenant_id, id, job_type, payload_json, idempotency_key, correlation_id,
              status, attempt_count, max_attempts, scheduled_at, created_at, updated_at)
            VALUES (?, ?, ?, '{}', ?, ?, 'PENDING', 0, 8, ?, ?, ?)
            ON CONFLICT(tenant_id, idempotency_key) DO NOTHING`,
-      )
-        .bind(tenant.id, jobId, job.type, idempotencyKey, correlationId, stamp, stamp, stamp)
-        .run();
+        ).bind(tenant.id, jobId, job.type, idempotencyKey, correlationId, stamp, stamp, stamp),
+      );
       if ((result.meta?.changes ?? 0) > 0) {
         messages.push({
           body: { kind: "worker-job", tenantId: tenant.id, jobId, correlationId },
@@ -653,7 +772,7 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
   const pending = await env.SERAMET_DB.prepare(
     `SELECT tenant_id,id,correlation_id FROM worker_jobs
      WHERE (status IN ('PENDING','RETRY_PENDING') AND scheduled_at<=?)
-        OR (job_type IN ('DAILY_CLOSING_EMAIL','DAILY_SUMMARY_EMAIL','CUSTOMER_DOCUMENT_EMAIL') AND status IN ('CLAIMED','RUNNING') AND lease_expires_at<?)
+        OR (job_type IN ('DAILY_CLOSING_EMAIL','DAILY_SUMMARY_EMAIL','CUSTOMER_DOCUMENT_EMAIL','TRANSACTION_DOMAIN_FOLLOWUP','MANAGEMENT_INTELLIGENCE_RECALCULATION') AND status IN ('CLAIMED','RUNNING') AND lease_expires_at<?)
      ORDER BY scheduled_at LIMIT 500`,
   )
     .bind(at.toISOString(), at.toISOString())
@@ -808,6 +927,17 @@ async function claimWorkerJob(
 async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
   const runtime = createIntegrationRuntime(env);
   switch (job.job_type) {
+    case transactionFollowupJob: {
+      const plan = JSON.parse(job.payload_json) as TransactionDomainPlan;
+      const state = await createTransactionRepository(env.SERAMET_DB, env).loadState(job.tenant_id);
+      await runtime.dispatchTransactionDomainEvents(job.tenant_id, plan, state);
+      return;
+    }
+    case "MENU_IMAGE_SEARCH": {
+      const { runMenuImageSearch } = await import("@/menu-images/service");
+      await runMenuImageSearch(env, job.tenant_id, job.id);
+      return;
+    }
     case "CUSTOMER_DOCUMENT_EMAIL": {
       const { deliverCustomerDocumentEmail } = await import("@/server/document-email-api");
       await deliverCustomerDocumentEmail(env, job.tenant_id, job.id);
@@ -2536,14 +2666,15 @@ async function aggregateEod(env: SerametEnv, tenantId: string) {
 
 async function completeWorkerJob(env: SerametEnv, job: WorkerJobRow, durationMs: number) {
   const stamp = new Date().toISOString();
-  await env
-    .SERAMET_DB!.prepare(
-      `UPDATE worker_jobs SET status = 'SUCCEEDED', finished_at = ?, duration_ms = ?,
+  await runStandalone(
+    env
+      .SERAMET_DB!.prepare(
+        `UPDATE worker_jobs SET status = 'SUCCEEDED', finished_at = ?, duration_ms = ?,
        lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
        WHERE tenant_id = ? AND id = ? AND status = 'RUNNING'`,
-    )
-    .bind(stamp, durationMs, stamp, job.tenant_id, job.id)
-    .run();
+      )
+      .bind(stamp, durationMs, stamp, job.tenant_id, job.id),
+  );
 }
 
 /** Jobs the scheduler starts on a timer. Once they succeed, their rows are only history. */
@@ -2618,23 +2749,24 @@ async function recordWorkerFailure(env: SerametEnv, body: SerametWorkerMessage, 
     row.attempt_count < row.max_attempts &&
     (!(error instanceof TransactionalEmailError) || error.retryable);
   const stamp = new Date().toISOString();
-  await env
-    .SERAMET_DB!.prepare(
-      `UPDATE worker_jobs SET status = ?, scheduled_at = ?, lease_owner = NULL,
+  await runStandalone(
+    env
+      .SERAMET_DB!.prepare(
+        `UPDATE worker_jobs SET status = ?, scheduled_at = ?, lease_owner = NULL,
        lease_expires_at = NULL, last_error = ?, finished_at = CASE WHEN ? = 0 THEN ? ELSE NULL END,
        updated_at = ? WHERE tenant_id = ? AND id = ?`,
-    )
-    .bind(
-      retry ? "RETRY_PENDING" : "DEAD_LETTER",
-      new Date(Date.now() + retryDelay(row.attempt_count) * 1000).toISOString(),
-      error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000),
-      retry ? 1 : 0,
-      stamp,
-      stamp,
-      body.tenantId,
-      body.jobId,
-    )
-    .run();
+      )
+      .bind(
+        retry ? "RETRY_PENDING" : "DEAD_LETTER",
+        new Date(Date.now() + retryDelay(row.attempt_count) * 1000).toISOString(),
+        error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000),
+        retry ? 1 : 0,
+        stamp,
+        stamp,
+        body.tenantId,
+        body.jobId,
+      ),
+  );
   if (!retry) {
     const job = await env
       .SERAMET_DB!.prepare(

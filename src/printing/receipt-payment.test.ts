@@ -47,7 +47,7 @@ describe("M-Pesa details on receipts", () => {
 
   it("prints one or two plain lines and ignores anything invalid that was stored", () => {
     expect(receiptPaymentLines({ method: "TILL", number: "4235484" })).toEqual([
-      "M-Pesa Till: 4235484",
+      "Buy Goods Till: 4235484",
     ]);
     expect(
       receiptPaymentLines({ method: "PAYBILL", number: "247247", accountNumber: "MONA-01" }),

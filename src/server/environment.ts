@@ -68,6 +68,18 @@ export type ProductionRuntimeEnv = {
   SERAMET_WORK_QUEUE?: DurableQueue;
   SERAMET_SCAN_QUEUE?: DurableQueue<FileScanQueueMessage>;
   SERAMET_OBJECTS?: ObjectStoreBinding;
+  PEXELS_API_KEY?: string;
+  OPENVERSE_ACCESS_TOKEN?: string;
+  SERAMET_OPENVERSE_MINUTE_LIMIT?: string;
+  SERAMET_OPENVERSE_DAILY_LIMIT?: string;
+  SERAMET_MENU_IMAGES_ENABLED?: string;
+  SERAMET_PEXELS_HOURLY_LIMIT?: string;
+  SERAMET_PEXELS_MONTHLY_LIMIT?: string;
+  SERAMET_MENU_IMAGE_BUSINESS_DAILY_LIMIT?: string;
+  SERAMET_MENU_IMAGE_BULK_LIMIT?: string;
+  SERAMET_MENU_IMAGE_STORAGE_MB?: string;
+  SERAMET_MENU_IMAGE_DICTIONARY?: string;
+  SERAMET_WIKIMEDIA_CONTACT?: string;
   // Durable Object namespace: one hibernating WebSocket hub per restaurant for live updates.
   SERAMET_REALTIME_HUB?: RealtimeHubNamespace;
   SERAMET_CLOSING_EMAIL_API_KEY?: string;

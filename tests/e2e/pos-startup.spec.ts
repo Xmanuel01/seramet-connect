@@ -73,7 +73,7 @@ test("failed startup exits the splash and retry recovers without bypassing regis
     "/login?account=1",
   );
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("Device not activated.")).toBeVisible();
+  await expect(page.getByText("This device isn't a till.", { exact: false })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Employee sign in" })).toBeVisible();
   await expect(page.getByLabel("Email or employee code")).toBeEnabled();
   expect(attempts).toBe(2);
@@ -81,12 +81,13 @@ test("failed startup exits the splash and retry recovers without bypassing regis
 });
 
 for (const width of [1366, 390]) {
-  test(`unregistered browser accepts PIN input without authenticating at ${width}px`, async ({
+  test(`a browser that isn't a till sends the staff sign-in to the server at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     let active = false;
     let loginRequests = 0;
+    const sent: unknown[] = [];
     await page.route(startupUrl, (route) =>
       route.fulfill({
         json: active ? activeDevice : { ok: true, state: "UNREGISTERED" },
@@ -94,9 +95,14 @@ for (const width of [1366, 390]) {
     );
     await page.route("**/api/seramet/public/employee/login", (route) => {
       loginRequests++;
-      return route.fulfill({ status: 403, json: { ok: false } });
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({
+        status: 401,
+        json: { ok: false, message: "Employee identifier or PIN is incorrect" },
+      });
     });
     await page.goto("/pos-login");
+    await expect(page.getByText("This device isn't a till.", { exact: false })).toBeVisible();
     const identity = page.getByLabel("Email or employee code");
     await expect(identity).toBeEnabled();
     await identity.fill("DEMO-CHEF");
@@ -107,26 +113,21 @@ for (const width of [1366, 390]) {
     await expect(entered).toHaveCount(2);
     await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(entered).toHaveCount(0);
+    // The business isn't known yet, so a four-digit PIN can be sent too.
+    for (const digit of "4821")
+      await page.getByRole("button", { name: digit, exact: true }).click();
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
     await page.getByRole("button", { name: "1", exact: true }).click();
     await page.keyboard.type("23456");
     await expect(entered).toHaveCount(6);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    // The reason shows beside the Sign in button, where a phone user is looking.
-    await expect(page.getByRole("alert")).toContainText("isn't set up as a till yet");
-    await expect(
-      page.getByRole("link", { name: "Use administrator account", exact: true }),
-    ).toBeFocused();
+    // The server's answer shows beside the Sign in button, where a phone user is looking.
+    await expect(page.getByRole("alert")).toContainText("Employee identifier or PIN is incorrect");
     await expect(entered).toHaveCount(0);
-    expect(loginRequests).toBe(0);
+    expect(loginRequests).toBe(1);
+    expect(sent[0]).toEqual({ identifier: "DEMO-CHEF", pin: "123456" });
     await expect(page).toHaveURL(/\/pos-login$/);
-    await expect(page.getByRole("link")).toHaveCount(1);
-    for (const digit of "654321")
-      await page.getByRole("button", { name: digit, exact: true }).click();
-    await page.keyboard.press("Enter");
-    await expect(entered).toHaveCount(0);
-    await expect(
-      page.getByRole("link", { name: "Use administrator account", exact: true }),
-    ).toBeFocused();
     await page.context().setOffline(true);
     await expect(page.getByText("Offline", { exact: true })).toBeVisible();
     await expect(identity).toBeDisabled();
@@ -143,7 +144,7 @@ for (const width of [1366, 390]) {
     await expect(identity).toBeEnabled();
     await page.getByRole("button", { name: "5", exact: true }).click();
     await expect(entered).toHaveCount(1);
-    expect(loginRequests).toBe(0);
+    expect(loginRequests).toBe(1);
   });
 }
 

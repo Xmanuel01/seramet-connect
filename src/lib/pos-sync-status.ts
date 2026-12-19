@@ -16,6 +16,8 @@ export function connectionPresentation(status: BackendStatus) {
       return { label: "Sync conflict", health: "warning" as const };
     case "error":
       return { label: "Connection unstable", health: "warning" as const };
+    case "service-error":
+      return { label: "Service unavailable", health: "warning" as const };
   }
 }
 

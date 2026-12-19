@@ -1,4 +1,8 @@
-import { readReceiptPayment, receiptPaymentLines } from "@/printing/receipt-payment";
+import {
+  readReceiptContact,
+  readReceiptPayment,
+  receiptPaymentLines,
+} from "@/printing/receipt-payment";
 import type {
   BranchCapability,
   BranchHardwareProfile,
@@ -589,7 +593,7 @@ function toPrintIdentity(
       ? (identity.metadata["payment"] as Record<string, unknown>)
       : {};
   // The branch's own M-Pesa details (set on the Printers page) win over an older document
-  // identity till; either way they print under the address and phone.
+  // identity till; either way they print below the grand total.
   const receiptPayment = readReceiptPayment(branchMetadata);
   const legacyTill = String(payment["tillNumber"] ?? "").trim();
   const tillNumber =
@@ -604,6 +608,7 @@ function toPrintIdentity(
     currency: identity.currency,
     receiptBrand: String(identity.metadata["receiptBrand"] ?? identity.businessName),
     branchName,
+    receiptContact: readReceiptContact(branchMetadata),
     address: identity.address,
     phone: identity.phone,
     email: identity.email,
@@ -613,7 +618,15 @@ function toPrintIdentity(
     bankName: String(payment["bankName"] ?? ""),
     bankAccountName: String(payment["bankAccountName"] ?? ""),
     bankAccountNumber: String(payment["bankAccountNumber"] ?? ""),
-    paymentInstructions: [...identity.paymentInstructions],
+    // Legacy document identities can still list an old till after a branch switches to Paybill.
+    paymentInstructions: identity.paymentInstructions.filter(
+      (line) =>
+        !payTo.length ||
+        (!/^\s*(?:m-?pesa\s*)?(?:buy goods(?: till)?|till|paybill|pochi la biashara)\b/i.test(
+          line,
+        ) &&
+          !payTo.some((detail) => detail.trim().toLowerCase() === line.trim().toLowerCase())),
+    ),
     timeZone,
     footerMessage: identity.footerMessage,
   };

@@ -49,7 +49,16 @@ import {
 } from "@/lib/transaction-engine";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
-import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
+import {
+  getConfigurationRepository,
+  PlatformConfigurationError,
+} from "@/platform/repositories/configuration-repository";
+import {
+  explicitPosBranch,
+  posDraftActions,
+  branchReference,
+} from "@/lib/transaction-branch-scope";
+import { structuredServerLog } from "@/server/logging";
 import { ProviderService } from "@/integrations/provider-service";
 import {
   createDefaultProviderRegistry,
@@ -98,7 +107,6 @@ import {
   closingStateForReader,
   DailyClosingError,
 } from "@/payments/daily-closing";
-import { enqueueManagementRecalculation } from "@/server/workers";
 import { handleOnboardingApi } from "@/server/onboarding-api";
 import { handleTableManagementApi } from "@/server/table-management-api";
 import { handleIntelligenceApi } from "@/server/intelligence-api";
@@ -110,6 +118,8 @@ import { handleRegistrationApi } from "@/server/registration-api";
 import { handleSupabaseAuthApi } from "@/server/supabase-auth-api";
 import { handleIdentityDeviceApi } from "@/server/identity-device-api";
 import { handleObjectStorageApi } from "@/server/object-storage-api";
+import { handleMenuImagesApi } from "@/server/menu-images-api";
+import { effectiveMenuImage } from "@/menu-images/image-state";
 import { handleRealtimeApi } from "@/server/realtime-api";
 import { findOverdueDurableWork } from "@/server/worker-health";
 import { handlePrintingApi } from "@/server/printing-api";
@@ -337,6 +347,8 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
 
     const objectStorageResponse = await handleObjectStorageApi(request, env);
     if (objectStorageResponse) return objectStorageResponse;
+    const menuImagesResponse = await handleMenuImagesApi(request, env);
+    if (menuImagesResponse) return menuImagesResponse;
 
     const realtimeResponse = await handleRealtimeApi(request, env);
     if (realtimeResponse) return realtimeResponse;
@@ -1023,6 +1035,16 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       return json({ ok: false, message: error.message }, error.status);
     if (error instanceof OrderChannelValidationError)
       return json({ ok: false, code: "VALIDATION_FAILED", message: error.message }, 400);
+    if (error instanceof PlatformConfigurationError)
+      return json(
+        {
+          ok: false,
+          code: "VALIDATION_FAILED",
+          message:
+            "The selected restaurant configuration is unavailable. Check the branch and try again.",
+        },
+        400,
+      );
     if (error instanceof IntegrationError)
       return json(
         { ok: false, code: error.code, message: error.message, retryable: error.retryable },
@@ -1057,8 +1079,41 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         },
         409,
       );
-    console.error(error);
-    return json({ ok: false, message: "Seramet API failure" }, 500);
+    const suppliedCorrelation = request.headers.get("x-correlation-id");
+    const correlationId =
+      suppliedCorrelation && /^[a-zA-Z0-9:_-]{1,128}$/.test(suppliedCorrelation)
+        ? suppliedCorrelation
+        : crypto.randomUUID();
+    structuredServerLog({
+      environment: env.SERAMET_ENVIRONMENT ?? "production",
+      operation: "api:unhandled",
+      result: "failed",
+      correlationId,
+      metadata: {
+        method: request.method,
+        // Never log request bodies, query strings, provider tokens or raw SQL errors.
+        route:
+          url.pathname === "/api/seramet/transactions/mutate" ? "transactions/mutate" : "other",
+        errorType: error instanceof Error ? error.name : "Unknown",
+        errorCode:
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          typeof error.code === "string" &&
+          /^[A-Z0-9_]{1,64}$/.test(error.code)
+            ? error.code
+            : undefined,
+      },
+    });
+    return json(
+      {
+        ok: false,
+        code: "OPERATION_UNCONFIRMED",
+        message: "Seramet could not confirm this operation. Check its status before retrying.",
+        correlationId,
+      },
+      500,
+    );
   }
 }
 
@@ -1373,7 +1428,7 @@ async function getOperationalMenuCatalog(request: Request, env: SerametEnv) {
   // Expose only display/pricing fields, never the full import payload.
   const items = (rows.results ?? []).map(({ payload_json, ...row }) => ({
     ...row,
-    ...menuDisplayFields(payload_json),
+    ...menuDisplayFields(payload_json, branchId),
   }));
   if (!canSell || !rulesQuery) {
     return json({
@@ -1387,15 +1442,18 @@ async function getOperationalMenuCatalog(request: Request, env: SerametEnv) {
   return json({ ok: true, branchId, items, pricingRules: rules.results ?? [] });
 }
 
-function menuDisplayFields(payloadJson: unknown) {
+function menuDisplayFields(payloadJson: unknown, branchId?: string) {
   const empty = { image_url: null, online_price_minor: null };
   if (typeof payloadJson !== "string") return empty;
   try {
     const payload = JSON.parse(payloadJson) as Record<string, unknown> | null;
-    const image = payload?.["imageUrl"];
+    const assignment = effectiveMenuImage(payload ?? {}, branchId);
+    const image = assignment.imageUrl;
     const online = payload?.["onlinePriceMinor"];
     return {
       image_url: typeof image === "string" ? image : null,
+      image_credit: assignment.imageCredit,
+      thumbnail_url: assignment.thumbnailUrl,
       online_price_minor:
         typeof online === "number" && Number.isSafeInteger(online) && online >= 0 ? online : null,
     };
@@ -1406,8 +1464,47 @@ function menuDisplayFields(payloadJson: unknown) {
 
 async function getTransactions(request: Request, env: SerametEnv, repo: TransactionRepository) {
   const actor = await authenticateSerametRequest(request, env);
-  const branchId = new URL(request.url).searchParams.get("branchId") ?? actor.branchId;
+  const params = new URL(request.url).searchParams;
+  const branchId = params.get("branchId") ?? actor.branchId;
   authorizeBranchRead(actor, actor.tenantId, branchId);
+  const commandKey = params.get("commandKey");
+  if (commandKey !== null) {
+    if (
+      !/^command:[a-f0-9-]{36}$/i.test(commandKey) ||
+      branchId !== actor.branchId ||
+      actor.branchScope.type !== "BRANCH" ||
+      !env.SERAMET_DB
+    )
+      throw new SerametHttpError(400, "A valid command and specific branch are required");
+    if (
+      !actor.permissions.includes(permissions.ordersView) &&
+      !actor.permissions.includes(permissions.ordersCreate)
+    )
+      throw new SerametHttpError(403, "Order access is required");
+    const row = await env.SERAMET_DB.prepare(
+      `SELECT m.action,m.new_revision,
+              CASE WHEN length(m.response_json) <= 4096 THEN m.response_json ELSE NULL END AS receipt
+       FROM mutation_commits m
+       WHERE m.tenant_id=? AND m.idempotency_key=? AND m.actor_id=?
+         AND COALESCE(m.device_id,'')=?
+         AND EXISTS (SELECT 1 FROM audit_events a WHERE a.tenant_id=m.tenant_id
+           AND a.correlation_id=m.correlation_id AND a.entity_id=m.idempotency_key AND a.branch_id=?)`,
+    )
+      .bind(actor.tenantId, commandKey, actor.id, actor.deviceId ?? "", branchId)
+      .first<{ action: string; new_revision: number; receipt: string | null }>();
+    if (!row || !posDraftActions.has(row.action)) return json({ ok: true, outcome: "UNCONFIRMED" });
+    authorizeSerametMutation(actor, row.action, actor.tenantId, branchId);
+    const receipt = JSON.parse(row.receipt ?? "{}") as { orderId?: unknown; branchId?: unknown };
+    return json({
+      ok: true,
+      outcome: "COMMITTED",
+      revision: row.new_revision,
+      orderId:
+        receipt.branchId === branchId && typeof receipt.orderId === "string"
+          ? receipt.orderId
+          : undefined,
+    });
+  }
   const revision = await repo.revision(actor.tenantId);
   const known = new URL(request.url).searchParams.get("knownRevision");
   if (
@@ -1472,6 +1569,24 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     await consumeRateLimit(env, `${actor.tenantId}:${actor.id}`, sensitiveRateLimits.refund);
   }
   const current = await repo.loadState(actor.tenantId);
+  const validatePosBranch = (state: TransactionState) => {
+    if (!posDraftActions.has(body.action!)) return;
+    const payload = body.payload as
+      | { draft?: { branchId?: string; branch?: string; tenantId?: string }; orderId?: string }
+      | undefined;
+    authorizeSerametMutation(actor, body.action!);
+    explicitPosBranch({
+      actor,
+      selectedBranchId: request.headers.get("x-seramet-branch-id"),
+      requestedScope: request.headers.get("x-seramet-branch-scope"),
+      draft: payload?.draft,
+      existing: payload?.orderId
+        ? state.orders.find((order) => order.id === payload.orderId)
+        : undefined,
+      existingOrderId: payload?.orderId,
+    });
+  };
+  validatePosBranch(current);
   const branches = branchesForAction(current, body.action, body.payload);
   if (
     ["setProductionStationStatus", "recallProductionStation"].includes(body.action) &&
@@ -1514,6 +1629,18 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
       requestHash,
       correlationId,
       expectedRevision: body.expectedRevision!,
+      validateTransition: (before, after) => {
+        validatePosBranch(before);
+        assertMutationScope(before, after, actor);
+      },
+      ...(!closingMutationActions.has(body.action) && repo.authoritative && env.SERAMET_WORK_QUEUE
+        ? {
+            prepareFollowup: (before: TransactionState, after: TransactionState) => ({
+              domain: createIntegrationRuntime(env).planTransactionDomainEvents(before, after),
+              managementBranchIds: branches.length ? branches : [actor.branchId],
+            }),
+          }
+        : {}),
       ...(actor.deviceId ? { deviceId: actor.deviceId } : {}),
     });
   } catch (error) {
@@ -1540,33 +1667,55 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     }
     throw error;
   }
-  // A replay writes nothing, and its original request already passed this check; its state is
-  // read now, so other branches' later changes would look like this command's.
-  if (!result.duplicate) assertBranchSafeSnapshotReplace(current, result.state, actor);
+  // Branch authorization runs on the repository's stable before/after state before persistence.
+  // A replay writes nothing and must not revalidate unrelated later changes.
   // Closing already commits its report/email jobs with the financial state. A later
   // optional management refresh must not turn a successful close into a failed acknowledgement.
   const closingCommand = closingMutationActions.has(body.action);
+  let followupPending = false;
   if (!result.duplicate && !closingCommand) {
-    await createIntegrationRuntime(env).captureTransactionDomainEvents(current, result.state);
-    if (env.SERAMET_DB && env.SERAMET_WORK_QUEUE) {
-      await Promise.all(
-        (branches.length ? branches : [actor.branchId]).map((branchId) =>
-          enqueueManagementRecalculation(env, {
-            tenantId: actor.tenantId,
-            branchId,
-            idempotencyKey: `transaction-management:${body.idempotencyKey}:${branchId}`,
-            correlationId,
-          }),
+    if (repo.authoritative && env.SERAMET_WORK_QUEUE) {
+      // Job rows are already committed. A rejected queue wake-up is recoverable by Cron.
+      const queue = env.SERAMET_WORK_QUEUE;
+      const sends = await Promise.allSettled(
+        (result.followupJobIds ?? []).map((jobId) =>
+          Promise.resolve().then(() =>
+            queue.send(
+              { kind: "worker-job", tenantId: actor.tenantId, jobId, correlationId },
+              { contentType: "json" },
+            ),
+          ),
         ),
       );
+      followupPending = sends.some((send) => send.status === "rejected");
+    } else {
+      // Development/test repository without a durable queue: preserve existing behavior,
+      // but do not tell the caller that an already committed mutation failed.
+      try {
+        await createIntegrationRuntime(env).captureTransactionDomainEvents(current, result.state);
+      } catch {
+        followupPending = true;
+      }
     }
   }
+  if (followupPending)
+    structuredServerLog({
+      environment: env.SERAMET_ENVIRONMENT ?? "production",
+      operation: "transactions:followup-pending",
+      result: "failed",
+      correlationId,
+      tenantId: actor.tenantId,
+      branchId: actor.branchId,
+    });
   return json(
     {
       ok: true,
       state: filterStateForActor(result.state, actor),
       revision: result.revision,
       duplicate: result.duplicate,
+      orderId: result.orderId,
+      followupPending,
+      correlationId,
     },
     200,
     result.duplicate ? { "x-seramet-idempotent-replay": "true" } : undefined,
@@ -1785,15 +1934,22 @@ function branchesForAction(state: TransactionState, action: string, payload: unk
   const input = payload as Record<string, unknown> | undefined;
   const branches = new Set<string>();
   if (!input) return [];
-  const draft = input["draft"] as { branch?: string } | undefined;
+  const draft = input["draft"] as { branchId?: string; branch?: string } | undefined;
   const nestedInput = input["input"] as
-    { branch?: string; invoiceId?: string; orderId?: string; receiptId?: string } | undefined;
-  if (draft?.branch) branches.add(draft.branch);
-  if (nestedInput?.branch) branches.add(nestedInput.branch);
+    | {
+        branchId?: string;
+        branch?: string;
+        invoiceId?: string;
+        orderId?: string;
+        receiptId?: string;
+      }
+    | undefined;
+  addBranch(branches, branchReference(draft));
+  addBranch(branches, branchReference(nestedInput));
   if (nestedInput?.receiptId)
     addBranch(
       branches,
-      state.receipts.find((receipt) => receipt.id === nestedInput.receiptId)?.branch,
+      branchReference(state.receipts.find((receipt) => receipt.id === nestedInput.receiptId)),
     );
   const invoiceId = String(input["invoiceId"] ?? "");
   const orderId = String(input["orderId"] ?? "");
@@ -1810,39 +1966,61 @@ function branchesForAction(state: TransactionState, action: string, payload: unk
   if (obligationId) {
     addBranch(
       branches,
-      state.kitchenPrintObligations?.find((item) => item.id === obligationId)?.branch,
+      branchReference(state.kitchenPrintObligations?.find((item) => item.id === obligationId)),
     );
   }
-  if (typeof input["branch"] === "string") branches.add(input["branch"]);
-  if (invoiceId) addBranch(branches, state.bills.find((item) => item.id === invoiceId)?.branch);
-  if (billId) addBranch(branches, state.bills.find((item) => item.id === billId)?.branch);
-  if (orderId) addBranch(branches, state.orders.find((item) => item.id === orderId)?.branch);
+  addBranch(branches, branchReference({ branchId: input["branchId"], branch: input["branch"] }));
+  if (invoiceId)
+    addBranch(branches, branchReference(state.bills.find((item) => item.id === invoiceId)));
+  if (billId) addBranch(branches, branchReference(state.bills.find((item) => item.id === billId)));
+  if (orderId)
+    addBranch(branches, branchReference(state.orders.find((item) => item.id === orderId)));
   if (refundId) {
     const refund = state.refunds.find((item) => item.id === refundId);
-    addBranch(branches, refund?.branch);
-    addBranch(branches, state.receipts.find((item) => item.id === refund?.receiptId)?.branch);
+    addBranch(branches, branchReference(refund));
+    addBranch(
+      branches,
+      branchReference(state.receipts.find((item) => item.id === refund?.receiptId)),
+    );
   }
-  if (drawerId) addBranch(branches, state.cashDrawers.find((item) => item.id === drawerId)?.branch);
+  if (drawerId)
+    addBranch(branches, branchReference(state.cashDrawers.find((item) => item.id === drawerId)));
   if (externalTransactionId)
     addBranch(
       branches,
-      state.externalTransactions.find((item) => item.id === externalTransactionId)?.branch,
+      branchReference(state.externalTransactions.find((item) => item.id === externalTransactionId)),
     );
-  if (paymentId) addBranch(branches, state.payments.find((item) => item.id === paymentId)?.branch);
+  if (paymentId)
+    addBranch(branches, branchReference(state.payments.find((item) => item.id === paymentId)));
   if (purchaseOrderId)
-    addBranch(branches, state.purchaseOrders.find((item) => item.id === purchaseOrderId)?.branch);
+    addBranch(
+      branches,
+      branchReference(state.purchaseOrders.find((item) => item.id === purchaseOrderId)),
+    );
   if (wastageId)
-    addBranch(branches, state.wastageRecords.find((item) => item.id === wastageId)?.branch);
+    addBranch(
+      branches,
+      branchReference(state.wastageRecords.find((item) => item.id === wastageId)),
+    );
   if (breakageId)
-    addBranch(branches, state.breakageRecords.find((item) => item.id === breakageId)?.branch);
+    addBranch(
+      branches,
+      branchReference(state.breakageRecords.find((item) => item.id === breakageId)),
+    );
   if (employeeId)
-    addBranch(branches, state.employees.find((item) => item.id === employeeId)?.branch);
+    addBranch(branches, branchReference(state.employees.find((item) => item.id === employeeId)));
   if (nestedInput?.invoiceId)
-    addBranch(branches, state.bills.find((item) => item.id === nestedInput.invoiceId)?.branch);
+    addBranch(
+      branches,
+      branchReference(state.bills.find((item) => item.id === nestedInput.invoiceId)),
+    );
   if (nestedInput?.orderId)
-    addBranch(branches, state.orders.find((item) => item.id === nestedInput.orderId)?.branch);
+    addBranch(
+      branches,
+      branchReference(state.orders.find((item) => item.id === nestedInput.orderId)),
+    );
   (input["billIds"] as string[] | undefined)?.forEach((id) =>
-    addBranch(branches, state.bills.find((item) => item.id === id)?.branch),
+    addBranch(branches, branchReference(state.bills.find((item) => item.id === id))),
   );
   if (action === "replaceState") return [];
   const tenantId = state.tenantId;
@@ -1854,6 +2032,60 @@ function branchesForAction(state: TransactionState, action: string, payload: unk
 
 function addBranch(branches: Set<string>, branch?: string) {
   if (branch) branches.add(branch);
+}
+
+// Compare actual branch-scoped records, not the whole tenant snapshot or global counters.
+function assertMutationScope(
+  current: TransactionState,
+  next: TransactionState,
+  actor: ServerActor,
+) {
+  if (current.tenantId !== actor.tenantId || next.tenantId !== actor.tenantId)
+    throw new SerametHttpError(403, "Cross-tenant mutation denied");
+  const allowed = new Set(
+    actor.branchScope.type === "ALL" &&
+      actor.permissions.includes(permissions.tenantScopeAllBranches)
+      ? actor.assignedBranchIds
+      : [actor.branchId],
+  );
+  const names = new Set(
+    actor.assignedBranches.filter((branch) => allowed.has(branch.id)).map((branch) => branch.name),
+  );
+  const outside = (state: TransactionState) => {
+    const collections = [
+      ...Object.entries(state),
+      ...Object.entries(state.paymentOperations ?? {}).map(([key, value]) => [
+        `payments:${key}`,
+        value,
+      ]),
+    ];
+    return collections
+      .flatMap(([key, rows]) =>
+        Array.isArray(rows)
+          ? rows
+              .filter((row) => {
+                if (!row || typeof row !== "object") return false;
+                const scoped = row as { tenantId?: unknown; branchId?: unknown; branch?: unknown };
+                if (scoped.tenantId && scoped.tenantId !== actor.tenantId) return true;
+                if (typeof scoped.branchId === "string" && scoped.branchId)
+                  return !allowed.has(scoped.branchId);
+                return (
+                  typeof scoped.branch === "string" &&
+                  Boolean(scoped.branch) &&
+                  !allowed.has(scoped.branch) &&
+                  !names.has(scoped.branch)
+                );
+              })
+              .map((row) => JSON.stringify([key, row]))
+          : [],
+      )
+      .sort();
+  };
+  if (JSON.stringify(outside(current)) !== JSON.stringify(outside(next)))
+    throw new SerametHttpError(
+      403,
+      "This command would change records outside the authorized branch scope",
+    );
 }
 
 function assertBranchSafeSnapshotReplace(

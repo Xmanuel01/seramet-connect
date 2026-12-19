@@ -1,3 +1,18 @@
+# Only the public restaurant pages belong in search results. Everything else
+# is the signed-in POS, so crawlers are kept off it to save requests.
 User-agent: *
-Allow: /
+Allow: /guest/
+Disallow: /guest/*/track/
+Disallow: /guest/*/reservation/
+Disallow: /guest/*/account
+Disallow: /guest/*qr=
+Disallow: /guest/*service=KIOSK
+Allow: /api/seramet/guest/restaurants/
 Disallow: /api/
+Allow: /assets/
+Allow: /brand/
+Allow: /guest-cover.webp
+Allow: /manifest.webmanifest
+Allow: /favicon.ico
+Allow: /theme-init.js
+Disallow: /

@@ -67,11 +67,12 @@ describe("Brevo PDF delivery safety", () => {
     // Workers throws on redirect "error" before sending (unlike Node), so a send would
     // silently never leave the server. Keep it out of every server-side fetch.
     const { readdirSync, readFileSync } = await import("node:fs");
-    const offenders = readdirSync("src/server", { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
-      .filter((file) =>
-        /redirect:\s*["']error["']/.test(readFileSync(`src/server/${file}`, "utf8")),
-      );
+    const offenders = ["src/server", "src/menu-images"].flatMap((root) =>
+      readdirSync(root, { recursive: true, encoding: "utf8" })
+        .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+        .map((file) => `${root}/${file}`)
+        .filter((path) => /redirect:\s*["']error["']/.test(readFileSync(path, "utf8"))),
+    );
     expect(offenders).toEqual([]);
   });
   it("has one sending winner under concurrent direct calls", async () => {

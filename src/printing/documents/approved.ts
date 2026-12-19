@@ -85,6 +85,7 @@ function besideEachOther(
 }
 
 export interface DocumentBusiness {
+  socials?: readonly string[];
   name: string;
   address?: string;
   phone?: string;
@@ -92,13 +93,13 @@ export interface DocumentBusiness {
   payTo?: readonly string[];
 }
 
-/** Restaurant name, address, contact number and M-Pesa payment details, centred. */
+/** Restaurant name, address, contact number and social accounts, centred. */
 function restaurantHeader(business: DocumentBusiness, width: number, pin?: string): string[] {
   return [
     ...centered(clean(business.name).toUpperCase(), width),
     ...centered(business.address, width),
     ...centered(clean(business.phone) ? `Tel: ${clean(business.phone)}` : undefined, width),
-    ...(business.payTo ?? []).flatMap((line) => centered(clean(line) || undefined, width)),
+    ...(business.socials ?? []).flatMap((line) => centered(clean(line) || undefined, width)),
     // A KRA eTIMS receipt shows the supplier's PIN (TIS specification, Article 3).
     ...centered(clean(pin) ? `PIN: ${clean(pin)}` : undefined, width),
   ];
@@ -157,6 +158,7 @@ function documentInfo(
 export type OrderTicketStatus = "NEW" | "ADDITION" | "VOID" | "REPRINT";
 
 export interface OrderTicketInput {
+  orderType?: string;
   station: "KITCHEN" | "BAR";
   status: OrderTicketStatus;
   orderNumber: string;
@@ -207,6 +209,7 @@ export function renderOrderTicket(input: OrderTicketInput, ctx: PrintContext): P
     labelled("TIME", input.time, width),
     dashed,
     labelled("CUSTOMER", clean(input.customer) || "Walk-in", width),
+    labelled("TYPE", input.orderType, width),
     labelled("TABLE", input.table, width),
     dashed,
     voided && centered("DO NOT PREPARE THESE ITEMS", width),
@@ -313,7 +316,12 @@ function amountRows(width: number, rows: Array<[string, string] | false | undefi
 }
 
 /** SUBTOTAL, VAT, charges, then GRAND TOTAL between thin solid lines on white. */
-function totalsBlock(width: number, totals: DocumentTotals, ctx: PrintContext): string[] {
+function totalsBlock(
+  width: number,
+  totals: DocumentTotals,
+  ctx: PrintContext,
+  payTo: readonly string[] = [],
+): string[] {
   const code = currencyCode(ctx);
   return [
     ...amountRows(width, [
@@ -326,6 +334,7 @@ function totalsBlock(width: number, totals: DocumentTotals, ctx: PrintContext): 
     solidSeparator(width),
     ...spread("GRAND TOTAL", `${code} ${money(totals.total)}`, width),
     solidSeparator(width),
+    ...payTo.flatMap((line) => wrap(clean(line), width)),
     ...(totals.totalExclVat !== undefined
       ? amountRows(width, [
           ["TOTAL EXCL. VAT", money(totals.totalExclVat)],
@@ -406,7 +415,7 @@ export function renderApprovedInvoice(
     hasMpesa && balance > 0
       ? [
           ...wrap(payload ? "SCAN TO PAY WITH M-PESA" : "PAY WITH M-PESA", width),
-          // The header already names the till or paybill when the branch has set it.
+          // The line below the total already names the till or paybill when the branch has set it.
           ...(input.business.payTo?.length
             ? []
             : [
@@ -440,7 +449,7 @@ export function renderApprovedInvoice(
     dashedSeparator(width),
     approvedItemsTable(width, input.lines, ctx),
     [""],
-    totalsBlock(width, input.totals, ctx),
+    totalsBlock(width, input.totals, ctx, input.business.payTo),
     paid > 0 &&
       amountRows(width, [
         ["AMOUNT PAID", money(paid)],
@@ -553,7 +562,7 @@ export function renderApprovedReceipt(
     dashedSeparator(width),
     approvedItemsTable(width, input.lines, ctx),
     [""],
-    totalsBlock(width, input.totals, ctx),
+    totalsBlock(width, input.totals, ctx, input.business.payTo),
     [""],
     sideBySide
       ? besideEachOther(payments, fiscal, width, etimsWidth)

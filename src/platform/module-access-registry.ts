@@ -44,6 +44,7 @@ export type ModuleKey =
   | "audit"
   | "users"
   | "setup"
+  | "menu-images"
   | "hardware"
   | "integrations"
   | "ai"
@@ -709,6 +710,22 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
     supportedScopes: branchScopes,
     policyCode: "MODULE_ACCESS.USERS",
     routes: ["/settings"],
+  },
+  {
+    key: "menu-images",
+    label: "Menu Image Manager",
+    navigationPermission: permissions.menuImagesView,
+    routePermission: permissions.menuImagesView,
+    actionPermissions: actions(
+      permissions.menuImagesView,
+      permissions.menuImagesSearch,
+      permissions.menuImagesReplace,
+      permissions.menuImagesApprove,
+      permissions.menuImagesDelete,
+    ),
+    supportedScopes: branchScopes,
+    policyCode: "MODULE_ACCESS.MENU_IMAGES",
+    routes: ["/menu-images"],
   },
   {
     key: "setup",

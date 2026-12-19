@@ -823,13 +823,19 @@ async function bootstrapAuthoritativeSession(
   // The early configuration read is a plain request: a rejected one must not refresh the
   // session or leave the page, since the session result decides what happens next. It is used
   // only if it succeeded; otherwise the configuration is asked for again once the session holds.
+  // The readiness probe is asked for only in development, where it tells the app to run without
+  // a database. In production every API request already refuses to run on a wrong schema or a
+  // missing database, so asking first cost two database queries and a request on every app open
+  // for nothing; it is read only to explain a failure.
   const startup = previousActor
     ? undefined
     : {
-        health: fetch("/api/seramet/health/operational", {
-          cache: "no-store",
-          signal: AbortSignal.timeout(12_000),
-        }),
+        health: import.meta.env.DEV
+          ? fetch("/api/seramet/health/operational", {
+              cache: "no-store",
+              signal: AbortSignal.timeout(12_000),
+            })
+          : undefined,
         session: readSession(),
         configuration: fetch("/api/seramet/configuration", {
           headers,
@@ -838,8 +844,8 @@ async function bootstrapAuthoritativeSession(
         }),
       };
   // A failure is reported by the step that awaits it; never as an unhandled rejection.
-  if (startup) for (const pending of Object.values(startup)) pending.catch(() => undefined);
-  if (startup) {
+  if (startup) for (const pending of Object.values(startup)) pending?.catch(() => undefined);
+  if (startup?.health) {
     const healthResponse = await startup.health;
     if (!healthResponse.ok) {
       throw new SerametBootstrapError(
@@ -868,7 +874,10 @@ async function bootstrapAuthoritativeSession(
     }
     throw new SerametBootstrapError(
       "SERVICE_UNAVAILABLE",
-      `Session service is temporarily unavailable (${sessionResponse.status}).`,
+      // A server-side failure is explained by the readiness probe (schema, database, setup).
+      sessionResponse.status >= 500
+        ? await readinessFailureMessage(sessionResponse.status)
+        : `Session service is temporarily unavailable (${sessionResponse.status}).`,
     );
   }
   const session = (await sessionResponse.json()) as { actor?: AuthoritativeActor };

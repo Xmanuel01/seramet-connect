@@ -55,6 +55,8 @@ export const Route = createFileRoute("/guest/$restaurant/track/$token")({
   validateSearch: (search: Record<string, unknown>) => ({
     branch: typeof search["branch"] === "string" ? search["branch"] : "",
   }),
+  // Personal pages: never in search results.
+  head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow" }] }),
   component: TrackOrder,
 });
 

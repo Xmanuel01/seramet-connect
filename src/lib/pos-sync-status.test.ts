@@ -32,6 +32,10 @@ describe("POS connectivity and synchronization display", () => {
 
   it("never mislabels a server failure or conflict as an internet outage", () => {
     expect(connectionPresentation("error").label).toBe("Connection unstable");
+    expect(connectionPresentation("service-error")).toEqual({
+      label: "Service unavailable",
+      health: "warning",
+    });
     expect(connectionPresentation("conflict").label).toBe("Sync conflict");
     expect(connectionPresentation("offline").label).toBe("Offline");
     expect(connectionPresentation("loading").label).toBe("Connecting");
