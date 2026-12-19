@@ -73,7 +73,7 @@ export function diagnostics(core: LocalCore, extra: Record<string, unknown> = {}
           recordNamespace: installation.record_namespace,
         }
       : { state: "NOT_ENROLLED" },
-    authority: core.authority.current(),
+    authority: (({ fencingToken: _token, ...state }) => state)(core.authority.current()),
     database: {
       cloudSchemaVersion: CURRENT_SCHEMA_VERSION,
       localSchemaVersion: LOCAL_SCHEMA_VERSION,

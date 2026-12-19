@@ -507,3 +507,19 @@ describe("offline trading through the local API", () => {
     expect(new Set(ids).size).toBe(2);
   });
 });
+
+describe("local diagnostics", () => {
+  it("shows managers the till's state without secrets and refuses cashiers", async () => {
+    const supervisor = await initialised();
+    const cashier = await signIn("user-amina", "4826");
+    expect((await api("diagnostics", { token: cashier })).status).toBe(403);
+    const result = await api("diagnostics", { token: supervisor });
+    expect(result.status).toBe(200);
+    const text = JSON.stringify(result.body);
+    expect(text).not.toMatch(/fencingToken|ssd1\.|pepper|hash_base64/);
+    const authority = result.body["authority"] as Record<string, unknown>;
+    expect(authority["mode"]).toBe("LOCAL_AUTHORITY");
+    const outbound = result.body["outbound"] as Record<string, unknown>;
+    expect(outbound["uploadEnabled"]).toBe(false);
+  });
+});
