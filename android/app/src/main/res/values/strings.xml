@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Seramet POS</string>
+    <string name="launch_url" translatable="false">https://pos.seramet.co.ke/pos-login</string>
+    <string name="asset_statements" translatable="false">[{&quot;relation&quot;:[&quot;delegate_permission/common.handle_all_urls&quot;],&quot;target&quot;:{&quot;namespace&quot;:&quot;web&quot;,&quot;site&quot;:&quot;https://pos.seramet.co.ke&quot;}}]</string>
+    <color name="seramet_primary">#147D64</color>
+    <color name="seramet_primary_dark">#0D5748</color>
+    <color name="seramet_background">#F8FAFB</color>
+    <color name="seramet_background_dark">#121816</color>
+</resources>
