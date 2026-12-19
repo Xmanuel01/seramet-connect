@@ -30,6 +30,23 @@ const deviceA2 = "device-a2";
 const deviceB = "device-b";
 const base = "https://seramet.test/api/seramet/hybrid/sync/v1/";
 
+// Test-side views of the JSON the API returns. Fields not listed are not read by assertions.
+type SyncEvent = { sequence: number; branchId: string | null; [key: string]: unknown };
+type ResponseBody = {
+  [key: string]: unknown;
+  code?: string;
+  credential?: unknown;
+  checkpoint?: number;
+  head?: number;
+  nextCursor?: number;
+  resolved?: number;
+  quarantined?: number[];
+  events?: SyncEvent[];
+  failures?: Array<{ sequence: number; status: string; attempts: number; nextRetryAt: string }>;
+  devices?: Array<{ lag: number | null }>;
+  stream?: { head: number; oldestUnacknowledgedAt: string | null };
+};
+
 let db: SqliteD1TestDatabase;
 let env: SerametEnv;
 
@@ -62,7 +79,7 @@ async function admin(path: string, method = "GET", body?: unknown) {
     }),
     env,
   );
-  return { status: response!.status, body: (await response!.json()) as Record<string, any> };
+  return { status: response!.status, body: (await response!.json()) as ResponseBody };
 }
 
 async function device(credential: string, path: string, method = "GET", body?: unknown) {
@@ -74,7 +91,7 @@ async function device(credential: string, path: string, method = "GET", body?: u
     }),
     env,
   );
-  return { status: response!.status, body: (await response!.json()) as Record<string, any> };
+  return { status: response!.status, body: (await response!.json()) as ResponseBody };
 }
 
 async function seed(tenantId: string, branches: Array<[string, string]>) {
@@ -283,7 +300,15 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
         "SELECT sequence, event_type, commit_revision, causation_id, branch_id, payload_json, payload_hash FROM domain_events WHERE tenant_id=? ORDER BY sequence",
       )
       .bind(tenantA)
-      .all<Record<string, any>>();
+      .all<{
+        sequence: number;
+        event_type: string;
+        commit_revision: number;
+        causation_id: string;
+        branch_id: string | null;
+        payload_json: string;
+        payload_hash: string;
+      }>();
     const rows = events.results ?? [];
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.map((row) => Number(row.sequence))).toEqual(rows.map((_, index) => index + 1));
@@ -324,6 +349,29 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
     const sequences = (after.results ?? []).map((row) => Number(row.sequence));
     expect(sequences).toEqual(sequences.map((_, index) => index + 1));
     expect(Number(after.results!.at(-1)!.commit_revision)).toBe(second.revision);
+  });
+
+  it("adds no database statement per sale while capture is off and exactly one while on", async () => {
+    const statementsFor = async (key: string) => {
+      let prepared = 0;
+      const counting: D1Database = {
+        provider: db.provider,
+        batch: (statements) => db.batch(statements),
+        prepare: (query) => {
+          prepared += 1;
+          return db.prepare(query);
+        },
+      };
+      await commitOrder(new D1AuthoritativeTransactionRepository(counting), key);
+      return prepared;
+    };
+    // Warm the same code path once so both measured commits update an existing order set.
+    await commitOrder(new D1AuthoritativeTransactionRepository(db), "warm-up");
+    const off = await statementsFor("measure-off");
+    await allowCloudSync(tenantA, [{ capability: "cloud-sync", enabled: true }]);
+    await register();
+    const on = await statementsFor("measure-on");
+    expect(on - off).toBe(1);
   });
 
   it("refuses a commit whose capture state changed after it was read, leaving nothing behind", async () => {
@@ -385,8 +433,8 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
     expect(page.body).toMatchObject({ hasMore: true, nextCursor: 2, pollAfterMs: 0, head });
     const rest = await device(credential, `events?after=${page.body.nextCursor}&limit=500`);
     expect(rest.body).toMatchObject({ hasMore: false, nextCursor: head });
-    const all = [...page.body.events, ...rest.body.events];
-    expect(all.map((event: any) => event.sequence)).toEqual(
+    const all = [...page.body.events!, ...rest.body.events!];
+    expect(all.map((event) => event.sequence)).toEqual(
       Array.from({ length: head }, (_, index) => index + 1),
     );
     expect(all[0]).not.toHaveProperty("actorId");
@@ -426,9 +474,9 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
     const repository = new D1AuthoritativeTransactionRepository(db);
     await commitOrder(repository, "branch-one-order", branchOneActor);
 
-    const seenByA = (await device(credentialA, "events?after=0")).body.events as any[];
-    const seenByA2 = (await device(credentialA2, "events?after=0")).body.events as any[];
-    const seenByB = (await device(credentialB, "events?after=0")).body.events as any[];
+    const seenByA = (await device(credentialA, "events?after=0")).body.events as SyncEvent[];
+    const seenByA2 = (await device(credentialA2, "events?after=0")).body.events as SyncEvent[];
+    const seenByB = (await device(credentialB, "events?after=0")).body.events as SyncEvent[];
     expect(seenByA.length).toBeGreaterThan(0);
     expect(seenByA.every((event) => event.branchId === branchA || event.branchId === null)).toBe(
       true,
@@ -459,7 +507,7 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
       const result = await device(credential, "ack", "POST", failure);
       expect(result.body.quarantined).toEqual([]);
     }
-    const retrying = (await device(credential, "status")).body.failures[0];
+    const retrying = (await device(credential, "status")).body.failures![0]!;
     expect(retrying).toMatchObject({ sequence: 1, status: "RETRYING", attempts: 4 });
     expect(Date.parse(retrying.nextRetryAt)).toBeGreaterThan(Date.now());
     expect((await device(credential, "ack", "POST", failure)).body.quarantined).toEqual([1]);
@@ -510,7 +558,8 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
     expect((await device(credential, "replay", "POST", { fromSequence: 1 })).body.checkpoint).toBe(
       0,
     );
-    const replayed = (await device(credential, "events?after=0&limit=500")).body.events as any[];
+    const replayed = (await device(credential, "events?after=0&limit=500")).body
+      .events as SyncEvent[];
     expect(replayed).toHaveLength(head);
     expect(await count("SELECT COUNT(*) AS n FROM mutation_commits")).toBe(commitsBefore);
     expect(await repository.loadState(tenantA)).toEqual(stateBefore);
@@ -555,7 +604,9 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
       .credential as string;
     // Until the new credential is used, the old one keeps working (a lost response is safe).
     expect((await device(original, "status")).status).toBe(200);
-    expect((await device(rotated, "status")).body.credential.version).toBe(2);
+    expect(((await device(rotated, "status")).body.credential as { version: number }).version).toBe(
+      2,
+    );
     expect((await device(original, "status")).body.code).toBe("CREDENTIAL_INVALID");
 
     await db
@@ -608,8 +659,10 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
     const retry = await register(deviceA, "registration-key-shared-1");
     expect(retry.status).toBe(200);
     expect(retry.body).toMatchObject({ deviceId: first.body.deviceId, replayed: true });
-    expect((await device(first.body.credential, "status")).body.code).toBe("CREDENTIAL_INVALID");
-    expect((await device(retry.body.credential, "status")).status).toBe(200);
+    expect((await device(first.body.credential as string, "status")).body.code).toBe(
+      "CREDENTIAL_INVALID",
+    );
+    expect((await device(retry.body.credential as string, "status")).status).toBe(200);
     // Once the installation has connected, the key can no longer mint credentials.
     expect((await register(deviceA, "registration-key-shared-1")).body.code).toBe(
       "REGISTRATION_KEY_REUSED",
@@ -650,8 +703,8 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
     await commitOrder(new D1AuthoritativeTransactionRepository(db), "monitor-order");
     const monitor = await admin("monitor");
     expect(monitor.body.stream).toMatchObject({ captureEnabled: true, oldestRetained: 1 });
-    expect(monitor.body.devices[0].lag).toBe(monitor.body.stream.head);
-    expect(monitor.body.stream.oldestUnacknowledgedAt).toEqual(expect.any(String));
+    expect(monitor.body.devices![0]!.lag).toBe(monitor.body.stream!.head);
+    expect(monitor.body.stream!.oldestUnacknowledgedAt).toEqual(expect.any(String));
     asUser(manager(tenantA, branchA2));
     expect((await admin("devices")).body.devices).toEqual([]);
     asUser({ ...manager(), permissions: [permissions.reportsView] });
@@ -665,7 +718,10 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
       new Request("https://seramet.test/api/seramet/hybrid/status"),
       env,
     );
-    const status = (await response!.json()) as { mode: string; capabilities: any[] };
+    const status = (await response!.json()) as {
+      mode: string;
+      capabilities: Array<{ capability: string; requested: boolean; effective: boolean }>;
+    };
     expect(status.mode).toBe("cloud");
     expect(status.capabilities.find((entry) => entry.capability === "cloud-sync")).toMatchObject({
       requested: true,

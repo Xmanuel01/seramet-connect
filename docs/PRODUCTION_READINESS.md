@@ -231,6 +231,19 @@ Keep #353 unchanged and retarget this work to main after that release.
 - Run 50297047404: disposable branch snapshot failed with SQLite lock. Added a bounded
   busy timeout to the read-only test connection; require a fresh two-terminal pass.
 
+## PRR-366-MIGRATION-0047 — gate, open (2026-12-19, PR #366)
+
+- Hybrid Phase 2 adds additive migration 0047 (`domain_events`, `sync_devices`,
+  `sync_event_failures`, two columns on `tenant_state_read_models`) and `CURRENT_SCHEMA_VERSION` 47. Nothing is merged, deployed or applied.
+- Release order: PRR-359-SCHEMA (0046) first; then Phase 1 (`hybrid/01-foundation`) with #365;
+  then retarget #366, rerun exact-candidate checks, owner approval, `npm run migrate:postgres`,
+  Worker deploy immediately after (exact schema gate). Verification queries and rollback:
+  [Phase 2 deployment](hybrid/phase-2/DEPLOYMENT_AND_ROLLBACK.md).
+- Dormant on release: event capture is off for every restaurant until a `cloud-sync` rollout rule
+  and an enrolled installation exist; a commit with capture off runs exactly the same statements.
+- Acceptance: schema 47, zero capturing restaurants, zero events and installations after release;
+  a normal sale writes no event; Phase 2 resource query recorded before and after a pilot.
+
 ## Hybrid foundation — #356 (2026-12-18)
 
 - **PRR-356-schema** — resolved 2026-12-19 for this branch: the base `a74be4c4` expected schema

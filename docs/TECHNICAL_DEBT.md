@@ -57,6 +57,32 @@ acknowledgement against sandbox state and reconcile before issuing a new action.
 2026-12-15 ([#335](https://github.com/Xmanuel01/seramet-connect/issues/335)):
 **TD-335-order-update-line-defaults** (medium, open) — [integration-runtime.ts processIncomingOrderUpdate](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/runtime/integration-runtime.ts) gives lines added by a provider update category "External order" and station "MAIN KITCHEN" when no existing line matches, instead of the catalogue item's own station. Now reachable from Uber fulfilment resolutions. Remediation: resolve station and category from the catalogue; acceptance: added line routes to the item's configured station.
 
+## Hybrid Phase 2 follow-up — PR #366 (2026-12-19)
+
+Inspected at `33696189` (branch `feature/hybrid-phase-2-cloud-event-foundation`). Details:
+[Phase 2 certification](hybrid/phase-2/CERTIFICATION.md#known-limitations-and-risks).
+
+- **TD-366-EVENT-COVERAGE** — open / Phase 3, medium. Domain events are derived only from the
+  authoritative transaction commit (`persistState`). Configuration tables, procurement
+  (requisitions, supplier invoices, returns, settlements), prep and cookbook tables,
+  `period_closes` and integration acknowledgements are written elsewhere and publish no event;
+  configuration is signalled by the per-restaurant configuration revision on `GET status`.
+  Remediation: when a Phase 3 projection needs one of them, insert its events in that module's
+  own transaction using the read-model stream counter. Acceptance: atomicity and ordering tests
+  equivalent to `hybrid-sync-api.test.ts` for that module.
+- **TD-366-SYNC-BUDGET** — open / Phase 3 pilot, medium. An enrolled installation costs about 870
+  statements a day when idle (derived from code: authentication, rate limit and a five-minute
+  `last_seen_at` write per poll at a five-minute backoff). Not measured with a real client.
+  Remediation: measure during the pilot against the Hyperdrive budget (PRR-312); consider a
+  short per-isolate authentication cache. Acceptance: measured daily statements per installation.
+- **TD-366-SEQUENCE-WIDTH** — open, low. `domain_events.sequence` and
+  `tenant_state_read_models.event_sequence` are `INTEGER` like the existing revision columns
+  (2^31 per restaurant). Widen to `BIGINT` with driver handling before any restaurant nears 10^9
+  events.
+- Updates: TD-356-edge-recovery's "Phase 2" (Windows companion) is now Phase 3 after the owner's
+  2026-12-19 renumbering. TD-356-pg-runtime-role also applies to the three Phase 2 tables. The new
+  sync endpoints have their own rate limits; TD-356-admin-rate-limit (rollout PUT) is unchanged.
+
 ## Hybrid programme follow-up — #356
 
 - **TD-356-offline-sequence** — open / Phase 4. Existing `src/offline/offline-store.ts`

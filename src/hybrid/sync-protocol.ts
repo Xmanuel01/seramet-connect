@@ -55,10 +55,8 @@ export function syncRuntimePolicy(env: {
   };
 }
 
-export type CursorState =
-  | { kind: "ok" }
-  | { kind: "ahead" }
-  | { kind: "expired"; oldestRetained: number | null };
+type CursorExpired = { kind: "expired"; oldestRetained: number | null };
+export type CursorState = { kind: "ok" } | { kind: "ahead" } | CursorExpired;
 
 /**
  * Whether a consumer that has applied every event up to `after` can continue from there.
