@@ -348,6 +348,11 @@ function RegisterPage() {
                 Your online menu link. Leave blank to use the restaurant name.
               </span>
             </label>
+            <p className="rounded-md border border-border px-3 py-2 text-xs leading-5 text-muted-foreground">
+              Opening another location of a restaurant that already uses Seramet? Don't create a new
+              restaurant here. Sign in to that restaurant and add a branch under Setup, then
+              Branches, so both locations share one menu, staff list and reports.
+            </p>
           </>
         )}
         {message && (

@@ -123,7 +123,7 @@ export const branchSetupSchema = z
     idempotencyKey: z.string().trim().min(16).max(160),
     confirmPossibleDuplicate: z.boolean().optional(),
     id: z.string().trim().min(2).max(100).optional(),
-    brandId: z.string().trim().min(1).max(100),
+    brandId: z.string().trim().min(1).max(100).optional(),
     code: z.string().trim().min(1).max(40),
     name: z.string().trim().min(2).max(160),
     timezone: z.string().trim().min(3).max(80),

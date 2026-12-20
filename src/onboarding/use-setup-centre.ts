@@ -68,6 +68,8 @@ export type SetupProviderDefinition = {
 
 export type SetupStructure = {
   brands: Array<{ id: string; code: string; name: string; active: number }>;
+  /** Whether this person can add a branch now, by the same rule the server enforces. */
+  branchCreation?: { allowed: boolean; reason: string | null };
   branches: Array<{
     id: string;
     brandId: string | null;
