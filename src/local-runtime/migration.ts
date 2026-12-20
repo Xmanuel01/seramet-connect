@@ -47,6 +47,43 @@ export function readOnlyCloud(client: CloudReader): CloudReader {
   };
 }
 
+/**
+ * Waits out the cloud's rate limit (429) and short unavailability (503) instead of failing the
+ * migration: a large restaurant's download is many pages, and the cloud allows each installation
+ * a bounded number of requests a minute. Other failures surface at once; the download itself is
+ * resumable, so even an exhausted wait loses no progress.
+ */
+export function patientCloud(
+  client: CloudReader,
+  options: { maxWaits?: number; sleep?: (ms: number) => Promise<void>; maxWaitMs?: number } = {},
+): CloudReader {
+  const sleep = options.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
+  const maxWaits = options.maxWaits ?? 6;
+  const maxWaitMs = options.maxWaitMs ?? 65_000;
+  return {
+    async request(method, path, body, query) {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await client.request(method, path, body, query);
+        } catch (error) {
+          const waitable =
+            error instanceof CloudRequestError && (error.status === 429 || error.status === 503);
+          if (!waitable || attempt >= maxWaits) throw error;
+          const details = (error.body?.["details"] ?? error.body) as
+            Record<string, unknown> | undefined;
+          const hinted = Number(details?.["retryAfterMs"]);
+          await sleep(
+            Math.min(
+              maxWaitMs,
+              Number.isFinite(hinted) && hinted > 0 ? hinted : 5_000 * (attempt + 1),
+            ),
+          );
+        }
+      }
+    },
+  };
+}
+
 export type MigrationVerificationResult = {
   id: string;
   ok: boolean;

@@ -29,7 +29,7 @@ import type { RuntimePaths } from "@/local-runtime/paths";
 import { LocalPrintService, type PrintTransport } from "@/local-runtime/print-service";
 import type { SecretStore } from "@/local-runtime/secret-store";
 import { SyncClient } from "@/local-runtime/sync-client";
-import { readOnlyCloud } from "@/local-runtime/migration";
+import { patientCloud, readOnlyCloud } from "@/local-runtime/migration";
 import type { PrinterProbe } from "@/local-runtime/onboarding";
 import { createOnboardingRunner } from "@/local-runtime/onboarding-runner";
 import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
@@ -163,7 +163,7 @@ export async function startRuntime(input: {
       runBootstrap({
         database: local.database,
         // Phase 6: the download only reads from the cloud (src/local-runtime/migration.ts).
-        client: readOnlyCloud(client),
+        client: patientCloud(readOnlyCloud(client)),
         cloudBaseUrl: baseUrl!,
         logger: local.logger,
         pageSize: local.config.sync.pageSize,

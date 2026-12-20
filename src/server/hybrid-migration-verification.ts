@@ -7,6 +7,7 @@ import {
   type TableVerification,
   type WorkingSetRow,
 } from "@/hybrid/migration-verification";
+import { unpublishedEntityTypes } from "@/hybrid/domain-events";
 import { scopePredicate, snapshotTables } from "@/hybrid/snapshot-contract";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import type { D1Database } from "@/server/database/d1";
@@ -28,6 +29,7 @@ export class MigrationVerificationError extends Error {
 }
 
 const PAGE = 500;
+const unpublished = new Set(unpublishedEntityTypes);
 
 export async function collectMigrationVerification(
   db: D1Database,
@@ -59,13 +61,17 @@ export async function collectMigrationVerification(
       limit: PAGE,
       now: asOf,
     });
-    for (const row of page)
+    for (const row of page) {
+      // Audit records are append-only on each side and deliberately not replicated
+      // (unpublishedEntityTypes); they are outside the evidence, like the root marker.
+      if (unpublished.has(row.entity_type)) continue;
       rows.push({
         entity_type: row.entity_type,
         entity_id: row.entity_id,
         version: row.version,
         payload_json: row.payload_json,
       });
+    }
     if (rows.length > MIGRATION_VERIFICATION_MAX_RECORDS)
       throw new MigrationVerificationError(
         "WORKING_SET_TOO_LARGE",
