@@ -18,8 +18,22 @@ import {
   type ConfigurationRepository,
 } from "@/platform/repositories/configuration-repository";
 import { getSerametAccessToken } from "@/lib/access-token";
-import { clearInteractiveSignIn, deviceStartup, hasInteractiveSignIn } from "@/lib/auth-client";
+import {
+  clearInteractiveSignIn,
+  deviceStartup,
+  hasInteractiveSignIn,
+  markInteractiveSignIn,
+} from "@/lib/auth-client";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import { hubClient } from "@/lib/hub-client-instance";
+import {
+  browserOfflineShellDependencies,
+  offlineStart,
+  offlineStartScope,
+  rememberForOfflineStart,
+  type OfflineBootRecord,
+} from "@/lib/pos-offline-shell";
+import { OfflineHubStart } from "@/components/auth/OfflineHubStart";
 import { posConnectivity } from "@/lib/pos-connectivity";
 import { tracePos } from "@/lib/pos-lifecycle-trace";
 import {
@@ -134,10 +148,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     | { status: "DEVELOPMENT" }
     | { status: "AUTHENTICATED"; actor: AuthoritativeActor }
     | { status: "ERROR"; kind: BootstrapFailureKind; message: string }
+    | {
+        status: "OFFLINE_LOCKED";
+        saved: OfflineBootRecord<AuthoritativeActor, PlatformState>;
+      }
   >({ status: "LOADING" });
   const actorRef = useRef<AuthoritativeActor | undefined>(undefined);
   const configurationCheckedAt = useRef(Date.now());
   const lifetime = useRef(crypto.randomUUID());
+  /** The shown person and set-up came from the cloud (not from the offline start-up record). */
+  const cloudConfirmedRef = useRef(false);
+  const startFromSaved = useCallback(
+    (saved: OfflineBootRecord<AuthoritativeActor, PlatformState>) => {
+      tracePos("OFFLINE_HUB_START", lifetime.current);
+      cloudConfirmedRef.current = false;
+      repository.configurePersistence({ persistBrowser: false });
+      repository.replaceState(saved.configuration);
+      actorRef.current = saved.actor;
+      setBootstrap({ status: "AUTHENTICATED", actor: saved.actor });
+    },
+    [repository],
+  );
   useEffect(() => {
     const id = lifetime.current;
     tracePos("APP_MOUNT", id);
@@ -164,6 +195,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             "Secure authentication is unavailable",
           );
         actorRef.current = result.actor;
+        cloudConfirmedRef.current = true;
         if (refreshConfiguration) configurationCheckedAt.current = Date.now();
         setBootstrap((previous) =>
           previous.status === "AUTHENTICATED" && previous.actor === result.actor
@@ -187,8 +219,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // An existing server cookie must not silently unlock a newly opened POS tab.
     if (!hasInteractiveSignIn()) {
-      window.location.replace("/pos-login");
-      return;
+      // Exception: a hub till reopened without internet (after a power cut) offers its saved
+      // person a PIN check on the branch hub instead of a sign-in page it cannot load.
+      let waiting = true;
+      void offlineStart<AuthoritativeActor, PlatformState>(
+        hubClient(),
+        browserOfflineShellDependencies(),
+        {
+          tenantId: window.localStorage.getItem(sessionTenantStorageKey)?.trim() || null,
+          requireCloudUnreachable: true,
+        },
+      )
+        .catch(() => null)
+        .then((saved) => {
+          if (!waiting) return;
+          if (saved) setBootstrap({ status: "OFFLINE_LOCKED", saved });
+          else window.location.replace("/pos-login");
+        });
+      return () => {
+        waiting = false;
+      };
     }
     let active = true;
     const startupController = new AbortController();
@@ -197,15 +247,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (active) {
           if (result.status === "AUTHENTICATED") {
             actorRef.current = result.actor;
+            cloudConfirmedRef.current = true;
             posConnectivity.verified();
           }
           setBootstrap(result);
         }
       })
-      .catch((error) => {
+      .catch(async (error) => {
         if (!active) return;
         const failure = bootstrapFailure(error);
         if (failure.kind !== "AUTHENTICATION") {
+          // The cloud could not be reached. A till whose branch sells through its hub starts
+          // from its saved start-up record while the hub holds the branch
+          // (src/lib/pos-offline-shell.ts); every other till shows the usual message.
+          const saved = await offlineStart<AuthoritativeActor, PlatformState>(
+            hubClient(),
+            browserOfflineShellDependencies(),
+            { tenantId: window.localStorage.getItem(sessionTenantStorageKey)?.trim() || null },
+          ).catch(() => null);
+          if (!active) return;
+          if (saved) {
+            startFromSaved(saved);
+            return;
+          }
           setBootstrap({ status: "ERROR", ...failure });
           return;
         }
@@ -226,7 +290,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       active = false;
       startupController.abort();
     };
-  }, [repository]);
+  }, [repository, startFromSaved]);
+
+  // On a till whose branch sells through its hub, keep the offline page and start-up record
+  // current after each cloud start; on a cloud-only till, remove them. Runs after start-up so it
+  // never delays the first screen.
+  useEffect(() => {
+    if (bootstrap.status !== "AUTHENTICATED" || !cloudConfirmedRef.current) return;
+    const actor = bootstrap.actor;
+    const timer = window.setTimeout(() => {
+      void rememberForOfflineStart(
+        hubClient(),
+        actor,
+        repository.snapshot(),
+        browserOfflineShellDependencies(),
+      ).catch(() => undefined);
+    }, 3_000);
+    return () => window.clearTimeout(timer);
+  }, [bootstrap, repository]);
 
   useEffect(() => {
     if (bootstrap.status !== "AUTHENTICATED") return;
@@ -255,6 +336,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   if (bootstrap.status === "LOADING") {
     return <StartupScreen />;
   }
+  if (bootstrap.status === "OFFLINE_LOCKED") {
+    const saved = bootstrap.saved;
+    return (
+      <OfflineHubStart
+        name={saved.actor.name}
+        signIn={async (pin) => {
+          await hubClient().signIn(offlineStartScope(saved.actor), pin);
+          markInteractiveSignIn();
+          startFromSaved(saved);
+        }}
+      />
+    );
+  }
   if (bootstrap.status === "ERROR") {
     const serviceUnavailable = bootstrap.kind === "SERVICE_UNAVAILABLE";
     return (
@@ -270,6 +364,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             .then((result) => {
               if (result.status === "AUTHENTICATED") {
                 actorRef.current = result.actor;
+                cloudConfirmedRef.current = true;
                 posConnectivity.verified();
               }
               setBootstrap(result);

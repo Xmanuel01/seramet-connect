@@ -1,4 +1,5 @@
 import { permissions } from "@/platform/permissions";
+import { clearOfflineBoot } from "@/lib/pos-offline-shell";
 import { clearSavedOperationalMenus } from "@/hooks/operational-menu-cache";
 import { clearPosDrafts } from "@/lib/pos-draft";
 export type AuthRestaurant = {
@@ -149,6 +150,8 @@ export function hasInteractiveSignIn() {
 export function clearInteractiveSignIn() {
   clearPosDrafts();
   clearSavedOperationalMenus();
+  // The offline start-up record belongs to the person who signed in; it goes with the sign-in.
+  void clearOfflineBoot();
   if (typeof window !== "undefined") window.sessionStorage?.removeItem(interactiveSignInKey);
 }
 

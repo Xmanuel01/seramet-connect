@@ -1,35 +1,9 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { useAppContext } from "@/lib/app-context";
-import { createHubClient, type HubClient, type HubScope } from "@/lib/hybrid-hub-client";
+import { hubClient } from "@/lib/hub-client-instance";
+import type { HubScope } from "@/lib/hybrid-hub-client";
 
-const browserStorage = (kind: "localStorage" | "sessionStorage") => {
-  try {
-    return typeof window === "undefined" ? null : window[kind];
-  } catch {
-    return null;
-  }
-};
-
-let browserClient: HubClient | null = null;
-
-/** The one hub connection for this tab (shared by every screen). */
-export function hubClient(): HubClient {
-  browserClient ??= createHubClient({
-    fetch: (input, init) => fetch(input, init),
-    cloudFetch: (path, init) => authenticatedFetch(path, init),
-    storage: browserStorage("localStorage"),
-    sessionStorage: browserStorage("sessionStorage"),
-    online: () => (typeof navigator === "undefined" ? true : navigator.onLine),
-    now: Date.now,
-  });
-  return browserClient;
-}
-
-/** Test hook: replace the tab's client. */
-export function setHubClientForTests(client: HubClient | null) {
-  browserClient = client;
-}
+export { hubClient, setHubClientForTests } from "@/lib/hub-client-instance";
 
 export function useHubScope(): HubScope {
   const { activeTenantId, branchId, currentUser } = useAppContext();

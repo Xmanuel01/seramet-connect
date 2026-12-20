@@ -7,6 +7,7 @@ type TraceKind =
   | "AUTH_CHECK"
   | "AUTH_OK"
   | "AUTH_REJECTED"
+  | "OFFLINE_HUB_START"
   | "CONNECTIVITY"
   | "SNAPSHOT_READ"
   | "SNAPSHOT_UNCHANGED"
