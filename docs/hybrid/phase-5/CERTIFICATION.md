@@ -44,7 +44,19 @@ changes. No Phase 1–4 defect was found that blocked Phase 5; one gap was close
 | Existing SaaS functionality          | full suite                                                                                 | pass except the pre-existing clock-dependent test |
 | Cross-tenant and cross-branch access | foreign credential, foreign certificate, command for another branch, device-bound sessions | pass                                              |
 
+## Defects found by the Windows runs and fixed in this PR
+
+| Finding                                                                                                                                           | Fix                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Secrets sealed with DPAPI CurrentUser scope (Phase 3) were unreadable between the service and an administrator's command line (KI-P5-DPAPI-SCOPE) | LocalMachine scope behind the folder ACL, old secrets still read, reads cached |
+| Windows PowerShell 5.1 treated the runtime's stderr warning as a failure when output is redirected                                                | exit codes only; the executable drops node:sqlite's experimental warning       |
+| An inherited PowerShell 7 module path broke `Set-Acl`                                                                                             | scripts use Windows PowerShell's own module path                               |
+| Backups left the unencrypted temporary image's `-wal`/`-shm` files (could hold plain data) (KI-P5-BACKUP-TEMP-FILES)                              | removed with the image                                                         |
+| `integrity-check` could not run while the service was running                                                                                     | runs beside it (read of one snapshot)                                          |
+
 ## Verdict
 
-**Not complete for production.** Code-level implementation is done and tested; Windows execution,
-signing, POS screen wiring and real-hardware drills are outstanding ([limitations](KNOWN_LIMITATIONS.md)).
+**Not complete for production.** Code-level implementation is done and tested, and the installer
+passes its install, repair and uninstall checks on a Windows runner. Signing, POS screen wiring,
+a physical-till drill (power cut, real printers, 24/72 h outages) and staging measurements are
+outstanding ([limitations](KNOWN_LIMITATIONS.md)).

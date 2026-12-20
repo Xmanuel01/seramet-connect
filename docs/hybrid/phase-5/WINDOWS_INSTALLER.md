@@ -36,8 +36,8 @@ install as hub → service answers → start-up task with restart → firewall r
 port → repair keeps configuration → pre-upgrade backup present → uninstall keeping data → data
 still there → reinstall over it → uninstall removing data → data and firewall rules gone.
 
-**Status:** the NSIS script compiles with warnings treated as errors (NSIS 3.09 on Linux), and
-the runtime bundle that goes into the executable runs as the hub, the terminal and every CLI
-command on Linux. The Windows build and smoke test have **not** run yet at the time of writing;
-their result is on the pull request's "Windows runtime installer" check. A physical till has not
-been used (TD-370-WINDOWS-CERT stays open).
+**Status:** on commit 81ea0e2 the "Windows runtime installer" check built the unsigned installer
+(45.9 MiB) on GitHub's Windows runner (windows-2025-vs2026, Node 24.24) and all 23 checks above
+passed. That is a disposable virtual machine, not a till: TD-370-WINDOWS-CERT stays open for a
+physical till with real printers, a power cut and 8 GB of memory. A version-to-version upgrade has
+not been exercised because only one version exists.

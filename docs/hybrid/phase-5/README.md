@@ -1,6 +1,7 @@
 # Hybrid Phase 5 — multi-terminal branch network and Windows installer
 
-Status (2026-12-20): **implemented and tested in code; not certified on Windows hardware; not
+Status (2026-12-20): **implemented and tested in code; installer passes 23 install, repair and
+uninstall checks on GitHub's Windows runner; not certified on a physical till; unsigned; not
 merged, not released, not activated.** Branch `feature/hybrid-phase-5-lan-installer`, built on
 the Phase 4 branch (draft PR #374), which is built on #370, #366, #365 and Phase 1. Merge order:
 365 → 366 → 370 → 374 → this PR.
@@ -18,7 +19,7 @@ the Phase 4 branch (draft PR #374), which is built on #370, #366, #365 and Phase
 | Measurements          | Latency, throughput, cloud requests                                                                                                                                                                                             | [Resource comparison](RESOURCE_COMPARISON.md)                                                                     |
 | Results and gaps      | Test results, what is not done, Phase 6 readiness                                                                                                                                                                               | [Certification](CERTIFICATION.md), [limitations](KNOWN_LIMITATIONS.md), [Phase 6 readiness](PHASE_6_READINESS.md) |
 
-Phase 5 is **not complete** against its directive: it has not run on a Windows till, the
+Phase 5 is **not complete** against its directive: it has not run on a physical Windows till, the
 installer is unsigned until Seramet supplies a code-signing certificate, the POS screens still
 do not call the local runtime (Phase 3 limitation L-2 / TD-370-UI-ROUTING), and waiter phones
 have no supported path yet. See [known limitations](KNOWN_LIMITATIONS.md).
