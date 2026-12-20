@@ -4,7 +4,7 @@
  * repository's own migrations so the shared transaction repository runs on the same tables.
  * Each version runs in one transaction; an interrupted migration leaves the previous version.
  */
-export const LOCAL_SCHEMA_VERSION = 2;
+export const LOCAL_SCHEMA_VERSION = 3;
 
 export const localMigrations: ReadonlyArray<{ version: number; name: string; sql: string }> = [
   {
@@ -286,6 +286,64 @@ CREATE TABLE local_reconciliation_runs (
   created_at TEXT NOT NULL
 );
 CREATE INDEX local_reconciliation_runs_day ON local_reconciliation_runs (business_date, created_at);
+`,
+  },
+  {
+    version: 3,
+    name: "branch_lan",
+    // Hybrid Phase 5 (docs/hybrid/phase-5/LAN_ARCHITECTURE.md). Additive.
+    sql: `
+-- Devices in the branch (tills, supervisor PCs, kitchen and bar screens, dispatch, waiter
+-- devices) that reach this hub over the local network. Only a keyed hash of each credential is
+-- stored. allowed_workflows is the ceiling for transaction commands from that device; the signed-in
+-- person's own permissions still apply underneath it.
+CREATE TABLE local_terminals (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  terminal_type TEXT NOT NULL CHECK (terminal_type IN
+    ('CASHIER','SUPERVISOR','KITCHEN_DISPLAY','BAR_DISPLAY','DISPATCH','WAITER')),
+  allowed_workflows_json TEXT NOT NULL,
+  credential_hash TEXT NOT NULL UNIQUE,
+  credential_version INTEGER NOT NULL DEFAULT 1,
+  registered_by TEXT NOT NULL,
+  registered_at TEXT NOT NULL,
+  last_seen_at TEXT,
+  last_address TEXT,
+  revoked_at TEXT,
+  revoked_by TEXT,
+  revoke_reason TEXT
+);
+
+-- One-time codes a manager creates to register a device. Single use, short-lived, hashed.
+CREATE TABLE local_pairing_codes (
+  code_hash TEXT PRIMARY KEY,
+  terminal_type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  allowed_workflows_json TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  failures INTEGER NOT NULL DEFAULT 0,
+  used_at TEXT,
+  terminal_id TEXT
+);
+
+-- A session signed in on a device is bound to that device: its token is refused from any other
+-- device or from the hub's own loopback API, and the other way round.
+ALTER TABLE local_sessions ADD COLUMN terminal_id TEXT;
+
+-- Remote management commands received from the cloud and their outcome, so a command delivered
+-- twice runs once and its acknowledgement can be re-sent after a crash.
+CREATE TABLE local_remote_commands (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  started_at TEXT,
+  completed_at TEXT,
+  outcome TEXT,
+  result_json TEXT,
+  acknowledged_at TEXT
+);
 `,
   },
 ];

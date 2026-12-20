@@ -1,3 +1,4 @@
+import type { RemoteCommandKind } from "@/hybrid/remote-commands";
 import type { ServerActor } from "@/lib/seramet-auth";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { sha256Hex } from "@/hybrid/domain-events";
@@ -82,27 +83,32 @@ export function inboxStatement(
       | "AUTHORITY_REVOKED"
       | "PAYMENT_REFERENCE_VERIFIED"
       | "PAYMENT_REFERENCE_REJECTED"
-      | "CONFLICT_RESOLVED";
+      | "CONFLICT_RESOLVED"
+      | RemoteCommandKind;
     payload: Record<string, unknown>;
     actorId: string;
     stamp: string;
+    /** Phase 5: commands carry their own id (returned to the manager) and an expiry. */
+    id?: string;
+    expiresAt?: string | null;
   },
 ): D1PreparedStatement {
   return db
     .prepare(
       `INSERT INTO hybrid_device_inbox
-        (tenant_id, device_id, id, sequence, kind, payload_json, status, created_by, created_at)
-       SELECT ?, ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'PENDING', ?, ?
+        (tenant_id, device_id, id, sequence, kind, payload_json, status, created_by, created_at, expires_at)
+       SELECT ?, ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'PENDING', ?, ?, ?
        FROM hybrid_device_inbox WHERE tenant_id = ? AND device_id = ?`,
     )
     .bind(
       input.tenantId,
       input.deviceId,
-      crypto.randomUUID(),
+      input.id ?? crypto.randomUUID(),
       input.kind,
       JSON.stringify(input.payload),
       input.actorId,
       input.stamp,
+      input.expiresAt ?? null,
       input.tenantId,
       input.deviceId,
     );

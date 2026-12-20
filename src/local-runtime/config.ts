@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { z } from "zod";
 
 /**
@@ -8,14 +9,39 @@ import { z } from "zod";
  * the cloud enrollment and bootstrap, never from this file. Values are technical bounds with
  * documented defaults; an installation overrides them in its protected configuration file.
  */
-export const LOCAL_RUNTIME_VERSION = "0.3.0";
+export const LOCAL_RUNTIME_VERSION = "0.5.0";
 export const LOCAL_API_VERSION = 1;
 
 const minutes = (fallback: number, max: number) =>
   z.number().int().min(1).max(max).default(fallback);
 
+const lanDefaults = {
+  enabled: false,
+  bindAddress: "0.0.0.0",
+  port: 47_823,
+  discovery: { enabled: true, port: 47_824 },
+  certificateValidDays: 825,
+  pairingMinutes: 10,
+  maximumPairingFailures: 5,
+  lockoutMinutes: 15,
+};
+
+const terminalDefaults = {
+  discoveryPort: 47_824,
+  discoveryWaitMs: 1_500,
+  requestTimeoutMs: 15_000,
+  heartbeatSeconds: 60,
+};
+
 export const runtimeConfigSchema = z
   .object({
+    /**
+     * Phase 5 (docs/hybrid/phase-5/LAN_ARCHITECTURE.md). `hub`: this PC keeps the branch's one
+     * local database (every Phase 3/4 installation is a hub). `terminal`: no business database;
+     * this PC's POS screens reach the branch hub over the local network through the same local
+     * API address.
+     */
+    role: z.enum(["hub", "terminal"]).default("hub"),
     /** Loopback only unless a later phase adds authenticated LAN access. */
     host: z.enum(["127.0.0.1", "::1"]).default("127.0.0.1"),
     /** 0 lets the operating system choose (tests); installations pin a port in their file. */
@@ -107,6 +133,72 @@ export const runtimeConfigSchema = z
       })
       .strict()
       .default({ maxFileBytes: 5 * 1024 * 1024, retainFiles: 5 }),
+    /** Phase 5: the hub's branch-network listener. Off until a branch turns it on. */
+    lan: z
+      .object({
+        enabled: z.boolean().default(lanDefaults.enabled),
+        /** 0.0.0.0 listens on every interface; set the branch network's own address to narrow it. */
+        bindAddress: z
+          .string()
+          .refine((value) => isIP(value) !== 0, "Give an IP address")
+          .default(lanDefaults.bindAddress),
+        port: z.number().int().min(0).max(65_535).default(lanDefaults.port),
+        /** Extra names or addresses written into the hub certificate (otherwise detected). */
+        advertisedAddresses: z.array(z.string().min(1).max(253)).max(10).optional(),
+        discovery: z
+          .object({
+            enabled: z.boolean().default(true),
+            port: z.number().int().min(0).max(65_535).default(47_824),
+          })
+          .strict()
+          .default(lanDefaults.discovery),
+        certificateValidDays: z.number().int().min(30).max(825).default(825),
+        pairingMinutes: z.number().int().min(1).max(60).default(10),
+        maximumPairingFailures: z.number().int().min(3).max(20).default(5),
+        lockoutMinutes: minutes(15, 24 * 60),
+      })
+      .strict()
+      .default(lanDefaults),
+    /** Phase 5: settings for a terminal (role `terminal`). */
+    terminal: z
+      .object({
+        /** host:port of the hub; when unset the terminal finds it by discovery. */
+        hubAddress: z
+          .string()
+          .regex(/^[A-Za-z0-9.-]{1,253}:\d{1,5}$|^\[[0-9a-fA-F:]+\]:\d{1,5}$/)
+          .optional(),
+        discoveryPort: z.number().int().min(1).max(65_535).default(47_824),
+        discoveryWaitMs: z.number().int().min(200).max(10_000).default(1_500),
+        requestTimeoutMs: z.number().int().min(1_000).max(60_000).default(15_000),
+        /** How often an idle terminal checks the hub (network-only; never the cloud). */
+        heartbeatSeconds: z.number().int().min(10).max(600).default(60),
+      })
+      .strict()
+      .default(terminalDefaults),
+    /** Phase 5: verifying signed updates (docs/hybrid/phase-5/UPDATES.md). */
+    updates: z
+      .object({
+        /** Ed25519 public keys (SPKI PEM) allowed to sign update manifests. Empty: updates off. */
+        trustedKeys: z.array(z.string().min(100).max(1_000)).max(4).default([]),
+        channel: z.enum(["stable", "pilot"]).default("stable"),
+        /** HTTPS address of the signed update manifest. Unset: no update checks at all. */
+        manifestUrl: z.string().url().optional(),
+        /**
+         * Authenticode signer the downloaded installer must carry (certificate subject, e.g.
+         * "CN=Seramet Ltd, O=Seramet Ltd, C=KE"). Unset: updates are downloaded and verified
+         * but never started automatically.
+         */
+        publisher: z.string().min(3).max(300).optional(),
+        /** Hours between update checks (one small HTTPS request). */
+        checkHours: z
+          .number()
+          .int()
+          .min(1)
+          .max(24 * 7)
+          .default(24),
+      })
+      .strict()
+      .default({ trustedKeys: [], channel: "stable", checkHours: 24 }),
     /** Database bounds (technical). */
     database: z
       .object({
@@ -143,6 +235,13 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     if (url.pathname !== "/" || url.search || url.hash || url.username)
       throw new Error("Allowed origins are scheme, host and port only");
   }
+  if (
+    parsed.data.updates.manifestUrl &&
+    new URL(parsed.data.updates.manifestUrl).protocol !== "https:"
+  )
+    throw new Error("The update manifest must be fetched over HTTPS");
+  if (parsed.data.role === "terminal" && parsed.data.lan.enabled)
+    throw new Error("A terminal does not run the branch network listener; only the hub does");
   if (parsed.data.cloudBaseUrl) {
     const url = new URL(parsed.data.cloudBaseUrl);
     const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);

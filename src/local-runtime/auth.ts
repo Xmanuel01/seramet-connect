@@ -90,7 +90,13 @@ export class LocalAuthService {
     );
   }
 
-  async signInWithPin(input: { userId: string; pin: string; now?: Date }) {
+  async signInWithPin(input: {
+    userId: string;
+    pin: string;
+    now?: Date;
+    /** Phase 5: the branch device the person signs in on (null: the hub's own loopback API). */
+    terminalId?: string | null;
+  }) {
     const now = (input.now ?? new Date()).getTime();
     const installation = this.installation();
     if (!/^\d{4,6}$/.test(input.pin))
@@ -172,8 +178,8 @@ export class LocalAuthService {
     const token = randomBytes(32).toString("base64url");
     const createdAt = new Date(now).toISOString();
     this.database.run(
-      `INSERT INTO local_sessions (token_hash,user_id,tenant_id,branch_id,auth_method,created_at,expires_at,idle_expires_at)
-       VALUES (?,?,?,?,'PIN',?,?,?)`,
+      `INSERT INTO local_sessions (token_hash,user_id,tenant_id,branch_id,auth_method,created_at,expires_at,idle_expires_at,terminal_id)
+       VALUES (?,?,?,?,'PIN',?,?,?,?)`,
       this.tokenHash(token),
       user.id,
       installation.tenant_id,
@@ -181,8 +187,14 @@ export class LocalAuthService {
       createdAt,
       new Date(now + this.config.auth.sessionHours * 3_600_000).toISOString(),
       new Date(now + this.config.auth.idleMinutes * 60_000).toISOString(),
+      input.terminalId ?? null,
     );
-    this.audit(user.id, "LOCAL_SIGN_IN", "OK");
+    this.audit(
+      user.id,
+      "LOCAL_SIGN_IN",
+      "OK",
+      input.terminalId ? { terminalId: input.terminalId } : {},
+    );
     const actor = this.actorFor(user.id, installation);
     return {
       token,
@@ -243,7 +255,15 @@ export class LocalAuthService {
     };
   }
 
-  authenticate(token: string | null | undefined, now = new Date()) {
+  /**
+   * `terminalId` is the device the request came from (null for the hub's own loopback API). A
+   * session only works from the device it was signed in on (Phase 5).
+   */
+  authenticate(
+    token: string | null | undefined,
+    now = new Date(),
+    terminalId: string | null = null,
+  ) {
     if (!token || token.length < 20 || token.length > 200)
       throw new LocalAuthError(401, "SESSION_REQUIRED", "Sign in with your PIN");
     const hash = this.tokenHash(token);
@@ -253,14 +273,16 @@ export class LocalAuthService {
       expires_at: string;
       idle_expires_at: string;
       revoked_at: string | null;
+      terminal_id: string | null;
     }>(
-      "SELECT token_hash, user_id, expires_at, idle_expires_at, revoked_at FROM local_sessions WHERE token_hash=?",
+      "SELECT token_hash, user_id, expires_at, idle_expires_at, revoked_at, terminal_id FROM local_sessions WHERE token_hash=?",
       hash,
     );
     if (
       !session ||
       !timingSafeEqual(Buffer.from(session.token_hash), Buffer.from(hash)) ||
       session.revoked_at ||
+      (session.terminal_id ?? null) !== terminalId ||
       Date.parse(session.expires_at) <= now.getTime() ||
       Date.parse(session.idle_expires_at) <= now.getTime()
     )

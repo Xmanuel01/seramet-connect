@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RuntimeConfig } from "@/local-runtime/config";
 import type { LocalSqliteDatabase } from "@/local-runtime/database";
+import { assessReadiness } from "@/local-runtime/readiness";
 
 /**
  * Transaction authority (docs/hybrid/phase-3/TRANSACTION_AUTHORITY.md).
@@ -39,6 +40,20 @@ export class AuthorityError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Phase 5: refuses authority until the installation's data is proven whole (readiness.ts). */
+function requireReadiness(database: LocalSqliteDatabase) {
+  const readiness = assessReadiness(database);
+  if (!readiness.ready)
+    throw new AuthorityError(
+      409,
+      "INSTALLATION_NOT_VERIFIED",
+      `This till's data is not verified yet: ${readiness.checks
+        .filter((check) => !check.ok)
+        .map((check) => check.detail)
+        .join("; ")}`,
+    );
 }
 
 export class AuthorityService {
@@ -111,6 +126,7 @@ export class AuthorityService {
     const reason = input.reason.trim();
     if (reason.length < 5 || reason.length > 300)
       throw new AuthorityError(400, "REASON_REQUIRED", "Give a reason of 5 to 300 characters");
+    requireReadiness(this.database);
     return this.transition("LOCAL_AUTHORITY", input.actorId, reason, true);
   }
 
@@ -137,6 +153,9 @@ export class AuthorityService {
     );
     if (installation?.state !== "READY")
       throw new AuthorityError(409, "INSTALLATION_NOT_READY", "Initialise the installation first");
+    const already = this.current();
+    if (!(already.source === "CLOUD" && already.epoch === input.epoch))
+      requireReadiness(this.database);
     const stamp = new Date().toISOString();
     return this.database.write(() => {
       const previous = this.current();

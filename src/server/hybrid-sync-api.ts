@@ -81,9 +81,12 @@ import {
   reconcileDay,
   uploadPaymentReferences,
   verifyPendingReferences,
+  issueRemoteCommand,
+  listRemoteCommands,
 } from "@/server/hybrid-operations-store";
 import { requestedSyncCapabilities } from "@/server/hybrid-sync-store";
 import { HYBRID_POLICY_KEY } from "@/hybrid/rollout-contract";
+import { issueRemoteCommandSchema, type RemoteCommandKind } from "@/hybrid/remote-commands";
 
 /**
  * Hybrid Phase 2 cloud synchronisation API v1 (docs/hybrid/phase-2/SYNC_API.md).
@@ -439,7 +442,12 @@ async function handleIngestionRoute(
   if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
   if (route === "inbox/ack") {
     const { items } = parse<{
-      items: Array<{ id: string; result: "APPLIED" | "FAILED"; code?: string }>;
+      items: Array<{
+        id: string;
+        result: "APPLIED" | "FAILED";
+        code?: string;
+        detail?: Record<string, unknown>;
+      }>;
     }>(inboxAckSchema, await readJson(request));
     return respond({ ok: true, ...(await acknowledgeInbox(db, device, items, now)) });
   }
@@ -633,6 +641,37 @@ async function handleAdminPhase4Route(
   actor: ServerActor,
 ): Promise<Response | null> {
   const url = new URL(request.url);
+  // Phase 5: remote management commands for a branch's hubs (docs/hybrid/phase-5/REMOTE_MANAGEMENT.md).
+  const commandRoute = /^branches\/([A-Za-z0-9_-]{1,200})\/commands$/.exec(route);
+  if (commandRoute) {
+    const branchId = commandRoute[1]!;
+    if (actor.branchScope.type === "BRANCH" && !actor.assignedBranchIds.includes(branchId))
+      throw new SerametHttpError(403, "Branch access required");
+    if (request.method === "GET") {
+      const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 50) || 50, 1), 200);
+      return respond({
+        ok: true,
+        commands: await listRemoteCommands(db, actor.tenantId, branchId, limit),
+      });
+    }
+    if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
+    const input = parse<{
+      deviceId: string;
+      kind: RemoteCommandKind;
+      reason: string;
+      ttlMinutes?: number;
+      terminalId?: string;
+    }>(issueRemoteCommandSchema, await readJson(request));
+    const issued = await issueRemoteCommand(db, actor, { branchId, ...input });
+    logSync({
+      outcome: "remote_command_issued",
+      tenantId: actor.tenantId,
+      branchId,
+      deviceId: input.deviceId,
+      kind: input.kind,
+    });
+    return respond({ ok: true, ...issued }, 201);
+  }
   const branchRoute =
     /^branches\/([A-Za-z0-9_-]{1,200})\/(authority|authority\/revoke|status)$/.exec(route);
   if (branchRoute) {
