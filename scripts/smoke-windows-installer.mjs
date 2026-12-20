@@ -63,6 +63,20 @@ const step = (name, ok, detail = "") => {
   assert.ok(ok, name);
 };
 const run = (file, args) => spawnSync(file, args, { encoding: "utf8", timeout: 300_000 });
+// NSIS reads "_?=DIR" only unquoted and last; Node would quote a path with spaces, which makes the
+// uninstaller copy itself away and return at once. cmd's start /wait passes the line as written
+// and waits for the (GUI) uninstaller to finish.
+const uninstallFrom = (directory, args) =>
+  spawnSync(
+    "cmd.exe",
+    [
+      "/d",
+      "/s",
+      "/c",
+      `"start "" /wait "${join(directory, "Uninstall.exe")}" ${args.join(" ")} _?=${directory}"`,
+    ],
+    { encoding: "utf8", timeout: 300_000, windowsVerbatimArguments: true },
+  );
 const powershell = (command) =>
   execFileSync("powershell.exe", ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim();
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -135,6 +149,11 @@ step(
 );
 step("service answers after repair", (await health())?.service === "seramet-local-runtime");
 step(
+  "no unencrypted temporary files left in backups",
+  !readdirSync(join(dataDir, "backups")).some((name) => name.includes(".tmp.")),
+  readdirSync(join(dataDir, "backups")).join(","),
+);
+step(
   "pre-upgrade backup taken",
   readdirSync(join(dataDir, "backups")).some(
     (name) => name.endsWith(".srmbak") || name.endsWith(".sqlite"),
@@ -143,8 +162,7 @@ step(
 );
 
 // 3. Uninstall keeping the data, then reinstall over it.
-const uninstall = join(appDir, "Uninstall.exe");
-result = run(uninstall, ["/S", `_?=${appDir}`]);
+result = uninstallFrom(appDir, ["/S"]);
 step("uninstall (keep data) exits 0", result.status === 0, `exit ${result.status}`);
 step(
   "task removed",
@@ -158,7 +176,7 @@ step("reinstall over kept data exits 0", result.status === 0);
 step("service answers after reinstall", (await health())?.service === "seramet-local-runtime");
 
 // 4. Uninstall removing the data (nothing unsent on this runner).
-result = run(join(appDir, "Uninstall.exe"), ["/S", "/REMOVEDATA=1", `_?=${appDir}`]);
+result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
 step("uninstall (remove data) exits 0", result.status === 0, `exit ${result.status}`);
 step("data removed", !existsSync(dataDir));
 step(
