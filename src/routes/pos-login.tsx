@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBrandStatusBar } from "@/lib/status-bar";
 import { createFileRoute } from "@tanstack/react-router";
 import { Delete, RefreshCcw, Wifi, WifiOff } from "lucide-react";
 import { InstallSeramet } from "@/components/app/InstallSeramet";
@@ -23,6 +24,7 @@ function PosLoginPage() {
   const [startupPending, setStartupPending] = useState(true);
   const [startupSettled, setStartupSettled] = useState(false);
   const startupRequest = useRef<AbortController | null>(null);
+  useBrandStatusBar();
   const [identifier, setIdentifier] = useState("");
   const [pin, setPin] = useState("");
   const [mustChangePin, setMustChangePin] = useState(false);
