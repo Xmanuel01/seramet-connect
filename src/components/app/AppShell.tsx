@@ -950,7 +950,12 @@ export function AppShell({
       </aside>
 
       <div className="seramet-side-content flex min-w-0 flex-1 flex-col">
-        <header className="seramet-mobile-header sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur sm:flex-nowrap md:gap-3 md:px-6">
+        <header
+          className={cn(
+            "seramet-mobile-header sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur sm:flex-nowrap md:gap-3 md:px-6",
+            !bare && "seramet-header-compact",
+          )}
+        >
           <div className="flex items-center gap-2 lg:hidden">
             <button
               onClick={() => setMobileNavOpen(true)}

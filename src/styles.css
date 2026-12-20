@@ -222,8 +222,8 @@
     border-radius: 999px;
   }
   /* One tidy row on phones: menu, branch, create, sign out, alerts. Search lives in the
-     side panel and light/dark in Settings, so the header no longer wraps to two rows. */
-  .seramet-mobile-header {
+     side panel and light/dark in Settings (the bare POS shell keeps them), so the header no longer wraps to two rows. */
+  .seramet-mobile-header.seramet-header-compact {
     flex-wrap: nowrap;
     gap: 0.375rem;
     min-height: 3.5rem;
@@ -231,18 +231,19 @@
     background: var(--card);
     backdrop-filter: none;
   }
-  .seramet-mobile-header :is(.seramet-header-logo, .seramet-header-search, .seramet-header-theme) {
+  .seramet-mobile-header.seramet-header-compact
+    :is(.seramet-header-logo, .seramet-header-search, .seramet-header-theme) {
     display: none;
   }
-  .seramet-mobile-header .seramet-header-actions {
+  .seramet-mobile-header.seramet-header-compact .seramet-header-actions {
     flex: 1 1 auto;
     flex-wrap: nowrap;
     gap: 0.125rem;
   }
-  .seramet-mobile-header .seramet-header-actions > :first-child {
+  .seramet-mobile-header.seramet-header-compact .seramet-header-actions > :first-child {
     margin-right: auto;
   }
-  .seramet-mobile-header .seramet-branch-chip {
+  .seramet-mobile-header.seramet-header-compact .seramet-branch-chip {
     max-width: none;
     min-width: 0;
     min-height: 44px;
@@ -250,16 +251,16 @@
     padding: 0 0.5rem;
     border-radius: 999px;
   }
-  .seramet-mobile-header .seramet-branch-chip > span:first-child {
+  .seramet-mobile-header.seramet-header-compact .seramet-branch-chip > span:first-child {
     height: 1.75rem;
     width: 1.75rem;
     border-radius: 999px;
   }
-  .seramet-mobile-header .seramet-branch-meta,
-  .seramet-mobile-header .seramet-branch-chip > svg:last-child {
+  .seramet-mobile-header.seramet-header-compact .seramet-branch-meta,
+  .seramet-mobile-header.seramet-header-compact .seramet-branch-chip > svg:last-child {
     display: none;
   }
-  .seramet-mobile-header .seramet-branch-chip .truncate {
+  .seramet-mobile-header.seramet-header-compact .seramet-branch-chip .truncate {
     font-size: 0.9375rem;
   }
   .seramet-mobile-drawer {
