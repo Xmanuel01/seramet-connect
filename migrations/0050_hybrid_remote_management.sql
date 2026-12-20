@@ -49,4 +49,4 @@ ALTER TABLE hybrid_device_inbox_v2 RENAME TO hybrid_device_inbox;
 CREATE INDEX idx_hybrid_device_inbox_created ON hybrid_device_inbox(tenant_id, device_id, created_at);
 
 INSERT INTO schema_migrations(version,name,checksum,applied_at)
-VALUES(49,'hybrid_remote_management','hybrid-remote-management-0049-v1',CURRENT_TIMESTAMP);
+VALUES(50,'hybrid_remote_management','hybrid-remote-management-0050-v1',CURRENT_TIMESTAMP);

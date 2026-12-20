@@ -311,7 +311,22 @@ Keep #353 unchanged and retarget this work to main after that release.
   deployment stage DEVELOPMENT, authority-bearing capabilities and cloud authority leases are
   refused below PILOT, and PILOT needs the owner's named approval
   ([progressive deployment](hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md)).
-- Production is at schema 46 (read-only check 2026-12-20); migrations 0047–0049 need an
-  owner-dispatched release after a Postgres staging run (TD-P6-STAGING).
+- Production is at schema 47 (read-only check 2026-12-20 17:2x UTC: `0047_user_staff_metrics` was
+  applied at 09:07 UTC). The hybrid migrations are renumbered to follow it: Phase 2 0047 → **0048**,
+  Phase 4 0048 → **0049**, Phase 5 0049 → **0050** (`CURRENT_SCHEMA_VERSION` 50). Entries above
+  that name 0047–0049 for the hybrid migrations mean these files. They need an owner-dispatched
+  release after a Postgres staging run (TD-P6-STAGING).
 - Pilot blockers: KI-P6-HUB-NOT-ON-POS, KI-P5-WINDOWS-INSTALLER-UNVERIFIED (on-site till drill).
 - Verdict: [not ready for production activation](hybrid/phase-6/READINESS_VERDICT.md).
+
+### PR-367 — Mobile delivery verification
+
+Status: open; [#367](https://github.com/Xmanuel01/seramet-connect/issues/367), 2026-12-19, baseline `ea2630b8bc9c4cf584fc305a75c8703d3c9196e7`. The PR #368 head `6cf4c17a983e14c95479dc421562e0dd28289a94` was reconstructed for application source, scripts, tests, migrations, and public/printing assets via Git blob hashes. The expanded mobile acceptance suite seeded the disposable database and started the local app, but Playwright could not launch Chromium because `/usr/lib/chromium/chromium` is missing in this executor. Full CI and real-device acceptance remain required; see [mobile coverage](mobile-experience.md). Do not merge or deploy until the exact candidate passes existing protection gates and representative mobile/desktop, POS, invitation and printing checks. APK signing, website artifact publishing and physical device installation have not been certified; no APK download link is exposed. Owner: mobile workstream; evidence required: exact head CI, screenshots/device install and invitation checks, signed artifact checksum, rollback instructions.
+
+- Follow-up: exact head `890b8288` [browser run 50474101136](https://github.com/Xmanuel01/seramet-connect/actions/runs/50474101136) found four 320px overflows (104/108 static/dynamic application addresses passed; 80 tests passed, one failed, one skipped); see KI-367-NARROW. [Certification contract 50474101091](https://github.com/Xmanuel01/seramet-connect/actions/runs/50474101091) rejected branch freshness; merged upstream menu-image and POS changes from main `c344527c` into the isolated mobile candidate, retaining responsive tables. Rerun both gates on the new head; no production promotion. Browser log also contains disposable worker foreign-key errors; investigate separately before release (KI-367-WORKER-FIXTURE).
+
+- Android packaging follow-up: all seven workflows succeeded at `130ba8128fdcf4f181ce920a38bbb32102f9f61c`. Added Android TWA source and protected APK build/signing workflow. Permanent key provisioning is owner-controlled; Limrun CLI could not authenticate and this executor has no Android SDK. Remote GitHub packaging and exact signed artifact verification are required. No signed download or domain association is published; see [Android release runbook](android-release.md). Physical install, invitation and production promotion remain open.
+
+- Android CI remediation: initial runs 50536665188 and 50536762922 failed before compilation (missing SDK manager and retired SDK tools package); run 50536875601 reached Gradle and revealed Android Browser Helper 2.8.0 requires API 24. Provision supported SDK tools and use minSdk 24; rerun package/lint without overriding library safety requirements.
+
+- 2026-12-20 worker remediation candidate (KI-367-WORKER-FIXTURE): schema 47 adds only `daily_user_staff_metrics`; schema 46 production remains untouched. Existing `daily_staff_metrics` references legacy employees and is retained without historical edits/backfill. Record exact candidate CI, including real PostgreSQL migration/RLS checks and full browser worker logs, before approving a release. A schema-version change requires separately approved migration and compatible Worker promotion using existing protected workflow, verified backup/restore and a forward-fix/recovery plan; previous Worker schema 46 would reject schema 47, so a simple Worker rollback is not sufficient. Confirm runtime-role access, live readiness/schema/build identity and queue consumer after approved deployment. Do not replay old failed jobs or recalculate past financial periods without separate authorization. The six-phase hybrid architecture remains unchanged; Android signing, physical devices/printer and live invitation acceptance remain open.

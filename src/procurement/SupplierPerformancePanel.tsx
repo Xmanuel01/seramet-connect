@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { Link } from "@tanstack/react-router";
 import { Btn, Metric, Panel, PanelHead, TD, TH } from "@/components/app/ui";
 import { useAppContext } from "@/lib/app-context";
@@ -88,7 +89,7 @@ export function SupplierPerformancePanel() {
             <Panel className="mt-4">
               <PanelHead title="Totals by currency" sub="Each currency is shown separately" />
               <div className="overflow-x-auto">
-                <table className="w-full">
+                <ResponsiveTable className="w-full">
                   <thead>
                     <tr>
                       <TH>Currency</TH>
@@ -113,7 +114,7 @@ export function SupplierPerformancePanel() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
             </Panel>
           )}
@@ -138,7 +139,7 @@ export function SupplierPerformancePanel() {
                 </div>
               }
             />
-            <table className="w-full min-w-[1220px]">
+            <ResponsiveTable className="w-full min-w-[1220px]">
               <thead>
                 <tr>
                   <TH>Supplier</TH>
@@ -196,7 +197,7 @@ export function SupplierPerformancePanel() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </Panel>
         </>
       )}

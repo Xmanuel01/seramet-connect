@@ -14,12 +14,16 @@ export function AuthShell({
   footer: ReactNode;
 }) {
   return (
-    <main className="min-h-screen bg-background px-4 py-8 text-foreground sm:py-14">
+    <main className="seramet-auth-mobile seramet-auth-shell min-h-screen bg-background px-4 py-8 text-foreground sm:py-14">
       <div className="mx-auto w-full max-w-md">
-        <Link to="/pos-login" className="mb-7 inline-flex" aria-label="Seramet sign in">
+        <Link
+          to="/pos-login"
+          className="seramet-auth-logo mb-7 inline-flex"
+          aria-label="Seramet sign in"
+        >
           <Logo />
         </Link>
-        <section className="rounded-xl border border-border bg-card p-5 shadow-card sm:p-6">
+        <section className="seramet-auth-card rounded-xl border border-border bg-card p-5 shadow-card sm:p-6">
           <h1 className="text-xl font-bold tracking-tight">{title}</h1>
           {subtitle && <p className="mt-1.5 text-sm leading-6 text-muted-foreground">{subtitle}</p>}
           <div className="mt-6">{children}</div>

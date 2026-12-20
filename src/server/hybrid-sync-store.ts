@@ -57,7 +57,7 @@ export type SyncDeviceContext = {
   protocolVersion: number;
   /** Phase 4: the rollout asks for ingestion at this branch and device (not the platform switch). */
   ingestRequested: boolean;
-  /** Phase 4: upload progress (see migration 0048). */
+  /** Phase 4: upload progress (see migration 0049_hybrid_bidirectional_sync). */
   ingestSequence: number;
   reportedPending: number;
 };

@@ -19,7 +19,7 @@ function fixture() {
       .prepare("SELECT name AS relname FROM sqlite_schema WHERE type='table'")
       .all()
       .filter((row) =>
-        /^(menu_import_staged_|manual_menu_|file_import_state_|attendance_|employee_attendance_|employee_account_invitations|employee_station_access|staff_access_events)/.test(
+        /^(menu_import_staged_|manual_menu_|file_import_state_|attendance_|employee_attendance_|employee_account_invitations|employee_station_access|staff_access_events|daily_user_staff_metrics)/.test(
           row.relname,
         ),
       )
@@ -32,8 +32,8 @@ function fixture() {
 test("current complete ledger passes while historical version 27 is rejected", () => {
   const ledger = expectedCertificationLedger();
   const tables = fixture();
-  assert.equal(ledger.at(-1).version, 49);
-  assert.equal(tables.length, 18);
+  assert.equal(ledger.at(-1).version, 50);
+  assert.equal(tables.length, 19);
   assert.doesNotThrow(() => assertCertificationSchema(ledger, tables));
   assert.throws(() => assertCertificationSchema(ledger.slice(0, 27), tables), /Migration ledger/);
 });

@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -371,7 +372,7 @@ function PeriodReview({
       <Panel>
         <PanelHead title="Daily closings" sub="Latest status of recorded business dates" />
         <div className="overflow-x-auto">
-          <table aria-label="Daily closings in this period" className="w-full">
+          <ResponsiveTable aria-label="Daily closings in this period" className="w-full">
             <thead>
               <tr>
                 <TH>Business date</TH>
@@ -395,7 +396,7 @@ function PeriodReview({
                 </tr>
               )}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       </Panel>
       <Panel>

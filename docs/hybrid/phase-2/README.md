@@ -89,5 +89,5 @@ tables). Each is listed with its reason in [CERTIFICATION.md](CERTIFICATION.md#k
 | Rollout capability                     | `src/hybrid/rollout-contract.ts` (`cloud-sync`)                                                                    |
 | Hardware revocation hook               | `src/server/pos-auth-service.ts` (`revokeDevice`)                                                                  |
 | Retention schedule                     | `src/server/workers.ts` (`scheduleDurableWork`, minute 37)                                                         |
-| Migration                              | `migrations/0047_hybrid_cloud_event_foundation.sql`                                                                |
+| Migration                              | `migrations/0048_hybrid_cloud_event_foundation.sql` (was 0047)                                                     |
 | Tests                                  | `npm run test:hybrid-sync`                                                                                         |

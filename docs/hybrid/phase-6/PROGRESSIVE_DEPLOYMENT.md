@@ -40,8 +40,8 @@ under the existing release controls (`docs/PRODUCTION_READINESS.md`).
 
 1. **Review and merge** the release PR into `main` as dormant code. Every branch stays at
    DEVELOPMENT; `HYBRID_INGEST_ENABLED` stays unset.
-2. **Apply migrations 0047, 0048, 0049** to production (owner-dispatched release workflow, one
-   transaction, backup first). Production is at schema 46 today (read-only check 20 Dec 2026).
+2. **Apply migrations 0048, 0049, 0050** to production (owner-dispatched release workflow, one
+   transaction, backup first). Production is at schema 47 (`0047_user_staff_metrics`, applied 20 Dec 2026 09:07 UTC).
    Rollback: the migrations are additive; the release workflow's restore path applies.
 3. **Deploy the Worker.** Verify `GET /api/seramet/hybrid/status` answers `cloud` for every
    branch and the full cloud-only regression passes on the live candidate.

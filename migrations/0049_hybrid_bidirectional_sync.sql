@@ -220,4 +220,4 @@ CREATE INDEX hybrid_reconciliation_runs_day
 -- POSTGRES_ONLY: ALTER TABLE hybrid_reconciliation_runs ENABLE ROW LEVEL SECURITY;
 
 INSERT INTO schema_migrations(version,name,checksum,applied_at)
-VALUES(48,'hybrid_bidirectional_sync','hybrid-bidirectional-sync-0048-v1',CURRENT_TIMESTAMP);
+VALUES(49,'hybrid_bidirectional_sync','hybrid-bidirectional-sync-0049-v1',CURRENT_TIMESTAMP);

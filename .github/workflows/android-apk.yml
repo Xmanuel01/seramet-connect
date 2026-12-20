@@ -1,0 +1,143 @@
+name: Build Seramet Android APK
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  push:
+    branches: [feature/mobile-native-experience]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Install pinned Android SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Package and lint Android shell
+        run: gradle -p android --no-daemon :app:lintRelease :app:assembleRelease
+      - name: Verify unsigned package metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/aapt" dump badging "$apk" > apk-badging.txt
+          grep -F "package: name='ke.co.seramet.pos'" apk-badging.txt
+          mkdir -p android-package
+          "$tools/zipalign" -f -p 4 "$apk" android-package/Seramet-POS-unsigned.apk
+          "$tools/zipalign" -c -p 4 android-package/Seramet-POS-unsigned.apk
+          if "$tools/apksigner" verify android-package/Seramet-POS-unsigned.apk >/dev/null 2>&1; then
+            echo "::error::Expected an unsigned release candidate"
+            exit 1
+          fi
+          cp apk-badging.txt android-package/
+          git rev-parse HEAD > android-package/source-commit.txt
+          (cd android-package; sha256sum Seramet-POS-unsigned.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seramet-android-unsigned
+          path: android-package/
+          if-no-files-found: error
+          retention-days: 14
+
+  sign:
+    # Never send signing material to a pull_request job, including local forks.
+    # The owner must explicitly enable signing and protect this environment.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/mobile-native-experience' && vars.SERAMET_ANDROID_SIGNING_READY == 'true'
+    needs: package
+    environment: android-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: seramet-android-unsigned
+          path: android-package
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Install pinned Android build tools
+        run: sdkmanager "build-tools;36.0.0"
+      - name: Sign, verify and generate domain association
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SERAMET_ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SERAMET_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SERAMET_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SERAMET_ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.SERAMET_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing release keystore secret}"
+          : "${KEYSTORE_PASSWORD:?Missing store password secret}"
+          : "${KEY_ALIAS:?Missing key alias secret}"
+          : "${KEY_PASSWORD:?Missing key password secret}"
+          : "${EXPECTED_CERT:?Missing pinned signing certificate fingerprint}"
+          umask 077
+          ks="$(mktemp)"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+          unset KEYSTORE_BASE64
+          (cd android-package; sha256sum -c SHA256SUMS)
+          test "$(cat android-package/source-commit.txt)" = "$GITHUB_SHA"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p release
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out release/Seramet-POS.apk android-package/Seramet-POS-unsigned.apk
+          unset KEYSTORE_PASSWORD KEY_PASSWORD
+          "$tools/zipalign" -c -p 4 release/Seramet-POS.apk
+          "$tools/apksigner" verify --verbose --print-certs release/Seramet-POS.apk > release/signature.txt
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' release/signature.txt
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' release/signature.txt | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          expected="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test "$actual" = "$expected"
+          export CERT_SHA256="$actual"
+          python3 - <<'PY'
+          import json, os, re
+          digest = os.environ["CERT_SHA256"]
+          if not re.fullmatch("[0-9A-F]{64}", digest):
+              raise SystemExit("Invalid signing certificate fingerprint")
+          fingerprint = ":".join(digest[i:i+2] for i in range(0,64,2))
+          data = [{"relation": ["delegate_permission/common.handle_all_urls"],
+                   "target": {"namespace": "android_app", "package_name": "ke.co.seramet.pos",
+                              "sha256_cert_fingerprints": [fingerprint]}}]
+          with open("release/assetlinks.json", "w") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          PY
+          cp android-package/source-commit.txt release/
+          (cd release; sha256sum Seramet-POS.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seramet-android-signed
+          path: release/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -91,7 +92,7 @@ function Branches() {
 
       <Panel className="mt-4 overflow-x-auto">
         <PanelHead title="Your branches" />
-        <table className="w-full min-w-[860px]">
+        <ResponsiveTable className="w-full min-w-[860px]">
           <thead>
             <tr>
               <TH>Branch</TH>
@@ -132,7 +133,7 @@ function Branches() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </Panel>
     </AppShell>
   );

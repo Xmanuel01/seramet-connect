@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useState, type ReactNode } from "react";
@@ -193,7 +194,7 @@ function Procurement() {
           {selected && (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[620px]">
+                <ResponsiveTable className="w-full min-w-[620px]">
                   <thead>
                     <tr>
                       <TH>Item</TH>
@@ -228,7 +229,7 @@ function Procurement() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
                 <div className="text-[13px] text-muted-foreground">
@@ -268,7 +269,7 @@ function Procurement() {
 
         <Panel className="self-start">
           <PanelHead title="Supplier performance" />
-          <table className="w-full">
+          <ResponsiveTable className="w-full">
             <thead>
               <tr>
                 <TH>Supplier</TH>
@@ -296,7 +297,7 @@ function Procurement() {
                 );
               })}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </Panel>
       </div>
 

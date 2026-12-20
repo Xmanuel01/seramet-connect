@@ -1,3 +1,4 @@
+import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import { bootstrapVerified } from "@/testing/verified-bootstrap";
 import {
   copyFileSync,
@@ -456,7 +457,7 @@ describe("database start-up safety", () => {
     expect(version).toBe(9);
     writeFileSync(join(migrations, broken), original);
     const report = migrateLocalDatabase(database, migrations);
-    expect(report.cloudSchemaVersion).toBe(49);
+    expect(report.cloudSchemaVersion).toBe(CURRENT_SCHEMA_VERSION);
     expect(report.appliedCloud[0]).toBe(10);
     database.close();
   });

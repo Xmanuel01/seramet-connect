@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { discoverInstalledPrinters, type DiscoveredPrinter } from "@/lib/printer-discovery-client";
 import {
@@ -450,7 +451,7 @@ export function PrinterAdministration() {
       <PanelHead
         title="Your printers"
         right={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Btn
               onClick={() =>
                 void refresh().catch(() => setNotice("Couldn't refresh your printers."))
@@ -623,7 +624,7 @@ export function PrinterAdministration() {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table aria-label="Your printers" className="w-full text-left text-sm">
+            <ResponsiveTable aria-label="Your printers" className="w-full text-left text-sm">
               <thead>
                 <tr>
                   <TH>Name</TH>
@@ -696,7 +697,7 @@ export function PrinterAdministration() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         )}
         {mayManage && open && (
@@ -708,7 +709,7 @@ export function PrinterAdministration() {
               if (conflicts.length) setConflictWarning(conflicts);
               else void save(draft);
             }}
-            className="grid gap-3 border-t border-border pt-4 sm:grid-cols-2"
+            className="grid min-w-0 grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-2"
           >
             <h3 className="text-sm font-bold sm:col-span-2">
               {draft.id ? `Edit ${draft.name || "printer"}` : "Add a printer"}
@@ -1110,7 +1111,7 @@ export function PrinterAdministration() {
                 </Btn>
                 {attempts.length > 0 && (
                   <div className="max-h-64 overflow-auto">
-                    <table className="w-full text-left text-sm">
+                    <ResponsiveTable className="w-full text-left text-sm">
                       <thead>
                         <tr>
                           <th>Updated</th>
@@ -1131,7 +1132,7 @@ export function PrinterAdministration() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
               </section>
@@ -1235,7 +1236,7 @@ export function PrinterAdministration() {
               It stops printing and is removed from this list. Past prints are kept.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Btn disabled={busy} onClick={() => setDeleting(null)}>
               Cancel
             </Btn>

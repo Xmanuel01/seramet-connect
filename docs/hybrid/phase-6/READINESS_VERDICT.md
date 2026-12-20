@@ -22,7 +22,7 @@ What blocks controlled production deployment ([risks](RISKS_AND_BLOCKERS.md)):
 
 1. R-1: cashiers cannot use the hub from Seramet's screens yet. Without this, a pilot cannot sell.
 2. R-4: no run on a Windows till with a real power cut and real printers.
-3. R-9/R-14: migrations 0047–0049 have not been run on Postgres or applied to production.
+3. R-9/R-14: migrations 0048–0050 have not been run on Postgres or applied to production.
 
 Not blocking the Mona pilot by owner decision: the unsigned installer (R-2), with the SmartScreen
 steps in the [onboarding guide](ONBOARDING.md).
@@ -32,7 +32,7 @@ steps in the [onboarding guide](ONBOARDING.md).
 | Step                                            | Ready?                                     |
 | ----------------------------------------------- | ------------------------------------------ |
 | Review and merge the release PR as dormant code | Yes, after review and green CI             |
-| Apply migrations 0047–0049 to production        | After a staging run on Postgres (R-9)      |
+| Apply migrations 0048–0050 to production        | After a staging run on Postgres (R-9)      |
 | Install a hub at Westlands in SHADOW            | After the migrations; needs no screen work |
 | PILOT (hub takes Westlands' sales)              | **No**: R-1 and R-4 first                  |
 | Other restaurants                               | **No**: also R-2, R-3, R-5, R-8            |

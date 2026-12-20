@@ -117,7 +117,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Seramet" },
       { name: "robots", content: "noindex, nofollow" },
       {
@@ -174,6 +173,14 @@ function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <meta
+          name="viewport"
+          content={
+            isGuestRoute
+              ? "width=device-width, initial-scale=1"
+              : "width=device-width, initial-scale=1, viewport-fit=cover"
+          }
+        />
         <link rel="manifest" href={isGuestRoute ? "/manifest.webmanifest" : "/pos.webmanifest"} />
         <HeadContent />
         <script src="/theme-init.js" />

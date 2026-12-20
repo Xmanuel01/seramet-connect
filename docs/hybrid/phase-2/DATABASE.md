@@ -1,6 +1,6 @@
 # Database schema and migration 0047
 
-File: `migrations/0047_hybrid_cloud_event_foundation.sql`. `CURRENT_SCHEMA_VERSION` becomes 47.
+File: `migrations/0048_hybrid_cloud_event_foundation.sql` (numbered 0047 until 20 Dec 2026, when `main` took 0047 for `user_staff_metrics`). `CURRENT_SCHEMA_VERSION` becomes 48.
 Written in the repository's SQLite dialect and compiled for PostgreSQL by
 `postgres-migration-compiler.ts`, like every earlier migration. Additive only: no existing row,
 constraint, index or financial record is changed.

@@ -1,6 +1,6 @@
 # SQLite and PostgreSQL compatibility
 
-Migration `0048_hybrid_bidirectional_sync.sql` is written in the repository's SQLite dialect and
+Migration `0049_hybrid_bidirectional_sync.sql` (numbered 0048 until 20 Dec 2026) is written in the repository's SQLite dialect and
 compiled for PostgreSQL by `compileSqliteMigrationForPostgres` like every other migration.
 Postgres-only lines (row-level security) are marked `-- POSTGRES_ONLY`.
 

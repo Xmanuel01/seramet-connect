@@ -17,7 +17,7 @@ Branch `feature/hybrid-phase-6-release`, container run on 20 Dec 2026 (Linux x64
 | Certification contract (coverage manifest)        | pass                                                                                 |
 | No-Lovable source, pilot source policy            | pass                                                                                 |
 | `npm audit --omit=dev`                            | 0 vulnerabilities                                                                    |
-| Local runtime bundle build                        | pass (49 cloud migrations, local schema v4)                                          |
+| Local runtime bundle build                        | pass (50 cloud migrations, local schema v4)                                          |
 
 The 2 skipped are the opt-in benchmarks, run separately below.
 
@@ -73,6 +73,6 @@ See [performance report](PERFORMANCE_REPORT.md).
 ## Not tested here (needs devices, credentials or services)
 
 Windows hardware (any till), physical power cut, real LAN printers, Android app and iPhone
-home-screen install, signed installer and automatic updates, Postgres run of migration 0047–0049
+home-screen install, signed installer and automatic updates, Postgres run of migration 0048–0050
 and of the verification query, live M-Pesa/marketplace/eTIMS confirmations, Supabase/Worker/
 Hyperdrive usage under hybrid load.

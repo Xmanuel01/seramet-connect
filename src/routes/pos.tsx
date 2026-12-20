@@ -235,6 +235,7 @@ function POS() {
     role,
   });
   const [cat, setCat] = useState("All items");
+  const [mobileWorkspace, setMobileWorkspace] = useState<"menu" | "order">("menu");
   const [searchQuery, setSearchQuery] = useState("");
   const [menuLimit, setMenuLimit] = useState(INITIAL_POS_MENU_ITEMS);
   const channelPreferenceKey = `seramet.pos.channel:${activeTenantId}:${branchId}:${currentUser.id}`;
@@ -1593,7 +1594,10 @@ function POS() {
     >
       {/* On wide screens the POS fills the space under the top bar exactly, so the order
           panel's buttons stay on screen whatever notices appear above the columns. */}
-      <div className="lg:flex lg:h-[calc(100dvh-4rem)] lg:flex-col">
+      <div
+        className="seramet-mobile-pos lg:flex lg:h-[calc(100dvh-4rem)] lg:flex-col"
+        data-mobile-workspace={mobileWorkspace}
+      >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-card px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="mr-1 text-[15px] font-semibold tracking-tight">Point of sale</h1>
@@ -1785,7 +1789,7 @@ function POS() {
             className="hidden lg:block"
             style={{ left: "calc(100% - var(--pos-order-track))" }}
           />
-          <nav className="flex gap-1.5 overflow-x-auto border-b border-border bg-card p-2 lg:h-full lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r">
+          <nav className="seramet-pos-mobile-menu flex gap-1.5 overflow-x-auto border-b border-border bg-card p-2 lg:h-full lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r">
             {posCategories.map((c) => (
               <button
                 key={c}
@@ -1811,7 +1815,10 @@ function POS() {
             ))}
           </nav>
 
-          <div className="min-w-0 p-4 lg:h-full lg:overflow-y-auto">
+          <div
+            id="seramet-pos-menu"
+            className="seramet-pos-mobile-menu min-w-0 p-4 lg:h-full lg:overflow-y-auto"
+          >
             <div className="relative mb-2 flex flex-wrap gap-1.5 overflow-visible rounded-lg bg-card p-1.5">
               {orderChannels.map((source) => (
                 <button
@@ -2355,7 +2362,10 @@ function POS() {
             </div>
           </div>
 
-          <aside className="flex flex-col border-t border-border bg-card lg:h-full lg:min-h-0 lg:border-l lg:border-t-0">
+          <aside
+            id="seramet-pos-order"
+            className="seramet-pos-mobile-order flex flex-col border-t border-border bg-card lg:h-full lg:min-h-0 lg:border-l lg:border-t-0"
+          >
             <div className="border-b border-border px-4 py-3">
               <div className="flex items-center justify-between">
                 <div>
@@ -2562,6 +2572,42 @@ function POS() {
             </div>
           </aside>
         </div>
+        <nav className="seramet-pos-mobile-switch lg:hidden" aria-label="POS workspace">
+          <button
+            type="button"
+            aria-controls="seramet-pos-menu"
+            aria-pressed={mobileWorkspace === "menu"}
+            onClick={() => {
+              setMobileWorkspace("menu");
+              window.scrollTo(0, 0);
+            }}
+            className={cn(
+              "min-h-12 flex-1 rounded-lg px-3 text-sm font-semibold",
+              mobileWorkspace === "menu"
+                ? "bg-primary text-primary-foreground"
+                : "bg-secondary text-foreground",
+            )}
+          >
+            Menu
+          </button>
+          <button
+            type="button"
+            aria-controls="seramet-pos-order"
+            aria-pressed={mobileWorkspace === "order"}
+            onClick={() => {
+              setMobileWorkspace("order");
+              window.scrollTo(0, 0);
+            }}
+            className={cn(
+              "min-h-12 flex-1 rounded-lg px-3 text-sm font-semibold",
+              mobileWorkspace === "order"
+                ? "bg-primary text-primary-foreground"
+                : "bg-secondary text-foreground",
+            )}
+          >
+            Order · {items.reduce((count, item) => count + item.qty, 0)} · {formatMoney(total)}
+          </button>
+        </nav>
         <OrderIsland notice={orderIsland} onDismiss={dismissOrderIsland} />
         <VoidOrderDialog
           key={posVoidTarget?.id ?? "closed"}

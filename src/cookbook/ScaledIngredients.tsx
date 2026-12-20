@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { RotateCcw } from "lucide-react";
 import { useId, useState } from "react";
 import type { CookbookRecipe } from "@/cookbook/use-cookbook";
@@ -106,7 +107,7 @@ export function ScaledIngredients({
           : ""}
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-[12px]">
+        <ResponsiveTable className="w-full text-left text-[12px]">
           <thead>
             <tr className="border-b border-border">
               <th className="py-2 pr-3">Ingredient</th>
@@ -140,7 +141,7 @@ export function ScaledIngredients({
               </tr>
             ))}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
       {!recipe.ingredients.length ? (
         <p className="text-[12px] text-muted-foreground">No ingredients recorded.</p>

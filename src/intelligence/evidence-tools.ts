@@ -903,15 +903,29 @@ export class IntelligenceEvidenceService {
   private async staffOperations(branchIds: string[], plan: IntelligencePlan) {
     const rows = await this.db
       .prepare(
-        `SELECT branch_id,employee_id,SUM(late_minutes) late_minutes,SUM(orders_handled) orders_handled,
+        `SELECT branch_id,employee_id,identity_source,SUM(late_minutes) late_minutes,SUM(orders_handled) orders_handled,
        SUM(worked_minutes) worked_minutes,AVG(average_service_ms) average_service_ms,
        SUM(approved_discounts) approved_discounts,SUM(refund_involvement) refund_involvement,
        MAX(calculated_at) calculated_at,
        MIN(CASE quality WHEN 'INSUFFICIENT_DATA' THEN 0 WHEN 'LOW' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END) quality_rank
-       FROM daily_staff_metrics WHERE tenant_id=? AND branch_id IN (${placeholders(branchIds.length)})
-       AND business_date BETWEEN ? AND ? GROUP BY branch_id,employee_id ORDER BY late_minutes DESC LIMIT 100`,
+       FROM (
+         SELECT *, 'LEGACY_EMPLOYEE' AS identity_source FROM daily_staff_metrics
+         WHERE tenant_id=? AND branch_id IN (${placeholders(branchIds.length)}) AND business_date BETWEEN ? AND ?
+         UNION ALL
+         SELECT *, 'USER' AS identity_source FROM daily_user_staff_metrics
+         WHERE tenant_id=? AND branch_id IN (${placeholders(branchIds.length)}) AND business_date BETWEEN ? AND ?
+       ) staff_metrics GROUP BY branch_id,employee_id,identity_source ORDER BY late_minutes DESC LIMIT 100`,
       )
-      .bind(this.actor.tenantId, ...branchIds, plan.period.start, plan.period.end)
+      .bind(
+        this.actor.tenantId,
+        ...branchIds,
+        plan.period.start,
+        plan.period.end,
+        this.actor.tenantId,
+        ...branchIds,
+        plan.period.start,
+        plan.period.end,
+      )
       .all<Row>();
     return this.rowsToResult("STAFF_OPERATIONS", rows.results ?? [], (row, ref) => ({
       metrics: [

@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { DeliverySettingsDialog } from "@/delivery/DeliverySettingsDialog";
 import { PayoutAccountsDialog } from "@/components/app/PayoutAccountsDialog";
@@ -455,12 +456,14 @@ function Settings() {
 
   return (
     <AppShell title="Settings" subtitle={tenant?.tradingName ?? undefined}>
-      <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <Panel className="p-2">
-          <nav className="space-y-1">
+          <nav aria-label="Settings sections" className="seramet-settings-nav space-y-1">
             {visibleGroups.map((group) => (
               <button
                 key={group.label}
+                type="button"
+                aria-pressed={active === group.label}
                 onClick={() => setActive(group.label)}
                 className={cn(
                   "flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[13px] font-semibold",
@@ -475,7 +478,7 @@ function Settings() {
           </nav>
         </Panel>
 
-        <div className="grid min-w-0 gap-4">
+        <div className="grid min-w-0 grid-cols-1 gap-4">
           <Panel>
             <PanelHead title={current.label} />
             <div className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
@@ -597,7 +600,7 @@ function Settings() {
                             return;
                           setSelectedAccessRoleId(event.target.value);
                         }}
-                        className="h-9 min-w-[180px] rounded-md border border-border bg-card px-3"
+                        className="h-9 min-w-0 flex-1 rounded-md border border-border bg-card px-3 sm:min-w-[180px]"
                       >
                         {roleRecords.map((role) => (
                           <option key={role.id} value={role.id}>
@@ -640,7 +643,7 @@ function Settings() {
                       </p>
                     )}
                     <div className="overflow-x-auto border-t border-border">
-                      <table className="w-full min-w-[1100px]">
+                      <ResponsiveTable mobileMode="matrix" className="w-full min-w-[1100px]">
                         <thead>
                           <tr>
                             <th className="border-b border-border px-3 py-2 text-left text-[11px] font-bold uppercase text-muted-foreground">
@@ -696,7 +699,7 @@ function Settings() {
                             </tr>
                           ))}
                         </tbody>
-                      </table>
+                      </ResponsiveTable>
                     </div>
                   </details>
                 </div>

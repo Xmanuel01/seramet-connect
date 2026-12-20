@@ -105,4 +105,4 @@ CREATE TABLE sync_event_failures (
 -- POSTGRES_ONLY: ALTER TABLE sync_event_failures ENABLE ROW LEVEL SECURITY;
 
 INSERT INTO schema_migrations(version,name,checksum,applied_at)
-VALUES(47,'hybrid_cloud_event_foundation','hybrid-cloud-event-foundation-0047-v1',CURRENT_TIMESTAMP);
+VALUES(48,'hybrid_cloud_event_foundation','hybrid-cloud-event-foundation-0048-v1',CURRENT_TIMESTAMP);

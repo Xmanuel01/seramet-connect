@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, RefreshCcw } from "lucide-react";
@@ -265,7 +266,7 @@ function Payroll() {
             </p>
           )}
           <Panel className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[820px]">
+            <ResponsiveTable className="w-full min-w-[820px]">
               <thead>
                 <tr>
                   <TH>Employee</TH>
@@ -333,7 +334,7 @@ function Payroll() {
                   </tr>
                 )}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </Panel>
           <PayrollRunPanel
             key={`${activeTenantId}:${branchId}:${month}`}

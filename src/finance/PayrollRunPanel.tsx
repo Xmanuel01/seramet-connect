@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import {
@@ -206,7 +207,7 @@ export function PayrollRunPanel({
             </div>
             {outstanding.length > 0 && (
               <div className="overflow-x-auto">
-                <table className="w-full" aria-label="Outstanding salary advances">
+                <ResponsiveTable className="w-full" aria-label="Outstanding salary advances">
                   <thead>
                     <tr>
                       <TH>Advance to</TH>
@@ -225,7 +226,7 @@ export function PayrollRunPanel({
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Outstanding advances are deducted when the next payroll is approved.
                 </p>
