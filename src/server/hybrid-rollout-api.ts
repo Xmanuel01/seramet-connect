@@ -6,6 +6,8 @@ import {
 } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
 import type { D1Database } from "@/server/database/d1";
+import { rolloutRulesWithinStages, type DeploymentRecord } from "@/hybrid/progressive-deployment";
+import { readDeploymentRecord } from "@/server/hybrid-deployment-api";
 import {
   emptyRollout,
   HYBRID_POLICY_KEY,
@@ -175,6 +177,28 @@ async function writeHybridRollout(
     }
     for (const device of devices.values())
       await assertTrustedDevice(tx, tenantId, device.branchId, device.deviceId);
+    // Phase 6: capabilities that move transaction authority stay within each branch's
+    // deployment stage (docs/hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md). Switching off is free.
+    if (input.enabled) {
+      const active = await tx
+        .prepare(
+          "SELECT id FROM branches WHERE tenant_id=? AND active=1 AND lifecycle_state='ACTIVE'",
+        )
+        .bind(tenantId)
+        .all<{ id: string }>();
+      let deployment: DeploymentRecord | null = null;
+      try {
+        deployment = (await readDeploymentRecord(tx, tenantId)).record;
+      } catch {
+        deployment = null;
+      }
+      const problems = rolloutRulesWithinStages(
+        input.rules,
+        deployment,
+        (active.results ?? []).map((row) => row.id),
+      );
+      if (problems.length) throw new SerametHttpError(409, problems.join("; "));
+    }
     const next: PersistedRollout = {
       tenantId,
       enabled: input.enabled,

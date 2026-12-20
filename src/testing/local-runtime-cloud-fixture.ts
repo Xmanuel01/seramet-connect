@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import { authenticateSerametRequest, type SerametEnv, type ServerActor } from "@/lib/seramet-auth";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { HYBRID_POLICY_KEY } from "@/hybrid/rollout-contract";
+import { DEPLOYMENT_KEY, type DeploymentStage } from "@/hybrid/progressive-deployment";
 import {
   createMigratedTestDatabase,
   type SqliteD1TestDatabase,
@@ -23,7 +24,9 @@ export type CloudFixture = Awaited<ReturnType<typeof createCloudFixture>>;
 
 export const CLOUD_URL = "https://cloud.seramet.test";
 
-export async function createCloudFixture(options: { tenantId?: string; ingest?: boolean } = {}) {
+export async function createCloudFixture(
+  options: { tenantId?: string; ingest?: boolean; deploymentStage?: DeploymentStage } = {},
+) {
   const db: SqliteD1TestDatabase = createMigratedTestDatabase();
   const env: SerametEnv = {
     SERAMET_DB: db,
@@ -324,6 +327,30 @@ export async function createCloudFixture(options: { tenantId?: string; ingest?: 
     "platform-admin",
     stamp,
   );
+  // Phase 6: a hub may hold a branch's sales only from the PILOT deployment stage, which the
+  // ingestion drills need (the owner's approval is part of the stored record).
+  if (options.ingest)
+    await exec(
+      "INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at) VALUES (?,?,1,?,?,?)",
+      tenantId,
+      DEPLOYMENT_KEY,
+      JSON.stringify({
+        protocolVersion: 1,
+        revision: 1,
+        branches: [
+          {
+            branchId,
+            stage: options.deploymentStage ?? "PILOT",
+            changedAt: stamp,
+            changedBy: "platform-admin",
+            reason: "Test pilot branch",
+            ownerApproval: { approvedBy: "Test owner", statement: "Pilot approved for tests" },
+          },
+        ],
+      }),
+      "platform-admin",
+      stamp,
+    );
   // Stock: one warehouse for the till's branch, rice as an inventory item, and a recipe that
   // consumes 0.25 kg of rice per PILAU, so sales post stock movements like a real restaurant.
   await exec(

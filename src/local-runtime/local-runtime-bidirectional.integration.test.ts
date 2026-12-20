@@ -327,6 +327,29 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("deployment stage", () => {
+  it("refuses to hand a branch to its hub before the PILOT stage, and allows it after", async () => {
+    await cloud.db
+      .prepare(
+        `UPDATE feature_flags SET configuration_json = json_set(configuration_json,
+           '$.branches[0].stage', 'SHADOW') WHERE tenant_id = ? AND key = 'hybrid.deployment.v1'`,
+      )
+      .bind(cloud.tenantId)
+      .run();
+    const refused = await grant();
+    expect(refused.status).toBe(403);
+    expect(refused.body["code"]).toBe("DEPLOYMENT_STAGE");
+    await cloud.db
+      .prepare(
+        `UPDATE feature_flags SET configuration_json = json_set(configuration_json,
+           '$.branches[0].stage', 'PILOT') WHERE tenant_id = ? AND key = 'hybrid.deployment.v1'`,
+      )
+      .bind(cloud.tenantId)
+      .run();
+    expect((await grant()).status).toBe(201);
+  });
+});
+
 describe("cloud-issued authority and upload", () => {
   it("replays an offline trading session into the cloud with the same records and money, once", async () => {
     const granted = await grant();

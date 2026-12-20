@@ -88,6 +88,7 @@ import { ServerOperationError, publicError } from "@/server/errors";
 import { OrderChannelValidationError } from "@/orders/order-channel-service";
 import { handleOperationsApi } from "@/server/operations-api";
 import { handleOfflineSyncApi } from "@/server/offline-sync-api";
+import { handleHybridDeploymentApi } from "@/server/hybrid-deployment-api";
 import { handleHybridRolloutApi } from "@/server/hybrid-rollout-api";
 import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
@@ -374,6 +375,8 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
     if (documentsResponse) return documentsResponse;
     const tableManagementResponse = await handleTableManagementApi(request, env);
     if (tableManagementResponse) return tableManagementResponse;
+    const hybridDeploymentResponse = await handleHybridDeploymentApi(request, env);
+    if (hybridDeploymentResponse) return hybridDeploymentResponse;
     const hybridRolloutResponse = await handleHybridRolloutApi(request, env);
     if (hybridRolloutResponse) return hybridRolloutResponse;
     const hybridSyncResponse = await handleHybridSyncApi(request, env);

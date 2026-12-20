@@ -46,6 +46,9 @@ import {
   snapshotVerification,
 } from "@/server/hybrid-snapshot-store";
 
+import { AUTHORITY_STAGE, authorityAllowed } from "@/hybrid/progressive-deployment";
+import { readBranchStage } from "@/server/hybrid-deployment-api";
+
 /** How far a verification's `asOf` may be from the cloud's clock (a protocol bound). */
 const verificationClockWindowMs = 15 * 60_000;
 import { recordRefsSchema, snapshotLimits } from "@/hybrid/snapshot-contract";
@@ -719,6 +722,15 @@ async function handleAdminPhase4Route(
         grantAuthoritySchema,
         await readJson(request),
       );
+      // Phase 6: a hub may hold a branch's sales only from the PILOT deployment stage on,
+      // which needs the owner's named approval (docs/hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md).
+      const stage = await readBranchStage(db, actor.tenantId, branchId!);
+      if (!authorityAllowed(stage))
+        throw new SyncProtocolError(
+          403,
+          "DEPLOYMENT_STAGE",
+          `This branch is at deployment stage ${stage}; a hub may hold its sales from ${AUTHORITY_STAGE}`,
+        );
       const granted = await grantBranchAuthority(db, actor, {
         branchId: branchId!,
         ...input,
