@@ -104,14 +104,15 @@ result = run(exe, ["verify-install", "--config", config]);
 step("installed files match BUILD.json", result.status === 0, result.stdout.slice(0, 200));
 result = run(exe, ["integrity-check", "--config", config]);
 step(
-  "SQLite integrity check",
+  "SQLite integrity check beside the running service",
   result.status === 0 && /"ok": true/.test(result.stdout),
-  result.stdout.slice(0, 200),
+  `${result.stdout}${result.stderr}`.slice(0, 400),
 );
 result = run(exe, ["pairing-code", "--type", "CASHIER", "--name", "CI till", "--config", config]);
 step(
   "pairing code beside the running service",
   result.status === 0 && /"code":/.test(result.stdout),
+  `${result.stdout}${result.stderr}`.slice(0, 400),
 );
 const lanReachable = await new Promise((done) => {
   import("node:tls").then(({ connect }) => {

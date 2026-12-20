@@ -212,6 +212,8 @@ export async function main(argv = process.argv.slice(2)) {
     "revoke-terminal",
     "uninstall-check",
     "status",
+    // A read of one consistent snapshot (WAL), safe while the service writes.
+    "integrity-check",
   ];
   const lock = besideService.includes(command) ? null : acquireInstanceLock(paths.lock);
   const core = createLocalCore({ config, paths, logger, migrationsDirectory, secrets });
