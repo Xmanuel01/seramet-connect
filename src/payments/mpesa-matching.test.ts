@@ -297,6 +297,17 @@ describe("checking prompts the customer has not answered", () => {
     expect(transactions.state.paymentOperations!.transactions).toHaveLength(0);
   });
 
+  it("cannot query another branch's prompt even with its exact ID", async () => {
+    const request = vi.fn();
+    const { runtime, transactions } = runtimeFixture(request);
+    transactions.state = openPrompt(withBills(bill("INV-A", 100)), "INV-A", 100, "ws_CO_9");
+    const intentId = transactions.state.paymentOperations!.intents[0]!.id;
+    expect(
+      await runtime.checkPendingPrompts(tenantId, { branchId: "another-branch", intentId }),
+    ).toMatchObject({ checked: 0 });
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("does not check prompts that were just sent", async () => {
     const request = vi.fn();
     const { runtime, transactions } = runtimeFixture(request);

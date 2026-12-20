@@ -58,6 +58,29 @@ function order(id: string, stamp: string, source = {}, status = "HELD") {
 }
 
 describe("marketplace daily closing", () => {
+  it("preserves store labels without borrowing another branch's identity or another tenant's orders", () => {
+    const state = createEmptyTransactionState("tenant");
+    state.orders = [
+      order("a", "2026-11-13T02:00:00Z"),
+      order("b", "2026-11-13T03:00:00Z", {
+        connectionId: "glovo",
+        providerId: "provider-delivery-glovo",
+      }),
+      { ...order("foreign", "2026-11-13T04:00:00Z"), tenantId: "another" },
+    ];
+    const rows = marketplaceDaySummary(state, {
+      ...input,
+      connections: [
+        { id: "glovo", tenantId: "tenant", branchId: "other", displayName: "Wrong branch" },
+        { id: "glovo", tenantId: "tenant", branchId: "branch", displayName: "Glovo Central" },
+        { id: "uber", tenantId: "tenant", branchId: "branch", displayName: "Uber East" },
+      ],
+    });
+    expect(rows).toMatchObject([
+      { displayName: "Glovo Central", received: 1, openOrderIds: ["b"] },
+      { displayName: "Uber East", received: 1, openOrderIds: ["a"] },
+    ]);
+  });
   it("uses the branch cutoff, carries older open orders and separates payment from fulfillment", () => {
     const state = createEmptyTransactionState("tenant");
     state.orders = [

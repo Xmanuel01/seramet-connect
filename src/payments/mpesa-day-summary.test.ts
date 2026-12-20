@@ -9,6 +9,7 @@ import {
 import { closeBusinessDay } from "@/payments/daily-closing";
 import { mpesaDaySummary } from "@/payments/mpesa-day-summary";
 import { PaymentOrchestrator } from "@/payments/payment-orchestrator";
+import { providerAttemptKey } from "@/payments/settlement-service";
 import {
   createDefaultDemoPlatformState,
   DEMO_TENANT_ID,
@@ -58,6 +59,41 @@ afterEach(() => {
 });
 
 describe("the day's M-Pesa summary", () => {
+  it("reports a positive STK status without a receipt separately and protects retries until a terminal state", () => {
+    const invoice = bill("INV-P", 400);
+    const state = withBills(invoice);
+    const method = "payment-demo-mpesa-prompt";
+    const key = providerAttemptKey(state, invoice, method, 400);
+    const created = orchestrator.createIntent(state, {
+      tenantId,
+      branchId,
+      invoiceIds: [invoice.id],
+      paymentMethodId: method,
+      amountRequestedMinor: 40000,
+      currency: "KES",
+      createdBy: "Cashier",
+      idempotencyKey: key,
+      metadata: { operation: "PAYMENT_PROMPT", providerReportsPaid: true },
+    });
+    expect(providerAttemptKey(created.state, invoice, method, 400)).toBe(key);
+    expect(mpesaDaySummary(created.state, scope)).toMatchObject({
+      count: 0,
+      receivedMinor: 0,
+      pendingPrompts: [{ invoiceId: invoice.id, amountMinor: 40000, awaitingReceipt: true }],
+    });
+    expect(mpesaDaySummary(created.state, { ...scope, branchId: "other" })).toBeUndefined();
+    const failed = orchestrator.failIntent(created.state, {
+      tenantId,
+      intentId: created.intent.id,
+      actor: "Provider",
+      reason: "Cancelled",
+    });
+    expect(providerAttemptKey(failed, invoice, method, 400)).not.toBe(key);
+    expect(mpesaDaySummary(failed, scope)).toMatchObject({
+      pendingPrompts: [],
+      failedPrompts: [{ reason: "Cancelled" }],
+    });
+  });
   it("splits money by how it arrived and shows what is on bills", () => {
     let state = withBills(bill("INV-1", 1_000), bill("INV-2", 500));
     state = promptPaid(state, "INV-1", 1_000, "RKP1");

@@ -3709,7 +3709,7 @@ export class OnboardingService {
         (storeId === undefined || storeId === priorId)
       ) {
         const routing = Object.fromEntries(
-          ["externalStoreId", "externalStoreName", "orderChannelId"]
+          ["externalStoreId", "externalStoreName", "orderChannelId", "uberOrderApi"]
             .filter((key) => Object.hasOwn(previous, key))
             .map((key) => [key, previous[key]]),
         );
@@ -4061,6 +4061,7 @@ export class OnboardingService {
         configuration: {
           externalStoreId: store.storeId,
           externalStoreName: store.name,
+          ...(!previous && ticket.environment === "SANDBOX" ? { uberOrderApi: "EATS_POS" } : {}),
           orderChannelId,
         },
       });

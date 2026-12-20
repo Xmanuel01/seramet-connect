@@ -168,6 +168,15 @@ Uber Eats must not take live orders until: Uber confirms the order API family/ve
   Workers Paid; confirm whether staging/older Workers and Hyperdrive configs still send
   queries (account-wide limit).
 
+## PRR-380 Provider acceptance
+
+2026-12-20, high, **NO-GO for live provider operations**. Owner Xmanuel01. [#380](https://github.com/Xmanuel01/seramet-connect/issues/380), [#335](https://github.com/Xmanuel01/seramet-connect/issues/335), [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Candidate branch `fix/marketplace-mpesa-day-close`, base `2b24ae6c`; no schema or provider setting changes applied. See KI-003, KI-380-payments-and-delivery and HC-380-glovo-payment for observations, impact and code references. Local adapter tests use simulated provider HTTP; local closing uses disposable records. They cannot prove provider acceptance.
+
+1. Uber: confirm the granted app profile before choosing Marketplace > Stores > Manage store > Uber order API. For [Eats POS](https://developer.uber.com/docs/eats/guides/webhooks) test [accept](https://developer.uber.com/docs/eats/references/api/v1/post-eats-order-orderid-acceptposorder), [deny](https://developer.uber.com/docs/eats/references/api/v1/post-eats-order-orderid-denyposorder) and [cancel](https://developer.uber.com/docs/eats/references/api/v1/post-eats-order-orderid-cancel) separately. Do not switch profiles to retry an uncertain action. Confirm signed events, store/branch and item/modifier mappings before a fresh test order. Manager review holds unknown items; it does not bypass mapping or provider deadlines. Do not replay cancelled orders.
+2. Glovo: obtain [Partner API](https://qcommerce.developer.glovoapp.com/api-specifications) sandbox access, chain/vendor IDs, credentials and a webhook token through protected setup. Manager portal access is insufficient. Verify vendor and logistics orders, transport-specific updates, cancellations and duplicate callbacks. Verify unsupported rejection on the provider device, never infer provider success.
+3. M-Pesa: use a separate non-production test installation and branch, not the live till. Connect sandbox Daraja, set the HTTPS callback base and register notifications. In Settings > Finance create a Digital Wallet method and select its branch STK connection. Verify test approval, cancellation, timeout/status query, delayed receipt, overlapping C2B/STK deliveries in both orders, typed receipt and amount mismatch. Confirm only one collection and allocation per paid invoice. Check Payment Control > M-Pesa and compare provider receipts with the ledger. A positive status without a receipt is not a collection. Investigate uncertain results before sending another request.
+4. Reconcile one full branch business date across cutoff: receipts, amounts on bills, carried payments/reasons, failed or unresolved prompts and per-store gross, fees, fulfilled/open orders and outstanding balances. Confirm the saved revision and PDF agree. Require zero unexplained variance and no duplicates before requesting exact-candidate release approval. Do not post test data in production.
+
 ## PRR-342-file-scanner — blocked (2026-12-15, high)
 
 - Production file scanning fails with `ENGINE_UNAVAILABLE` since at least 11:58 UTC on
@@ -230,7 +239,6 @@ Keep #353 unchanged and retarget this work to main after that release.
   Recheck resource use under comparable workload and validate physical printers separately.
 - Run 50297047404: disposable branch snapshot failed with SQLite lock. Added a bounded
   busy timeout to the read-only test connection; require a fresh two-terminal pass.
-
 
 ### PR-367 — Mobile delivery verification
 

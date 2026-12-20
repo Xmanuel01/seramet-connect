@@ -659,6 +659,7 @@ export function closeBusinessDay(
         currency: accounting.tenant.defaultCurrency,
       }),
       marketplace: marketplaceDaySummary(next, {
+        connections: getConfigurationRepository().listConnections(actor.tenantId, actor.branchId),
         tenantId: actor.tenantId,
         branchId: actor.branchId,
         businessDate: input.businessDate,
@@ -820,6 +821,7 @@ export function summarizeBusinessDay(
         currency: accounting.tenant.defaultCurrency,
       }),
       marketplace: marketplaceDaySummary(next, {
+        connections: getConfigurationRepository().listConnections(input.tenantId, input.branchId),
         tenantId: input.tenantId,
         branchId: input.branchId,
         businessDate: input.businessDate,
