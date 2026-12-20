@@ -83,7 +83,6 @@ Inspected at `33696189` (branch `feature/hybrid-phase-2-cloud-event-foundation`)
   2026-12-19 renumbering. TD-356-pg-runtime-role also applies to the three Phase 2 tables. The new
   sync endpoints have their own rate limits; TD-356-admin-rate-limit (rollout PUT) is unchanged.
 
-
 ## Hybrid Phase 5 follow-up — branch network and Windows installer (2026-12-20)
 
 See [Phase 5 limitations](hybrid/phase-5/KNOWN_LIMITATIONS.md).
@@ -97,6 +96,16 @@ See [Phase 5 limitations](hybrid/phase-5/KNOWN_LIMITATIONS.md).
   the Azure Trusted Signing variables if that route is chosen.
 - **TD-P5-RELAY-STREAMS** — open, low. The relay opens one hub stream per subscriber; fan-out on the
   terminal would save hub sockets for terminals with many screens.
+- **TD-P6-POSTGRES-VERIFY** — open, medium. The migration verification query and Phase 4
+  ingestion have run only on the SQLite adapter; run them on Postgres (staging) before production.
+- **TD-P6-STAGING** — open, high before production migrations. Staging (`seramet-staging`) is paused;
+  Supabase CPU, Hyperdrive queries and Worker requests under hybrid load are unmeasured.
+- **TD-P6-ALERT-DELIVERY** — open, low. Phase 6 alerts are computed on request; critical ones are not
+  pushed (candidate: the daily summary e-mail).
+- **TD-P6-HUB-DB-ENCRYPTION** — open, medium for selling to others. The hub database file is protected
+  by the folder ACL, not encrypted at rest (backups are).
+- **TD-P6-CREDENTIAL-SCREEN** — open, high for non-technical onboarding. No screen creates a hub's
+  installation credential; it is API-only.
 
 ## Hybrid Phase 4 follow-up — bidirectional sync (2026-12-19)
 
@@ -147,6 +156,7 @@ Branch `feature/hybrid-phase-3-local-runtime`. Details:
   is installed through Vite rather than declared. Declare it or build through Vite's API.
 - Updates: TD-366-EVENT-COVERAGE and TD-366-SYNC-BUDGET still apply; Phase 3 consumes events but
   added no cloud polling beyond Phase 2's design.
+
 ## Hybrid programme follow-up — #356
 
 - **TD-356-offline-sequence** — open / Phase 4. Existing `src/offline/offline-store.ts`

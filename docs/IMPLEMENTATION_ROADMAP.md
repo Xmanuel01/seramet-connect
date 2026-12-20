@@ -77,3 +77,10 @@ executable), signing and signed-update infrastructure; Windows CI smoke test. Fo
 signing certificate and update key (owner), Windows till drills, POS wiring, manager screens,
 phone devices (TD-P5-PHONE-DEVICES), staging measurements
 ([Phase 6 readiness](hybrid/phase-5/PHASE_6_READINESS.md)).
+
+## Hybrid Phase 6 follow-ups (2026-12-20)
+
+In order: POS screens on the hub (KI-P6-HUB-NOT-ON-POS); hub credential screen
+(TD-P6-CREDENTIAL-SCREEN); on-site Westlands till drill; Postgres staging run and cost
+measurement (TD-P6-STAGING); rider drill (KI-P6-RIDER-ON-HUB); manager screens; alert delivery;
+code signing when funded (KI-P5-INSTALLER-UNSIGNED); hub database encryption.

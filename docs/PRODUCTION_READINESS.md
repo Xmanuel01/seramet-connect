@@ -244,7 +244,6 @@ Keep #353 unchanged and retarget this work to main after that release.
 - Acceptance: schema 47, zero capturing restaurants, zero events and installations after release;
   a normal sale writes no event; Phase 2 resource query recorded before and after a pilot.
 
-
 ## PRR-P5-LAN-INSTALLER — gate, open (2026-12-20, Phase 5 PR)
 
 - Hybrid Phase 5 adds additive migration **0049** (schema 49): wider `hybrid_device_inbox.kind`
@@ -285,6 +284,7 @@ Keep #353 unchanged and retarget this work to main after that release.
   first ([Phase 4 requirements](hybrid/phase-3/PHASE_4_REQUIREMENTS.md)).
 - Acceptance on release: the four routes return 401 without a device credential; no change in
   commit statements for restaurants without installations (Phase 2 test still passes).
+
 ## Hybrid foundation — #356 (2026-12-18)
 
 - **PRR-356-schema** — resolved 2026-12-19 for this branch: the base `a74be4c4` expected schema
@@ -304,3 +304,14 @@ Keep #353 unchanged and retarget this work to main after that release.
   exact candidate before promotion. Local full Vitest 2,249 pass; focused hybrid 12 pass,
   real-auth HTTP 4 pass, offline 15 pass, concurrency 22 pass, typecheck/build/bundle audit
   pass; full lint zero errors and 19 existing warnings.
+
+## PRR-P6-HYBRID-RELEASE — gate, open (2026-12-20, Phase 6 release PR)
+
+- The release PR consolidates hybrid Phases 1–6 into `main` as dormant code: every branch is at
+  deployment stage DEVELOPMENT, authority-bearing capabilities and cloud authority leases are
+  refused below PILOT, and PILOT needs the owner's named approval
+  ([progressive deployment](hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md)).
+- Production is at schema 46 (read-only check 2026-12-20); migrations 0047–0049 need an
+  owner-dispatched release after a Postgres staging run (TD-P6-STAGING).
+- Pilot blockers: KI-P6-HUB-NOT-ON-POS, KI-P5-WINDOWS-INSTALLER-UNVERIFIED (on-site till drill).
+- Verdict: [not ready for production activation](hybrid/phase-6/READINESS_VERDICT.md).
