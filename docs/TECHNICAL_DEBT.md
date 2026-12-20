@@ -132,32 +132,11 @@ Branch `feature/hybrid-phase-4-bidirectional-sync`, based on #370. Details:
 Branch `feature/hybrid-phase-3-local-runtime`. Details:
 [Phase 3 certification](hybrid/phase-3/CERTIFICATION.md#known-limitations).
 
-- **TD-370-UI-ROUTING** — partly done 2026-12-20, high. The router is wired into the POS request
-  layer (`src/lib/hybrid-hub-client.ts`, [POS on the hub](hybrid/phase-6/POS_HUB_ROUTING.md));
-  still open: an offline POS shell (client build or service worker) so a till can reload the page
-  during an internet outage, and an offline E2E run from the real screens against the local
-  runtime (KI-P6-POS-HUB-BROWSER).
-- **TD-370-WINDOWS-CERT** — open / before pilot, high. Run the service scripts, ACLs, DPAPI, spooler
-  and USB printing on Windows 10/11 x64 till hardware; power-loss drill. Acceptance: recorded run.
-- **TD-370-MEMORY** — open / before pilot, medium. RSS 176–180 MiB after 300 open orders (idle about
-  80 MiB). Bound the heap or the working set. Acceptance: below 150 MB after a busy shift.
-- **TD-370-WORKING-SET** — open, medium. Every command loads the branch working state (same as
-  cloud); commit p95 grows from about 22 to 60 ms over 300 open orders. Acceptance: flat latency.
-- **TD-370-ENGINE-MONEY** — open, medium (cloud-wide). The engine computes money as numbers in major
-  units with rounding helpers. Move to integer minor units with parity tests.
-- **TD-370-DOCUMENT-NUMBERS** — open / owner decision, medium. Customer-facing numbers are the
-  namespaced record ids; decide eTIMS-compatible numbering (preallocated ranges or other).
-- **TD-370-NEGATIVE-STOCK** — open, low. No configurable negative-stock policy (engine floors at zero).
-- **TD-370-LOCAL-RETENTION** — open / Phase 4, low. Prune `local_inbound_events` and uploaded
-  outbound rows once upload exists.
-- **TD-370-BACKUP-KEY** — addressed in code, Phase 5 PR (2026-12-20), not released. `export-backup-key`
-  / `import-backup-key` seal the key with a manager passphrase (scrypt + AES-256-GCM,
-  `src/local-runtime/backup-key-escrow.ts`); unit-tested. Remaining: the installation guide step
-  must be followed per hub; not yet exercised on Windows.
-- **TD-370-BUILD-ROLLDOWN** — open, low. `scripts/build-local-runtime.mjs` imports `rolldown`, which
-  is installed through Vite rather than declared. Declare it or build through Vite's API.
-- Updates: TD-366-EVENT-COVERAGE and TD-366-SYNC-BUDGET still apply; Phase 3 consumes events but
-  added no cloud polling beyond Phase 2's design.
+- **TD-370-UI-ROUTING** — code done 2026-12-20, open until verified in a real browser, high. The
+  router is wired into the POS request layer (`src/lib/hybrid-hub-client.ts`) and hub tills keep
+  an offline copy of the selling pages with an offline start
+  ([POS on the hub](hybrid/phase-6/POS_HUB_ROUTING.md#offline-page)). Acceptance still needed: an
+  offline E2E run from the real screens against the local runtime (KI-P6-POS-HUB-BROWSER).
 
 ## Hybrid programme follow-up — #356
 

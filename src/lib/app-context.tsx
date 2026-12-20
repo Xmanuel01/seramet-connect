@@ -162,6 +162,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (saved: OfflineBootRecord<AuthoritativeActor, PlatformState>) => {
       tracePos("OFFLINE_HUB_START", lifetime.current);
       cloudConfirmedRef.current = false;
+      // The saved set-up may be old: the first cloud check after the internet returns reloads it.
+      configurationCheckedAt.current = 0;
       repository.configurePersistence({ persistBrowser: false });
       repository.replaceState(saved.configuration);
       actorRef.current = saved.actor;

@@ -7,16 +7,18 @@ branch's authority lease.
 
 ## What changed
 
-| Part                       | File                                     | Change                                                                                                                                                                                                                           |
-| -------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hub client                 | `src/lib/hybrid-hub-client.ts`           | Gathers the router's inputs (cloud status, local service health, last authority seen), resolves the mode, holds the hub PIN session, sends requests, follows hub notifications.                                                  |
-| Shared sales connection    | `src/hooks/use-transaction-engine.ts`    | Reads, writes and the unconfirmed-order check go to the hub in hub modes; cloud path unchanged in CLOUD_ONLY.                                                                                                                    |
-| Menu                       | `src/hooks/use-operational-menu.ts`      | Read from the hub's `GET menu` (same catalogue function and shape) in hub modes.                                                                                                                                                 |
-| Hub sign-in                | `src/components/app/HubSignInDialog.tsx` | PIN dialog in `AppShell`, shown only in hub modes when the hub has no session for this person (first use, or after the hub's 30-minute idle limit).                                                                              |
-| Status label               | `src/lib/pos-sync-status.ts`, `pos.tsx`  | "Branch hub", "Branch hub · internet down", "Branch hub not answering".                                                                                                                                                          |
-| Unconfirmed-order marker   | `src/lib/pos-command-recovery.ts`        | Records where the command was first sent (`target`), so it is retried and checked only there.                                                                                                                                    |
-| Hub lookup of a command    | `src/local-runtime/http-server.ts`       | `GET transactions?commandKey=` on the hub, same contract as the cloud's.                                                                                                                                                         |
-| Release of `offline-sales` | `src/hybrid/rollout-contract.ts`         | The cloud status may now report `offline-sales` as effective. It can be requested for a branch only at PILOT or later (existing stage check), and it only lets a till look for its hub; the hub still needs the authority lease. |
+| Part                       | File                                                                                                                             | Change                                                                                                                                                                                                                           |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hub client                 | `src/lib/hybrid-hub-client.ts`                                                                                                   | Gathers the router's inputs (cloud status, local service health, last authority seen), resolves the mode, holds the hub PIN session, sends requests, follows hub notifications.                                                  |
+| Shared sales connection    | `src/hooks/use-transaction-engine.ts`                                                                                            | Reads, writes and the unconfirmed-order check go to the hub in hub modes; cloud path unchanged in CLOUD_ONLY.                                                                                                                    |
+| Menu                       | `src/hooks/use-operational-menu.ts`                                                                                              | Read from the hub's `GET menu` (same catalogue function and shape) in hub modes.                                                                                                                                                 |
+| Hub sign-in                | `src/components/app/HubSignInDialog.tsx`                                                                                         | PIN dialog in `AppShell`, shown only in hub modes when the hub has no session for this person (first use, or after the hub's 30-minute idle limit).                                                                              |
+| Status label               | `src/lib/pos-sync-status.ts`, `pos.tsx`                                                                                          | "Branch hub", "Branch hub · internet down", "Branch hub not answering".                                                                                                                                                          |
+| Unconfirmed-order marker   | `src/lib/pos-command-recovery.ts`                                                                                                | Records where the command was first sent (`target`), so it is retried and checked only there.                                                                                                                                    |
+| Hub lookup of a command    | `src/local-runtime/http-server.ts`                                                                                               | `GET transactions?commandKey=` on the hub, same contract as the cloud's.                                                                                                                                                         |
+| Release of `offline-sales` | `src/hybrid/rollout-contract.ts`                                                                                                 | The cloud status may now report `offline-sales` as effective. It can be requested for a branch only at PILOT or later (existing stage check), and it only lets a till look for its hub; the hub still needs the authority lease. |
+| Page security rule         | `src/server.ts`                                                                                                                  | The page's Content-Security-Policy now lets it call `127.0.0.1:47821` / `localhost:47821` (it allowed only the print bridge, so a browser would have blocked every hub request).                                                 |
+| Offline page               | `public/pos-offline-sw.js`, `src/lib/pos-offline-shell.ts`, `src/lib/app-context.tsx`, `src/components/auth/OfflineHubStart.tsx` | See [offline page](#offline-page).                                                                                                                                                                                               |
 
 Every screen that uses `useTransactionEngine` follows the same rule, because the hook is the one
 place they send orders, kitchen and bar tickets, bills, payments, refunds, voids, drawer and shift
@@ -80,9 +82,36 @@ flowchart TD
    appears once. Allow the browser's local network prompt if Chrome or Edge shows one (an
    administrator can pre-approve the site through the browser's local network access policy).
 3. Ring a test sale and void it, then check it on another till.
-4. Keep the POS tab open. The page itself still loads from the cloud: during an internet outage an
-   open tab keeps selling through the hub, but a reload cannot load the page until the offline POS
-   shell exists (TD-370-UI-ROUTING).
+4. While online, open each selling page used on that till once (POS, orders, kitchen, bar,
+   pending, receipts, delivery, refunds) so its copy is saved for outages.
+
+## Offline page
+
+So a till can reload, or reopen after a power cut, during an internet outage and keep selling
+through the hub. Only on tills whose branch is released for hub selling and whose hub holds the
+branch; cloud-only tills register nothing and keep nothing, and a till whose branch goes back to
+the cloud removes both parts at its next cloud start.
+
+1. **Copy of the selling pages** (`public/pos-offline-sw.js`, a service worker registered at `/`
+   after a cloud start on a hub till). Selling pages (`/pos`, `/orders`, `/kitchen`, `/bar`,
+   `/pending`, `/receipts`, `/delivery`, `/refunds`): network first, with a 4-second limit, then
+   the saved copy. Hashed build files (`/assets/*`): saved copy first. Icons and manifests:
+   network first. A new Seramet version drops the old version's build files. It never stores or
+   answers `/api/*`, other sites, writes, or any other page.
+2. **Start-up record** (`src/lib/pos-offline-shell.ts`, kept in the browser's IndexedDB): the
+   signed-in person (no tokens) and the restaurant set-up the cloud returned at the last
+   successful start. Used only when the cloud cannot be reached, the record is at most 72 hours
+   old (the hub's offline authorisation period), it is for the restaurant last used in this
+   browser, and the hub on this computer holds the branch. Removed on sign-out and when a
+   sign-in is rejected.
+3. **Who can open it**:
+   - Same tab reloaded (the interactive sign-in is still in the tab): the POS opens as the same
+     person; the hub asks for their PIN if its session ended.
+   - Browser restarted (power cut, tab closed): only the person saved on the till can open it, by
+     entering their PIN, which the hub checks. Anyone else signs in once the internet is back
+     (KI-P6-OFFLINE-START-ONE-PERSON).
+4. When the internet returns, the app checks the session with the cloud and reloads the set-up.
+   A cloud session that expired during the outage sends the person to sign in again, as today.
 
 ## Tested here
 
@@ -97,13 +126,22 @@ flowchart TD
   command lookup, M-Pesa refused as a business rule, cash payments and receipts, a cloud-only
   step refused, supervisor shift close, change notifications; hub stop → RECOVERY → restart.
 - `src/lib/pos-command-recovery.test.ts`: the `target` rule.
+- `src/lib/pos-offline-sw.test.ts` (4): the service worker in a sandbox: saved page and files
+  open offline, an unsaved selling page falls back to the POS page, a new version drops old files,
+  API, other sites, writes and other pages untouched, redirects and errors never saved.
+- `src/lib/pos-offline-shell.test.ts` (8): page and record kept only on hub tills and removed on
+  cloud-only ones; offline start only while the hub holds the branch, not for SHADOW, a stopped
+  hub, an old record, another restaurant, or a restart while the cloud answers.
 
 ## Not tested here (needs a real till)
 
 - A real Chrome or Edge on `https://pos.seramet.co.ke` calling `http://127.0.0.1:47821`
   (Private Network Access preflight, Local Network Access prompt, mixed-content rules).
-- React rendering of the hook in hub modes (the repository has no browser-hook test harness;
-  the rules it calls are tested above) and the browser workflow suite against a hub.
+- React rendering of the hook and the offline start in hub modes (the repository has no
+  browser-hook test harness; the rules they call are tested above) and the browser workflow suite
+  against a hub.
+- The service worker in a real Chrome or Edge: install, the copy surviving a restart, and the
+  page opening with the network cable out.
 - A Windows hub with two terminals, power cut and real printers (R-4).
 
 See [risks](RISKS_AND_BLOCKERS.md) and `docs/KNOWN_ISSUES.md` (KI-P6-HUB-NOT-ON-POS and the
