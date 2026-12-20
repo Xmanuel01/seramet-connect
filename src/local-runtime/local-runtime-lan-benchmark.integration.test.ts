@@ -293,5 +293,6 @@ describe.skipIf(!resultsFile)("branch network measurements", () => {
     };
     writeFileSync(resultsFile!, JSON.stringify(results, null, 2));
     expect(cloudDuringTrading).toBe(0);
-  });
+    // Opt-in measurement: several hundred orders through relays take longer than the default.
+  }, 180_000);
 });

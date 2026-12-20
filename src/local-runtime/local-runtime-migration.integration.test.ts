@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -194,8 +194,31 @@ describe("migrating an existing restaurant", () => {
       "SELECT COUNT(*) AS n FROM inventory_movements WHERE tenant_id = ?",
     );
 
+    const started = performance.now();
     await download();
+    const downloaded = performance.now();
+    const requestsForDownload = methods.length;
     const result = await verify();
+    const verified = performance.now();
+    if (process.env["SERAMET_MIGRATION_BENCHMARK"])
+      writeFileSync(
+        process.env["SERAMET_MIGRATION_BENCHMARK"],
+        JSON.stringify(
+          {
+            measuredAt: new Date().toISOString(),
+            pageSize: 40,
+            downloadMs: Math.round(downloaded - started),
+            verifyMs: Math.round(verified - downloaded),
+            requestsForDownload,
+            requestsForVerification: methods.length - requestsForDownload,
+            tables: result.cloud.tables.length,
+            tableRows: result.cloud.tables.reduce((sum, table) => sum + table.rowCount, 0),
+            workingSetRecords: result.cloud.workingSet.count,
+          },
+          null,
+          2,
+        ),
+      );
 
     expect(result.ok, JSON.stringify(result.mismatches)).toBe(true);
     expect(result.mismatches).toEqual([]);

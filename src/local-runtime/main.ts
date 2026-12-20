@@ -24,6 +24,12 @@ import { createSecretStore } from "@/local-runtime/secret-store";
  *   verify-backup FILE           decrypt and check a backup without touching the database
  *   restore FILE [--accept-loss] restore a backup (service must be stopped)
  *
+ * Phase 6, onboarding an existing restaurant:
+ *   onboard                      run every remaining onboarding step (download, verification
+ *                                against the cloud, connectivity, printers, backup, readiness);
+ *                                resumable; never activates. Exit 1 until eligible.
+ *   verify-migration             compare this hub's data with the cloud again
+ *
  * Phase 5, installer support:
  *   uninstall-check                  exit 3 when this PC holds sales not yet uploaded
  *   verify-install                   check the installed files against BUILD.json
@@ -201,6 +207,73 @@ export async function main(argv = process.argv.slice(2)) {
       );
     } finally {
       lock.release();
+    }
+  }
+
+  // Phase 6 (docs/hybrid/phase-6/ONBOARDING.md): guided onboarding and migration verification.
+  // When the service is running it does the work (it owns the database); otherwise the command
+  // line runs exactly the same steps itself.
+  if (command === "onboard" || command === "verify-migration") {
+    const route = command === "onboard" ? "onboard" : "verify-migration";
+    let held: ReturnType<typeof acquireInstanceLock> | null = null;
+    try {
+      held = acquireInstanceLock(paths.lock);
+    } catch {
+      held = null;
+    }
+    if (!held) {
+      const response = await fetch(
+        `http://127.0.0.1:${config.port}/local/v1/installation/${route}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+          signal: AbortSignal.timeout(30 * 60_000),
+        },
+      );
+      const body = (await response.json()) as Record<string, unknown>;
+      if (!response.ok) process.exitCode = 1;
+      return print(body);
+    }
+    const onboardingCore = createLocalCore({ config, paths, logger, migrationsDirectory, secrets });
+    try {
+      const { createOnboardingRunner } = await import("@/local-runtime/onboarding-runner");
+      const { LocalPrintService } = await import("@/local-runtime/print-service");
+      const { SyncClient } = await import("@/local-runtime/sync-client");
+      const { runBootstrap } = await import("@/local-runtime/bootstrap");
+      const { patientCloud, readOnlyCloud } = await import("@/local-runtime/migration");
+      const client = onboardingCore.cloudClient();
+      const sync = client ? new SyncClient(onboardingCore, client) : null;
+      const runner = createOnboardingRunner({
+        core: onboardingCore,
+        print: new LocalPrintService(onboardingCore),
+        syncOnce: async () => {
+          await sync?.syncOnce();
+        },
+        download: async () => {
+          const baseUrl = onboardingCore.installation()?.cloud_base_url ?? config.cloudBaseUrl;
+          const cloud = baseUrl ? onboardingCore.cloudClient(baseUrl) : null;
+          if (!cloud || !baseUrl) throw new Error("Set cloudBaseUrl in the configuration first");
+          return runBootstrap({
+            database: onboardingCore.database,
+            client: patientCloud(readOnlyCloud(cloud)),
+            cloudBaseUrl: baseUrl,
+            logger,
+            pageSize: config.sync.pageSize,
+          });
+        },
+      });
+      const result =
+        command === "onboard" ? await runner.onboard() : { verification: await runner.verify() };
+      const ok =
+        command === "onboard"
+          ? (result as { eligibleForActivation: boolean }).eligibleForActivation
+          : (result as { verification: { ok: boolean } }).verification.ok;
+      if (!ok) process.exitCode = 1;
+      return print({ ok, ...result });
+    } finally {
+      onboardingCore.close();
+      held.release();
     }
   }
 
