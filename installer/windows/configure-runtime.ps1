@@ -32,7 +32,9 @@ $exe = Join-Path $AppDir "SerametRuntime.exe"
 if (-not (Test-Path $exe)) { throw "SerametRuntime.exe not found in $AppDir" }
 
 $dataDir = Join-Path $env:ProgramData "Seramet\Runtime"
-New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $dataDir "logs") | Out-Null
+# A record of every install, repair and upgrade for support (no secrets are printed here).
+Start-Transcript -Path (Join-Path $dataDir "logs\install.log") -Append | Out-Null
 
 # Data directory ACL: no inheritance; LOCAL SERVICE modify, SYSTEM and Administrators full.
 $acl = New-Object Security.AccessControl.DirectorySecurity
@@ -68,9 +70,23 @@ if (-not (Test-Path $config)) {
   Write-Host "Kept the existing configuration $config."
 }
 
+# Runs the runtime's command line and returns its exit code. Windows PowerShell 5.1 turns a
+# native program's stderr into errors when output is redirected (as the installer does), so
+# errors are judged by the exit code alone here.
+function Invoke-Runtime([string[]]$Arguments) {
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $exe @Arguments 2>&1 | ForEach-Object { "$_" } | Out-Host
+    return $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previous
+  }
+}
+
 # Integrity of what was just installed.
-& $exe verify-install --config $config | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "The installed files do not match this release (verify-install exit $LASTEXITCODE)." }
+$code = Invoke-Runtime @("verify-install", "--config", $config)
+if ($code -ne 0) { throw "The installed files do not match this release (verify-install exit $code)." }
 
 $action = New-ScheduledTaskAction -Execute $exe -Argument "run --config `"$config`"" -WorkingDirectory $AppDir
 $trigger = New-ScheduledTaskTrigger -AtStartup
@@ -98,14 +114,17 @@ do {
   try {
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:47821/local/v1/health" -TimeoutSec 5
     Write-Host "Seramet runtime is running ($($configured.role))."
+    Stop-Transcript | Out-Null
     exit 0
   } catch {
     try {
       $status = Invoke-RestMethod -Uri "http://127.0.0.1:47821/local/v1/terminal/status" -TimeoutSec 5
       Write-Host "Seramet terminal is running."
+      Stop-Transcript | Out-Null
       exit 0
     } catch { }
   }
 } while ((Get-Date) -lt $deadline)
 Write-Warning "The task is registered but the runtime has not answered yet. See $dataDir\logs."
+Stop-Transcript | Out-Null
 exit 0

@@ -18,8 +18,13 @@
 | Remote command abuse                          | Cloud route needs `devices.activate`, full sign-in, branch scope; commands are bounded (none edits money or stock), expire, run once, and are audited on both sides | "remote management from the cloud"                                                 |
 
 Secrets on Windows (device credential, hub key, session pepper, backup key) are sealed with DPAPI
-for LOCAL SERVICE (Phase 3 secret store). The data folder is ACL'd to LOCAL SERVICE, SYSTEM and
-Administrators. Firewall rules open the hub's ports on the **Private** profile only.
+in the **LocalMachine** scope and protected by the data folder's ACL (LOCAL SERVICE, SYSTEM and
+Administrators only). Phase 3 used the CurrentUser scope, which made every secret the service
+created unreadable to an administrator's command line on the same PC and the other way round
+(pairing codes, enrolment and key export run from an administrator prompt); this was found while
+preparing the Windows checks and fixed here (KI-P5-DPAPI-SCOPE). Older CurrentUser secrets are
+still read. DPAPI reads are cached in the process, so the relay does not start PowerShell per
+request. Firewall rules open the hub's ports on the **Private** profile only.
 
 Residual risks: see [known limitations](KNOWN_LIMITATIONS.md) (L5-3 browser devices, L5-6
 certificate rotation).

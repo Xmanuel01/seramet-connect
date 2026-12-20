@@ -1,3 +1,13 @@
+// node:sqlite prints an "experimental" warning on stderr when it loads. Inside the executable it
+// is the product's own database, the warning only alarms people reading install logs, and Windows
+// PowerShell treats stderr as failure in some hosts. Warnings are delivered on the next tick, so
+// replacing the default printer here (synchronously, before that tick) drops only that warning.
+process.removeAllListeners("warning");
+process.on("warning", (warning) => {
+  if (warning.name === "ExperimentalWarning" && /SQLite/.test(warning.message)) return;
+  process.stderr.write(`${warning.name}: ${warning.message}\n`);
+});
+
 import { main } from "@/local-runtime/main";
 
 /**

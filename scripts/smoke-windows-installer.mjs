@@ -2,7 +2,7 @@
 // disposable Windows CI runner (docs/hybrid/phase-5/WINDOWS_INSTALLER.md#automated-checks).
 // It registers a start-up task, writes HKLM keys and firewall rules, so CI only.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
@@ -18,9 +18,48 @@ const dataDir = join(process.env.ProgramData, "Seramet", "Runtime");
 const config = join(dataDir, "runtime.config.json");
 const exe = join(appDir, "SerametRuntime.exe");
 const results = [];
+function diagnose() {
+  // What a support person would look at: the install transcript, the runtime log, and a direct
+  // run of the configuration script with its own output.
+  for (const file of [join(dataDir, "logs", "install.log"), join(dataDir, "logs", "runtime.log")])
+    if (existsSync(file)) console.log(`----- ${file}\n${readFileSync(file, "utf8").slice(-8000)}`);
+  if (existsSync(join(appDir, "configure-runtime.ps1"))) {
+    const direct = spawnSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        join(appDir, "configure-runtime.ps1"),
+        "-AppDir",
+        appDir,
+        "-Role",
+        "hub",
+        "-Environment",
+        "test",
+        "-EnableLan",
+      ],
+      { encoding: "utf8", timeout: 180_000 },
+    );
+    console.log(
+      `----- configure-runtime.ps1 exit ${direct.status}\n${direct.stdout}\n${direct.stderr}`,
+    );
+  }
+  if (existsSync(exe)) {
+    const status = spawnSync(exe, ["status", "--config", config], {
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    console.log(
+      `----- SerametRuntime.exe status exit ${status.status}\n${status.stdout}\n${status.stderr}`,
+    );
+  }
+}
 const step = (name, ok, detail = "") => {
   results.push({ name, ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` - ${detail}` : ""}`);
+  if (!ok) diagnose();
   assert.ok(ok, name);
 };
 const run = (file, args) => spawnSync(file, args, { encoding: "utf8", timeout: 300_000 });

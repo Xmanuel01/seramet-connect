@@ -34,8 +34,12 @@ foreach ($name in @("Seramet hub devices (TCP)", "Seramet hub discovery (UDP)"))
 
 if ($RemoveData -and (Test-Path $dataDir)) {
   if ((Test-Path $exe) -and (Test-Path $config) -and -not $Force) {
-    & $exe uninstall-check --config $config | Out-Host
-    if ($LASTEXITCODE -eq 3) {
+    # Exit code only: PowerShell 5.1 would turn the program's stderr into errors here.
+    $ErrorActionPreference = "Continue"
+    & $exe uninstall-check --config $config 2>&1 | ForEach-Object { "$_" } | Out-Host
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    if ($code -eq 3) {
       Write-Warning "This PC holds sales that have not reached the cloud yet. The data was kept."
       exit 3
     }
