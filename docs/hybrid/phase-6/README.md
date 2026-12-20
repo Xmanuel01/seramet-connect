@@ -3,22 +3,23 @@
 Final phase of the Seramet hybrid programme. Release PR: see the pull request that adds this
 folder (consolidates Phases 1–6 into `main`).
 
-| Deliverable (directive §15)         | Document                                                                         |
-| ----------------------------------- | -------------------------------------------------------------------------------- |
-| 1 Hybrid implementation             | this branch; [architecture](ARCHITECTURE.md)                                     |
-| 2 Consolidated release PR           | the PR                                                                           |
-| 3 Windows 64-bit installer          | artifact of the PR's "Windows runtime installer" check (unsigned)                |
-| 4 Installation and migration guide  | [onboarding](ONBOARDING.md), [migration](MIGRATION.md)                           |
-| 5 Architecture documentation        | [architecture](ARCHITECTURE.md), [operating modes](OPERATING_MODES.md)           |
-| 6 Security certification            | [security](SECURITY_CERTIFICATION.md)                                            |
-| 7 Financial integrity certification | [financial integrity](FINANCIAL_INTEGRITY_CERTIFICATION.md)                      |
-| 8 Performance and cloud resources   | [performance](PERFORMANCE_REPORT.md)                                             |
-| 9 Test results                      | [test results](TEST_RESULTS.md)                                                  |
-| 10 Disaster recovery manual         | [disaster recovery](DISASTER_RECOVERY.md)                                        |
-| 11 Restaurant onboarding            | [onboarding](ONBOARDING.md)                                                      |
-| 12 Deployment and monitoring plan   | [progressive deployment](PROGRESSIVE_DEPLOYMENT.md), [monitoring](MONITORING.md) |
-| 13 Risks and blockers               | [risks](RISKS_AND_BLOCKERS.md)                                                   |
-| 14 Readiness verdict                | [verdict](READINESS_VERDICT.md): **not ready for production activation**         |
+| Deliverable (directive §15)           | Document                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| 1 Hybrid implementation               | this branch; [architecture](ARCHITECTURE.md)                                        |
+| 2 Consolidated release PR             | the PR                                                                              |
+| 3 Windows 64-bit installer            | artifact of the PR's "Windows runtime installer" check (unsigned)                   |
+| 4 Installation and migration guide    | [onboarding](ONBOARDING.md), [migration](MIGRATION.md)                              |
+| 5 Architecture documentation          | [architecture](ARCHITECTURE.md), [operating modes](OPERATING_MODES.md)              |
+| 6 Security certification              | [security](SECURITY_CERTIFICATION.md)                                               |
+| 7 Financial integrity certification   | [financial integrity](FINANCIAL_INTEGRITY_CERTIFICATION.md)                         |
+| 8 Performance and cloud resources     | [performance](PERFORMANCE_REPORT.md)                                                |
+| 9 Test results                        | [test results](TEST_RESULTS.md)                                                     |
+| 10 Disaster recovery manual           | [disaster recovery](DISASTER_RECOVERY.md)                                           |
+| 11 Restaurant onboarding              | [onboarding](ONBOARDING.md)                                                         |
+| 12 Deployment and monitoring plan     | [progressive deployment](PROGRESSIVE_DEPLOYMENT.md), [monitoring](MONITORING.md)    |
+| 13 Risks and blockers                 | [risks](RISKS_AND_BLOCKERS.md)                                                      |
+| 14 Readiness verdict                  | [verdict](READINESS_VERDICT.md): **not ready for production activation**            |
+| Follow-up: cashier screens on the hub | [POS on the hub](POS_HUB_ROUTING.md) (blocker R-1, code done, unverified on a till) |
 
 ## Verification of Phases 1–5 (directive §1)
 
