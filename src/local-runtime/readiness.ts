@@ -1,5 +1,6 @@
 import { checkDatabaseIntegrity, type LocalSqliteDatabase } from "@/local-runtime/database";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
+import { latestMigrationVerification } from "@/local-runtime/migration";
 
 /**
  * Readiness to take transaction authority (docs/hybrid/phase-5/ONBOARDING_EXISTING_RESTAURANTS.md).
@@ -64,6 +65,19 @@ export function assessReadiness(database: LocalSqliteDatabase): {
     detail: sync
       ? `Inbound checkpoint ${sync.inbound_checkpoint}, snapshot taken at ${head}`
       : "No synchronisation checkpoint recorded",
+  });
+  // Phase 6: the hub's copy must have been compared with the cloud's (counts, keys, records and
+  // money totals) and found identical since it was downloaded (src/local-runtime/migration.ts).
+  // A financial or count mismatch therefore blocks transaction authority.
+  const verification = latestMigrationVerification(database);
+  checks.push({
+    id: "MIGRATION_VERIFIED",
+    ok: Boolean(verification?.ok) && Number(verification?.cloud_head ?? -1) >= head,
+    detail: !verification
+      ? "The downloaded data has not been compared with the cloud yet"
+      : verification.ok
+        ? `Matched the cloud at ${verification.verified_at}`
+        : `The last comparison with the cloud found ${verification.mismatches} difference(s)`,
   });
   return { ready: checks.every((check) => check.ok), checks };
 }

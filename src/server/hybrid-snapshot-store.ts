@@ -14,6 +14,11 @@ import { D1AuthoritativeTransactionRepository } from "@/server/database/authorit
 import type { D1Database } from "@/server/database/d1";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import { SyncProtocolError, type SyncDeviceContext } from "@/server/hybrid-sync-store";
+import {
+  collectMigrationVerification,
+  ingestedCommandCount,
+  MigrationVerificationError,
+} from "@/server/hybrid-migration-verification";
 
 /**
  * Hybrid Phase 3 bootstrap snapshot reads (docs/hybrid/phase-3/SYNC_CLIENT.md). Read-only: the
@@ -184,5 +189,31 @@ export async function readSnapshotRecordsByKey(
     const repository = new D1AuthoritativeTransactionRepository(scoped);
     const rows = await repository.loadBranchRowsByKey(device.tenantId, device.branchId, refs);
     return { head, records: rows.map(toSnapshotRecord) };
+  });
+}
+
+/**
+ * Hybrid Phase 6 migration verification (docs/hybrid/phase-6/MIGRATION.md): the cloud's evidence
+ * for the installation's scope at `asOf`, read in one transaction with the stream head, plus the
+ * number of this installation's commands the cloud has ingested. Read-only.
+ */
+export async function snapshotVerification(db: D1Database, device: SyncDeviceContext, asOf: Date) {
+  return consistentRead(db, async (scoped) => {
+    const head = await streamHead(scoped, device.tenantId);
+    try {
+      const verification = await collectMigrationVerification(
+        scoped,
+        { tenantId: device.tenantId, branchId: device.branchId, head },
+        asOf,
+      );
+      return {
+        verification,
+        ingestedCommands: await ingestedCommandCount(scoped, device.tenantId, device.deviceId),
+      };
+    } catch (error) {
+      if (error instanceof MigrationVerificationError)
+        throw new SyncProtocolError(413, error.code, error.message);
+      throw error;
+    }
   });
 }

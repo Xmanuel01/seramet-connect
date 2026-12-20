@@ -1,3 +1,4 @@
+import { bootstrapVerified } from "@/testing/verified-bootstrap";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +10,6 @@ import { setConfigurationRepositoryForTests } from "@/platform/repositories/conf
 import { configureTransactionRecordIdNamespace } from "@/lib/transaction-engine";
 import { parseRuntimeConfig } from "@/local-runtime/config";
 import { createLocalCore, CREDENTIAL_SECRET } from "@/local-runtime/core";
-import { runBootstrap } from "@/local-runtime/bootstrap";
 import { silentLogger } from "@/local-runtime/logger";
 import { resolveRuntimePaths } from "@/local-runtime/paths";
 import { createSecretStore } from "@/local-runtime/secret-store";
@@ -74,7 +74,7 @@ describe("resource measurement", () => {
         secrets: createSecretStore(paths.secrets, { protection: "file-permissions" }),
       });
       core.secrets.set(CREDENTIAL_SECRET, cloud.credential);
-      await runBootstrap({
+      await bootstrapVerified(core, {
         database: core.database,
         client: core.cloudClient(CLOUD_URL)!,
         cloudBaseUrl: CLOUD_URL,

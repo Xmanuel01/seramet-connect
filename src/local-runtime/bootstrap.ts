@@ -175,7 +175,7 @@ export type BootstrapResult = {
  */
 export async function runBootstrap(input: {
   database: LocalSqliteDatabase;
-  client: CloudClient;
+  client: Pick<CloudClient, "request">;
   cloudBaseUrl: string;
   logger: RuntimeLogger;
   pageSize?: number;
@@ -322,7 +322,7 @@ export async function runBootstrap(input: {
 
 async function finishBootstrap(input: {
   database: LocalSqliteDatabase;
-  client: CloudClient;
+  client: Pick<CloudClient, "request">;
   tenantId: string;
   branchId: string;
   deviceId: string;

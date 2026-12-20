@@ -29,6 +29,9 @@ import type { RuntimePaths } from "@/local-runtime/paths";
 import { LocalPrintService, type PrintTransport } from "@/local-runtime/print-service";
 import type { SecretStore } from "@/local-runtime/secret-store";
 import { SyncClient } from "@/local-runtime/sync-client";
+import { readOnlyCloud } from "@/local-runtime/migration";
+import type { PrinterProbe } from "@/local-runtime/onboarding";
+import { createOnboardingRunner } from "@/local-runtime/onboarding-runner";
 import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
 
 /**
@@ -62,6 +65,8 @@ export async function startRuntime(input: {
   fetch?: typeof fetch;
   secrets?: SecretStore;
   printTransport?: PrintTransport;
+  /** Phase 6 onboarding printer check (tests replace the network probe). */
+  printerProbe?: PrinterProbe;
   /** Background timers off (tests drive sync and printing explicitly). */
   background?: boolean;
 }): Promise<RunningRuntime> {
@@ -149,7 +154,7 @@ export async function startRuntime(input: {
     local.transactions.delegator = commandDelegator(client, () => void syncClient?.syncOnce());
     return uploadClient;
   };
-  const bootstrap = async () => {
+  const download = async () => {
     const baseUrl = local.installation()?.cloud_base_url ?? local.config.cloudBaseUrl;
     const client = baseUrl ? local.cloudClient(baseUrl) : null;
     if (!client || !local.secrets.get(CREDENTIAL_SECRET))
@@ -157,13 +162,29 @@ export async function startRuntime(input: {
     const result = await local.queue.run(() =>
       runBootstrap({
         database: local.database,
-        client,
+        // Phase 6: the download only reads from the cloud (src/local-runtime/migration.ts).
+        client: readOnlyCloud(client),
         cloudBaseUrl: baseUrl!,
         logger: local.logger,
         pageSize: local.config.sync.pageSize,
       }),
     );
     await local.transactions.loadConfiguration(true);
+    return result;
+  };
+  // Phase 6: the download is followed by its verification against the cloud; a failure is
+  // recorded and blocks transaction authority (readiness), and the data stays for review.
+  const onboarding = createOnboardingRunner({
+    core: local,
+    print,
+    syncOnce: async () => {
+      await sync()?.syncOnce();
+    },
+    download,
+    ...(input.printerProbe ? { printerProbe: input.printerProbe } : {}),
+  });
+  const bootstrap = async () => {
+    const result = await onboarding.bootstrapAndVerify();
     if (input.background !== false && local.config.sync.enabled) {
       sync()?.start();
       upload()?.start();
@@ -208,6 +229,8 @@ export async function startRuntime(input: {
     sync,
     upload,
     bootstrap,
+    onboard: onboarding.onboard,
+    verifyMigration: onboarding.verify,
     ...(lanContext ? { lan: lanContext } : {}),
     // Event-driven printing and upload after each commit; tests drive both explicitly.
     onCommitted: () => {

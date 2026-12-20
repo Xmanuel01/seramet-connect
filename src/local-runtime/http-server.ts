@@ -13,6 +13,8 @@ import { LOCAL_API_VERSION, LOCAL_RUNTIME_VERSION } from "@/local-runtime/config
 import { CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
 import { diagnostics } from "@/local-runtime/diagnostics";
 import { assessReadiness } from "@/local-runtime/readiness";
+import { latestMigrationVerification } from "@/local-runtime/migration";
+import { onboardingState } from "@/local-runtime/onboarding";
 import type { LocalPrintService } from "@/local-runtime/print-service";
 import { QueueFullError } from "@/local-runtime/serial-queue";
 import type { SyncClient } from "@/local-runtime/sync-client";
@@ -62,6 +64,9 @@ type Context = {
   sync?: () => SyncClient | null;
   upload?: () => UploadClient | null;
   bootstrap: () => Promise<unknown>;
+  /** Phase 6: guided onboarding and migration verification (run on the hub only). */
+  onboard?: () => Promise<unknown>;
+  verifyMigration?: () => Promise<unknown>;
   onCommitted: () => void;
   subscribers: Set<ServerResponse>;
 };
@@ -166,6 +171,24 @@ const routes: Record<string, Route> = {
     ok: true,
     result: await context.bootstrap(),
   }),
+
+  // Phase 6 (docs/hybrid/phase-6/ONBOARDING.md): every remaining onboarding step, resumable.
+  "POST installation/onboard": async (_request, _url, _body, context) => {
+    if (!context.onboard) throw new HttpError(409, "NOT_AVAILABLE", "Onboarding is not available");
+    return { ok: true, onboarding: await context.onboard() };
+  },
+
+  "GET installation/onboarding": async (_request, _url, _body, { core }) => ({
+    ok: true,
+    onboarding: onboardingState(core.database),
+    migration: latestMigrationVerification(core.database) ?? null,
+  }),
+
+  "POST installation/verify-migration": async (_request, _url, _body, context) => {
+    if (!context.verifyMigration)
+      throw new HttpError(409, "NOT_AVAILABLE", "Migration verification is not available");
+    return { ok: true, verification: await context.verifyMigration() };
+  },
 
   "GET auth/staff": async (_request, _url, _body, { core }) => ({
     ok: true,
@@ -607,7 +630,13 @@ export type LocalHttpServer = {
  * Routes a branch device may never call over the network: setting up the hub itself is done on
  * the hub (loopback) only.
  */
-const LOOPBACK_ONLY = new Set(["POST installation/enroll", "POST installation/bootstrap"]);
+const LOOPBACK_ONLY = new Set([
+  "POST installation/enroll",
+  "POST installation/bootstrap",
+  "POST installation/onboard",
+  "GET installation/onboarding",
+  "POST installation/verify-migration",
+]);
 /** Routes that only answer on the branch network. */
 const LAN_ONLY = new Set(["POST lan/pair", "GET lan/self"]);
 /** Manager routes: on the network only from a SUPERVISOR device (permissions still apply). */

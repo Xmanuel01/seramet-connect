@@ -1,3 +1,4 @@
+import { bootstrapVerified } from "@/testing/verified-bootstrap";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -6,7 +7,6 @@ import { setConfigurationRepositoryForTests } from "@/platform/repositories/conf
 import { configureTransactionRecordIdNamespace } from "@/lib/transaction-engine";
 import { parseRuntimeConfig } from "@/local-runtime/config";
 import { createLocalCore, CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
-import { runBootstrap } from "@/local-runtime/bootstrap";
 import { silentLogger } from "@/local-runtime/logger";
 import { resolveRuntimePaths } from "@/local-runtime/paths";
 import { createSecretStore } from "@/local-runtime/secret-store";
@@ -54,7 +54,7 @@ afterEach(() => {
 
 describe("local runtime core", () => {
   it("bootstraps a branch, signs in offline and sells for cash under local authority", async () => {
-    const result = await runBootstrap({
+    const result = await bootstrapVerified(core, {
       database: core.database,
       client: core.cloudClient(CLOUD_URL)!,
       cloudBaseUrl: CLOUD_URL,

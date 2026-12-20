@@ -1,3 +1,4 @@
+import { bootstrapVerified } from "@/testing/verified-bootstrap";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,7 +13,6 @@ import {
 import type { ServerActor } from "@/lib/seramet-auth";
 import { parseRuntimeConfig } from "@/local-runtime/config";
 import { createLocalCore, CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
-import { runBootstrap } from "@/local-runtime/bootstrap";
 import { checkDatabaseIntegrity } from "@/local-runtime/database";
 import { silentLogger } from "@/local-runtime/logger";
 import { resolveRuntimePaths } from "@/local-runtime/paths";
@@ -110,7 +110,7 @@ beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), "seramet-runtime-day-"));
   core = openCore();
   core.secrets.set(CREDENTIAL_SECRET, cloud.credential);
-  await runBootstrap({
+  await bootstrapVerified(core, {
     database: core.database,
     client: core.cloudClient(CLOUD_URL)!,
     cloudBaseUrl: CLOUD_URL,

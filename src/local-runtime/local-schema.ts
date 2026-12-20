@@ -4,7 +4,7 @@
  * repository's own migrations so the shared transaction repository runs on the same tables.
  * Each version runs in one transaction; an interrupted migration leaves the previous version.
  */
-export const LOCAL_SCHEMA_VERSION = 3;
+export const LOCAL_SCHEMA_VERSION = 4;
 
 export const localMigrations: ReadonlyArray<{ version: number; name: string; sql: string }> = [
   {
@@ -344,6 +344,37 @@ CREATE TABLE local_remote_commands (
   result_json TEXT,
   acknowledged_at TEXT
 );
+`,
+  },
+  {
+    version: 4,
+    name: "migration_and_onboarding",
+    // Hybrid Phase 6 (docs/hybrid/phase-6/MIGRATION.md, ONBOARDING.md). Additive.
+    sql: `
+-- Each guided onboarding step of this installation, so an interrupted onboarding resumes at the
+-- first unfinished step and a manager sees which step failed and why.
+CREATE TABLE local_onboarding_steps (
+  step TEXT PRIMARY KEY,
+  status TEXT NOT NULL CHECK (status IN ('RUNNING','PASSED','FAILED','WARNING')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT,
+  completed_at TEXT,
+  detail_json TEXT
+);
+
+-- Evidence that the hub's copy of the restaurant matched the cloud's: one row per verification
+-- run, kept as the migration's audit record. Readiness for authority needs a passing row.
+CREATE TABLE local_migration_verifications (
+  id TEXT PRIMARY KEY,
+  verified_at TEXT NOT NULL,
+  as_of TEXT NOT NULL,
+  cloud_head INTEGER NOT NULL,
+  local_checkpoint INTEGER NOT NULL,
+  ok INTEGER NOT NULL CHECK (ok IN (0,1)),
+  mismatches INTEGER NOT NULL,
+  report_json TEXT NOT NULL
+);
+CREATE INDEX local_migration_verifications_recent ON local_migration_verifications (verified_at);
 `,
   },
 ];

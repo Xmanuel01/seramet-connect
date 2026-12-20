@@ -43,7 +43,11 @@ import {
   readSnapshotRecordsByKey,
   readSnapshotTable,
   snapshotManifest,
+  snapshotVerification,
 } from "@/server/hybrid-snapshot-store";
+
+/** How far a verification's `asOf` may be from the cloud's clock (a protocol bound). */
+const verificationClockWindowMs = 15 * 60_000;
 import { recordRefsSchema, snapshotLimits } from "@/hybrid/snapshot-contract";
 import {
   commandBatchSchema,
@@ -110,6 +114,8 @@ const deviceRoutes = new Set([
   "snapshot/table",
   "snapshot/records",
   "snapshot/records/by-key",
+  // Hybrid Phase 6: migration verification evidence (read-only).
+  "snapshot/verification",
   // Hybrid Phase 4: ingestion, authority, inbox, payment references, reconciliation.
   "commands",
   "commands/delegate",
@@ -301,6 +307,20 @@ async function handleDeviceRoute(
         limit: integerParam(url, "limit", snapshotLimits.maxTablePage, snapshotLimits.maxTablePage),
       })),
     });
+  }
+
+  if (route === "snapshot/verification") {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+    // Both sides must evaluate the working set at the same instant; the hub picks it and the
+    // cloud accepts only an instant close to its own clock (no arbitrary historical scans).
+    const raw = url.searchParams.get("asOf");
+    const asOf = raw === null ? now : new Date(raw);
+    if (
+      Number.isNaN(asOf.getTime()) ||
+      Math.abs(asOf.getTime() - now.getTime()) > verificationClockWindowMs
+    )
+      throw new SyncProtocolError(400, "INVALID_REQUEST", "asOf must be close to the current time");
+    return respond({ ok: true, ...(await snapshotVerification(db, device, asOf)) });
   }
 
   if (route === "snapshot/records") {

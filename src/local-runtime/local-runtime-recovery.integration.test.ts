@@ -1,3 +1,4 @@
+import { bootstrapVerified } from "@/testing/verified-bootstrap";
 import {
   copyFileSync,
   mkdirSync,
@@ -19,7 +20,6 @@ import {
 import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { parseRuntimeConfig } from "@/local-runtime/config";
 import { createLocalCore, CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
-import { runBootstrap } from "@/local-runtime/bootstrap";
 import { createBackup, restoreBackup, verifyBackupFile } from "@/local-runtime/backup";
 import {
   DatabaseCorruptionError,
@@ -59,7 +59,7 @@ function openCore(overrides: Record<string, unknown> = {}) {
 }
 
 async function bootstrap() {
-  return runBootstrap({
+  return bootstrapVerified(core, {
     database: core.database,
     client: core.cloudClient(CLOUD_URL)!,
     cloudBaseUrl: CLOUD_URL,
