@@ -16,6 +16,12 @@ param(
   [string]$TaskName = "Seramet Local Runtime"
 )
 $ErrorActionPreference = "Stop"
+# A PowerShell 7 module path inherited from the calling process breaks Windows PowerShell's own
+# modules (Set-Acl, ScheduledTasks: "type data already present"). Use this host's own path.
+$env:PSModulePath = @(
+  (Join-Path $env:ProgramFiles "WindowsPowerShell\Modules"),
+  (Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\Modules")
+) -join ";"
 $dataDir = Join-Path $env:ProgramData "Seramet\Runtime"
 $config = Join-Path $dataDir "runtime.config.json"
 $exe = Join-Path $AppDir "SerametRuntime.exe"

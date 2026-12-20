@@ -166,7 +166,9 @@ export function authenticodeStatus(path: string) {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "$s = Get-AuthenticodeSignature -LiteralPath $env:SERAMET_UPDATE_FILE; " +
+        // Windows PowerShell's own module path (a PowerShell 7 path breaks its Security module).
+        '$env:PSModulePath = "$env:ProgramFiles\\WindowsPowerShell\\Modules;$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\Modules"; ' +
+          "$s = Get-AuthenticodeSignature -LiteralPath $env:SERAMET_UPDATE_FILE; " +
           "[Console]::Out.Write((@{status=[string]$s.Status; subject=$s.SignerCertificate.Subject} | ConvertTo-Json -Compress))",
       ],
       { env: { ...process.env, SERAMET_UPDATE_FILE: path }, timeout: 60_000 },
