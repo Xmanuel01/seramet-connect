@@ -132,9 +132,11 @@ Branch `feature/hybrid-phase-4-bidirectional-sync`, based on #370. Details:
 Branch `feature/hybrid-phase-3-local-runtime`. Details:
 [Phase 3 certification](hybrid/phase-3/CERTIFICATION.md#known-limitations).
 
-- **TD-370-UI-ROUTING** — open / Phase 4, high. Wire `src/lib/hybrid-execution-router.ts` into the
-  POS request layer and serve an offline POS shell (client build or service worker). Acceptance:
-  an offline E2E run from the real screens against the local runtime.
+- **TD-370-UI-ROUTING** — code done 2026-12-20, open until verified in a real browser, high. The
+  router is wired into the POS request layer (`src/lib/hybrid-hub-client.ts`) and hub tills keep
+  an offline copy of the selling pages with an offline start
+  ([POS on the hub](hybrid/phase-6/POS_HUB_ROUTING.md#offline-page)). Acceptance still needed: an
+  offline E2E run from the real screens against the local runtime (KI-P6-POS-HUB-BROWSER).
 - **TD-370-WINDOWS-CERT** — open / before pilot, high. Run the service scripts, ACLs, DPAPI, spooler
   and USB printing on Windows 10/11 x64 till hardware; power-loss drill. Acceptance: recorded run.
 - **TD-370-MEMORY** — open / before pilot, medium. RSS 176–180 MiB after 300 open orders (idle about

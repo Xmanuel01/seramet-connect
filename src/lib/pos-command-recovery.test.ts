@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearPendingPosCommand,
+  pendingCommandTarget,
+  setPendingPosCommandTarget,
   updatePendingPosCommandRevision,
   preparePosCommand,
   readPendingPosCommand,
@@ -77,5 +79,23 @@ describe("uncertain POS command recovery", () => {
     expect(readPendingPosCommand(scope)).toEqual(first.pending);
     clearPendingPosCommand(scope, first.pending.key);
     expect(readPendingPosCommand(scope)).toBeNull();
+  });
+  it("remembers where an unconfirmed command was sent and never moves it", async () => {
+    const records = fixture();
+    const scope = "tenant:west:actor:device";
+    const first = await preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-one"), 4);
+    // Markers written before the hub existed were sent to the cloud.
+    expect(pendingCommandTarget(first.pending)).toBe("CLOUD");
+    setPendingPosCommandTarget(scope, first.pending.key, "LOCAL");
+    const resumed = await preparePosCommand(scope, "upsertAndSendKitchen", draft("meal-one"), 4);
+    expect(resumed.resumed).toBe(true);
+    expect(pendingCommandTarget(resumed.pending)).toBe("LOCAL");
+    expect(() => setPendingPosCommandTarget(scope, first.pending.key, "CLOUD")).toThrow(
+      /sent elsewhere/,
+    );
+    // A tampered target is not trusted.
+    const [key, value] = [...records.entries()][0]!;
+    records.set(key, JSON.stringify({ ...JSON.parse(value), target: "ELSEWHERE" }));
+    expect(() => readPendingPosCommand(scope)).toThrow(/manager review/);
   });
 });

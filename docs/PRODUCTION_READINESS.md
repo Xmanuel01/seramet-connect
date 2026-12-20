@@ -316,7 +316,8 @@ Keep #353 unchanged and retarget this work to main after that release.
   Phase 4 0048 → **0049**, Phase 5 0049 → **0050** (`CURRENT_SCHEMA_VERSION` 50). Entries above
   that name 0047–0049 for the hybrid migrations mean these files. They need an owner-dispatched
   release after a Postgres staging run (TD-P6-STAGING).
-- Pilot blockers: KI-P6-HUB-NOT-ON-POS, KI-P5-WINDOWS-INSTALLER-UNVERIFIED (on-site till drill).
+- Pilot blockers: KI-P6-HUB-NOT-ON-POS (code done 2026-12-20; real browser and till check open,
+  KI-P6-POS-HUB-BROWSER), KI-P5-WINDOWS-INSTALLER-UNVERIFIED (on-site till drill).
 - Verdict: [not ready for production activation](hybrid/phase-6/READINESS_VERDICT.md).
 
 ### PR-367 — Mobile delivery verification

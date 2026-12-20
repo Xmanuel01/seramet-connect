@@ -239,9 +239,12 @@ async function secureResponse(response: Response, env: SerametEnv, api: boolean)
 
         headers.delete("content-length");
 
+        // connect-src: the till's print bridge (48777) and the Seramet branch service (47821,
+        // hub or terminal relay, docs/hybrid/phase-6/POS_HUB_ROUTING.md). Loopback only.
+
         headers.set(
           "content-security-policy",
-          `default-src 'self'; base-uri 'self'; frame-ancestors 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' http://127.0.0.1:48777 http://localhost:48777`,
+          `default-src 'self'; base-uri 'self'; frame-ancestors 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' http://127.0.0.1:48777 http://localhost:48777 http://127.0.0.1:47821 http://localhost:47821`,
         );
 
         return new Response(securedHtml, {
@@ -253,7 +256,7 @@ async function secureResponse(response: Response, env: SerametEnv, api: boolean)
 
       headers.set(
         "content-security-policy",
-        "default-src 'self'; base-uri 'self'; frame-ancestors 'self'; object-src 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' http://127.0.0.1:48777 http://localhost:48777",
+        "default-src 'self'; base-uri 'self'; frame-ancestors 'self'; object-src 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' http://127.0.0.1:48777 http://localhost:48777 http://127.0.0.1:47821 http://localhost:47821",
       );
     }
   }

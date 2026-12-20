@@ -1,4 +1,5 @@
 import { GuestOrderReview } from "@/components/app/GuestOrderReview";
+import { HubSignInDialog } from "@/components/app/HubSignInDialog";
 import { clearInteractiveSignIn, revokeAllBrowserSessions } from "@/lib/auth-client";
 import { emptyRecords } from "@/lib/empty-records";
 import { useAttendanceDelays } from "@/hooks/use-attendance-delays";
@@ -1321,6 +1322,7 @@ export function AppShell({
         </Dialog>
 
         <GuestOrderReview />
+        <HubSignInDialog />
         {bare ? (
           <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>
         ) : (

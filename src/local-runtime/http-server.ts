@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { TransactionEngine } from "@/lib/transaction-engine";
 import { permissions } from "@/platform/permissions";
+import { posDraftActions } from "@/lib/transaction-branch-scope";
 import { readOperationalMenuCatalog } from "@/server/menu-catalog-read";
 import { LocalAuthError } from "@/local-runtime/auth";
 import { AuthorityError } from "@/local-runtime/authority";
@@ -251,6 +252,45 @@ const routes: Record<string, Route> = {
 
   "GET transactions": async (request, url, _body, { core }) => {
     const actor = actorOf(core, request);
+    const commandKey = url.searchParams.get("commandKey");
+    if (commandKey !== null) {
+      // Did this person's order command reach this hub? Same contract as the cloud's lookup, so
+      // a till checks an unconfirmed order where it was sent before anyone re-enters it.
+      if (!/^command:[a-f0-9-]{36}$/i.test(commandKey))
+        throw new HttpError(400, "INVALID_REQUEST", "A valid command key is required");
+      if (
+        !actor.permissions.includes(permissions.ordersView) &&
+        !actor.permissions.includes(permissions.ordersCreate)
+      )
+        throw new HttpError(403, "PERMISSION_DENIED", "Order access is required");
+      const row = core.database.get<{
+        action: string;
+        new_revision: number;
+        receipt: string | null;
+      }>(
+        `SELECT action, new_revision,
+                CASE WHEN length(response_json) <= 4096 THEN response_json ELSE NULL END AS receipt
+         FROM mutation_commits WHERE tenant_id=? AND idempotency_key=? AND actor_id=?`,
+        actor.tenantId,
+        commandKey,
+        actor.id,
+      );
+      if (!row || !posDraftActions.has(row.action)) return { ok: true, outcome: "UNCONFIRMED" };
+      let receipt: { orderId?: unknown; branchId?: unknown } = {};
+      try {
+        receipt = JSON.parse(row.receipt ?? "{}") as typeof receipt;
+      } catch {
+        receipt = {};
+      }
+      return {
+        ok: true,
+        outcome: "COMMITTED",
+        revision: row.new_revision,
+        ...(receipt.branchId === actor.branchId && typeof receipt.orderId === "string"
+          ? { orderId: receipt.orderId }
+          : {}),
+      };
+    }
     const { state, revision } = await core.transactions.readState(actor);
     const known = url.searchParams.get("knownRevision");
     if (known !== null && /^\d+$/.test(known) && Number(known) === revision)

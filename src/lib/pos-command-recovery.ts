@@ -12,6 +12,13 @@ export type PendingPosCommand = {
   digest: string;
   revision: number;
   lineIds: string[];
+  /**
+   * Where the first attempt went: the cloud or the branch hub. A command whose outcome is
+   * unconfirmed is only ever retried, and checked, where it was first sent
+   * (docs/hybrid/phase-3/FRONTEND_ROUTING.md). Absent on markers written before the hub existed,
+   * which were all sent to the cloud.
+   */
+  target?: "CLOUD" | "LOCAL";
 };
 
 const prefix = "seramet.pos.pending-command.v1:";
@@ -31,7 +38,8 @@ export function readPendingPosCommand(scope: string): PendingPosCommand | null {
     pending.revision < 0 ||
     !Array.isArray(pending.lineIds) ||
     pending.lineIds.length > 500 ||
-    !pending.lineIds.every((id) => typeof id === "string" && id.length <= 256)
+    !pending.lineIds.every((id) => typeof id === "string" && id.length <= 256) ||
+    (pending.target !== undefined && pending.target !== "CLOUD" && pending.target !== "LOCAL")
   )
     throw new Error(
       "An unresolved POS command needs manager review before this till can send another order.",
@@ -50,6 +58,22 @@ export function updatePendingPosCommandRevision(scope: string, key: string, revi
     throw new Error("The previous order recovery reference changed.");
   window.sessionStorage.setItem(storageKey(scope), JSON.stringify({ ...pending, revision }));
 }
+
+/** Records where the command is about to be sent, before the first send. */
+export function setPendingPosCommandTarget(scope: string, key: string, target: "CLOUD" | "LOCAL") {
+  const pending = readPendingPosCommand(scope);
+  if (!pending || pending.key !== key)
+    throw new Error("The previous order recovery reference changed.");
+  if (pending.target === target) return pending;
+  if (pending.target)
+    throw new Error("The previous order was sent elsewhere. Check it there before retrying.");
+  const next = { ...pending, target };
+  window.sessionStorage.setItem(storageKey(scope), JSON.stringify(next));
+  return next;
+}
+
+/** Where an unconfirmed command must be retried and checked. */
+export const pendingCommandTarget = (pending: PendingPosCommand) => pending.target ?? "CLOUD";
 
 type DraftPayload = { draft?: { lines?: { id: string; productId?: string; sentAt?: string }[] } };
 
