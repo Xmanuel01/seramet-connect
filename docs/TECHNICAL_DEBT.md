@@ -56,3 +56,126 @@ acknowledgement against sandbox state and reconcile before issuing a new action.
 
 2026-12-15 ([#335](https://github.com/Xmanuel01/seramet-connect/issues/335)):
 **TD-335-order-update-line-defaults** (medium, open) — [integration-runtime.ts processIncomingOrderUpdate](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/runtime/integration-runtime.ts) gives lines added by a provider update category "External order" and station "MAIN KITCHEN" when no existing line matches, instead of the catalogue item's own station. Now reachable from Uber fulfilment resolutions. Remediation: resolve station and category from the catalogue; acceptance: added line routes to the item's configured station.
+
+## Hybrid Phase 2 follow-up — PR #366 (2026-12-19)
+
+Inspected at `33696189` (branch `feature/hybrid-phase-2-cloud-event-foundation`). Details:
+[Phase 2 certification](hybrid/phase-2/CERTIFICATION.md#known-limitations-and-risks).
+
+- **TD-366-EVENT-COVERAGE** — open / Phase 3, medium. Domain events are derived only from the
+  authoritative transaction commit (`persistState`). Configuration tables, procurement
+  (requisitions, supplier invoices, returns, settlements), prep and cookbook tables,
+  `period_closes` and integration acknowledgements are written elsewhere and publish no event;
+  configuration is signalled by the per-restaurant configuration revision on `GET status`.
+  Remediation: when a Phase 3 projection needs one of them, insert its events in that module's
+  own transaction using the read-model stream counter. Acceptance: atomicity and ordering tests
+  equivalent to `hybrid-sync-api.test.ts` for that module.
+- **TD-366-SYNC-BUDGET** — open / Phase 3 pilot, medium. An enrolled installation costs about 870
+  statements a day when idle (derived from code: authentication, rate limit and a five-minute
+  `last_seen_at` write per poll at a five-minute backoff). Not measured with a real client.
+  Remediation: measure during the pilot against the Hyperdrive budget (PRR-312); consider a
+  short per-isolate authentication cache. Acceptance: measured daily statements per installation.
+- **TD-366-SEQUENCE-WIDTH** — open, low. `domain_events.sequence` and
+  `tenant_state_read_models.event_sequence` are `INTEGER` like the existing revision columns
+  (2^31 per restaurant). Widen to `BIGINT` with driver handling before any restaurant nears 10^9
+  events.
+- Updates: TD-356-edge-recovery's "Phase 2" (Windows companion) is now Phase 3 after the owner's
+  2026-12-19 renumbering. TD-356-pg-runtime-role also applies to the three Phase 2 tables. The new
+  sync endpoints have their own rate limits; TD-356-admin-rate-limit (rollout PUT) is unchanged.
+
+## Hybrid Phase 5 follow-up — branch network and Windows installer (2026-12-20)
+
+See [Phase 5 limitations](hybrid/phase-5/KNOWN_LIMITATIONS.md).
+
+- **TD-P5-CERT-ROTATION** — open, medium. The hub certificate (825 days) has no overlapping
+  rotation; replacing it means pairing every device again.
+- **TD-P5-PHONE-DEVICES** — open, high for waiter phones. No pinned pairing path for phones or
+  browser-only devices (KI-P5-WAITER-PHONES).
+- **TD-P5-PAIRING-THROTTLE** — open, low. Pairing lockout is in memory per address.
+- **TD-P5-AZURE-SIGNING-ENV** — open, low. The signed workflow job passes PFX variables only; add
+  the Azure Trusted Signing variables if that route is chosen.
+- **TD-P5-RELAY-STREAMS** — open, low. The relay opens one hub stream per subscriber; fan-out on the
+  terminal would save hub sockets for terminals with many screens.
+- **TD-P6-POSTGRES-VERIFY** — open, medium. The migration verification query and Phase 4
+  ingestion have run only on the SQLite adapter; run them on Postgres (staging) before production.
+- **TD-P6-STAGING** — open, high before production migrations. Staging (`seramet-staging`) is paused;
+  Supabase CPU, Hyperdrive queries and Worker requests under hybrid load are unmeasured.
+- **TD-P6-ALERT-DELIVERY** — open, low. Phase 6 alerts are computed on request; critical ones are not
+  pushed (candidate: the daily summary e-mail).
+- **TD-P6-HUB-DB-ENCRYPTION** — open, medium for selling to others. The hub database file is protected
+  by the folder ACL, not encrypted at rest (backups are).
+- **TD-P6-CREDENTIAL-SCREEN** — open, high for non-technical onboarding. No screen creates a hub's
+  installation credential; it is API-only.
+
+## Hybrid Phase 4 follow-up — bidirectional sync (2026-12-19)
+
+Branch `feature/hybrid-phase-4-bidirectional-sync`, based on #370. Details:
+[Phase 4 known limitations](hybrid/phase-4/KNOWN_LIMITATIONS.md).
+
+- **TD-P4-POSTGRES-INGEST** — open / before activation, high. Run the full ingestion and
+  operations-store path on staging PostgreSQL (only the writer guard and grant are covered by
+  the PGlite test).
+- **TD-P4-RECON-LOAD** — open, medium. Cloud reconciliation loads the tenant's full state for the
+  day; replace with bounded per-branch, per-date queries.
+- **TD-P4-RETENTION** — open, medium. No pruning for `hybrid_ingested_commands`,
+  `hybrid_device_inbox` and uploaded till outbound rows; decide retention with the statutory
+  period.
+- **TD-P4-BATCH-POISON** — open, low. A schema-invalid command refuses its whole batch; add a
+  per-command dead letter on the till.
+- **TD-P4-REPLAY-COST** — open, medium. Replay costs ~46 statements per command against ~38 in
+  cloud-only mode (SQLite count); measure on Postgres/Hyperdrive and trim ingestion bookkeeping.
+- **TD-P4-UPLOAD-PRIORITY** — open, low. Uploads are strictly ordered; no priority classes.
+- TD-370-UI-ROUTING, TD-370-WINDOWS-CERT, TD-370-MEMORY and TD-370-WORKING-SET stay open (Phase 5).
+
+## Hybrid Phase 3 follow-up — PR #370 (2026-12-19)
+
+Branch `feature/hybrid-phase-3-local-runtime`. Details:
+[Phase 3 certification](hybrid/phase-3/CERTIFICATION.md#known-limitations).
+
+- **TD-370-UI-ROUTING** — open / Phase 4, high. Wire `src/lib/hybrid-execution-router.ts` into the
+  POS request layer and serve an offline POS shell (client build or service worker). Acceptance:
+  an offline E2E run from the real screens against the local runtime.
+- **TD-370-WINDOWS-CERT** — open / before pilot, high. Run the service scripts, ACLs, DPAPI, spooler
+  and USB printing on Windows 10/11 x64 till hardware; power-loss drill. Acceptance: recorded run.
+- **TD-370-MEMORY** — open / before pilot, medium. RSS 176–180 MiB after 300 open orders (idle about
+  80 MiB). Bound the heap or the working set. Acceptance: below 150 MB after a busy shift.
+- **TD-370-WORKING-SET** — open, medium. Every command loads the branch working state (same as
+  cloud); commit p95 grows from about 22 to 60 ms over 300 open orders. Acceptance: flat latency.
+- **TD-370-ENGINE-MONEY** — open, medium (cloud-wide). The engine computes money as numbers in major
+  units with rounding helpers. Move to integer minor units with parity tests.
+- **TD-370-DOCUMENT-NUMBERS** — open / owner decision, medium. Customer-facing numbers are the
+  namespaced record ids; decide eTIMS-compatible numbering (preallocated ranges or other).
+- **TD-370-NEGATIVE-STOCK** — open, low. No configurable negative-stock policy (engine floors at zero).
+- **TD-370-LOCAL-RETENTION** — open / Phase 4, low. Prune `local_inbound_events` and uploaded
+  outbound rows once upload exists.
+- **TD-370-BACKUP-KEY** — addressed in code, Phase 5 PR (2026-12-20), not released. `export-backup-key`
+  / `import-backup-key` seal the key with a manager passphrase (scrypt + AES-256-GCM,
+  `src/local-runtime/backup-key-escrow.ts`); unit-tested. Remaining: the installation guide step
+  must be followed per hub; not yet exercised on Windows.
+- **TD-370-BUILD-ROLLDOWN** — open, low. `scripts/build-local-runtime.mjs` imports `rolldown`, which
+  is installed through Vite rather than declared. Declare it or build through Vite's API.
+- Updates: TD-366-EVENT-COVERAGE and TD-366-SYNC-BUDGET still apply; Phase 3 consumes events but
+  added no cloud polling beyond Phase 2's design.
+
+## Hybrid programme follow-up — #356
+
+- **TD-356-offline-sequence** — open / Phase 4. Existing `src/offline/offline-store.ts`
+  sequence read and write are separate calls. Potential concurrent allocation race; reproduce
+  with concurrent tabs/devices, implement and verify atomic sequence+outbox in durable engine.
+  Not claimed as a reproduced observed incident.
+- **TD-356-edge-recovery** — open / Phase 2–4. Existing printing bridge starts on Windows
+  sign-in; prove unattended boot, installer upgrades, durable local commits, backup/restore
+  and safe authority handoff before authorizing offline financial operations.
+- **TD-356-flag-visibility** — open / before Phase 2, low. Review of `b9b889a6` on 2026-12-19:
+  the reserved `hybrid.rollout.v1` row is returned with other tenant flags by
+  `src/onboarding/onboarding-service.ts` (flag list, `SELECT key,enabled FROM feature_flags`) and
+  `src/server/module-access-service.ts` (`resolveFeatureFlags`). Tenants cannot write it
+  (setFeatureFlag rejects reserved keys) but can see its key and master switch. Filter reserved
+  `hybrid.` keys from tenant-facing reads; acceptance: a tenant flag list never shows them.
+- **TD-356-pg-runtime-role** — open / before Phase 2, medium. `hybrid-rollout-postgres.test.ts`
+  runs on PGlite as its superuser, so grants and row level security for the production runtime
+  role are not exercised for the cross-tenant platform write. Run the rollout PUT/GET against a
+  disposable PostgreSQL with the real runtime role before any rollout is enabled.
+- **TD-356-admin-rate-limit** — open / before Phase 2, low. The platform rollout PUT is not
+  covered by `sensitiveRateLimits` (`src/server/rate-limit.ts`). Add it with the other
+  sensitive platform operations; acceptance: repeated PUTs are throttled and audited.

@@ -144,6 +144,29 @@ export type TransactionMutationCommit = {
   correlationId: string;
   expectedRevision?: number;
   deviceId?: string;
+  /**
+   * Trusted in-process hook (hybrid Phase 3 local runtime only; the cloud never sets it):
+   * extra statements committed in the same database transaction as the mutation, such as the
+   * local outbound command record. They see the committed revision and the after-state.
+   */
+  additionalStatements?: (
+    db: import("@/server/database/d1").D1Database,
+    commit: { baseRevision: number; newRevision: number; stamp: string; state: TransactionState },
+  ) => Promise<import("@/server/database/d1").D1PreparedStatement[]>;
+  /**
+   * Trusted in-process hook (hybrid Phase 4): run the business rules under a fixed clock,
+   * identifier stream and record namespace, so a till's command replays to the same records.
+   */
+  replayContext?: import("@/hybrid/replay-context").ReplayContext;
+  /** Trusted in-process asynchronous check of the transition, before anything is written. */
+  verifyTransition?: (current: TransactionState, next: TransactionState) => Promise<void>;
+  /** Trusted in-process: the installation writing under its branch authority epoch. */
+  hybridWriter?: {
+    deviceId: string;
+    branchId: string;
+    epoch: number;
+    uploadSequence: number;
+  };
 };
 
 export type TransactionMutationResult = {

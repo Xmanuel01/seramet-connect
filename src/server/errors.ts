@@ -11,7 +11,8 @@ export type ServerErrorCode =
   | "OFFLINE_OPERATION_NOT_ALLOWED"
   | "VALIDATION_FAILED"
   | "SESSION_REVOKED"
-  | "DEVICE_REVOKED";
+  | "DEVICE_REVOKED"
+  | "HYBRID_WRITER_FENCED";
 
 export class ServerOperationError extends Error {
   constructor(

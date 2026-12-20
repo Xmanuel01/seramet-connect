@@ -404,6 +404,18 @@
       "directHttp": "NOT_VERIFIED",
       "servicePostgres": "NOT_VERIFIED"
     },
+    "src/server/hybrid-deployment-api.ts": {
+      "directHttp": "NOT_VERIFIED",
+      "servicePostgres": "NOT_VERIFIED"
+    },
+    "src/server/hybrid-rollout-api.ts": {
+      "directHttp": "NOT_VERIFIED",
+      "servicePostgres": "NOT_VERIFIED"
+    },
+    "src/server/hybrid-sync-api.ts": {
+      "directHttp": "NOT_VERIFIED",
+      "servicePostgres": "NOT_VERIFIED"
+    },
     "src/server/identity-device-api.ts": {
       "directHttp": "NOT_VERIFIED",
       "servicePostgres": "NOT_VERIFIED"

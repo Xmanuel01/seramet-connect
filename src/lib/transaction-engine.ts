@@ -833,12 +833,32 @@ function money(n: number) {
   return Math.round(n);
 }
 
+/**
+ * Optional record-identifier namespace (hybrid Phase 3). The cloud never sets one, so cloud
+ * identifiers keep their existing `PREFIX-00001` form. A local runtime sets its installation's
+ * namespace once at start-up, so every record it creates offline is `PREFIX-<NS>-00001` and can
+ * never collide with a record the cloud, another branch or another installation creates.
+ */
+let recordIdNamespace: string | undefined;
+const RECORD_ID_NAMESPACE = /^[A-Z0-9]{4,12}$/;
+
+export function configureTransactionRecordIdNamespace(namespace: string | undefined) {
+  if (namespace !== undefined && !RECORD_ID_NAMESPACE.test(namespace))
+    throw new Error("A record identifier namespace is 4 to 12 upper-case letters or digits");
+  recordIdNamespace = namespace;
+}
+
+export function transactionRecordIdNamespace() {
+  return recordIdNamespace;
+}
+
 export function nextTransactionRecordId(prefix: string, records: ReadonlyArray<{ id: string }>) {
+  const scoped = recordIdNamespace ? `${prefix}-${recordIdNamespace}` : prefix;
   const highestSequence = records.reduce((highest, record) => {
-    const match = new RegExp(`^${prefix}-(\\d+)$`).exec(record.id);
+    const match = new RegExp(`^${scoped}-(\\d+)$`).exec(record.id);
     return match ? Math.max(highest, Number(match[1])) : highest;
   }, 0);
-  return `${prefix}-${String(highestSequence + 1).padStart(5, "0")}`;
+  return `${scoped}-${String(highestSequence + 1).padStart(5, "0")}`;
 }
 
 function id(prefix: string, state: TransactionState, collection: keyof TransactionState) {

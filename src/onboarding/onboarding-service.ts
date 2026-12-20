@@ -1,3 +1,4 @@
+import { isReservedHybridFlag } from "@/hybrid/rollout-contract";
 import type { ServerActor, SerametEnv } from "@/lib/seramet-auth";
 import { effectiveMenuImage } from "@/menu-images/image-state";
 import { knownUnitScale, knownUnitScaleSql } from "@/inventory/standard-units";
@@ -4703,6 +4704,8 @@ export class OnboardingService {
     configuration?: Record<string, unknown>;
   }) {
     this.require(permissions.setupEntitlementsManage);
+    if (isReservedHybridFlag(input.key))
+      throw denied("Hybrid rollout flags require platform rollout authorization");
     await this.db.batch([
       this.db
         .prepare(

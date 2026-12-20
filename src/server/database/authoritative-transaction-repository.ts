@@ -39,12 +39,14 @@ import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import { orderStationRows, type StationReference } from "@/server/database/order-station-status";
 import { PosInvoiceLedger } from "@/server/database/pos-invoice-ledger";
 import { transactionFollowupJob, type TransactionFollowup } from "@/lib/transaction-followup";
+import { deriveDomainEvents, type RecordChange, type RecordSnapshot } from "@/hybrid/domain-events";
+import { withReplayContext } from "@/hybrid/replay-context";
 
 const ROOT_ENTITY = "state:root";
 const IDEMPOTENCY_ENTITY = "system:api-idempotency";
 const PROVIDER_EVENT_ENTITY = "system:provider-event";
 
-const transactionCollections = [
+export const transactionCollections = [
   "orders",
   "bills",
   "paymentIntents",
@@ -71,7 +73,7 @@ const transactionCollections = [
   "costControlSnapshots",
 ] as const;
 
-const paymentCollections = [
+export const paymentCollections = [
   "accounts",
   "intents",
   "transactions",
@@ -307,6 +309,55 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
   }
 
   /**
+   * Hybrid Phase 3 bootstrap: one keyset page of the working set (the same rows `loadWorkingSet`
+   * reads) restricted to one branch and its restaurant-wide records, as stored rows with their
+   * versions. Read-only.
+   */
+  async loadWorkingSetRowsPage(input: {
+    tenantId: string;
+    branchId: string;
+    after: { entityType: string; entityId: string } | null;
+    limit: number;
+    now?: Date;
+  }) {
+    await this.assertTenant(input.tenantId);
+    const now = input.now ?? new Date();
+    const cutoff = new Date(now.getTime() - WORKING_SET_LOOKBACK_MS).toISOString();
+    const after = input.after
+      ? ` AND (ws.entity_type > ? OR (ws.entity_type = ? AND ws.entity_id > ?))`
+      : "";
+    const result = await this.db
+      .prepare(
+        `SELECT ws.* FROM (${WORKING_SET_SQL}) ws
+         WHERE (ws.branch_id = ? OR ws.branch_id IS NULL)${after}
+         ORDER BY ws.entity_type, ws.entity_id LIMIT ?`,
+      )
+      .bind(
+        input.tenantId,
+        cutoff.slice(0, 10),
+        cutoff,
+        input.branchId,
+        ...(input.after
+          ? [input.after.entityType, input.after.entityType, input.after.entityId]
+          : []),
+        input.limit,
+      )
+      .all<AuthoritativeRow>();
+    return result.results ?? [];
+  }
+
+  /** Hybrid Phase 3 event application: stored rows by key, limited to one branch. Read-only. */
+  async loadBranchRowsByKey(
+    tenantId: string,
+    branchId: string,
+    keys: Array<{ entityType: string; entityId: string }>,
+  ) {
+    await this.assertTenant(tenantId);
+    const rows = await this.loadRowsByKey(tenantId, keys);
+    return rows.filter((row) => row.branch_id === null || row.branch_id === branchId);
+  }
+
+  /**
    * Only the named records and the records they link to, read by key however old they are:
    * a kitchen ticket's order; a receipt's bill, order and payments; a bill's orders, payments
    * and receipts; an order's bills. Read-only, like the working set.
@@ -396,6 +447,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       ...(options?.expectedRevision !== undefined
         ? { requiredBaseRevision: options.expectedRevision }
         : {}),
+      writer: { kind: "system" },
+    }).catch((error: unknown) => {
+      throw error instanceof HybridWriterFenced ? error.asOperationError() : error;
     });
   }
 
@@ -432,10 +486,14 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       );
     }
     const authoritative = await this.authoritativeMutationInput(current, input);
+    // Hybrid replay (Phase 4): the same rules under the till's clock, identifier stream and
+    // record namespace, so a command committed offline produces the same records here.
+    const apply = () => applyServerMutation(current, input.action, authoritative, input.actor);
     const next = businessRuleErrors(() =>
-      applyServerMutation(current, input.action, authoritative, input.actor),
+      input.replayContext ? withReplayContext(input.replayContext, apply) : apply(),
     );
     input.validateTransition?.(current, next);
+    if (input.verifyTransition) await input.verifyTransition(current, next);
     const orderId = mutationOrderId(current, next, input.action, input.payload);
     const followup = input.prepareFollowup?.(current, next);
     const followupJobIds: string[] = [];
@@ -455,6 +513,10 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         followup,
         followupJobIds,
         ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+        ...(input.additionalStatements ? { additionalStatements: input.additionalStatements } : {}),
+        writer: input.hybridWriter
+          ? { kind: "hybrid-holder", ...input.hybridWriter }
+          : { kind: "interactive" },
       });
       return { state: next, revision, duplicate: false, orderId, followupJobIds };
     } catch (error) {
@@ -469,6 +531,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         }
         return { ...(await this.replayState(input.actor.tenantId, duplicate)), duplicate: true };
       }
+      if (error instanceof HybridWriterFenced) throw error.asOperationError();
       if (
         input.guards?.length &&
         error instanceof Error &&
@@ -498,6 +561,16 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       .bind(tenantId)
       .first<RevisionRow>();
     return row?.revision ?? 0;
+  }
+
+  /** The revision and whether hybrid event capture is on, in the one read a commit makes. */
+  private async readEventStream(tenantId: string) {
+    await this.assertTenant(tenantId);
+    const row = await this.db
+      .prepare("SELECT revision, event_capture FROM tenant_state_read_models WHERE tenant_id = ?")
+      .bind(tenantId)
+      .first<{ revision: number; event_capture: number }>();
+    return { revision: Number(row?.revision ?? 0), eventCapture: Number(row?.event_capture) === 1 };
   }
 
   async getIdempotency(tenantId: string, key: string) {
@@ -562,17 +635,21 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     orderId?: string;
     followup?: TransactionFollowup;
     followupJobIds?: string[];
+    additionalStatements?: TransactionMutationCommit["additionalStatements"];
     reason: string;
+    /** Who is writing, for the hybrid branch-authority guard (Phase 4). */
+    writer?: HybridWriter;
   }) {
     await this.assertTenant(input.actor.tenantId);
     const tenantId = input.actor.tenantId;
     if (input.currentRows && input.requiredBaseRevision === undefined) {
       throw new Error("Preloaded state rows need the revision they were read at");
     }
-    const [currentRows, observedRevision] = await Promise.all([
+    const [currentRows, stream] = await Promise.all([
       input.currentRows ?? this.loadRows(tenantId),
-      this.revision(tenantId),
+      this.readEventStream(tenantId),
     ]);
+    const observedRevision = stream.revision;
     const baseRevision = input.requiredBaseRevision ?? observedRevision;
     if (observedRevision !== baseRevision) {
       throw new ServerOperationError(
@@ -589,6 +666,23 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const nextKeys = new Set(nextEntities.map((item) => `${item.entityType}:${item.entityId}`));
     const stamp = new Date().toISOString();
     const newRevision = baseRevision + 1;
+    // Hybrid Phase 2: while a restaurant has event capture on, every changed record gets one
+    // domain event in this same transaction (docs/hybrid/phase-2). Capture off costs nothing.
+    const domainEvents = stream.eventCapture
+      ? await deriveDomainEvents(recordChanges(nextEntities, currentByKey, currentDomainRows))
+      : [];
+    // Hybrid Phase 4: while a restaurant is in hybrid mode (capture on), a commit is refused in
+    // its own transaction if it would write a branch run by a local installation, or change a
+    // record that installation owns, unless the writer is that installation under its current
+    // epoch (docs/hybrid/phase-4/TRANSACTION_AUTHORITY_MODEL.md). Capture off costs nothing.
+    const writerGuard = stream.eventCapture
+      ? hybridWriterGuard(
+          tenantId,
+          input.writer ?? { kind: "interactive" },
+          hybridTouchedRecords(nextEntities, currentByKey, currentDomainRows),
+        )
+      : undefined;
+    const guards = [...(input.guards ?? []), ...(writerGuard ? [writerGuard] : [])];
     // Replay answers from the current state (see replayState), so a commit stores only
     // its revision rather than another full copy of the tenant's state.
     const responseJson = JSON.stringify({
@@ -641,7 +735,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           `INSERT INTO mutation_commits
             (tenant_id, id, idempotency_key, action, actor_id, device_id, correlation_id,
              base_revision, new_revision, request_hash, response_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${input.guards?.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) THEN CAST(? AS INTEGER) ELSE NULL END, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${guards.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) AND (${EVENT_CAPTURE_GUARD}) THEN CAST(? AS INTEGER) ELSE NULL END, ?, ?, ?, ?)`,
         )
         .bind(
           tenantId,
@@ -651,7 +745,11 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           input.actor.id,
           input.deviceId ?? null,
           input.correlationId,
-          ...(input.guards?.flatMap((guard) => guard.bindings) ?? []),
+          ...guards.flatMap((guard) => guard.bindings),
+          // The commit is refused (as a concurrent change) if capture was switched on or off
+          // after it was read, so no commit can skip events once capture is on.
+          tenantId,
+          stream.eventCapture ? 1 : 0,
           baseRevision,
           newRevision,
           input.requestHash,
@@ -728,7 +826,12 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
              revision = excluded.revision,
              payload_json = excluded.payload_json,
              updated_by = excluded.updated_by,
-             updated_at = excluded.updated_at
+             updated_at = excluded.updated_at${
+               domainEvents.length
+                 ? `,
+             event_sequence = tenant_state_read_models.event_sequence + CAST(? AS INTEGER)`
+                 : ""
+             }
            WHERE tenant_state_read_models.revision = ?`,
         )
         .bind(
@@ -739,9 +842,56 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           "{}",
           input.actor.id,
           stamp,
+          ...(domainEvents.length ? [domainEvents.length] : []),
           baseRevision,
         ),
     );
+    if (domainEvents.length) {
+      // One statement for the whole commit. Positions follow the event_sequence just advanced
+      // above, in derivation order; nothing is inserted unless this commit's revision landed.
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO domain_events
+              (tenant_id, sequence, id, branch_id, event_type, schema_version, aggregate_type,
+               aggregate_id, aggregate_version, commit_revision, command, correlation_id,
+               causation_id, actor_id, device_id, occurred_at, payload_json, payload_hash)
+             SELECT rm.tenant_id,
+               rm.event_sequence - CAST(? AS INTEGER) + 1 + CAST(e.key AS INTEGER),
+               json_extract(e.value, '$.id'), json_extract(e.value, '$.branchId'),
+               json_extract(e.value, '$.type'),
+               CAST(json_extract(e.value, '$.schemaVersion') AS INTEGER),
+               json_extract(e.value, '$.aggregateType'), json_extract(e.value, '$.aggregateId'),
+               CAST(json_extract(e.value, '$.aggregateVersion') AS INTEGER),
+               rm.revision, ?, ?, ?, ?, ?, ?,
+               json_extract(e.value, '$.payloadJson'), json_extract(e.value, '$.payloadHash')
+             FROM tenant_state_read_models rm, json_each(CAST(? AS TEXT)) e
+             WHERE rm.tenant_id = ? AND rm.event_capture = 1
+               AND rm.revision = CAST(? AS INTEGER)`,
+          )
+          .bind(
+            domainEvents.length,
+            input.action,
+            input.correlationId,
+            input.idempotencyKey,
+            input.actor.id,
+            input.deviceId ?? null,
+            stamp,
+            JSON.stringify(domainEvents),
+            tenantId,
+            newRevision,
+          ),
+      );
+    }
+    if (input.additionalStatements)
+      statements.push(
+        ...(await input.additionalStatements(this.db, {
+          baseRevision,
+          newRevision,
+          stamp,
+          state: input.state,
+        })),
+      );
     statements.push(
       this.db
         .prepare(
@@ -843,10 +993,30 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
 
     // Whether the batch commits or fails, the rows read before it are no longer known current.
     this.snapshots.delete(tenantId);
-    await this.db.batch(statements);
+    try {
+      await this.db.batch(statements);
+    } catch (error) {
+      // The guard is part of the commit's own statement; only when the commit was refused do we
+      // read it once more, to report a fenced writer instead of a generic concurrent change.
+      if (
+        writerGuard &&
+        /base_revision/i.test(String((error as Error)?.message)) &&
+        !(await this.guardHolds(writerGuard))
+      )
+        throw new HybridWriterFenced(input.writer?.kind ?? "interactive");
+      throw error;
+    }
     // Committed: push the event to the restaurant's open devices (the row is the catch-up log).
     await notifyRealtimeHub(this.options.realtimeHub, tenantId, [realtimeEvent]);
     return newRevision;
+  }
+
+  private async guardHolds(guard: TransactionGuard) {
+    const row = await this.db
+      .prepare(`SELECT CASE WHEN (${guard.predicate}) THEN 1 ELSE 0 END AS holds`)
+      .bind(...guard.bindings)
+      .first<{ holds: number }>();
+    return Number(row?.holds) === 1;
   }
 
   /** The tenant's state rows at the current revision, read from the database at most once. */
@@ -3096,6 +3266,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       );
     }
     const businessDate = authoritativeBusinessDate({
+      // A replayed hybrid command belongs to the day it was taken on the till, not to the
+      // day it reached the cloud (docs/hybrid/phase-4/EVENT_ORDERING.md).
+      ...(input.replayContext ? { occurredAt: input.replayContext.clock } : {}),
       timezone: branch.timezone,
       cutoffMinutes: branch.business_day_cutoff_minutes,
     });
@@ -4176,6 +4349,172 @@ function insertEntity(db: D1Database, tenantId: string, entity: PersistedEntity)
       entity.createdAt,
       entity.updatedAt,
     );
+}
+
+/** Whether the stored capture flag still equals the value the commit read (bind: tenant, flag). */
+const EVENT_CAPTURE_GUARD = `COALESCE((SELECT event_capture FROM tenant_state_read_models
+  WHERE tenant_id = ?), 0) = CAST(? AS INTEGER)`;
+
+type TransactionGuard = import("@/lib/seramet-repository").TransactionGuard;
+
+/**
+ * Who a commit is for, as far as hybrid branch authority is concerned (Phase 4).
+ * - interactive: staff using the online system (and the browser offline queue);
+ * - system: the cloud's own integrations and workers (provider webhooks, scheduled jobs);
+ * - hybrid-holder: an installation's command replayed or delegated under its authority epoch.
+ */
+export type HybridWriter =
+  | { kind: "interactive" }
+  | { kind: "system" }
+  | {
+      kind: "hybrid-holder";
+      deviceId: string;
+      branchId: string;
+      epoch: number;
+      /** The command's upload sequence; a closed epoch accepts commands up to its bound. */
+      uploadSequence: number;
+    };
+
+export class HybridWriterFenced extends Error {
+  constructor(readonly writer: HybridWriter["kind"]) {
+    super("Hybrid branch authority refused this write");
+  }
+
+  asOperationError() {
+    return new ServerOperationError(
+      "HYBRID_WRITER_FENCED",
+      409,
+      this.writer === "hybrid-holder"
+        ? "This till's authority for the branch has changed; its command is held for review"
+        : "This branch is currently run by its local till; record this on the till, or ask a manager to hand the branch back to the online system",
+    );
+  }
+}
+
+/** Branches and existing records a commit writes, for the hybrid authority guard. */
+function hybridTouchedRecords(
+  nextEntities: PersistedEntity[],
+  currentByKey: Map<string, AuthoritativeRow>,
+  currentDomainRows: AuthoritativeRow[],
+) {
+  const branches = new Set<string>();
+  const existing = new Set<string>();
+  const nextKeys = new Set<string>();
+  for (const entity of nextEntities) {
+    const key = `${entity.entityType}:${entity.entityId}`;
+    nextKeys.add(key);
+    const current = currentByKey.get(key);
+    if (current?.payload_json === entity.payloadJson) continue;
+    if (entity.branchId) branches.add(entity.branchId);
+    if (current) {
+      if (current.branch_id) branches.add(current.branch_id);
+      existing.add(`${entity.entityType}|${entity.entityId}`);
+    }
+  }
+  for (const row of currentDomainRows) {
+    if (nextKeys.has(`${row.entity_type}:${row.entity_id}`)) continue;
+    if (row.branch_id) branches.add(row.branch_id);
+    existing.add(`${row.entity_type}|${row.entity_id}`);
+  }
+  return { branches: [...branches].sort(), existing: [...existing].sort() };
+}
+
+/**
+ * The guard predicate evaluated inside the commit's own statement, so no lease change can slip
+ * between a check and the write. Nothing is added unless the commit writes something.
+ */
+function hybridWriterGuard(
+  tenantId: string,
+  writer: HybridWriter,
+  touched: { branches: string[]; existing: string[] },
+): TransactionGuard | undefined {
+  if (!touched.branches.length && !touched.existing.length) return undefined;
+  const branches = JSON.stringify(touched.branches);
+  const existing = JSON.stringify(touched.existing);
+  if (writer.kind === "interactive")
+    return {
+      predicate: `NOT EXISTS (SELECT 1 FROM hybrid_branch_authority ha
+        WHERE ha.tenant_id = ? AND ha.mode = 'LOCAL'
+          AND ha.branch_id IN (SELECT value FROM json_each(CAST(? AS TEXT))))
+        AND NOT EXISTS (SELECT 1 FROM hybrid_owned_records o
+          JOIN hybrid_branch_authority ha ON ha.tenant_id = o.tenant_id AND ha.mode = 'LOCAL'
+            AND ha.device_id = o.device_id
+          WHERE o.tenant_id = ?
+            AND (o.entity_type || '|' || o.entity_id) IN (SELECT value FROM json_each(CAST(? AS TEXT))))`,
+      bindings: [tenantId, branches, tenantId, existing],
+    };
+  if (writer.kind === "system")
+    return {
+      predicate: `NOT EXISTS (SELECT 1 FROM hybrid_owned_records o
+          JOIN hybrid_branch_authority ha ON ha.tenant_id = o.tenant_id AND ha.mode = 'LOCAL'
+            AND ha.device_id = o.device_id
+          WHERE o.tenant_id = ?
+            AND (o.entity_type || '|' || o.entity_id) IN (SELECT value FROM json_each(CAST(? AS TEXT))))`,
+      bindings: [tenantId, existing],
+    };
+  return {
+    predicate: `NOT EXISTS (SELECT 1 FROM hybrid_branch_authority ha
+        WHERE ha.tenant_id = ? AND ha.mode = 'LOCAL'
+          AND ha.branch_id IN (SELECT value FROM json_each(CAST(? AS TEXT)))
+          AND NOT (ha.device_id = ? AND ha.epoch = CAST(? AS INTEGER)))
+      AND EXISTS (SELECT 1 FROM hybrid_authority_epochs he
+        WHERE he.tenant_id = ? AND he.branch_id = ? AND he.epoch = CAST(? AS INTEGER)
+          AND he.device_id = ?
+          AND (he.status = 'ACTIVE' OR he.accept_through_sequence >= CAST(? AS INTEGER)))`,
+    bindings: [
+      tenantId,
+      branches,
+      writer.deviceId,
+      writer.epoch,
+      tenantId,
+      writer.branchId,
+      writer.epoch,
+      writer.deviceId,
+      writer.uploadSequence,
+    ],
+  };
+}
+
+/** Each record this commit creates, changes or removes, in the order the commit writes them. */
+function recordChanges(
+  nextEntities: PersistedEntity[],
+  currentByKey: Map<string, AuthoritativeRow>,
+  currentDomainRows: AuthoritativeRow[],
+): RecordChange[] {
+  const changes: RecordChange[] = [];
+  const nextKeys = new Set<string>();
+  for (const entity of nextEntities) {
+    const key = `${entity.entityType}:${entity.entityId}`;
+    nextKeys.add(key);
+    const current = currentByKey.get(key);
+    if (current?.payload_json === entity.payloadJson) continue;
+    changes.push({
+      entityType: entity.entityType,
+      entityId: entity.entityId,
+      ...(current ? { before: snapshotOf(current) } : {}),
+      after: {
+        branchId: entity.branchId ?? null,
+        businessDate: entity.businessDate ?? null,
+        status: entity.status ?? null,
+        payloadJson: entity.payloadJson,
+      },
+    });
+  }
+  for (const row of currentDomainRows) {
+    if (nextKeys.has(`${row.entity_type}:${row.entity_id}`)) continue;
+    changes.push({ entityType: row.entity_type, entityId: row.entity_id, before: snapshotOf(row) });
+  }
+  return changes;
+}
+
+function snapshotOf(row: AuthoritativeRow): RecordSnapshot {
+  return {
+    branchId: row.branch_id,
+    businessDate: row.business_date,
+    status: row.status,
+    payloadJson: row.payload_json,
+    version: Number(row.version),
+  };
 }
 
 function isStateEntity(entityType: string) {

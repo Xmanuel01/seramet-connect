@@ -1,3 +1,4 @@
+import { hybridSyncRevocationStatements } from "@/server/hybrid-sync-store";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
@@ -226,6 +227,9 @@ export class PosIdentityService {
            WHERE tenant_id=? AND device_id=? AND revoked_at IS NULL`,
         )
         .bind(stamp, actor.tenantId, deviceId),
+      // A revoked device loses its hybrid sync enrollment with it (docs/hybrid/phase-2), and
+      // the restaurant stops recording sync events once no enrolled installation remains.
+      ...hybridSyncRevocationStatements(this.db, actor, deviceId, stamp),
       audit(this.db, actor, "DEVICE_REVOKED", "HARDWARE_DEVICE", deviceId, {
         reason: reason.trim(),
       }),
