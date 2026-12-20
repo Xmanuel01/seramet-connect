@@ -950,7 +950,12 @@ export function AppShell({
       </aside>
 
       <div className="seramet-side-content flex min-w-0 flex-1 flex-col">
-        <header className="seramet-mobile-header sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur sm:flex-nowrap md:gap-3 md:px-6">
+        <header
+          className={cn(
+            "seramet-mobile-header sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur sm:flex-nowrap md:gap-3 md:px-6",
+            !bare && "seramet-header-compact",
+          )}
+        >
           <div className="flex items-center gap-2 lg:hidden">
             <button
               onClick={() => setMobileNavOpen(true)}
@@ -961,7 +966,9 @@ export function AppShell({
             >
               <Menu className="h-[18px] w-[18px] text-muted-foreground" />
             </button>
-            <Logo compact />
+            <span className="seramet-header-logo">
+              <Logo compact />
+            </span>
           </div>
           {lockedContext && (
             <div className="flex min-w-0 items-center gap-2" title={lockedContext.companyName}>
@@ -978,7 +985,7 @@ export function AppShell({
             onClick={() => setPaletteOpen(true)}
             aria-label="Search orders, items, people"
             className={cn(
-              "flex h-9 w-9 min-w-0 flex-none items-center justify-center gap-2 rounded-md border border-border bg-secondary/60 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary md:px-2.5",
+              "seramet-header-search flex h-9 w-9 min-w-0 flex-none items-center justify-center gap-2 rounded-md border border-border bg-secondary/60 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary md:px-2.5",
               !bare && "xl:max-w-md xl:flex-1 xl:justify-start xl:px-3",
             )}
           >
@@ -1009,7 +1016,7 @@ export function AppShell({
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       aria-label={`Change active branch. Current branch: ${branch}`}
-                      className="flex max-w-[164px] items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left hover:bg-secondary sm:max-w-none sm:px-2.5"
+                      className="seramet-branch-chip flex max-w-[164px] items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left hover:bg-secondary sm:max-w-none sm:px-2.5"
                     >
                       <span
                         className="grid h-7 w-7 shrink-0 place-items-center rounded text-[10px] font-bold text-white"
@@ -1020,7 +1027,7 @@ export function AppShell({
                           : (activeBranchRecord?.code.slice(0, 3) ?? "BR")}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[11px] leading-tight text-muted-foreground">
+                        <div className="seramet-branch-meta text-[11px] leading-tight text-muted-foreground">
                           {companyName}
                         </div>
                         <div className="truncate text-[13px] font-semibold leading-tight">
@@ -1071,7 +1078,7 @@ export function AppShell({
                   </DropdownMenu>
                 ) : (
                   <div
-                    className="flex max-w-[164px] items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left sm:max-w-none sm:px-2.5"
+                    className="seramet-branch-chip flex max-w-[164px] items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left sm:max-w-none sm:px-2.5"
                     title="This branch is assigned by an administrator"
                   >
                     <span
@@ -1081,7 +1088,7 @@ export function AppShell({
                       {activeBranchRecord?.code.slice(0, 3) ?? "BR"}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-[11px] leading-tight text-muted-foreground">
+                      <div className="seramet-branch-meta text-[11px] leading-tight text-muted-foreground">
                         {companyName} · {activeBranchRecord?.code ?? "Branch"}
                       </div>
                       <div className="truncate text-[13px] font-semibold leading-tight">
@@ -1137,7 +1144,7 @@ export function AppShell({
             </button>
             <button
               onClick={toggleTheme}
-              className="grid h-9 w-9 place-items-center rounded-md hover:bg-secondary"
+              className="seramet-header-theme grid h-9 w-9 place-items-center rounded-md hover:bg-secondary"
               title="Toggle dark mode"
             >
               {theme === "dark" ? (

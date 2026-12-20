@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Logo } from "@/components/app/Logo";
+import { useBrandStatusBar } from "@/lib/status-bar";
 
 export function AuthShell({
   title,
@@ -13,6 +14,7 @@ export function AuthShell({
   children: ReactNode;
   footer: ReactNode;
 }) {
+  useBrandStatusBar();
   return (
     <main className="seramet-auth-mobile seramet-auth-shell min-h-screen bg-background px-4 py-8 text-foreground sm:py-14">
       <div className="mx-auto w-full max-w-md">

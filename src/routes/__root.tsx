@@ -1,4 +1,5 @@
 ﻿import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useStatusBarThemeSync } from "@/lib/status-bar";
 import {
   Outlet,
   Link,
@@ -130,8 +131,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "theme-color", content: "#f8fafb", media: "(prefers-color-scheme: light)" },
-      { name: "theme-color", content: "#151a1f", media: "(prefers-color-scheme: dark)" },
     ],
     links: [
       {
@@ -181,6 +180,8 @@ function RootShell({ children }: { children: ReactNode }) {
               : "width=device-width, initial-scale=1, viewport-fit=cover"
           }
         />
+        {/* Status bar colour; src/lib/status-bar.ts keeps it in step with the screen and theme. */}
+        <meta name="theme-color" content="#ffffff" suppressHydrationWarning />
         <link rel="manifest" href={isGuestRoute ? "/manifest.webmanifest" : "/pos.webmanifest"} />
         <HeadContent />
         <script src="/theme-init.js" />
@@ -196,6 +197,7 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useEffect(() => installStaleBuildRecovery(), []);
+  useStatusBarThemeSync();
   const isGuestRoute = useRouterState({
     select: (state: { location: { pathname: string } }) =>
       state.location.pathname.startsWith("/guest/"),
