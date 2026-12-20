@@ -283,6 +283,71 @@ describe("inbound synchronisation", () => {
       core.auth.signInWithPin({ userId: "user-amina", pin: "4826" }),
     ).rejects.toMatchObject({ code: "SIGN_IN_FAILED" });
   });
+  it("replaces a changed role after a configuration change instead of keeping the old one", async () => {
+    await bootstrap();
+    const client = new SyncClient(core, core.cloudClient()!);
+    const rolesOf = (userId: string) =>
+      core.database
+        .all<{ role_id: string }>(
+          "SELECT role_id FROM user_roles WHERE tenant_id=? AND user_id=? ORDER BY role_id",
+          cloud.tenantId,
+          userId,
+        )
+        .map((row) => row.role_id);
+    expect(rolesOf("user-peter")).toEqual(["role-supervisor"]);
+    await cloud.db
+      .prepare(
+        "UPDATE user_roles SET role_id='role-cashier' WHERE tenant_id=? AND user_id='user-peter'",
+      )
+      .bind(cloud.tenantId)
+      .run();
+    await cloud.db
+      .prepare(
+        "INSERT INTO configuration_revisions (scope, revision, updated_at) VALUES (?, 5, ?) ON CONFLICT(scope) DO UPDATE SET revision=revision+1",
+      )
+      .bind(`tenant:${cloud.tenantId}`, new Date().toISOString())
+      .run();
+    expect((await client.syncOnce()).kind).toBe("applied");
+    expect(rolesOf("user-peter")).toEqual(["role-cashier"]);
+    expect(rolesOf("user-amina")).toEqual(["role-cashier"]);
+    // Staff of another branch stay off this till.
+    expect(rolesOf("user-eli")).toEqual([]);
+  });
+});
+
+describe("hub reads", () => {
+  it("hides staff pay from a cashier, as the cloud does", async () => {
+    await bootstrap();
+    const real = await core.transactions.repository.loadState(cloud.tenantId);
+    const installation = core.transactions.installation();
+    vi.spyOn(core.transactions.repository, "loadState").mockResolvedValue({
+      ...real,
+      employees: [
+        {
+          id: "employee-pay",
+          tenantId: cloud.tenantId,
+          branchId: installation.branch_id,
+          name: "Pay check",
+          role: "Employee",
+          department: "Kitchen",
+          branch: "Branch",
+          shift: "Day",
+          netMonthlyPay: 30000,
+          monthlyWorkDays: 26,
+          standardDailyHours: 8,
+          active: true,
+        },
+      ],
+    });
+    const cashier = await core.auth.signInWithPin({ userId: "user-amina", pin: "4826" });
+    const supervisor = await core.auth.signInWithPin({ userId: "user-peter", pin: "7391" });
+    const asCashier = await core.transactions.readState(core.auth.authenticate(cashier.token));
+    const asSupervisor = await core.transactions.readState(
+      core.auth.authenticate(supervisor.token),
+    );
+    expect(asCashier.state.employees.map((row) => row.netMonthlyPay)).toEqual([0]);
+    expect(asSupervisor.state.employees.map((row) => row.netMonthlyPay)).toEqual([30000]);
+  });
 });
 
 describe("offline sign-in", () => {

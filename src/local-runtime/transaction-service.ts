@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { authorizeSerametMutation, SerametHttpError, type ServerActor } from "@/lib/seramet-auth";
 import type { TransactionMutationResult } from "@/lib/seramet-repository";
+import { filterStateForActor } from "@/lib/transaction-read-filter";
 import {
   assertMutationScope,
   branchesForAction,
@@ -146,7 +147,8 @@ export class LocalTransactionService {
       this.repository.loadState(installation.tenant_id),
       this.repository.revision(installation.tenant_id),
     ]);
-    return { state, revision };
+    // The same read rules as the cloud: branch scope, and staff pay only for payroll and finance.
+    return { state: filterStateForActor(state, actor), revision };
   }
 
   async execute(input: {
@@ -261,7 +263,7 @@ export class LocalTransactionService {
         });
         return {
           ok: true as const,
-          state: current,
+          state: filterStateForActor(current, input.actor),
           revision: await this.repository.revision(installation.tenant_id),
           duplicate: delegated.duplicate,
           orderId: delegated.orderId,
@@ -351,7 +353,7 @@ export class LocalTransactionService {
       });
       return {
         ok: true as const,
-        state: result.state,
+        state: filterStateForActor(result.state, input.actor),
         revision: result.revision,
         duplicate: result.duplicate,
         orderId: result.orderId,

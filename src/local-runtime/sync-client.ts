@@ -361,8 +361,26 @@ export class SyncClient {
       db.sqlite.exec("PRAGMA foreign_keys = OFF");
       try {
         db.write(() => {
+          // Staff tables are scoped through user_branches, which is itself deleted below, so
+          // capture this branch's staff first: otherwise their roles and sign-in rows survive
+          // the refresh and a removed role keeps granting its permissions on the till.
+          const branchUserIds = JSON.stringify(
+            db
+              .all<{ user_id: string }>(
+                "SELECT DISTINCT user_id FROM user_branches WHERE tenant_id=? AND branch_id=?",
+                installation.tenant_id,
+                installation.branch_id,
+              )
+              .map((row) => row.user_id),
+          );
           for (const table of [...snapshotTables].reverse()) {
-            const predicate = scopePredicate(table, installation.tenant_id, installation.branch_id);
+            const predicate =
+              table.scope === "branch-users"
+                ? {
+                    sql: `tenant_id = ? AND ${table.userColumn} IN (SELECT value FROM json_each(?))`,
+                    values: [installation.tenant_id, branchUserIds],
+                  }
+                : scopePredicate(table, installation.tenant_id, installation.branch_id);
             // Delete the scoped rows of dependants first (reverse order), then insert in order.
             db.run(`DELETE FROM ${table.name} WHERE ${predicate.sql}`, ...predicate.values);
           }
