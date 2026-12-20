@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
@@ -44,7 +45,7 @@ function Approvals() {
           </div>
           <Panel className="mt-4 overflow-x-auto">
             <PanelHead title="Waiting for you" />
-            <table className="w-full min-w-[820px]">
+            <ResponsiveTable className="w-full min-w-[820px]">
               <thead>
                 <tr>
                   <TH>Area</TH>
@@ -77,7 +78,7 @@ function Approvals() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </Panel>
         </>
       )}

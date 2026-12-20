@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -425,7 +426,7 @@ export function AttendanceHistory({
         />
       )}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px]">
+        <ResponsiveTable className="w-full min-w-[720px]">
           <thead>
             <tr>
               <TH>Employee / business date</TH>
@@ -490,7 +491,7 @@ export function AttendanceHistory({
               </tr>
             )}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
       <div className="flex items-center justify-end gap-3 p-3">
         <Btn

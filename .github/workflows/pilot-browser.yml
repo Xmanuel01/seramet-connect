@@ -28,6 +28,8 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+        env:
+          SERAMET_E2E_MOBILE_SEPARATE: "true"
       - name: Retain sanitized POS lifecycle evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -36,3 +38,16 @@ jobs:
           path: .seramet/pos-stability/*.json
           if-no-files-found: ignore
           retention-days: 14
+
+  mobile-all-pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- tests/e2e/mobile-all-pages.spec.ts

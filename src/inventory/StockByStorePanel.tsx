@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -195,7 +196,7 @@ export function StockByStorePanel() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1180px]">
+          <ResponsiveTable className="w-full min-w-[1180px]">
             <thead>
               <tr>
                 <TH>Item</TH>
@@ -265,7 +266,7 @@ export function StockByStorePanel() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
         {!filtered.length && status === "ready" && (
           <div className="px-4 py-12 text-center text-[12px] text-muted-foreground">

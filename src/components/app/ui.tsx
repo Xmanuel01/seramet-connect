@@ -6,7 +6,9 @@ import { cn } from "@/lib/utils";
 
 export function Panel({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <section className={cn("rounded-xl border border-border bg-card shadow-card", className)}>
+    <section
+      className={cn("seramet-panel rounded-xl border border-border bg-card shadow-card", className)}
+    >
       {children}
     </section>
   );
@@ -34,7 +36,7 @@ export function InfoTip({
           title={label}
           onClick={(event) => event.stopPropagation()}
           className={cn(
-            "inline-grid h-5 w-5 shrink-0 place-items-center rounded-full align-middle text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "seramet-info-tip inline-grid h-5 w-5 shrink-0 place-items-center rounded-full align-middle text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             className,
           )}
         >
@@ -64,7 +66,7 @@ export function PanelHead({
   right?: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-4 py-3">
+    <div className="seramet-panel-head grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-4 py-3">
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-1">
           <h2 className="min-w-0 truncate text-[14px] font-semibold tracking-tight">{title}</h2>
@@ -72,7 +74,9 @@ export function PanelHead({
         </div>
         {sub && <p className="truncate text-[12px] text-muted-foreground">{sub}</p>}
       </div>
-      {right && <div className="flex shrink-0 items-center gap-1.5">{right}</div>}
+      {right && (
+        <div className="seramet-panel-actions flex shrink-0 items-center gap-1.5">{right}</div>
+      )}
     </div>
   );
 }
@@ -172,12 +176,12 @@ export function Metric({
   const display =
     typeof value === "number" ? (money ? formatMoney(value) : value.toLocaleString()) : value;
   return (
-    <div className="rounded-xl border border-border bg-card p-3.5 shadow-card">
+    <div className="seramet-metric rounded-xl border border-border bg-card p-3.5 shadow-card">
       <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
         <span className="truncate">{label}</span>
         {info && <InfoTip label={`About ${label}`}>{info}</InfoTip>}
       </div>
-      <div className="num mt-1.5 text-[20px] font-bold leading-none">
+      <div className="seramet-metric-value num mt-1.5 text-[20px] font-bold leading-none">
         {display}
         {suffix}
       </div>
@@ -304,10 +308,12 @@ export function Segmented({
   onChange: (v: string) => void;
 }) {
   return (
-    <div className="inline-flex rounded-md border border-border bg-secondary/50 p-0.5">
+    <div className="seramet-segmented inline-flex rounded-md border border-border bg-secondary/50 p-0.5">
       {options.map((o) => (
         <button
           key={o}
+          type="button"
+          aria-pressed={value === o}
           onClick={() => onChange(o)}
           className={cn(
             "rounded-[5px] px-2.5 py-1 text-[12px] font-semibold transition-colors",
@@ -355,7 +361,7 @@ export function Btn({
       onClick={handleClick}
       disabled={isDisabled}
       className={cn(
-        "inline-flex h-9 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        "seramet-button inline-flex h-9 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         v,
         className,
       )}
@@ -380,9 +386,10 @@ export function Empty({ title, body, action }: { title: string; body: string; ac
   );
 }
 
-export function TH({ children, className }: { children?: ReactNode; className?: string }) {
+export function TH({ children, className, ...rest }: React.ThHTMLAttributes<HTMLTableCellElement>) {
   return (
     <th
+      {...rest}
       className={cn(
         "whitespace-nowrap border-b border-border px-3 py-2 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-muted-foreground",
         className,

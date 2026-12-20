@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -225,7 +226,7 @@ function RequisitionWorkspace() {
                 />
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[680px]">
+                <ResponsiveTable className="w-full min-w-[680px]">
                   <thead>
                     <tr>
                       <TH>Item</TH>
@@ -253,7 +254,7 @@ function RequisitionWorkspace() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
                 <div className="text-[12px] text-muted-foreground">

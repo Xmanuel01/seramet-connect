@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -733,7 +734,7 @@ function MenuImages() {
                   />
                 )}
                 <div className="mt-3 overflow-x-auto">
-                  <table className="w-full text-xs">
+                  <ResponsiveTable className="w-full text-xs">
                     <thead>
                       <tr>
                         <th className="text-left">Provider</th>
@@ -754,7 +755,7 @@ function MenuImages() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               </details>
             )}

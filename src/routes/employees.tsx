@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal, Plus, RefreshCcw, ShieldCheck, UserPlus, X } from "lucide-react";
@@ -794,7 +795,7 @@ function Employees() {
             </div>
           }
         />
-        <table className="w-full min-w-[640px]">
+        <ResponsiveTable className="w-full min-w-[640px]">
           <thead>
             <tr>
               <TH>Employee</TH>
@@ -908,7 +909,7 @@ function Employees() {
               </tr>
             ) : null}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </Panel>
       <Dialog open={!!editing} onOpenChange={(open) => !open && !busy && setEditing(null)}>
         <DialogContent className="max-w-lg">

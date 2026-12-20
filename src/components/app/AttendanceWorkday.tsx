@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useState } from "react";
 import { PencilLine, Users } from "lucide-react";
 import { Btn, TD, TH } from "@/components/app/ui";
@@ -144,7 +145,7 @@ export function AttendanceWorkday({
         </span>
       </div>
       <div className="max-w-full overflow-x-auto border-y border-border">
-        <table className="w-full min-w-[780px] text-sm">
+        <ResponsiveTable className="w-full min-w-[780px] text-sm">
           <thead>
             <tr>
               <TH>Employee</TH>
@@ -211,7 +212,7 @@ export function AttendanceWorkday({
               </tr>
             )}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
     </section>
   );

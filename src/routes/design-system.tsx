@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -153,7 +154,7 @@ function DS() {
             sub="Sticky header, compact rows, status and actions"
           />
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px]">
+            <ResponsiveTable className="w-full min-w-[620px]">
               <thead>
                 <tr>
                   <TH>Record</TH>
@@ -170,7 +171,7 @@ function DS() {
                   </TD>
                 </tr>
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         </Panel>
         <Panel>

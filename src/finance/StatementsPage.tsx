@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Download } from "lucide-react";
 import { useState } from "react";
@@ -315,7 +316,7 @@ function TrialBalance({ statement }: { statement: FinanceStatement }) {
       <div className="flex items-center gap-2 p-4 pb-2 text-[12px]">
         <Status>{statement.trial.balanced ? "Balanced" : "Out of balance"}</Status>
       </div>
-      <table className="w-full min-w-[760px]">
+      <ResponsiveTable mobileMode="matrix" className="w-full min-w-[760px]">
         <thead>
           <tr>
             {["Account", "Type", "Opening", "Debit", "Credit", "Closing"].map((name, index) => (
@@ -349,7 +350,7 @@ function TrialBalance({ statement }: { statement: FinanceStatement }) {
             <td className={cell} />
           </tr>
         </tbody>
-      </table>
+      </ResponsiveTable>
     </div>
   );
 }
