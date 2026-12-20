@@ -410,6 +410,7 @@ function POS() {
     checkPendingPosCommand,
     acknowledgePendingPosCommand,
     completePendingPosCommand,
+    executionMode,
   } = useTransactionEngine();
   const [recoveryMessage, setRecoveryMessage] = useState("");
   const [confirmedCommand, setConfirmedCommand] = useState<string | null>(null);
@@ -425,7 +426,7 @@ function POS() {
 
   const selectedChannel =
     orderChannels.find((channel) => channel.id === orderSource) ?? orderChannels[0];
-  const connectivity = connectionPresentation(backendStatus);
+  const connectivity = connectionPresentation(backendStatus, executionMode);
   const syncActivity =
     syncActivityLabel(
       backendStatus,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { commandTargetsUnchanged } from "@/lib/command-rebase";
 import { changesTransactions } from "@/lib/realtime-relevance";
 import { getSerametAccessToken } from "@/lib/access-token";
@@ -26,8 +26,20 @@ import {
   type OfflineCommand,
 } from "@/offline/types";
 import { UserFacingError } from "@/lib/user-facing-error";
+import { hubClient } from "@/hooks/use-hub-execution";
+import {
+  HubRequestError,
+  HubSignInRequiredError,
+  HubUnavailableError,
+  isHubMode,
+  locallyEligible,
+  type HubExecution,
+} from "@/lib/hybrid-hub-client";
+import type { ExecutionMode } from "@/lib/hybrid-execution-router";
 import {
   clearPendingPosCommand,
+  pendingCommandTarget,
+  setPendingPosCommandTarget,
   updatePendingPosCommandRevision,
   preparePosCommand,
   readPendingPosCommand,
@@ -68,6 +80,21 @@ export function useTransactionEngine() {
   const [offlineReplayInProgress, setOfflineReplayInProgress] = useState(false);
   const [offlineStorageAvailable, setOfflineStorageAvailable] = useState(true);
   const deviceIdRef = useRef("development-pos");
+  // Branch hub (docs/hybrid/phase-6/POS_HUB_ROUTING.md): which backend records this till's sales.
+  const hub = hubClient();
+  useSyncExternalStore(hub.subscribe, hub.version, () => 0);
+  const hubScope = useMemo(
+    () => ({ tenantId: activeTenantId, branchId, userId: currentUser.id }),
+    [activeTenantId, branchId, currentUser.id],
+  );
+  const execution = hub.current(hubScope);
+  const executionModeNow: ExecutionMode = execution?.mode ?? "CLOUD_ONLY";
+  /** Resolves the mode; a failed check keeps today's cloud behaviour. */
+  const resolveExecution = useCallback(
+    async (force = false): Promise<HubExecution | null> =>
+      hub.resolve(hubScope, { force }).catch(() => null),
+    [hub, hubScope],
+  );
   const scopeKey = `${activeTenantId}:${branchId}:${currentUser.id}:${currentUser.deviceId ?? "account"}`;
   const scopeRef = useRef(scopeKey);
   const [pendingPosCommand, setPendingPosCommand] = useState<PendingPosCommand | null>(null);
@@ -118,6 +145,68 @@ export function useTransactionEngine() {
     }
   }, [activeTenantId, branchId, currentUser.id]);
 
+  // Which backend the shown snapshot and revision came from. Revisions are per backend, so a
+  // change of backend starts from that backend's snapshot instead of comparing numbers.
+  const sourceRef = useRef<"CLOUD" | "LOCAL">("CLOUD");
+  const switchSource = (source: "CLOUD" | "LOCAL") => {
+    if (sourceRef.current === source) return;
+    sourceRef.current = source;
+    serverScopeRef.current = "";
+    revisionRef.current = 0;
+  };
+
+  /** Reads the branch's working state from the hub (same shape as the cloud's). */
+  const refreshFromHub = useCallback(
+    async (routed: HubExecution, requestScope: string) => {
+      switchSource("LOCAL");
+      modeRef.current = "authoritative";
+      setPersistenceMode("authoritative");
+      if (routed.mode === "RECOVERY") {
+        setBackendStatus("service-error");
+        return undefined;
+      }
+      const known =
+        serverScopeRef.current === requestScope ? `?knownRevision=${revisionRef.current}` : "";
+      const body = await hub.request<{
+        state?: TransactionState;
+        revision?: number;
+        unchanged?: boolean;
+      }>(hubScope, "GET", `transactions${known}`, undefined, { timeoutMs: 12_000 });
+      if (scopeRef.current !== requestScope) return undefined;
+      tracePos(body.unchanged ? "SNAPSHOT_UNCHANGED" : "SNAPSHOT_READ", "hub", body.revision);
+      if (body.unchanged && serverScopeRef.current === requestScope) {
+        setBackendStatus((current) => (current === "conflict" ? current : "synced"));
+        return { state: stateRef.current, revision: revisionRef.current };
+      }
+      if (!body.state)
+        throw new HubRequestError(502, "NO_STATE", "The branch hub did not return the orders");
+      if (mutationInFlightRef.current > 0) {
+        refreshAfterMutationRef.current = true;
+        return undefined;
+      }
+      const nextRevision = body.revision ?? 0;
+      if (
+        !mayApplyRemoteSnapshot({
+          sameScope: scopeRef.current === requestScope,
+          inFlightMutations: mutationInFlightRef.current,
+          pendingLocalCommands: 0,
+          nextRevision,
+          currentRevision: serverScopeRef.current === requestScope ? revisionRef.current : 0,
+        })
+      )
+        return undefined;
+      if (nextRevision !== revisionRef.current || serverScopeRef.current !== requestScope) {
+        setState(body.state);
+        setRevision(nextRevision);
+        revisionRef.current = nextRevision;
+        serverScopeRef.current = requestScope;
+      }
+      setBackendStatus("synced");
+      return { state: body.state, revision: nextRevision };
+    },
+    [hub, hubScope],
+  );
+
   // Refresh is a silent read once the POS is online. An in-flight background
   // read must never overwrite a newer mutation or a different branch.
   const syncFromBackend = useCallback(async () => {
@@ -130,6 +219,11 @@ export function useTransactionEngine() {
         current === "offline" ? "reconnecting" : current === "loading" ? "loading" : current,
       );
       try {
+        const routed = await resolveExecution();
+        if (scopeRef.current !== requestScope) return undefined;
+        if (routed && routed.mode !== "CLOUD_ONLY")
+          return await refreshFromHub(routed, requestScope);
+        switchSource("CLOUD");
         let mode = modeRef.current;
         if (mode === "unknown") {
           if (!probedPersistenceMode) {
@@ -278,6 +372,22 @@ export function useTransactionEngine() {
         return { state: body.state, revision: nextRevision };
       } catch (error) {
         if (scopeRef.current !== requestScope) return undefined;
+        if (
+          error instanceof HubSignInRequiredError ||
+          error instanceof HubUnavailableError ||
+          error instanceof HubRequestError
+        ) {
+          // The hub, not the cloud, answered (or failed to): cloud connectivity is not involved.
+          if (error instanceof HubUnavailableError) void resolveExecution(true);
+          setBackendStatus(
+            error instanceof HubSignInRequiredError
+              ? "loading"
+              : error instanceof HubUnavailableError
+                ? "service-error"
+                : "error",
+          );
+          return undefined;
+        }
         const httpStatus = (error as { httpStatus?: number }).httpStatus;
         if (httpStatus === 401 || httpStatus === 403) {
           validatedSessions.delete(requestScope);
@@ -306,7 +416,16 @@ export function useTransactionEngine() {
         refreshInFlightRef.current = null;
       }
     }
-  }, [activeTenantId, branchId, headers, refreshPendingCount, scopeKey, currentUser.id]);
+  }, [
+    activeTenantId,
+    branchId,
+    headers,
+    refreshPendingCount,
+    scopeKey,
+    currentUser.id,
+    resolveExecution,
+    refreshFromHub,
+  ]);
 
   const flushOfflineCommands = useCallback(async () => {
     if (flushInFlightRef.current) return flushInFlightRef.current;
@@ -314,6 +433,9 @@ export function useTransactionEngine() {
     const run = async () => {
       const requestScope = scopeKey;
       if (posConnectivity.getSnapshot().state !== "ONLINE") return;
+      // Commands this browser queued for the cloud are only ever replayed to the cloud. While the
+      // branch sells through its hub the cloud refuses them, so they wait (and block hub sales).
+      if ((hub.current(hubScope)?.mode ?? "CLOUD_ONLY") !== "CLOUD_ONLY") return;
       const replayable = await readOptionalOfflineSnapshot(() =>
         offlineStore.replayable(activeTenantId, deviceIdRef.current),
       );
@@ -393,6 +515,8 @@ export function useTransactionEngine() {
     refreshPendingCount,
     syncFromBackend,
     scopeKey,
+    hub,
+    hubScope,
   ]);
 
   useEffect(() => {
@@ -438,6 +562,43 @@ export function useTransactionEngine() {
       window.removeEventListener("seramet:refresh", refresh);
     };
   }, [syncFromBackend]);
+
+  // A change of backend (the branch moved to its hub, the hub stopped answering, authority went
+  // back to the cloud) is read at once from the backend that now records sales.
+  const previousModeRef = useRef<ExecutionMode | null>(null);
+  useEffect(() => {
+    const previous = previousModeRef.current;
+    previousModeRef.current = executionModeNow;
+    if (previous !== null && previous !== executionModeNow) void syncFromBackend();
+  }, [executionModeNow, syncFromBackend]);
+
+  // Through the hub: follow its change notifications so sales on the branch's other tills, the
+  // kitchen and the bar show here, with a slow poll in case notifications stop.
+  useEffect(() => {
+    if (!isHubMode(executionModeNow) || typeof window === "undefined") return;
+    const controller = new AbortController();
+    let stopped = false;
+    const refresh = () => window.dispatchEvent(new Event("seramet:refresh"));
+    void (async () => {
+      while (!stopped) {
+        await hub.follow(hubScope, refresh, controller.signal).catch(() => undefined);
+        if (stopped) return;
+        await new Promise((resume) => window.setTimeout(resume, 3_000));
+        if (!stopped) refresh();
+      }
+    })();
+    const poll = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") refresh();
+    }, 15_000);
+    // Authority can be suspended or handed back to the cloud: check again regularly.
+    const recheck = window.setInterval(() => void resolveExecution(true), 30_000);
+    return () => {
+      stopped = true;
+      controller.abort();
+      window.clearInterval(poll);
+      window.clearInterval(recheck);
+    };
+  }, [executionModeNow, hub, hubScope, resolveExecution]);
 
   useEffect(() => {
     const verified = () => {
@@ -555,6 +716,149 @@ export function useTransactionEngine() {
         await persistDevelopmentSnapshot(next, headers);
         return { state: next, revision };
       }
+      const routed = await resolveExecution();
+      if (routed && routed.mode !== "CLOUD_ONLY") {
+        // The branch sells through its hub: never the cloud, never this browser's offline queue.
+        if (tracked?.resumed && pendingCommandTarget(tracked.pending) !== "LOCAL")
+          throw new UserFacingError(
+            "The previous order was sent to the online system and is not confirmed. Check it there before selling through the branch hub.",
+          );
+        if (routed.mode === "RECOVERY") {
+          if (!tracked?.resumed) finishTracked();
+          throw new UserFacingError(
+            routed.message ??
+              "The branch hub is not answering. Check it before taking more orders.",
+          );
+        }
+        if (!locallyEligible(action)) {
+          if (!tracked?.resumed) finishTracked();
+          throw new UserFacingError(
+            "This step needs the online system. It isn't available while the branch sells through its hub.",
+          );
+        }
+        const heldForCloud = (
+          await offlineStore.pending(activeTenantId, deviceIdRef.current).catch(() => [])
+        ).filter((command) => command.branchId === branchId);
+        if (heldForCloud.length) {
+          if (!tracked?.resumed) finishTracked();
+          throw new UserFacingError(
+            `This till still holds ${heldForCloud.length} unsent offline command${heldForCloud.length === 1 ? "" : "s"} for the online system. A manager must resolve them before this till sells through the branch hub.`,
+          );
+        }
+        if (tracked) setPendingPosCommandTarget(scopeKey, tracked.pending.key, "LOCAL");
+        const requestScope = scopeKey;
+        mutationInFlightRef.current += 1;
+        setActiveMutationCount((count) => count + 1);
+        type HubResult = {
+          state: TransactionState;
+          revision?: number;
+          orderId?: string;
+          duplicate?: boolean;
+        };
+        const send = (revisionToCheck: number) =>
+          hub.request<HubResult>(hubScope, "POST", "transactions/mutate", {
+            action,
+            payload,
+            idempotencyKey,
+            expectedRevision: revisionToCheck,
+          });
+        try {
+          let body: HubResult;
+          try {
+            body = await send(tracked?.pending.revision ?? expectedRevision ?? revisionRef.current);
+          } catch (error) {
+            // Same rule as the cloud: when only the revision moved and nothing this command
+            // names changed, send it once more on the new revision with the same key.
+            if (
+              !(error instanceof HubRequestError) ||
+              error.httpStatus !== 409 ||
+              error.code !== "CONFLICT" ||
+              expectedRevision !== undefined ||
+              closingMutationActions.has(action)
+            )
+              throw error;
+            const latest = await hub.request<{ state?: TransactionState; revision?: number }>(
+              hubScope,
+              "GET",
+              "transactions",
+            );
+            if (
+              !latest.state ||
+              latest.revision === undefined ||
+              scopeRef.current !== requestScope ||
+              !commandTargetsUnchanged(state, latest.state, payload)
+            ) {
+              if (latest.state && scopeRef.current === requestScope) {
+                setState(latest.state);
+                setRevision(latest.revision ?? revisionRef.current);
+                revisionRef.current = latest.revision ?? revisionRef.current;
+                setBackendStatus("conflict");
+              }
+              throw error;
+            }
+            setState(latest.state);
+            setRevision(latest.revision);
+            revisionRef.current = latest.revision;
+            if (tracked)
+              updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
+            body = await send(latest.revision);
+          }
+          if (!body.state || (tracked && !body.orderId))
+            throw new UserFacingError(
+              "The order outcome could not be confirmed. Check the previous order before retrying.",
+            );
+          markTrackedCompleted();
+          if (scopeRef.current !== requestScope) return body;
+          setState(body.state);
+          const nextRevision = body.revision ?? revisionRef.current + 1;
+          setRevision(nextRevision);
+          revisionRef.current = nextRevision;
+          serverScopeRef.current = requestScope;
+          setBackendStatus("synced");
+          return body;
+        } catch (error) {
+          if (error instanceof HubSignInRequiredError) {
+            // The hub refused the session before running anything: nothing was recorded.
+            if (tracked && !tracked.resumed) finishTracked();
+            throw new UserFacingError(
+              "Sign in to the branch hub with your PIN, then send this again.",
+            );
+          }
+          if (error instanceof HubRequestError) {
+            if (
+              tracked &&
+              !tracked.resumed &&
+              [400, 403, 404, 405, 409, 413, 415, 422].includes(error.httpStatus)
+            )
+              finishTracked();
+            throw Object.assign(new UserFacingError(error.message), {
+              httpStatus: error.httpStatus,
+              code: error.code,
+            });
+          }
+          // No answer from the hub: the outcome is unknown. Keep the recovery reference; a retry
+          // goes back to the hub with the same key and the hub records it at most once.
+          void resolveExecution(true);
+          if (scopeRef.current === requestScope) setBackendStatus("service-error");
+          if (tracked)
+            throw new UserFacingError(
+              `Order outcome unconfirmed. Check previous order before retrying. Reference: ${tracked.pending.key}`,
+            );
+          throw error instanceof HubUnavailableError ? new UserFacingError(error.message) : error;
+        } finally {
+          mutationInFlightRef.current -= 1;
+          setActiveMutationCount((count) => Math.max(0, count - 1));
+          if (mutationInFlightRef.current === 0 && refreshAfterMutationRef.current) {
+            refreshAfterMutationRef.current = false;
+            queueMicrotask(() => void syncFromBackend());
+          }
+        }
+      }
+      if (tracked?.resumed && pendingCommandTarget(tracked.pending) === "LOCAL")
+        throw new UserFacingError(
+          "The previous order was sent to the branch hub and is not confirmed. Check it on the hub before retrying.",
+        );
+      if (tracked) setPendingPosCommandTarget(scopeKey, tracked.pending.key, "CLOUD");
       if (!navigator.onLine || posConnectivity.getSnapshot().state === "OFFLINE") {
         if (tracked?.resumed)
           throw new UserFacingError(
@@ -788,6 +1092,9 @@ export function useTransactionEngine() {
       currentUser.deviceId,
       isAllBranches,
       syncFromBackend,
+      hub,
+      hubScope,
+      resolveExecution,
     ],
   );
 
@@ -822,6 +1129,32 @@ export function useTransactionEngine() {
   const checkPendingPosCommand = async () => {
     const pending = readPendingPosCommand(scopeKey);
     if (!pending) return { outcome: "UNCONFIRMED" as const };
+    if (pendingCommandTarget(pending) === "LOCAL") {
+      // Checked where it was sent: the branch hub's own record of the command.
+      try {
+        const result = await hub.request<{
+          outcome: "COMMITTED" | "UNCONFIRMED";
+          orderId?: string;
+        }>(
+          hubScope,
+          "GET",
+          `transactions?commandKey=${encodeURIComponent(pending.key)}`,
+          undefined,
+          {
+            timeoutMs: 12_000,
+          },
+        );
+        return {
+          outcome: result.outcome,
+          ...(result.orderId ? { orderId: result.orderId } : {}),
+          key: pending.key,
+        };
+      } catch {
+        throw new UserFacingError(
+          "The previous order status is unavailable from the branch hub. Do not create a replacement order.",
+        );
+      }
+    }
     const response = await authenticatedFetch(
       `/api/seramet/transactions?branchId=${encodeURIComponent(branchId)}&commandKey=${encodeURIComponent(pending.key)}`,
       {
@@ -871,17 +1204,22 @@ export function useTransactionEngine() {
     apply,
     mutate,
     reset,
+    executionMode: executionModeNow,
+    hubRole: execution?.role ?? null,
     backendStatus: (backendStatus === "conflict"
       ? "conflict"
-      : connection.state === "OFFLINE"
-        ? "offline"
-        : connection.state === "RECONNECTING"
-          ? "reconnecting"
-          : connection.state === "DEGRADED"
-            ? backendStatus === "service-error"
-              ? "service-error"
-              : "error"
-            : backendStatus) as BackendStatus,
+      : // Through the hub, the cloud's reachability does not decide whether this till can sell.
+        executionModeNow !== "CLOUD_ONLY"
+        ? backendStatus
+        : connection.state === "OFFLINE"
+          ? "offline"
+          : connection.state === "RECONNECTING"
+            ? "reconnecting"
+            : connection.state === "DEGRADED"
+              ? backendStatus === "service-error"
+                ? "service-error"
+                : "error"
+              : backendStatus) as BackendStatus,
     persistenceMode,
     pendingSyncCount,
     activeMutationCount,
