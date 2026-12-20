@@ -42,6 +42,7 @@ const names = [
   "employee_account_invitations",
   "employee_station_access",
   "staff_access_events",
+  "daily_user_staff_metrics",
 ];
 const expectedLedger = expectedCertificationLedger();
 

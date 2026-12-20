@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, RefreshCcw, Upload } from "lucide-react";
 import {
@@ -338,7 +339,7 @@ function ScopedImport({ onPublished }: { onPublished: () => void }) {
                 warnings
               </p>
               <div className="min-w-0 overflow-x-auto">
-                <table className="w-full min-w-[620px]">
+                <ResponsiveTable className="w-full min-w-[620px]">
                   <thead>
                     <tr>
                       <TH>Code</TH>
@@ -359,7 +360,7 @@ function ScopedImport({ onPublished }: { onPublished: () => void }) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
               <div className="flex flex-wrap justify-between gap-2">
                 <Btn disabled={page === 0} onClick={() => setPage((x) => x - 1)}>

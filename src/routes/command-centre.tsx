@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -83,7 +84,7 @@ function CommandCentre() {
               />
               {control?.actions.length ? (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[720px]">
+                  <ResponsiveTable className="w-full min-w-[720px]">
                     <thead>
                       <tr>
                         <TH>How urgent</TH>
@@ -188,7 +189,7 @@ function CommandCentre() {
                         );
                       })}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               ) : (
                 <p className="p-4 text-[13px] text-muted-foreground">
@@ -260,7 +261,7 @@ function CommandCentre() {
           {isAllBranches && (
             <Panel className="mt-4 overflow-x-auto">
               <PanelHead title="Branches compared" />
-              <table className="w-full min-w-[780px]">
+              <ResponsiveTable className="w-full min-w-[780px]">
                 <thead>
                   <tr>
                     <TH>Branch</TH>
@@ -291,7 +292,7 @@ function CommandCentre() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </Panel>
           )}
         </>

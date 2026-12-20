@@ -22,6 +22,7 @@
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --color-brand: var(--brand);
   --color-brand-soft: var(--brand-soft);
+  --color-brand-deep: var(--brand-deep);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);
@@ -87,6 +88,8 @@
   --primary-foreground: oklch(0.99 0 0);
   --brand: oklch(0.58 0.089 190);
   --brand-soft: oklch(0.945 0.033 187);
+  /* The logo's deep green: phone sign-in and brand surfaces. */
+  --brand-deep: oklch(0.42 0.075 163);
   --secondary: oklch(0.955 0.005 240);
   --secondary-foreground: oklch(0.28 0.02 240);
   --muted: oklch(0.955 0.005 240);
@@ -135,6 +138,7 @@
   --primary-foreground: oklch(0.16 0.02 200);
   --brand: oklch(0.68 0.1 188);
   --brand-soft: oklch(0.3 0.045 190);
+  --brand-deep: oklch(0.36 0.065 163);
   --secondary: oklch(0.28 0.014 240);
   --secondary-foreground: oklch(0.984 0.003 247.858);
   --muted: oklch(0.28 0.014 240);
@@ -199,4 +203,1045 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
+}
+
+/* Mobile application chrome uses the existing Seramet semantic theme.
+   Keep desktop layout and bare POS workspaces unchanged. */
+.seramet-mobile-tabs {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .seramet-mobile-header {
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+    padding-left: max(0.75rem, env(safe-area-inset-left));
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+  }
+  .seramet-mobile-header button {
+    min-height: 44px;
+    min-width: 44px;
+    border-radius: 999px;
+  }
+  .seramet-mobile-drawer {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .seramet-mobile-drawer nav button,
+  .seramet-mobile-drawer nav a > span {
+    min-height: 44px;
+  }
+  .seramet-mobile-main {
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+    padding-bottom: calc(6.75rem + env(safe-area-inset-bottom));
+  }
+  /* Floating pill tab bar: a frosted capsule above the bottom edge. The soft pill behind the
+     current tab glides to the tapped one with a light spring. */
+  .seramet-mobile-tabs {
+    position: fixed;
+    left: max(0.875rem, env(safe-area-inset-left));
+    right: max(0.875rem, env(safe-area-inset-right));
+    bottom: max(0.875rem, calc(env(safe-area-inset-bottom) + 0.25rem));
+    z-index: 35;
+    display: grid;
+    grid-template-columns: repeat(var(--tab-count, 5), minmax(0, 1fr));
+    align-items: stretch;
+    height: 4.125rem;
+    padding: 0.3125rem;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--card) 82%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(1.7);
+    backdrop-filter: blur(20px) saturate(1.7);
+    box-shadow:
+      0 12px 32px -10px oklch(0.22 0.02 240 / 0.3),
+      0 0 0 1px oklch(0.22 0.02 240 / 0.07);
+  }
+  .seramet-mobile-tab-indicator {
+    position: absolute;
+    top: 0.3125rem;
+    bottom: 0.3125rem;
+    left: 0.3125rem;
+    width: calc((100% - 0.625rem) / var(--tab-count, 5));
+    border-radius: 999px;
+    background: var(--accent);
+    transform: translateX(calc(100% * var(--tab-index, 0)));
+    transition:
+      transform 420ms cubic-bezier(0.34, 1.4, 0.64, 1),
+      opacity 200ms ease;
+  }
+  .seramet-mobile-tab-indicator[data-visible="false"] {
+    opacity: 0;
+  }
+  .seramet-mobile-tab {
+    position: relative;
+    z-index: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 0 2px;
+    border-radius: 999px;
+    color: var(--foreground);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.15;
+    text-align: center;
+    transition: color 200ms ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .seramet-mobile-tab span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .seramet-mobile-tab .seramet-mobile-tab-icon {
+    display: grid;
+    place-items: center;
+    transition: transform 160ms ease;
+  }
+  .seramet-mobile-tab:active .seramet-mobile-tab-icon {
+    transform: scale(0.9);
+  }
+  .seramet-mobile-tab-active {
+    color: var(--accent-foreground);
+    font-weight: 700;
+  }
+  .seramet-mobile-tab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .seramet-auth-mobile {
+    padding-top: max(1.5rem, env(safe-area-inset-top));
+    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  }
+  .seramet-auth-mobile input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+}
+/* Phone side panel (chat-app style): header, page and tab bar slide right together and blur
+   while the panel eases in. --side-progress runs 0..1 and follows the finger while dragging.
+   Transforms apply only while open or dragging so fixed elements keep the viewport otherwise. */
+.seramet-side-panel,
+.seramet-side-scrim {
+  display: none;
+}
+.seramet-round-button {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px oklch(0.22 0.02 240 / 0.12);
+}
+.seramet-round-button-muted {
+  width: 2.375rem;
+  height: 2.375rem;
+  margin: 0.1875rem;
+  background: var(--secondary);
+  box-shadow: none;
+}
+@media (max-width: 1023px) {
+  .seramet-app-shell {
+    --side-w: min(300px, 82vw);
+    --side-progress: 0;
+    --sheet-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .seramet-app-shell[data-side-panel="open"] {
+    --side-progress: 1;
+  }
+  /* The pushed page must not widen the phone's layout viewport. */
+  .seramet-app-shell {
+    overflow-x: clip;
+  }
+  .seramet-side-content > :is(.seramet-mobile-header, main, .seramet-mobile-tabs) {
+    transition:
+      transform 450ms var(--sheet-ease),
+      filter 450ms var(--sheet-ease);
+  }
+  :is([data-side-panel="open"], .seramet-side-dragging)
+    .seramet-side-content
+    > :is(.seramet-mobile-header, main, .seramet-mobile-tabs) {
+    transform: translateX(calc(var(--side-w) * var(--side-progress)));
+    filter: blur(calc(2.5px * var(--side-progress)));
+  }
+  .seramet-side-panel {
+    position: fixed;
+    top: 0;
+    height: 100dvh;
+    left: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    width: var(--side-w);
+    padding: max(1rem, env(safe-area-inset-top)) 0.75rem max(1.25rem, env(safe-area-inset-bottom))
+      max(0.75rem, env(safe-area-inset-left));
+    background: var(--card);
+    opacity: var(--side-progress);
+    pointer-events: none;
+    transform: translateX(calc((var(--side-progress) - 1) * 30%));
+    transition:
+      transform 450ms var(--sheet-ease),
+      opacity 300ms ease;
+  }
+  [data-side-panel="open"] .seramet-side-panel {
+    pointer-events: auto;
+  }
+  .seramet-side-dragging :is(.seramet-side-panel, .seramet-side-content > *) {
+    transition: none !important;
+  }
+  .seramet-side-scrim {
+    display: block;
+    position: fixed;
+    inset-block: 0;
+    right: 0;
+    left: var(--side-w);
+    z-index: 41;
+    border: 0;
+    background: transparent;
+  }
+  .seramet-side-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.25rem 0.5rem 0.875rem;
+  }
+  .seramet-side-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 1.5rem;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 3rem), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 3rem), transparent);
+  }
+  .seramet-side-link {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0 0.75rem;
+    border-radius: 999px;
+    color: var(--foreground);
+    font-size: 0.9375rem;
+    text-align: left;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .seramet-side-link-primary {
+    min-height: 2.875rem;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  .seramet-side-link-active,
+  .seramet-side-link:active {
+    background: var(--secondary);
+  }
+  .seramet-side-heading {
+    margin: 1rem 0 0.25rem;
+    padding: 0 0.75rem;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    font-weight: 700;
+  }
+  .seramet-side-hint {
+    padding: 0 0.75rem;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+  .seramet-side-panel:focus {
+    outline: none;
+  }
+  .seramet-side-footer {
+    flex: none;
+    padding-top: 0.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+  }
+  .seramet-side-new {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 3rem;
+    padding: 0 1.25rem;
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 0.9375rem;
+    font-weight: 700;
+    box-shadow: 0 10px 22px -10px color-mix(in oklab, var(--primary) 85%, transparent);
+  }
+  .seramet-side-round {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 999px;
+    background: var(--secondary);
+    color: var(--foreground);
+  }
+  /* While a bottom sheet is open the page behind settles back slightly, like iOS. */
+  body:has(.seramet-more-sheet[data-state="open"])
+    .seramet-side-content
+    > :is(.seramet-mobile-header, main) {
+    transform: scale(0.94);
+    transform-origin: 50% 0;
+  }
+}
+/* Bottom sheets: slide up with the same easing; grab the top to drag them down. */
+.seramet-more-sheet {
+  --tw-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+.seramet-sheet-drag {
+  flex: none;
+  padding-top: 0.5rem;
+  touch-action: none;
+  cursor: grab;
+}
+.seramet-sheet-grabber {
+  display: block;
+  width: 2.375rem;
+  height: 0.3125rem;
+  margin: 0 auto 0.625rem;
+  border-radius: 999px;
+  background: var(--border);
+}
+.seramet-module-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  height: 5.5rem;
+  padding: 0.875rem 0.875rem 0.75rem;
+  border-radius: 1.375rem;
+  background: var(--card);
+  text-align: left;
+  box-shadow: 0 1px 3px oklch(0.22 0.02 240 / 0.08);
+  transition: transform 150ms ease;
+}
+.seramet-module-card:active {
+  transform: scale(0.97);
+}
+.seramet-module-card-active {
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 45%, transparent);
+}
+.seramet-pill-search {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  height: 3rem;
+  padding: 0 1rem;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  box-shadow:
+    0 6px 20px -8px oklch(0.22 0.02 240 / 0.25),
+    0 0 0 1px oklch(0.22 0.02 240 / 0.06);
+}
+.seramet-settings-heading {
+  padding: 0 0.375rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.seramet-settings-group {
+  overflow: hidden;
+  border-radius: 1.125rem;
+  background: var(--card);
+  box-shadow: 0 1px 2px oklch(0.22 0.02 240 / 0.06);
+}
+.seramet-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3.125rem;
+  padding: 0 0.875rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+.seramet-settings-group > :last-child {
+  border-bottom: 0;
+}
+.seramet-settings-value {
+  max-width: 55%;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.seramet-segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--secondary);
+}
+.seramet-segmented button {
+  min-height: 2rem;
+  padding: 0 0.875rem;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.seramet-segmented .seramet-segmented-on {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px oklch(0.22 0.02 240 / 0.15);
+}
+@media (prefers-reduced-motion: reduce) {
+  .seramet-side-panel,
+  .seramet-side-content > *,
+  .seramet-mobile-tab-indicator,
+  .seramet-module-card {
+    transition-duration: 0.01ms !important;
+  }
+  .seramet-side-content > * {
+    filter: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seramet-mobile-tabs *,
+  .seramet-mobile-drawer * {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+@media print {
+  .seramet-mobile-tabs,
+  .seramet-mobile-install {
+    display: none !important;
+  }
+  .seramet-mobile-main {
+    padding-bottom: 0;
+  }
+}
+
+.seramet-pos-mobile-switch {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .seramet-mobile-pos {
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+  .seramet-mobile-pos[data-mobile-workspace="menu"] .seramet-pos-mobile-order,
+  .seramet-mobile-pos[data-mobile-workspace="order"] .seramet-pos-mobile-menu {
+    display: none;
+  }
+  .seramet-pos-mobile-switch {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 35;
+    display: flex;
+    gap: 0.5rem;
+    border-top: 1px solid var(--border);
+    background: var(--card);
+    padding: 0.5rem max(0.75rem, env(safe-area-inset-right))
+      calc(0.5rem + env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+  }
+}
+@media print {
+  .seramet-pos-mobile-switch {
+    display: none !important;
+  }
+}
+
+/* Shared mobile presentation: the business components, form handlers, and theme stay intact. */
+.seramet-matrix-scroll,
+.seramet-record-wrapper,
+.seramet-record-value {
+  display: contents;
+}
+
+@media (max-width: 767px) {
+  .seramet-mobile-main,
+  .seramet-mobile-main :where(.grid, .flex) > :where(div, section, article):not([class*="min-w-"]) {
+    min-width: 0;
+  }
+  /* Prevent intrinsic select options, receipt previews and scrollable navigation
+     from expanding an implicit single-column grid at narrow phone widths. */
+  .seramet-mobile-main :where(.grid) {
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .seramet-mobile-main :where(.grid, .flex) > :where(label, fieldset) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .seramet-mobile-main :where(fieldset, select, textarea, input) {
+    min-inline-size: 0;
+  }
+  .seramet-mobile-main {
+    padding-top: 1rem;
+  }
+  .seramet-page-heading {
+    margin-bottom: 1rem;
+  }
+  .seramet-page-heading h1 {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 1.375rem;
+    line-height: 1.3;
+  }
+  .seramet-page-actions {
+    width: 100%;
+  }
+  .seramet-page-actions > * {
+    max-width: 100%;
+  }
+  .seramet-page-actions > .seramet-button {
+    flex: 1 1 auto;
+  }
+  .seramet-header-actions {
+    max-width: 100%;
+  }
+  .seramet-header-actions > * {
+    min-width: 0;
+  }
+  .seramet-panel {
+    min-width: 0;
+    border-radius: calc(var(--radius) + 4px);
+  }
+  .seramet-panel-head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+    padding: 0.875rem 1rem;
+  }
+  .seramet-panel-head :where(h2, p) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .seramet-panel-actions {
+    flex-wrap: wrap;
+  }
+  .seramet-panel-actions > * {
+    max-width: 100%;
+  }
+  .seramet-metric {
+    min-width: 0;
+    padding: 0.875rem;
+  }
+  .seramet-metric :where(.truncate) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .seramet-metric-value {
+    font-size: clamp(1rem, 4.5vw, 1.25rem);
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+  .seramet-button {
+    min-height: 44px;
+    height: auto;
+    padding-block: 0.6rem;
+    white-space: normal;
+    line-height: 1.25;
+  }
+  .seramet-info-tip {
+    width: 32px;
+    height: 32px;
+  }
+  .seramet-toolbar {
+    align-items: stretch;
+  }
+  .seramet-toolbar > * {
+    max-width: 100%;
+  }
+  .seramet-search-field {
+    max-width: none;
+  }
+  .seramet-tab-strip,
+  .seramet-segmented {
+    max-width: 100%;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+  }
+  .seramet-tab-strip > button,
+  .seramet-segmented > button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 44px;
+  }
+  :where(.seramet-app-shell, .seramet-dialog-content, .seramet-sheet-content)
+    :where(
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+      select,
+      textarea
+    ) {
+    font-size: 16px;
+    min-height: 44px;
+    max-width: 100%;
+  }
+  :where(.seramet-app-shell, .seramet-dialog-content)
+    :where(input[type="checkbox"], input[type="radio"]) {
+    min-width: 20px;
+    min-height: 20px;
+  }
+  .seramet-dialog-content {
+    inset: auto 0 0;
+    translate: none;
+    transform: none;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+    overflow: auto;
+    overscroll-behavior: contain;
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: 1.25rem 1.25rem 0 0;
+    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  }
+  .seramet-dialog-header {
+    text-align: left;
+    padding-right: 2rem;
+  }
+  .seramet-dialog-footer {
+    gap: 0.5rem;
+  }
+  .seramet-dialog-close {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* The More sheet draws its own close button in its header. */
+  .seramet-more-sheet > .seramet-dialog-close {
+    display: none;
+  }
+  .seramet-sheet-content {
+    max-width: 100vw;
+    max-height: 100dvh;
+    overscroll-behavior: contain;
+  }
+  .seramet-popover,
+  .seramet-dropdown {
+    max-width: calc(100vw - 1rem);
+  }
+  .seramet-menu-item {
+    min-height: 44px;
+  }
+  .seramet-matrix-scroll {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+  }
+  .seramet-matrix-scroll:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  /* Preserve real table/row/cell roles and the one existing set of form controls. */
+  table.seramet-record-table {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .seramet-record-table > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .seramet-record-table > tbody {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+  .seramet-record-table > tbody > tr {
+    display: block;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) + 2px);
+    background: var(--card);
+    box-shadow: var(--shadow-soft);
+    overflow: hidden;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th) {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.625rem 0.75rem;
+    text-align: left;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid var(--border);
+  }
+  .seramet-record-table > tbody > tr > :is(td, th):last-child {
+    border-bottom: 0;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th)::before {
+    content: attr(data-mobile-label);
+    font-size: 0.6875rem;
+    line-height: 1.3;
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+  .seramet-record-value {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .seramet-record-value > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th):first-child {
+    background: var(--secondary);
+    font-weight: 600;
+  }
+  .seramet-record-table > tbody > tr[data-mobile-full-row] > :is(td, th) {
+    display: block;
+    background: transparent;
+  }
+  .seramet-record-table > tbody > tr[data-mobile-full-row] > :is(td, th)::before {
+    content: none;
+  }
+}
+@media (max-width: 359px) {
+  .seramet-record-table > tbody > tr > :is(td, th) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+  }
+  .seramet-page-actions > .seramet-button {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seramet-dialog-content,
+  .seramet-sheet-content,
+  .seramet-popover,
+  .seramet-dropdown {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}
+@media print {
+  .seramet-matrix-scroll {
+    display: contents;
+  }
+  table.seramet-record-table {
+    display: table;
+  }
+  .seramet-record-table > thead {
+    display: table-header-group;
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    overflow: visible;
+  }
+  .seramet-record-table > tbody {
+    display: table-row-group;
+    padding: 0;
+  }
+  .seramet-record-table > tbody > tr {
+    display: table-row;
+    border: 0;
+    box-shadow: none;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th) {
+    display: table-cell;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th)::before {
+    content: none;
+  }
+}
+@media (max-width: 767px) {
+  .seramet-dashboard-kpis > :first-child {
+    grid-column: 1 / -1;
+    background: var(--accent);
+  }
+  .seramet-dashboard-kpis > :first-child .seramet-metric-value {
+    font-size: clamp(1.75rem, 7vw, 2.25rem);
+    color: var(--foreground);
+  }
+  .seramet-channel-summary {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .seramet-channel-summary > ul {
+    flex: 1 1 100%;
+  }
+  .seramet-settings-nav {
+    display: flex;
+    gap: 0.375rem;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    overscroll-behavior-inline: contain;
+  }
+  .seramet-settings-nav > button {
+    width: auto;
+    flex: 0 0 auto;
+    min-height: 44px;
+    margin-block: 0;
+    white-space: nowrap;
+  }
+  .seramet-setup-steps button {
+    min-height: 44px;
+  }
+  .seramet-guest-shell
+    :where(
+      input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+      textarea,
+      select
+    ) {
+    max-width: 100%;
+    font-size: 16px;
+  }
+}
+
+/* Employee PIN sign-in on phones: deep brand green top with SERAMET, the branch and the title;
+   a white sheet below with the identity field, people, PIN dots and the round passcode keys.
+   Controls, labels and behaviour stay the same as on a till. */
+.seramet-pin-letters {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .seramet-pin-screen {
+    padding: 0;
+    background: var(--card);
+  }
+  .seramet-pin-screen > div {
+    min-height: 100dvh;
+  }
+  .seramet-pin-header {
+    justify-content: flex-end;
+    padding: max(0.75rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) 0;
+    background: var(--brand-deep);
+  }
+  .seramet-pin-header-logo {
+    display: none;
+  }
+  .seramet-pin-header > div {
+    color: oklch(0.9 0.04 165);
+  }
+  .seramet-pin-screen .seramet-pin-body {
+    display: block;
+    flex: 1;
+    padding: 0;
+  }
+  .seramet-pin-screen .seramet-pin-card {
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .seramet-pin-identity {
+    border: 0 !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
+  .seramet-pin-hero {
+    padding: 0.5rem max(1.5rem, env(safe-area-inset-left)) 3rem;
+    background: var(--brand-deep);
+    color: oklch(0.99 0 0);
+  }
+  .seramet-pin-brand {
+    gap: 0.875rem;
+  }
+  .seramet-pin-logo > div > div:first-child {
+    width: 3.25rem;
+    height: 3.25rem;
+    border-radius: 1.05rem;
+    background: oklch(0.99 0 0);
+  }
+  .seramet-pin-logo img {
+    width: 2.125rem;
+    height: 2.125rem;
+  }
+  .seramet-pin-brand span.text-foreground {
+    color: inherit;
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+  }
+  .seramet-pin-hero .seramet-pin-title {
+    margin-top: 1rem;
+    font-size: 1.375rem;
+    font-weight: 700;
+  }
+  .seramet-pin-hero :where(p, span, strong) {
+    color: inherit;
+  }
+  .seramet-pin-hero p.mt-4 {
+    margin-top: 0.25rem;
+  }
+  .seramet-pin-hero .text-muted-foreground,
+  .seramet-pin-hero p.mt-4 strong {
+    color: oklch(0.9 0.04 165);
+    font-size: 0.9375rem;
+    font-weight: 500;
+  }
+  .seramet-pin-hero [role="status"] {
+    margin-top: 0.5rem;
+    border: 0;
+    padding: 0;
+    color: oklch(0.9 0.04 165);
+    font-size: 0.75rem;
+    line-height: 1.45;
+  }
+  .seramet-pin-hero [role="status"] button {
+    min-height: 2.75rem;
+    margin-top: 0;
+    color: oklch(0.99 0 0);
+  }
+  .seramet-pin-form {
+    position: relative;
+    margin-top: -1.75rem;
+    padding: 1.25rem max(1.25rem, env(safe-area-inset-left)) 0;
+    border-radius: 1.75rem 1.75rem 0 0;
+    background: var(--card);
+  }
+  .seramet-pin-form label {
+    margin-top: 0;
+    font-size: 0.8125rem;
+  }
+  .seramet-pin-form input {
+    height: 3rem;
+    border-radius: 0.9rem;
+    font-size: 16px;
+  }
+  .seramet-pin-people {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-top: 0.75rem;
+  }
+  .seramet-pin-person {
+    flex: none;
+    min-height: 2.75rem;
+    border-radius: 999px !important;
+    border-color: transparent !important;
+    background: var(--secondary) !important;
+    padding-inline: 1rem !important;
+    font-size: 0.8125rem !important;
+  }
+  .seramet-pin-person[aria-pressed="true"] {
+    background: var(--primary) !important;
+    color: var(--primary-foreground);
+  }
+  .seramet-pin-admin {
+    margin-top: 0.75rem;
+  }
+  .seramet-pin-pad {
+    padding: 0.875rem max(1.25rem, env(safe-area-inset-left)) 1rem !important;
+    background: var(--card);
+  }
+  .seramet-pin-dots {
+    gap: 1.1rem;
+  }
+  .seramet-pin-dot {
+    width: 0.8rem;
+    height: 0.8rem;
+    border: 1.5px solid var(--muted-foreground);
+  }
+  .seramet-pin-dot.bg-primary {
+    border-color: var(--primary);
+  }
+  .seramet-pin-keys {
+    max-width: 17.5rem;
+    margin-top: 1rem;
+    column-gap: 1.5rem;
+    row-gap: clamp(0.5rem, 1.4dvh, 0.875rem);
+    justify-items: center;
+  }
+  .seramet-pin-key {
+    width: clamp(3.5rem, 7.6dvh, 4.25rem);
+    min-height: 0;
+    height: auto;
+    border: 0 !important;
+    background: var(--secondary) !important;
+    color: var(--foreground) !important;
+    font-size: 1.75rem;
+    font-weight: 500;
+    line-height: 1;
+  }
+  .seramet-pin-key:active {
+    background: var(--accent) !important;
+  }
+  .seramet-pin-key[aria-label="Clear"],
+  .seramet-pin-key[aria-label="Delete"] {
+    background: transparent !important;
+    color: var(--primary) !important;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .seramet-pin-letters {
+    display: block;
+    margin-top: 0.15rem;
+    color: var(--muted-foreground);
+    font-size: 0.5625rem;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+  }
+  .seramet-pin-submit {
+    height: 3.25rem !important;
+    border-radius: 999px !important;
+    font-size: 1rem !important;
+    font-weight: 700 !important;
+  }
+  .seramet-pin-forgot {
+    font-size: 0.8125rem !important;
+  }
+}
+
+/* Administrator / invitation screens on phones: brand band with the logo, form on a sheet. */
+@media (max-width: 1023px) {
+  .seramet-auth-shell {
+    background: linear-gradient(var(--brand-deep) 0 15rem, var(--background) 15rem);
+  }
+  .seramet-auth-logo {
+    margin-top: 1.5rem;
+    margin-bottom: 4rem;
+  }
+  .seramet-auth-logo > div > div:first-child {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 0.9rem;
+    background: oklch(0.99 0 0);
+  }
+  .seramet-auth-logo span {
+    color: oklch(0.99 0 0);
+    font-size: 2rem;
+    font-weight: 800;
+  }
+  .seramet-auth-card {
+    border: 0;
+    border-radius: 1.75rem;
+    padding: 1.5rem;
+  }
+  .seramet-auth-card h1 {
+    font-size: 1.625rem;
+    font-weight: 800;
+  }
+  .seramet-auth-card input {
+    height: 3rem;
+    border-radius: 0.9rem;
+  }
+  .seramet-auth-card button[type="submit"],
+  .seramet-auth-card form > button {
+    height: 3.25rem;
+    border-radius: 1rem;
+    font-size: 1rem;
+  }
 }

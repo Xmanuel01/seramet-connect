@@ -33,7 +33,7 @@ export function GuestShell({
   const accent = profile?.branding["accent"] ?? "#d89b2b";
   return (
     <div
-      className="min-h-screen bg-[#f8f7f3] text-[#1c2522]"
+      className="seramet-guest-shell min-h-screen bg-[#f8f7f3] text-[#1c2522]"
       style={{ "--guest-primary": primary, "--guest-accent": accent } as CSSProperties}
     >
       <header className="sticky top-0 z-40 border-b border-black/10 bg-white/95 backdrop-blur">
@@ -56,7 +56,7 @@ export function GuestShell({
                 to="/guest/$restaurant/reserve"
                 params={{ restaurant: profile.restaurantSlug }}
                 search={{ branch: profile.branchSlug }}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-md hover:bg-black/5"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md hover:bg-black/5 max-sm:h-11 max-sm:w-11"
                 aria-label="Reserve a table"
                 title="Reserve a table"
               >
@@ -66,7 +66,7 @@ export function GuestShell({
                 to="/guest/$restaurant/account"
                 params={{ restaurant: profile.restaurantSlug }}
                 search={{ branch: profile.branchSlug }}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-md hover:bg-black/5"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md hover:bg-black/5 max-sm:h-11 max-sm:w-11"
                 aria-label="Orders and receipts"
                 title="Orders and receipts"
               >

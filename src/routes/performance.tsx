@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, TD, TH } from "@/components/app/ui";
@@ -56,7 +57,7 @@ function Performance() {
           </div>
           <Panel className="mt-4 overflow-x-auto">
             <PanelHead title="Operational staff facts" />
-            <table className="w-full min-w-[940px]">
+            <ResponsiveTable className="w-full min-w-[940px]">
               <thead>
                 <tr>
                   <TH>Employee</TH>
@@ -72,7 +73,7 @@ function Performance() {
               </thead>
               <tbody>
                 {staff.map((row) => (
-                  <tr key={row.employeeId}>
+                  <tr key={`${row.identitySource}:${row.employeeId}`}>
                     <TD className="font-semibold">{row.employeeName}</TD>
                     <TD className="num text-right">{(row.workedMinutes / 60).toFixed(1)}</TD>
                     <TD className="num text-right">{row.lateMinutes}</TD>
@@ -89,7 +90,7 @@ function Performance() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </Panel>
         </>
       )}

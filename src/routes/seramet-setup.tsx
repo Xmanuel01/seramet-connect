@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -568,7 +569,7 @@ function SetupCentre() {
           <span className="min-w-0 break-words">{notice.message}</span>
         </div>
       )}
-      <div className="mt-4 overflow-x-auto border-b border-border xl:hidden">
+      <div className="seramet-setup-steps mt-4 overflow-x-auto border-b border-border xl:hidden">
         <div className="flex min-w-max">
           {journey.steps.map((step, index) => (
             <SetupTab
@@ -1267,7 +1268,7 @@ function SetupCentre() {
                   right={<ShieldCheck className="h-4 w-4 text-primary" />}
                 />
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[680px]">
+                  <ResponsiveTable className="w-full min-w-[680px]">
                     <thead>
                       <tr>
                         <TH>Section</TH>
@@ -1290,7 +1291,7 @@ function SetupCentre() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               </Panel>
               <Panel>
@@ -1542,7 +1543,7 @@ function ImportPanel({
           )}
         </div>
         <div className="min-w-0 overflow-x-auto">
-          <table className="w-full min-w-[620px]">
+          <ResponsiveTable className="w-full min-w-[620px]">
             <thead>
               <tr>
                 <TH>#</TH>
@@ -1572,7 +1573,7 @@ function ImportPanel({
                 </tr>
               )}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       </div>
     </Panel>
@@ -1611,7 +1612,7 @@ function ProviderPanel({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px]">
+            <ResponsiveTable className="w-full min-w-[620px]">
               <thead>
                 <tr>
                   <TH>Branch</TH>
@@ -1638,7 +1639,7 @@ function ProviderPanel({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         )}
       </Panel>
@@ -1783,7 +1784,7 @@ function DevicePanel({
       <Panel>
         <PanelHead title="Devices" right={<HardDrive className="h-4 w-4 text-primary" />} />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[620px]">
+          <ResponsiveTable className="w-full min-w-[620px]">
             <thead>
               <tr>
                 <TH>Device</TH>
@@ -1822,7 +1823,7 @@ function DevicePanel({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       </Panel>
       <Panel>
@@ -2044,7 +2045,7 @@ function OpeningStockPanel({
       <Panel>
         <PanelHead title="Opening stock check" />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[700px]">
+          <ResponsiveTable className="w-full min-w-[700px]">
             <thead>
               <tr>
                 <TH>Business date</TH>
@@ -2094,7 +2095,7 @@ function OpeningStockPanel({
                 </tr>
               )}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       </Panel>
     </div>
