@@ -43,6 +43,8 @@ import {
   type NavItem,
 } from "./nav";
 import { Logo } from "./Logo";
+import { mobileNavigationItems } from "./mobile-navigation";
+import { InstallSeramet } from "./InstallSeramet";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { usePanelWidth } from "@/hooks/use-panel-width";
 import { CommandPalette } from "./CommandPalette";
@@ -793,7 +795,12 @@ export function AppShell({
     );
 
   return (
-    <div className="flex min-h-screen w-full bg-background">
+    <div
+      className={cn(
+        "flex min-h-screen w-full bg-background seramet-app-shell",
+        !bare && "seramet-mobile-tabbed",
+      )}
+    >
       {paletteOpen && <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />}
       <Sheet open={aiOpen} onOpenChange={setAiOpen}>
         <SheetContent className="w-full overflow-y-auto border-border bg-card p-0 sm:max-w-[420px]">
@@ -858,11 +865,12 @@ export function AppShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur sm:flex-nowrap md:gap-3 md:px-6">
+        <header className="seramet-mobile-header sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur sm:flex-nowrap md:gap-3 md:px-6">
           <div className="flex items-center gap-2 lg:hidden">
             <button
               onClick={() => setMobileNavOpen(true)}
               className="grid h-9 w-9 place-items-center rounded-md hover:bg-secondary"
+              aria-label="Open navigation"
               title="Open navigation"
             >
               <Menu className="h-[18px] w-[18px] text-muted-foreground" />
@@ -884,7 +892,7 @@ export function AppShell({
             onClick={() => setPaletteOpen(true)}
             aria-label="Search orders, items, people"
             className={cn(
-              "hidden h-9 min-w-0 items-center gap-2 rounded-md border border-border bg-secondary/60 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary md:flex md:w-9 md:flex-none md:justify-center md:px-2.5",
+              "flex h-9 w-9 min-w-0 flex-none items-center justify-center gap-2 rounded-md border border-border bg-secondary/60 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary md:px-2.5",
               !bare && "xl:max-w-md xl:flex-1 xl:justify-start xl:px-3",
             )}
           >
@@ -899,7 +907,7 @@ export function AppShell({
             )}
           </button>
 
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap">
+          <div className="seramet-header-actions ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap">
             {lockedContext ? null : (
               <>
                 <div className="hidden items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-left lg:flex">
@@ -1220,7 +1228,10 @@ export function AppShell({
           </div>
         </header>
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent side="left" className="flex w-[286px] flex-col border-border bg-card p-0">
+          <SheetContent
+            side="left"
+            className="seramet-mobile-drawer flex w-[min(88vw,360px)] flex-col border-border bg-card p-0"
+          >
             <SheetHeader className="border-b border-border px-4 py-4 text-left">
               <SheetTitle>
                 <Logo />
@@ -1230,6 +1241,7 @@ export function AppShell({
               </SheetDescription>
             </SheetHeader>
             {navContent(false, () => setMobileNavOpen(false))}
+            <InstallSeramet className="seramet-mobile-install border-t border-border p-4" />
           </SheetContent>
         </Sheet>
 
@@ -1252,9 +1264,9 @@ export function AppShell({
         {bare ? (
           <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>
         ) : (
-          <main className="min-w-0 flex-1 overflow-x-hidden px-4 py-5 md:px-6">
+          <main className="seramet-mobile-main min-w-0 flex-1 overflow-x-hidden px-4 py-5 md:px-6">
             {title && (
-              <div className="mb-5 grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+              <div className="seramet-page-heading mb-5 grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <h1 className="min-w-0 truncate text-[22px] font-bold tracking-tight">
@@ -1267,7 +1279,7 @@ export function AppShell({
                   )}
                 </div>
                 {actions && (
-                  <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
+                  <div className="seramet-page-actions flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
                     {actions}
                   </div>
                 )}
@@ -1275,6 +1287,35 @@ export function AppShell({
             )}
             {children}
           </main>
+        )}
+        {!bare && (
+          <nav className="seramet-mobile-tabs lg:hidden" aria-label="Mobile shortcuts">
+            {mobileNavigationItems(visibleNavGroups).map((item) => {
+              const Icon = item.icon;
+              const active = isActive(item);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  aria-current={active ? "page" : undefined}
+                  className={cn("seramet-mobile-tab", active && "seramet-mobile-tab-active")}
+                >
+                  {Icon && <Icon className="h-5 w-5" aria-hidden="true" />}
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              className="seramet-mobile-tab"
+              aria-label="All navigation"
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+              <span>More</span>
+            </button>
+          </nav>
         )}
       </div>
     </div>

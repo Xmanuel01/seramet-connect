@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useEffect, useMemo, useState } from "react";
@@ -303,7 +304,7 @@ function Receiving() {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1320px]">
+              <ResponsiveTable className="w-full min-w-[1320px]">
                 <thead>
                   <tr>
                     <TH>Item</TH>
@@ -421,7 +422,7 @@ function Receiving() {
                     );
                   })}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
@@ -449,7 +450,7 @@ function Receiving() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px]">
+            <ResponsiveTable className="w-full min-w-[780px]">
               <thead>
                 <tr>
                   <TH>Receipt</TH>
@@ -481,7 +482,7 @@ function Receiving() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         )}
       </Panel>

@@ -132,12 +132,15 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
   };
 
   return (
-    <div className="grid gap-3">
-      <fieldset disabled={!mayManage || busy} className="grid gap-2 sm:grid-cols-3">
+    <div className="grid min-w-0 grid-cols-1 gap-3">
+      <fieldset
+        disabled={!mayManage || busy}
+        className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3"
+      >
         <legend className="mb-2 text-sm font-semibold">
           Receipt, invoice and kitchen / bar ticket printing
         </legend>
-        <label className="grid gap-1 text-xs font-semibold">
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">
           Font
           <select
             className={inputClass}
@@ -151,7 +154,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             <option value="Classic">Classic</option>
           </select>
         </label>
-        <label className="grid gap-1 text-xs font-semibold">
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">
           Font size
           <select
             className={inputClass}
@@ -166,7 +169,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             <option value="large">Large</option>
           </select>
         </label>
-        <label className="grid gap-1 text-xs font-semibold">
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">
           Line spacing
           <select
             className={inputClass}
@@ -203,8 +206,8 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
         These details appear below the restaurant name. Leave location or phone blank to use the
         existing business details.
       </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-xs font-semibold">
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">
           Location
           <input
             className={inputClass}
@@ -218,7 +221,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             }}
           />
         </label>
-        <label className="grid gap-1 text-xs font-semibold">
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">
           Contact phone
           <input
             type="tel"
@@ -233,7 +236,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             }}
           />
         </label>
-        <label className="grid gap-1 text-xs font-semibold sm:col-span-2">
+        <label className="grid min-w-0 gap-1 text-xs font-semibold sm:col-span-2">
           Social accounts (up to 3, one per line)
           <textarea
             rows={3}
@@ -249,7 +252,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
         </label>
       </div>
       <div className="flex flex-wrap items-end gap-2">
-        <label className="grid gap-1 text-[12px] font-semibold">
+        <label className="grid min-w-0 max-w-full gap-1 text-[12px] font-semibold">
           Customers pay by
           <select
             aria-label="Customers pay by"
@@ -270,7 +273,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
           </select>
         </label>
         {method !== "NONE" && (
-          <label className="grid gap-1 text-[12px] font-semibold">
+          <label className="grid min-w-0 max-w-full gap-1 text-[12px] font-semibold">
             {method === "POCHI"
               ? "Phone number"
               : method === "PAYBILL"
@@ -297,7 +300,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
           </label>
         )}
         {method === "PAYBILL" && (
-          <label className="grid gap-1 text-[12px] font-semibold">
+          <label className="grid min-w-0 max-w-full gap-1 text-[12px] font-semibold">
             Account number
             <input
               aria-label="Account number"

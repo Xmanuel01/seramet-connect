@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PhotoCredit } from "@/components/app/PhotoCredit";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
@@ -860,7 +861,7 @@ function MenuImport() {
               </div>
             )}
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[700px]">
+              <ResponsiveTable className="w-full min-w-[700px]">
                 <thead>
                   <tr>
                     <TH className="w-12">
@@ -937,7 +938,7 @@ function MenuImport() {
                     </tr>
                   )}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             <Pagination page={catalogPage} total={filteredCatalog.length} onPage={setCatalogPage} />
           </Panel>
@@ -1033,7 +1034,7 @@ function MenuImport() {
             )}
           </div>
           <div className="min-w-0 overflow-x-auto">
-            <table className="w-full min-w-[760px]">
+            <ResponsiveTable className="w-full min-w-[760px]">
               <thead>
                 <tr>
                   <TH>Row</TH>
@@ -1078,7 +1079,7 @@ function MenuImport() {
                   </tr>
                 )}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         </div>
       </Panel>
@@ -1330,7 +1331,7 @@ function MenuImport() {
                 </section>
               )}
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px]">
+                <ResponsiveTable className="w-full min-w-[760px]">
                   <thead>
                     <tr>
                       <TH>Row</TH>
@@ -1377,7 +1378,7 @@ function MenuImport() {
                       </tr>
                     )}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
               <Pagination page={previewPage} total={previewRows.length} onPage={setPreviewPage} />
             </Panel>

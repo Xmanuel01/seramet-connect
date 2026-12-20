@@ -1,3 +1,4 @@
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw, RotateCcw } from "lucide-react";
 import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
@@ -301,7 +302,7 @@ export function IntegrationOperations({
             />
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-left text-[12px]">
+            <ResponsiveTable className="w-full min-w-[860px] text-left text-[12px]">
               <thead className="border-y border-border bg-secondary/40 text-[10px] uppercase text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2">Timestamp</th>
@@ -345,7 +346,7 @@ export function IntegrationOperations({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
             {!filteredEvents.length && <EmptyState text="No events match these filters" />}
           </div>
         </div>
@@ -391,7 +392,7 @@ export function IntegrationOperations({
             </Btn>
           </div>
           <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-[12px]">
+            <ResponsiveTable className="w-full min-w-[760px] text-left text-[12px]">
               <thead className="border-y border-border bg-secondary/40 text-[10px] uppercase text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2">Provider connection</th>
@@ -431,7 +432,7 @@ export function IntegrationOperations({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
             {!data.mappings.length && <EmptyState text="No store or menu mappings configured" />}
           </div>
         </div>

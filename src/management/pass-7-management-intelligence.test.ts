@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import type { ServerActor } from "@/lib/seramet-auth";
 import {
@@ -16,7 +16,7 @@ import {
   createMigratedTestDatabase,
   type SqliteD1TestDatabase,
 } from "@/server/database/sqlite-test-adapter";
-import { enqueueManagementRecalculation } from "@/server/workers";
+import { enqueueManagementRecalculation, handleWorkerQueue } from "@/server/workers";
 import { validateRuntimeConfiguration } from "@/server/environment";
 
 const tenantId = "tenant-a";
@@ -47,6 +47,7 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
       "daily_channel_metrics",
       "daily_station_metrics",
       "daily_staff_metrics",
+      "daily_user_staff_metrics",
       "daily_supplier_metrics",
       "daily_menu_item_metrics",
       "financial_summary_periods",
@@ -278,7 +279,7 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
     db.sqlite.prepare("DELETE FROM attendance WHERE tenant_id=?").run(tenantId);
     db.sqlite
       .prepare("INSERT INTO users(tenant_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)")
-      .run(tenantId, "employee-a", "Clocked employee", iso(), iso());
+      .run(tenantId, "clocked-user-only", "Clocked employee", iso(), iso());
     db.sqlite
       .prepare(
         `INSERT INTO employee_attendance_sessions
@@ -289,7 +290,7 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
       .run(
         tenantId,
         "session-1",
-        "employee-a",
+        "clocked-user-only",
         branchId,
         businessDate,
         `${businessDate}T06:00:00.000Z`,
@@ -302,13 +303,13 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
       .prepare(
         `INSERT INTO authoritative_records
           (tenant_id,entity_type,entity_id,branch_id,status,version,payload_json,created_at,updated_at)
-         VALUES (?,'state:employees','employee-a',?,NULL,1,?,?,?)`,
+         VALUES (?,'state:employees','clocked-user-only',?,NULL,1,?,?,?)`,
       )
       .run(
         tenantId,
         branchId,
         JSON.stringify({
-          id: "employee-a",
+          id: "clocked-user-only",
           netMonthlyPay: 26_000,
           monthlyWorkDays: 26,
           standardDailyHours: 8,
@@ -316,14 +317,108 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
         iso(),
         iso(),
       );
-    await service.recalculateTenant(branchId, businessDate);
+    const send = vi.fn(async () => {});
+    const env = {
+      SERAMET_DB: db,
+      SERAMET_ENVIRONMENT: "test" as const,
+      SERAMET_WORK_QUEUE: { send },
+    };
+    const job = await enqueueManagementRecalculation(env, {
+      tenantId,
+      branchId,
+      businessDate,
+      idempotencyKey: "user-only-attendance-metrics",
+    });
+    const message = {
+      id: "worker-metrics-message",
+      timestamp: new Date(),
+      attempts: 1,
+      body: {
+        kind: "worker-job" as const,
+        tenantId,
+        jobId: job.jobId,
+        correlationId: job.correlationId,
+      },
+      ack: vi.fn(),
+      retry: vi.fn(),
+    };
+    const batch = { queue: "disposable", messages: [message] };
+    await handleWorkerQueue(batch, env);
+    expect(
+      db.sqlite
+        .prepare("SELECT status,attempt_count,last_error FROM worker_jobs WHERE id=?")
+        .get(job.jobId),
+    ).toMatchObject({ status: "SUCCEEDED", attempt_count: 1, last_error: null });
+    await handleWorkerQueue(batch, env); // A duplicate delivery cannot change the metrics.
+    expect(message.ack).toHaveBeenCalledTimes(2);
+    expect(message.retry).not.toHaveBeenCalled();
+    expect(
+      db.sqlite
+        .prepare("SELECT employee_id FROM daily_user_staff_metrics WHERE tenant_id=?")
+        .all(tenantId),
+    ).toEqual([{ employee_id: "clocked-user-only" }]);
+    expect(
+      db.sqlite
+        .prepare("SELECT id FROM employees WHERE tenant_id=? AND id=?")
+        .get(tenantId, "clocked-user-only"),
+    ).toBeUndefined();
+    expect(db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     const control = await service.controlCentre({ branchId, periodEnd: businessDate });
     expect(control.staff[0]).toMatchObject({
+      employeeId: "clocked-user-only",
+      identitySource: "USER",
+      employeeName: "Clocked employee",
       workedMinutes: 480,
       lateMinutes: 5,
       labourCostMinor: 100_000,
     });
     expect(control.flashPnl).toMatchObject({ labourCostMinor: 100_000 });
+  });
+
+  it("preserves legacy staff metrics alongside separate current user metrics and branch isolation", async () => {
+    seedDailyFacts(db);
+    db.sqlite
+      .prepare("INSERT INTO users(tenant_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)")
+      .run(tenantId, "current-worker", "Current worker", iso(), iso());
+    db.sqlite
+      .prepare(
+        `INSERT INTO employee_attendance_sessions
+      (tenant_id,id,user_id,branch_id,business_date,clock_in_at,clock_out_at,clock_in_key,clock_in_source,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,'mixed-clock','SUPERVISOR',?,?)`,
+      )
+      .run(
+        tenantId,
+        "mixed",
+        "current-worker",
+        branchId,
+        businessDate,
+        `${businessDate}T06:00:00.000Z`,
+        `${businessDate}T10:00:00.000Z`,
+        iso(),
+        iso(),
+      );
+    await service.recalculateTenant(branchId, businessDate);
+    await service.recalculateTenant(branchId, businessDate);
+    const control = await service.controlCentre({ branchId, periodEnd: businessDate });
+    expect(control.staff).toHaveLength(2);
+    expect(control.staff).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          employeeId: "employee-a",
+          identitySource: "LEGACY_EMPLOYEE",
+          workedMinutes: 480,
+        }),
+        expect.objectContaining({
+          employeeId: "current-worker",
+          identitySource: "USER",
+          workedMinutes: 240,
+        }),
+      ]),
+    );
+    expect(
+      (await service.controlCentre({ branchId: "branch-b", periodEnd: businessDate })).staff,
+    ).toEqual([]);
+    expect(db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
   it("calculates supplier lead time, fill rate, rejection and price variance from procurement facts", async () => {
