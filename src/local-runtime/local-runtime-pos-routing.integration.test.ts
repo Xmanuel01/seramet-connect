@@ -108,7 +108,9 @@ async function grantAuthority(bootstrap = true) {
     return (await response.json()) as Record<string, unknown>;
   };
   if (bootstrap) expect((await api("installation/bootstrap", {}))["ok"]).toBe(true);
-  const supervisor = String((await api("auth/pin", { userId: "user-peter", pin: "7391" }))["token"]);
+  const supervisor = String(
+    (await api("auth/pin", { userId: "user-peter", pin: "7391" }))["token"],
+  );
   expect((await api("authority/grant", { reason: "POS routing test" }, supervisor))["ok"]).toBe(
     true,
   );
