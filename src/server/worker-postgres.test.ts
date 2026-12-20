@@ -241,3 +241,78 @@ it.each(["expirePoints", "expireStoredValue"] as const)(
   },
   120_000,
 );
+
+it("completes management recalculation for user-only staff on PostgreSQL and deduplicates redelivery", async () => {
+  const { postgres, db } = await postgresFixture();
+  try {
+    const stamp = new Date().toISOString();
+    const date = "2026-08-30";
+    await postgres.query(
+      `INSERT INTO tenants
+      (id,slug,legal_name,trading_name,default_currency,timezone,locale,active,payload_json,created_at,updated_at)
+      VALUES ('staff','staff','Staff','Staff','KES','Africa/Nairobi','en-KE',1,'{}',$1,$1)`,
+      [stamp],
+    );
+    await postgres.query(`INSERT INTO branches (tenant_id,id,code,name,timezone,active,payload_json)
+      VALUES ('staff','branch','branch','Branch','Africa/Nairobi',1,'{}')`);
+    await postgres.query(
+      `INSERT INTO users (tenant_id,id,name,created_at,updated_at)
+      VALUES ('staff','current-user','Current user',$1,$1)`,
+      [stamp],
+    );
+    await postgres.query(
+      `INSERT INTO employee_attendance_sessions
+      (tenant_id,id,user_id,branch_id,business_date,clock_in_at,clock_out_at,clock_in_key,clock_in_source,minutes_late,created_at,updated_at)
+      VALUES ('staff','session','current-user','branch',$1,$2,$3,'in','SUPERVISOR',5,$4,$4)`,
+      [date, date + "T06:00:00.000Z", date + "T14:00:00.000Z", stamp],
+    );
+    await postgres.query(
+      `INSERT INTO worker_jobs
+      (tenant_id,id,branch_id,job_type,payload_json,idempotency_key,correlation_id,status,scheduled_at,created_at,updated_at)
+      VALUES ('staff','job','branch','MANAGEMENT_INTELLIGENCE_RECALCULATION',$1,'job','correlation','PENDING',$2,$2,$2)`,
+      [JSON.stringify({ branchId: "branch", businessDate: date }), stamp],
+    );
+    const message = {
+      id: "message",
+      timestamp: new Date(stamp),
+      attempts: 1,
+      body: {
+        kind: "worker-job" as const,
+        tenantId: "staff",
+        jobId: "job",
+        correlationId: "correlation",
+      },
+      ack: vi.fn(),
+      retry: vi.fn(),
+    };
+    const batch = { queue: "disposable-postgres", messages: [message] };
+    const env = { SERAMET_DB: db, SERAMET_ENVIRONMENT: "test" as const };
+    await handleWorkerQueue(batch, env);
+    expect(
+      (await postgres.query("SELECT status,attempt_count,last_error FROM worker_jobs")).rows,
+    ).toEqual([{ status: "SUCCEEDED", attempt_count: 1, last_error: null }]);
+    await handleWorkerQueue(batch, env);
+    expect(message.ack).toHaveBeenCalledTimes(2);
+    expect(message.retry).not.toHaveBeenCalled();
+    expect(
+      (
+        await postgres.query(
+          "SELECT employee_id,worked_minutes,late_minutes FROM daily_user_staff_metrics",
+        )
+      ).rows,
+    ).toEqual([{ employee_id: "current-user", worked_minutes: 480, late_minutes: 5 }]);
+    expect((await postgres.query("SELECT id FROM employees")).rows).toEqual([]);
+    expect(
+      (
+        await postgres.query(
+          "SELECT relrowsecurity FROM pg_class WHERE relname='daily_user_staff_metrics'",
+        )
+      ).rows,
+    ).toEqual([{ relrowsecurity: true }]);
+    await expect(
+      postgres.query("UPDATE daily_user_staff_metrics SET employee_id='missing-user'"),
+    ).rejects.toThrow(/foreign key/i);
+  } finally {
+    await postgres.close();
+  }
+}, 120_000);

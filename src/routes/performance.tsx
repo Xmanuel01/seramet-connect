@@ -73,7 +73,7 @@ function Performance() {
               </thead>
               <tbody>
                 {staff.map((row) => (
-                  <tr key={row.employeeId}>
+                  <tr key={`${row.identitySource}:${row.employeeId}`}>
                     <TD className="font-semibold">{row.employeeName}</TD>
                     <TD className="num text-right">{(row.workedMinutes / 60).toFixed(1)}</TD>
                     <TD className="num text-right">{row.lateMinutes}</TD>

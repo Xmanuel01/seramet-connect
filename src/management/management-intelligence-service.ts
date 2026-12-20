@@ -450,12 +450,27 @@ export class ManagementIntelligenceService {
         .all<JsonRow>(),
       this.db
         .prepare(
-          `SELECT m.*,e.payload_json AS employee_payload FROM daily_staff_metrics m
+          `SELECT * FROM (
+             SELECT m.*,e.payload_json AS employee_payload,NULL AS employee_name,
+                    'LEGACY_EMPLOYEE' AS identity_source FROM daily_staff_metrics m
              JOIN employees e ON e.tenant_id=m.tenant_id AND e.id=m.employee_id
              WHERE m.tenant_id=? AND m.branch_id=? AND m.business_date=?
-             ORDER BY m.net_sales_minor DESC LIMIT ?`,
+             UNION ALL
+             SELECT m.*,'{}' AS employee_payload,u.name AS employee_name,
+                    'USER' AS identity_source FROM daily_user_staff_metrics m
+             JOIN users u ON u.tenant_id=m.tenant_id AND u.id=m.employee_id
+             WHERE m.tenant_id=? AND m.branch_id=? AND m.business_date=?
+             ) staff_metrics ORDER BY net_sales_minor DESC LIMIT ?`,
         )
-        .bind(this.actor.tenantId, input.branchId, periodEnd, limit)
+        .bind(
+          this.actor.tenantId,
+          input.branchId,
+          periodEnd,
+          this.actor.tenantId,
+          input.branchId,
+          periodEnd,
+          limit,
+        )
         .all<JsonRow>(),
       this.db
         .prepare(
@@ -659,6 +674,7 @@ export class ManagementIntelligenceService {
         "daily_channel_metrics",
         "daily_station_metrics",
         "daily_staff_metrics",
+        "daily_user_staff_metrics",
         "daily_supplier_metrics",
         "daily_menu_item_metrics",
       ].map((table) =>
@@ -1293,9 +1309,13 @@ export class ManagementIntelligenceService {
     ]);
     const attendance = {
       results: [
-        ...(legacyAttendance.results ?? []),
+        ...(legacyAttendance.results ?? []).map((row) => ({
+          ...row,
+          identity_source: "LEGACY_EMPLOYEE",
+        })),
         ...(clockIns.results ?? []).map((row) => ({
           employee_id: row.employee_id,
+          identity_source: "USER",
           clock_in_at: row.clock_in_at,
           clock_out_at: row.clock_out_at,
           payload_json: JSON.stringify({ lateMinutes: Number(row.minutes_late ?? 0) }),
@@ -1339,9 +1359,16 @@ export class ManagementIntelligenceService {
       const payload = parseJson(row.payload_json);
       return pickString(payload, ["employeeId", "servedByEmployeeId", "cashierId"]) ?? "UNASSIGNED";
     });
-    const attendanceGroups = groupRows(attendance.results ?? [], (row) => String(row.employee_id));
+    // Principal IDs are scoped by their actual parent table; never infer a legacy employee
+    // from a user ID or create a synthetic staff record to satisfy the foreign key.
+    const attendanceGroups = groupRows(attendance.results ?? [], (row) =>
+      JSON.stringify([row.identity_source, row.employee_id]),
+    );
+    const currentUserIds = new Set((clockIns.results ?? []).map((row) => String(row.employee_id)));
     const output: StaffMetric[] = [];
-    for (const [employeeId, rows] of attendanceGroups) {
+    for (const rows of attendanceGroups.values()) {
+      const employeeId = String(rows[0]?.employee_id);
+      const identitySource = rows[0]?.identity_source === "USER" ? "USER" : "LEGACY_EMPLOYEE";
       let workedMinutes = 0;
       let lateMinutes = 0;
       let labourCostMinor = 0;
@@ -1359,7 +1386,10 @@ export class ManagementIntelligenceService {
           ["hourlyRateMinor", "labourHourlyRateMinor"],
           -1,
         );
-        const monthly = monthlyPay.get(employeeId);
+        const monthly =
+          identitySource === "LEGACY_EMPLOYEE" && currentUserIds.has(employeeId)
+            ? undefined
+            : monthlyPay.get(employeeId);
         if (hourlyRate >= 0 && minutes > 0) {
           labourCostMinor += multiplyRatio(hourlyRate, minutes, 60);
           priced += 1;
@@ -1368,7 +1398,12 @@ export class ManagementIntelligenceService {
           priced += 1;
         }
       }
-      const employeeOrders = ordersByEmployee.get(employeeId) ?? [];
+      // POS assignment uses the current user ID where present; do not count the same
+      // order against both identities if their raw IDs happen to coincide.
+      const employeeOrders =
+        identitySource === "LEGACY_EMPLOYEE" && currentUserIds.has(employeeId)
+          ? []
+          : (ordersByEmployee.get(employeeId) ?? []);
       const netSalesMinor = employeeOrders.reduce(
         (total, order) => total + integer(order.total_minor),
         0,
@@ -1389,6 +1424,7 @@ export class ManagementIntelligenceService {
         branchId: branch.id,
         businessDate,
         employeeId,
+        identitySource,
         employeeName: String(
           employeePayload["name"] ??
             employeePayload["fullName"] ??
@@ -2263,9 +2299,11 @@ export class ManagementIntelligenceService {
   }
 
   private staffStatement(metric: StaffMetric, stamp: string) {
+    const table =
+      metric.identitySource === "USER" ? "daily_user_staff_metrics" : "daily_staff_metrics";
     return this.db
       .prepare(
-        `INSERT INTO daily_staff_metrics
+        `INSERT INTO ${table}
           (tenant_id,branch_id,business_date,employee_id,shift_count,worked_minutes,late_minutes,
            labour_cost_minor,orders_handled,net_sales_minor,average_order_value_minor,average_service_ms,
            void_requests,approved_discounts,refund_involvement,quality,quality_reasons_json,calculated_at)
@@ -2827,7 +2865,10 @@ function mapStaffMetric(row: JsonRow): StaffMetric {
     branchId: String(row.branch_id),
     businessDate: String(row.business_date),
     employeeId: String(row.employee_id),
-    employeeName: String(employee["name"] ?? employee["fullName"] ?? row.employee_id),
+    identitySource: row.identity_source === "USER" ? "USER" : "LEGACY_EMPLOYEE",
+    employeeName: String(
+      row.employee_name ?? employee["name"] ?? employee["fullName"] ?? row.employee_id,
+    ),
     shiftCount: integer(row.shift_count),
     workedMinutes: integer(row.worked_minutes),
     lateMinutes: integer(row.late_minutes),
