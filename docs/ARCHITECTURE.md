@@ -42,6 +42,10 @@ till, behind a loopback API, with single-authority epochs and fencing, offline P
 local printing and a held outbound queue. The cloud gains only read-only snapshot routes. See
 [Phase 3 architecture](hybrid/phase-3/APPLICATION_ARCHITECTURE.md) and
 [ADR-001](hybrid/phase-3/ADR-001-LOCAL-RUNTIME.md).
+Phase 5 keeps one local database per branch (the hub) and makes other devices thin relays over
+pinned TLS rather than giving each till its own authoritative database
+([LAN architecture](hybrid/phase-5/LAN_ARCHITECTURE.md)). Open decision: how phones and
+browser-only devices join (TD-P5-PHONE-DEVICES).
 
 Phase 4 (2026-12-19, based on #370): the till uploads its commands; the cloud replays each
 through `commitMutation` under the till's clock, seeded identifiers and record namespace, and

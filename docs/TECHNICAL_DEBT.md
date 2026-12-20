@@ -84,6 +84,20 @@ Inspected at `33696189` (branch `feature/hybrid-phase-2-cloud-event-foundation`)
   sync endpoints have their own rate limits; TD-356-admin-rate-limit (rollout PUT) is unchanged.
 
 
+## Hybrid Phase 5 follow-up — branch network and Windows installer (2026-12-20)
+
+See [Phase 5 limitations](hybrid/phase-5/KNOWN_LIMITATIONS.md).
+
+- **TD-P5-CERT-ROTATION** — open, medium. The hub certificate (825 days) has no overlapping
+  rotation; replacing it means pairing every device again.
+- **TD-P5-PHONE-DEVICES** — open, high for waiter phones. No pinned pairing path for phones or
+  browser-only devices (KI-P5-WAITER-PHONES).
+- **TD-P5-PAIRING-THROTTLE** — open, low. Pairing lockout is in memory per address.
+- **TD-P5-AZURE-SIGNING-ENV** — open, low. The signed workflow job passes PFX variables only; add
+  the Azure Trusted Signing variables if that route is chosen.
+- **TD-P5-RELAY-STREAMS** — open, low. The relay opens one hub stream per subscriber; fan-out on the
+  terminal would save hub sockets for terminals with many screens.
+
 ## Hybrid Phase 4 follow-up — bidirectional sync (2026-12-19)
 
 Branch `feature/hybrid-phase-4-bidirectional-sync`, based on #370. Details:
@@ -125,8 +139,10 @@ Branch `feature/hybrid-phase-3-local-runtime`. Details:
 - **TD-370-NEGATIVE-STOCK** — open, low. No configurable negative-stock policy (engine floors at zero).
 - **TD-370-LOCAL-RETENTION** — open / Phase 4, low. Prune `local_inbound_events` and uploaded
   outbound rows once upload exists.
-- **TD-370-BACKUP-KEY** — open / installer phase, medium. The backup key exists only in the till's
-  secret store; add escrow so a lost disk does not make mirrored backups unreadable.
+- **TD-370-BACKUP-KEY** — addressed in code, Phase 5 PR (2026-12-20), not released. `export-backup-key`
+  / `import-backup-key` seal the key with a manager passphrase (scrypt + AES-256-GCM,
+  `src/local-runtime/backup-key-escrow.ts`); unit-tested. Remaining: the installation guide step
+  must be followed per hub; not yet exercised on Windows.
 - **TD-370-BUILD-ROLLDOWN** — open, low. `scripts/build-local-runtime.mjs` imports `rolldown`, which
   is installed through Vite rather than declared. Declare it or build through Vite's API.
 - Updates: TD-366-EVENT-COVERAGE and TD-366-SYNC-BUDGET still apply; Phase 3 consumes events but

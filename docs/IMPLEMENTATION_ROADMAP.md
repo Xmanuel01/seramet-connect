@@ -68,3 +68,12 @@ guard, ingestion that replays till commands through the same rules and compares 
 fingerprints, conflict review, payment-reference verification, day reconciliation and closing
 blockers. Next: [Phase 5 requirements](hybrid/phase-4/PHASE_5_REQUIREMENTS.md) (Windows
 certification, POS wiring, manager screens, staging Postgres, eTIMS, installer).
+Phase 5 (owner directive 2026-12-19 21:40Z, branch `feature/hybrid-phase-5-lan-installer`,
+[Phase 5 docs](hybrid/phase-5/README.md)): one hub per branch serving tills, supervisor PCs,
+kitchen and bar screens and dispatch over pinned TLS with pairing codes, device ceilings and
+device-bound sessions; remote management commands through the device inbox (migration 0049);
+readiness gate before authority; backup key escrow; Windows installer (NSIS, Node single
+executable), signing and signed-update infrastructure; Windows CI smoke test. Follow-ups, in order:
+signing certificate and update key (owner), Windows till drills, POS wiring, manager screens,
+phone devices (TD-P5-PHONE-DEVICES), staging measurements
+([Phase 6 readiness](hybrid/phase-5/PHASE_6_READINESS.md)).
