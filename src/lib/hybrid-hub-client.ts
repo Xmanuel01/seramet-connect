@@ -114,6 +114,38 @@ export function locallyEligible(action: string) {
 export const isHubMode = (mode: ExecutionMode) =>
   mode === "HYBRID_CONNECTED" || mode === "HYBRID_DISCONNECTED";
 
+/**
+ * Whether a command may be sent to the hub now, and if not, what to tell the cashier. Pure, so
+ * the rules that keep a sale from being recorded twice are tested on their own:
+ *
+ * - an unconfirmed order first sent to the cloud is checked there, never re-sent to the hub;
+ * - in RECOVERY nothing is sent;
+ * - a command the hub does not run is refused, not sent to the cloud (the cloud is fenced);
+ * - commands this browser queued offline for the cloud must be resolved first, or the same sale
+ *   could later reach the cloud after being rung up again on the hub.
+ */
+export function hubSendRefusal(input: {
+  mode: ExecutionMode;
+  action: string;
+  resumedTarget: "CLOUD" | "LOCAL" | null;
+  heldForCloud: number;
+  recoveryMessage?: string;
+}): string | null {
+  if (input.mode === "CLOUD_ONLY") return null;
+  if (input.resumedTarget === "CLOUD")
+    return "The previous order was sent to the online system and is not confirmed. Check it there before selling through the branch hub.";
+  if (input.mode === "RECOVERY")
+    return (
+      input.recoveryMessage ??
+      "The branch hub is not answering. Check it before taking more orders."
+    );
+  if (!locallyEligible(input.action))
+    return "This step needs the online system. It isn't available while the branch sells through its hub.";
+  if (input.heldForCloud > 0)
+    return `This till still holds ${input.heldForCloud} unsent offline command${input.heldForCloud === 1 ? "" : "s"} for the online system. A manager must resolve them before this till sells through the branch hub.`;
+  return null;
+}
+
 type StoreState = {
   execution: Map<string, HubExecution>;
   signInRequired: Set<string>;

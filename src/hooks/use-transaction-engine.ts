@@ -31,6 +31,7 @@ import {
   HubRequestError,
   HubSignInRequiredError,
   HubUnavailableError,
+  hubSendRefusal,
   isHubMode,
   locallyEligible,
   type HubExecution,
@@ -719,31 +720,23 @@ export function useTransactionEngine() {
       const routed = await resolveExecution();
       if (routed && routed.mode !== "CLOUD_ONLY") {
         // The branch sells through its hub: never the cloud, never this browser's offline queue.
-        if (tracked?.resumed && pendingCommandTarget(tracked.pending) !== "LOCAL")
-          throw new UserFacingError(
-            "The previous order was sent to the online system and is not confirmed. Check it there before selling through the branch hub.",
-          );
-        if (routed.mode === "RECOVERY") {
+        const heldForCloud =
+          routed.mode === "RECOVERY" || !locallyEligible(action)
+            ? 0
+            : (
+                await offlineStore.pending(activeTenantId, deviceIdRef.current).catch(() => [])
+              ).filter((command) => command.branchId === branchId).length;
+        const refusal = hubSendRefusal({
+          mode: routed.mode,
+          action,
+          resumedTarget: tracked?.resumed ? pendingCommandTarget(tracked.pending) : null,
+          heldForCloud,
+          ...(routed.message ? { recoveryMessage: routed.message } : {}),
+        });
+        if (refusal) {
+          // Nothing was sent: a fresh recovery reference is released, a resumed one is kept.
           if (!tracked?.resumed) finishTracked();
-          throw new UserFacingError(
-            routed.message ??
-              "The branch hub is not answering. Check it before taking more orders.",
-          );
-        }
-        if (!locallyEligible(action)) {
-          if (!tracked?.resumed) finishTracked();
-          throw new UserFacingError(
-            "This step needs the online system. It isn't available while the branch sells through its hub.",
-          );
-        }
-        const heldForCloud = (
-          await offlineStore.pending(activeTenantId, deviceIdRef.current).catch(() => [])
-        ).filter((command) => command.branchId === branchId);
-        if (heldForCloud.length) {
-          if (!tracked?.resumed) finishTracked();
-          throw new UserFacingError(
-            `This till still holds ${heldForCloud.length} unsent offline command${heldForCloud.length === 1 ? "" : "s"} for the online system. A manager must resolve them before this till sells through the branch hub.`,
-          );
+          throw new UserFacingError(refusal);
         }
         if (tracked) setPendingPosCommandTarget(scopeKey, tracked.pending.key, "LOCAL");
         const requestScope = scopeKey;
