@@ -106,6 +106,10 @@ export type ProductionRuntimeEnv = {
    * for restaurants whose rollout also requests it (docs/hybrid/phase-4). Unset: off.
    */
   HYBRID_INGEST_ENABLED?: string;
+  /** Hybrid Phase 6: hubs below this runtime version raise SOFTWARE_OUTDATED (monitoring). */
+  HYBRID_MINIMUM_RUNTIME_VERSION?: string;
+  /** Hybrid Phase 6: balanced reconciled days required before monitored activation (1-90). */
+  HYBRID_GATE_RECONCILIATION_DAYS?: string;
   /** Freshness thresholds for branch sync status (seconds; pending commands alert). */
   HYBRID_SYNC_STALE_SECONDS?: string;
   HYBRID_SYNC_OFFLINE_SECONDS?: string;

@@ -47,6 +47,48 @@ import {
 } from "@/server/hybrid-snapshot-store";
 
 import { AUTHORITY_STAGE, authorityAllowed } from "@/hybrid/progressive-deployment";
+import { fleetAlerts, type BranchSignals } from "@/hybrid/operational-alerts";
+
+/** Per-branch figures for fleet alerts, limited to the manager's branches. Read-only. */
+async function branchAlertSignals(db: D1Database, actor: ServerActor): Promise<BranchSignals[]> {
+  const branches = await db
+    .prepare("SELECT id FROM branches WHERE tenant_id = ? AND active = 1")
+    .bind(actor.tenantId)
+    .all<{ id: string }>();
+  const visible = (branches.results ?? [])
+    .map((row) => row.id)
+    .filter((id) => actor.branchScope.type === "ALL" || actor.assignedBranchIds.includes(id));
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+  const signals: BranchSignals[] = [];
+  for (const branchId of visible) {
+    const row = await db
+      .prepare(
+        `SELECT
+           (SELECT mode FROM hybrid_branch_authority WHERE tenant_id = ? AND branch_id = ?) AS mode,
+           (SELECT COUNT(*) FROM hybrid_sync_conflicts WHERE tenant_id = ? AND branch_id = ? AND status = 'OPEN') AS open_conflicts,
+           (SELECT COUNT(*) FROM hybrid_sync_conflicts WHERE tenant_id = ? AND branch_id = ? AND status = 'OPEN' AND severity IN ('HIGH','CRITICAL')) AS critical_conflicts,
+           (SELECT COUNT(*) FROM hybrid_payment_references WHERE tenant_id = ? AND branch_id = ? AND status = 'UNVERIFIED' AND recorded_at < ?) AS stale_references`,
+      )
+      .bind(...[0, 1, 2, 3].flatMap(() => [actor.tenantId, branchId]), dayAgo)
+      .first<Record<string, unknown>>();
+    const day = await db
+      .prepare(
+        `SELECT business_date, status FROM hybrid_reconciliation_runs
+         WHERE tenant_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .bind(actor.tenantId, branchId)
+      .first<{ business_date: string; status: string }>();
+    signals.push({
+      branchId,
+      authorityHeld: row?.["mode"] === "LOCAL",
+      openConflicts: Number(row?.["open_conflicts"] ?? 0),
+      criticalConflicts: Number(row?.["critical_conflicts"] ?? 0),
+      latestReconciliation: day ? { businessDate: day.business_date, status: day.status } : null,
+      staleUnverifiedReferences: Number(row?.["stale_references"] ?? 0),
+    });
+  }
+  return signals;
+}
 import { readBranchStage } from "@/server/hybrid-deployment-api";
 
 /** How far a verification's `asOf` may be from the cloud's clock (a protocol bound). */
@@ -599,7 +641,20 @@ async function handleAdminRoute(
 
   if (route === "monitor") {
     if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
-    return respond({ ok: true, ...(await syncMonitor(db, actor)) });
+    const monitor = await syncMonitor(db, actor);
+    return respond({
+      ok: true,
+      ...monitor,
+      // Phase 6: actionable alerts derived on request (docs/hybrid/phase-6/MONITORING.md).
+      alerts: fleetAlerts(
+        {
+          devices: monitor.devices,
+          branches: await branchAlertSignals(db, actor),
+          minimumRuntimeVersion: env.HYBRID_MINIMUM_RUNTIME_VERSION,
+        },
+        new Date(),
+      ),
+    });
   }
 
   if (route === "devices") {

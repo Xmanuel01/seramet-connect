@@ -4,6 +4,8 @@ import { LOCAL_API_VERSION, LOCAL_RUNTIME_VERSION } from "@/local-runtime/config
 import type { LocalCore } from "@/local-runtime/core";
 import { freeDiskBytes } from "@/local-runtime/database";
 import { LOCAL_SCHEMA_VERSION } from "@/local-runtime/local-schema";
+import { latestMigrationVerification } from "@/local-runtime/migration";
+import { hubAlerts } from "@/hybrid/operational-alerts";
 
 /**
  * Local diagnostics (docs/hybrid/phase-3/DIAGNOSTICS.md). Read on request only; nothing is sent
@@ -70,7 +72,25 @@ export function diagnostics(core: LocalCore, extra: Record<string, unknown> = {}
   const unverified = core.database.get<{ n: number }>(
     "SELECT COUNT(*) AS n FROM local_payment_references WHERE status='MANUALLY_RECORDED_UNVERIFIED'",
   );
+  const authority = (({ fencingToken: _token, ...state }) => state)(core.authority.current());
+  const freeDisk = freeDiskBytes(core.paths.database);
+  const verification = latestMigrationVerification(core.database);
+  const printing = Object.fromEntries(print.map((row) => [row.status, row.n]));
   return {
+    // Phase 6 (docs/hybrid/phase-6/MONITORING.md): derived on request from the figures below.
+    alerts: hubAlerts({
+      installationState: installation?.state ?? "NOT_ENROLLED",
+      authorityMode: authority.mode,
+      sync: sync ?? null,
+      outbound: { held: outbound?.held ?? 0, oldestCommittedAt: outbound?.oldest ?? null },
+      reconciliation: reconciliation ?? null,
+      printing,
+      backup: lastBackup ?? null,
+      freeDiskBytes: typeof freeDisk === "number" ? freeDisk : null,
+      integrityOk: core.integrity.ok,
+      migrationVerified: verification ? verification.ok === 1 : null,
+      unverifiedPaymentReferences: unverified?.n ?? 0,
+    }),
     runtime: {
       version: LOCAL_RUNTIME_VERSION,
       apiVersion: LOCAL_API_VERSION,
@@ -89,13 +109,13 @@ export function diagnostics(core: LocalCore, extra: Record<string, unknown> = {}
           recordNamespace: installation.record_namespace,
         }
       : { state: "NOT_ENROLLED" },
-    authority: (({ fencingToken: _token, ...state }) => state)(core.authority.current()),
+    authority,
     database: {
       cloudSchemaVersion: CURRENT_SCHEMA_VERSION,
       localSchemaVersion: LOCAL_SCHEMA_VERSION,
       sizeBytes: fileSize(core.paths.database),
       walBytes: fileSize(`${core.paths.database}-wal`),
-      freeDiskBytes: freeDiskBytes(core.paths.database),
+      freeDiskBytes: freeDisk,
       writeQueueDepth: core.queue.depth,
       writeQueueMaxWaitMs: Math.round(core.queue.maxWaitMs),
     },
@@ -112,7 +132,8 @@ export function diagnostics(core: LocalCore, extra: Record<string, unknown> = {}
       })),
     },
     reconciliation: reconciliation ?? null,
-    printing: Object.fromEntries(print.map((row) => [row.status, row.n])),
+    printing,
+    migration: verification ?? null,
     backup: lastBackup ?? null,
     unverifiedPaymentReferences: unverified?.n ?? 0,
     ...extra,
