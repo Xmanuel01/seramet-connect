@@ -350,6 +350,86 @@ describe("deployment stage", () => {
   });
 });
 
+describe("Phase 6 operational workflows on the hub", () => {
+  // Delivery dispatch and rider settlement need rider staff, attendance and an own-delivery
+  // channel that this fixture does not configure; they are covered by the shared engine's tests
+  // (src/delivery, src/payments) but not yet on the hub (docs/hybrid/phase-6/TEST_RESULTS.md).
+  it("runs kitchen production and a supervisor shift close offline, then balances", async () => {
+    expect((await grant("Phase 6 workflow certification")).status).toBe(201);
+    const upload = uploader();
+    await upload.runOnce();
+    cloud.network.offline = true;
+    const { token, supervisorToken } = await signIn();
+    const run = runner();
+    const opened = await run(token, "openPaymentDrawer", {
+      input: {
+        tenantId: cloud.tenantId,
+        branchId: cloud.branchId,
+        employeeId: "user-amina",
+        openingFloatMinor: 200_000,
+        currency: "KES",
+        deviceId: cloud.hardwareDeviceId,
+        actor: "user-amina",
+      },
+    });
+    const drawer = opened.state.paymentOperations!.drawerSessions.find(
+      (row) => row.status === "OPEN",
+    )!;
+    const lines = basket(sequence(7), "p6-kitchen");
+    const placed = await run(token, "upsertAndSendKitchen", {
+      draft: draft("DINE_IN", "user-amina", lines),
+    });
+    const orderId = placed.orderId!;
+    // Kitchen and bar production on each station of the order.
+    for (const station of [...new Set(lines.map((line) => line.productionStation))])
+      for (const status of ["IN_PROGRESS", "READY"])
+        await run(token, "setProductionStationStatus", { orderId, station, status });
+    const served = await run(token, "markOrderServed", { orderId });
+    const order = served.state.orders.find((row) => row.id === orderId)!;
+    const billed = await run(token, "requestBillWithDraft", {
+      orderId,
+      draft: draft("DINE_IN", "user-amina", order.lines as never),
+    });
+    const bill = billed.state.bills.find((row) => row.orderIds.includes(orderId))!;
+    await run(token, "settleInvoice", {
+      input: {
+        tenantId: cloud.tenantId,
+        invoiceId: bill.id,
+        paymentMethodId: "cash",
+        amount: bill.total,
+      },
+    });
+    const state = await localStateOf();
+    const expected = state.paymentOperations!.drawerSessions.find((row) => row.id === drawer.id)!;
+    const closed = await run(supervisorToken!, "closeCashierShift", {
+      drawerSessionId: drawer.id,
+      countedByCurrency: { KES: expected.currencyBalances.KES!.expectedCashMinor },
+    });
+    expect(
+      closed.state.paymentOperations!.drawerSessions.find((row) => row.id === drawer.id)!.status,
+    ).toBe("CLOSED");
+
+    cloud.network.offline = false;
+    expect((await upload.runOnce()).kind).toBe("uploaded");
+    expect(upload.pending().held).toBe(0);
+    expect(
+      await scalar("SELECT COUNT(*) FROM hybrid_sync_conflicts WHERE tenant_id=?", cloud.tenantId),
+    ).toBe(0);
+    const remote = await cloudState();
+    const cloudOrder = remote.orders.find((row) => row.id === orderId)!;
+    expect(cloudOrder.total).toBe(order.total);
+    expect(remote.bills.find((row) => row.id === bill.id)!.paymentStatus).toBe("PAID");
+    expect(
+      remote.paymentOperations!.drawerSessions.find((row) => row.id === drawer.id)!.status,
+    ).toBe("CLOSED");
+    for (const businessDate of businessDates(await localState())) {
+      const result = await upload.reconcile(businessDate);
+      expect(result.discrepancies).toEqual([]);
+      expect(result.status).toBe("BALANCED");
+    }
+  }, 120_000);
+});
+
 describe("cloud-issued authority and upload", () => {
   it("replays an offline trading session into the cloud with the same records and money, once", async () => {
     const granted = await grant();
