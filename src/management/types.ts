@@ -158,6 +158,7 @@ export type StationMetric = {
 };
 
 export type StaffMetric = {
+  identitySource: "LEGACY_EMPLOYEE" | "USER";
   branchId: string;
   businessDate: string;
   employeeId: string;
