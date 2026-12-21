@@ -1,5 +1,17 @@
 # Known issues and evidence
 
+## KI-382-readiness: Supervisor close requests unavailable management data
+
+- 2026-12-21, P2, open. Owner: management and finance UI. [#382](https://github.com/Xmanuel01/seramet-connect/issues/382), [PR #388](https://github.com/Xmanuel01/seramet-connect/pull/388).
+- On `ead91c7f` plus the journey harness changes, supervisor sign-off logged two management.view denials on initial load and refresh. `src/routes/period-close.tsx:81` unconditionally calls `useManagementIntelligence()`; `src/management/use-management-intelligence.ts:62` requests the control centre. The supervisor can reconcile and close but does not have the management permission. The server correctly denied the extra request; the drawer and day still closed and both report downloads worked.
+- Impact: a supervisor may see a misleading read failure during a successful close. Limit the optional read and its UI to authorized users; retain all server close blockers. Verify no denied requests on open or refresh for a supervisor and working readiness for a manager. Do not grant additional access to make the error disappear.
+
+## KI-382-bar: Newly configured Bar station can receive tickets without an operational Bar screen
+
+- 2026-12-21, P1, open. Owner: onboarding and kitchen teams. [#382](https://github.com/Xmanuel01/seramet-connect/issues/382), [PR #388](https://github.com/Xmanuel01/seramet-connect/pull/388), [simulation](END_OF_DAY_SIMULATION.md).
+- Reproduced locally at `ead91c7f` plus journey-only changes. After choosing Kitchen screens and adding Kitchen and Bar in onboarding, one takeaway with a drink generated a NEW bar line. The owner opened /bar, saw one ticket, but Start was disabled. The local branch had kitchenMode=KDS_ONLY and no metadata.capabilities.BAR_MODULE. `src/onboarding/OnboardingWizard.tsx:352` persists stations and mode. `src/platform/adapters/print-profile-adapter.ts:230,438` treats an absent capability as false. `src/routes/bar.tsx:167` requires it. Kitchen-only station users cannot infer drink completion from their empty queue. Risk: missed drinks.
+- The test checks the authorized all-station KDS separately. No override or entitlement changes made. Decide whether an explicit branch capability must be granted or setup should prompt for it. Surface readiness before allowing assignment to an unusable station. Require a fresh restaurant test showing permitted bar staff can Start, Ready and Serve one drink, kitchen-only staff cannot, and an explicitly disabled Bar screen stays disabled.
+
 ## KI-371 — Image Manager bulk quota exhaustion
 
 - 2026-12-19, P1, candidate pending production verification. Owner: platform and menu team, [#371](https://github.com/Xmanuel01/seramet-connect/issues/371), branch `fix/menu-photo-quota-recovery`.

@@ -61,6 +61,16 @@ export default defineConfig({
   reporter: [["list"], ["json", { outputFile: ".seramet/journey/results.json" }]],
   globalSetup: "./tests/journey/global-setup.ts",
   use: {
+    launchOptions:
+      process.env.SERAMET_JOURNEY_LOW_MEMORY === "true"
+        ? {
+            args: [
+              "--enable-low-end-device-mode",
+              "--disable-gpu",
+              "--js-flags=--max-old-space-size=384",
+            ],
+          }
+        : {},
     baseURL: "http://127.0.0.1:4174",
     trace: "off",
     screenshot: "only-on-failure",

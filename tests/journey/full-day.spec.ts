@@ -390,8 +390,29 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     await shot(kitchen, "kitchen-screen-only");
   });
 
-  await test.step("6b. Owner adds a kitchen printer and connects the print bridge", async () => {
+  await test.step("Owner serves the drink on the Bar station in Kitchen Display", async () => {
     await ownerSignIn(page);
+    await page.goto("/kitchen");
+    const drink = page
+      .getByRole("article")
+      .filter({ hasText: orders.takeaway! })
+      .filter({ hasText: "Passion Juice" });
+    await expect(drink).toBeVisible();
+    await shot(page, "bar-order");
+    for (const action of ["Start", "Ready", "Served"]) {
+      await drink.getByRole("button", { name: action, exact: true }).click();
+    }
+    await expect(drink).toHaveCount(0);
+    await expect
+      .poll(
+        async () =>
+          (await state(page)).orders
+            .find((o) => o.id === orders.takeaway)
+            ?.lines.find((l) => l.productionStation === "BAR")?.productionStatus,
+      )
+      .toBe("SERVED");
+  });
+  await test.step("6b. Owner adds a kitchen printer and connects the print bridge", async () => {
     await page.goto("/seramet-printers");
     await page.getByRole("button", { name: "Add printer", exact: true }).click();
     await page.getByLabel("Name", { exact: true }).fill("Kitchen printer");
@@ -503,20 +524,27 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     // Kitchen tickets also printed on the kitchen printer (Kitchen screens and printers).
     const tickets = Buffer.concat(printed).toString("latin1");
     // Only orders placed after the printer was added print; the first went to screens only.
-    expect(tickets).toContain(orders.dineIn!);
-    expect(tickets).toContain(orders.delivery!);
-    expect(tickets).not.toContain(orders.takeaway!);
+    const printedNumbers = Array.from(tickets.matchAll(/ORDER #(\d+)\b/g), (match) => match[1]);
+    const ticketNumber = (id: string) => id.replace(/^ORD-/, "");
+    expect(printedNumbers.sort()).toEqual(
+      [orders.dineIn!, orders.delivery!].map(ticketNumber).sort(),
+    );
+    expect(printedNumbers).not.toContain(ticketNumber(orders.takeaway!));
   });
 
   const settle = async (orderId: string, method: string, reference?: string) => {
     await page.goto("/pos");
     await page.getByRole("button", { name: /^Orders/ }).click();
+    await page.getByRole("button", { name: /^All orders \(/ }).click();
     await page.getByRole("button", { name: new RegExp(`^${orderId}`) }).click();
     await page.getByRole("button", { name: /^Bill / }).click();
     await page
       .getByRole("dialog", { name: `Bill ${orderId}`, exact: true })
       .getByRole("button", { name: "Don't print bill", exact: true })
       .click();
+    await expect
+      .poll(async () => (await state(page)).bills.some((row) => row.orderIds.includes(orderId)))
+      .toBe(true);
     await page.goto("/invoices");
     const bill = (await state(page)).bills.find((row) => row.orderIds.includes(orderId))!;
     await page
@@ -526,14 +554,19 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
       .click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: method, exact: true }).click();
-    await page.getByLabel("Amount", { exact: true }).fill(bill.total.toFixed(2));
+    await expect(dialog.getByLabel("Amount", { exact: true })).toHaveValue(String(bill.total));
+    if (method === "Cash")
+      await dialog.getByLabel("Cash received", { exact: true }).fill(bill.total.toFixed(2));
     if (reference)
       await dialog
         .getByLabel(/reference|code|transaction|approval/i)
         .first()
         .fill(reference);
     await dialog.getByRole("button", { name: "Settle invoice", exact: true }).click();
-    await expect(page.getByText("Settlement recorded", { exact: true })).toBeVisible();
+    const recorded = page.getByRole("dialog", { name: "Settlement recorded" });
+    await expect(recorded).toBeVisible();
+    await recorded.getByRole("button", { name: "Do not print", exact: true }).click();
+    expect((await state(page)).bills.find((row) => row.id === bill.id)?.paymentStatus).toBe("PAID");
     return bill.total;
   };
 
