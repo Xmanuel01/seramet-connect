@@ -187,3 +187,40 @@ export function compareFingerprints(
   }
   return differences;
 }
+
+export type RepricedLine = {
+  orderId: string;
+  lineId: string;
+  productId: string;
+  name: string;
+  unitPrice: number;
+};
+
+/**
+ * The catalogue order lines a command added or whose unit price it changed, with the price the
+ * command carried. A replayed till command keeps the price the till charged (the line's own
+ * unitPrice, which both sides fingerprint), so this is what the cloud compares with its current
+ * catalogue to note offline sales taken at an older price. Lines without a product are left out.
+ */
+export function repricedOrderLines(
+  before: TransactionState,
+  after: TransactionState,
+): RepricedLine[] {
+  const previous = new Map<string, number>();
+  for (const order of before.orders ?? [])
+    for (const line of order.lines ?? []) previous.set(`${order.id}|${line.id}`, line.unitPrice);
+  const lines: RepricedLine[] = [];
+  for (const order of after.orders ?? [])
+    for (const line of order.lines ?? []) {
+      if (!line.productId) continue;
+      if (previous.get(`${order.id}|${line.id}`) === line.unitPrice) continue;
+      lines.push({
+        orderId: order.id,
+        lineId: line.id,
+        productId: line.productId,
+        name: line.name,
+        unitPrice: line.unitPrice,
+      });
+    }
+  return lines;
+}
