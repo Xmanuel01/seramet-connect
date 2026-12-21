@@ -408,7 +408,7 @@ const routes: Record<string, Route> = {
     const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     const input = object(body);
-    const changed = print?.retry(String(input["jobId"] ?? ""), actor.id) ?? false;
+    const changed = (await print?.retry(String(input["jobId"] ?? ""), actor.id)) ?? false;
     print?.kick();
     return { ok: true, changed };
   },
