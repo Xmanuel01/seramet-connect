@@ -41,6 +41,8 @@ export class SyncProtocolError extends Error {
 const CREDENTIAL_PREFIX = "ssd1.";
 /** last_seen_at is refreshed at most this often, so polling does not write on every request. */
 const LAST_SEEN_RESOLUTION_MS = 5 * 60_000;
+/** A rotated credential not used within this long is refused; the device rotates again. */
+const PENDING_CREDENTIAL_MAX_AGE_MS = 7 * 86_400_000;
 
 export type SyncDeviceContext = {
   tenantId: string;
@@ -74,6 +76,7 @@ type DeviceAuthRow = {
   last_seen_at: string | null;
   protocol_version: number;
   credential_match: string;
+  pending_credential_issued_at: string | null;
   trust_status: string;
   lifecycle_state: string;
   hardware_revoked_at: string | null;
@@ -161,6 +164,7 @@ export async function authenticateSyncDevice(
               d.credential_version, d.credential_expires_at, d.checkpoint_sequence,
               d.last_seen_at, d.protocol_version, d.ingest_sequence, d.reported_pending,
               CASE WHEN d.credential_hash = ? THEN 'CURRENT' ELSE 'PENDING' END AS credential_match,
+              d.pending_credential_issued_at,
               h.trust_status, h.lifecycle_state, h.revoked_at AS hardware_revoked_at,
               t.active AS tenant_active, b.active AS branch_active,
               b.lifecycle_state AS branch_lifecycle,
@@ -210,6 +214,11 @@ export async function authenticateSyncDevice(
   let credentialExpiresAt = row.credential_expires_at;
   const stamp = now.toISOString();
   if (row.credential_match === "PENDING") {
+    const issuedAt = row.pending_credential_issued_at
+      ? Date.parse(row.pending_credential_issued_at)
+      : Number.NaN;
+    if (!Number.isFinite(issuedAt) || now.getTime() - issuedAt > PENDING_CREDENTIAL_MAX_AGE_MS)
+      throw new SyncProtocolError(401, "CREDENTIAL_INVALID", "Unknown sync credential");
     credentialVersion += 1;
     credentialExpiresAt = new Date(
       now.getTime() + policy.credentialDays * 86_400_000,
