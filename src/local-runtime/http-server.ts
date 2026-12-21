@@ -739,7 +739,6 @@ const SUPERVISOR_ROUTES = new Set([
   "POST lan/pairing-codes",
   "POST lan/terminals/revoke",
   "GET lan/hub",
-  "GET remote/commands",
   "GET readiness",
 ]);
 
