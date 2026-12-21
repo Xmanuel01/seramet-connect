@@ -76,7 +76,8 @@ Var KeepBox
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 Page custom RolePage RolePageLeave
-!insertmacro MUI_PAGE_DIRECTORY
+; No directory page: binaries that run as LOCAL SERVICE and elevated must sit in a folder only
+; administrators can write to, so a new installation always goes to Program Files.
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 UninstPage custom un.KeepDataPage un.KeepDataPageLeave
@@ -122,10 +123,13 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $Upgrade $1
   ${EndIf}
-  ; An existing installation means upgrade or repair: same folder, settings kept.
+  ; An existing installation means upgrade or repair: same folder, settings kept. Otherwise
+  ; the default folder under Program Files, whatever /D= asked for.
   ReadRegStr $Existing HKLM "${UNINSTALL_KEY}" "InstallLocation"
   ${If} $Existing != ""
     StrCpy $INSTDIR $Existing
+  ${Else}
+    StrCpy $INSTDIR "$PROGRAMFILES64\Seramet\Runtime"
   ${EndIf}
   ${DisableX64FSRedirection}
   StrCpy $PowerShell "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
@@ -296,6 +300,18 @@ Section "Uninstall"
     MessageBox MB_ICONEXCLAMATION "Seramet could not confirm that every sale reached the cloud, so the data was kept in $APPDATA\Seramet\Runtime." /SD IDOK
   ${EndIf}
   DeleteRegValue HKLM "${RUN_KEY}" "SerametPrintBridge"
-  RMDir /r "$INSTDIR"
+  ; Only what the install section put here (the staged files of scripts/build-windows-installer.mjs
+  ; and the uninstaller), never the whole folder: anything else in it is not ours to delete.
+  Delete "$INSTDIR\SerametRuntime.exe"
+  Delete "$INSTDIR\SerametPrintBridge.exe"
+  Delete "$INSTDIR\configure-runtime.ps1"
+  Delete "$INSTDIR\remove-runtime.ps1"
+  Delete "$INSTDIR\runtime.config.example.json"
+  Delete "$INSTDIR\BUILD.json"
+  Delete "$INSTDIR\migrations\*.sql"
+  RMDir "$INSTDIR\migrations"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  RMDir "$PROGRAMFILES64\Seramet"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
 SectionEnd
