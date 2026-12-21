@@ -163,7 +163,19 @@ export async function verifyMigration(input: {
   const localCommands = Number(
     database.get<{ n: number }>("SELECT COUNT(*) AS n FROM local_outbound_commands")?.n ?? 0,
   );
-  const ok = mismatches.length === 0 && ingestedCommands === 0 && localCommands === 0;
+  // The first verification proves the downloaded copy before the hub trades, so it also needs
+  // no commands on either side. Once a hub has passed that and then traded, its commands stay in
+  // local_outbound_commands for good; a later run (every onboarding, or verify-migration) checks
+  // only that the copies still agree, or it would store a failure and lock the hub out of
+  // authority for having sold.
+  const passedBefore = Boolean(
+    database.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM local_migration_verifications WHERE ok=1",
+    )?.n,
+  );
+  const ok =
+    mismatches.length === 0 &&
+    (passedBefore || (ingestedCommands === 0 && localCommands === 0));
   const result: MigrationVerificationResult = {
     id: randomUUID(),
     ok,
