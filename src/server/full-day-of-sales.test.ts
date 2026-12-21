@@ -360,11 +360,19 @@ describe("a full day of sales", () => {
       12,
       { minor: sold },
     ]);
+    const sales = summary(persisted, "Sales per payment method");
+    expect(sales.columns).toEqual(["Payment method", "Transactions", "Amount"]);
+    expect(sales.rows).toEqual([
+      ["Cash", 2, { minor: minor(cashTaken) }],
+      ["M-Pesa", 2, { minor: minor(dineInBill.total + 1000) }],
+      ["Card", 1, { minor: minor(deliveryBill.total) }],
+    ]);
+    expect(sales.totals?.[0]).toEqual(["Total sales", 5, { minor: sold }]);
     expect(summary(persisted, "Payments received (money in)").totals).toEqual([
-      ["Total", { minor: sold }],
+      ["Total", 5, { minor: sold }],
     ]);
     expect(summary(persisted, "Payments made (money out)").totals).toEqual([
-      ["Total", { minor: 50000 }],
+      ["Total", 1, { minor: 50000 }],
     ]);
     expect(day.snapshot!.cashVarianceMinor).toBe(0);
     const tenders = Object.fromEntries(
@@ -461,7 +469,7 @@ describe("the end of the day when things go wrong", () => {
     expect(day.snapshot).toMatchObject({ refundsMinor: 80_000, cashVarianceMinor: 0 });
     expect(summary(state, "Sales summary").rows[2]).toEqual(["Total net sales", { minor: 80000 }]);
     expect(summary(state, "Payments made (money out)").totals).toEqual([
-      ["Total", { minor: 80000 }],
+      ["Total", 1, { minor: 80000 }],
     ]);
   });
 

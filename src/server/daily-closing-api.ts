@@ -2,6 +2,7 @@ import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { tradingHours, validReportRange } from "@/finance/end-of-day";
 import { formatMinor } from "@/payments/money";
 import { endOfDay } from "@/server/end-of-day";
+import { SettlementService } from "@/payments/settlement-service";
 import { mpesaDaySummary, mpesaChannelLabels } from "@/payments/mpesa-day-summary";
 import { marketplaceDaySummary } from "@/payments/marketplace-day-summary";
 import {
@@ -43,6 +44,10 @@ export async function handleDailyClosingApi(
     const hours = tradingHours(date, cutoff);
     const businessDate = hours.from === from && hours.to === to ? date : undefined;
     const state = await repository.loadState(tenantId);
+    const activeMethods = new Set(
+      new SettlementService(configuration).listMethods(tenantId, branchId).map((m) => m.id),
+    );
+    const connections = new Set(configuration.listConnections(tenantId, branchId).map((c) => c.id));
     const report = endOfDay(state, {
       tenantId,
       branchId,
@@ -53,7 +58,17 @@ export async function handleDailyClosingApi(
       from,
       to,
       ...(businessDate ? { businessDate } : {}),
-      methods: configuration.listPaymentMethods(tenantId, false),
+      // Keep historical labels, but only seed zero rows for methods available here.
+      methods: configuration.listPaymentMethods(tenantId, false).map((method) => {
+        const branches = method.metadata["branchIds"];
+        return {
+          ...method,
+          enabled:
+            activeMethods.has(method.id) &&
+            (!method.providerConnectionId || connections.has(method.providerConnectionId)) &&
+            (!Array.isArray(branches) || !branches.length || branches.includes(branchId)),
+        };
+      }),
       users: new Map(
         configuration
           .snapshot()

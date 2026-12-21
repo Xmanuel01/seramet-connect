@@ -247,6 +247,7 @@ export class SettlementService {
         );
       }
       return paymentOrchestrator.chargeHouseAccount(next, {
+        paymentMethodId: method.id,
         tenantId: input.tenantId,
         branchId: branch.id,
         customerId: invoice.customer,

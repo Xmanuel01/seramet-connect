@@ -1143,6 +1143,7 @@ export function applyServerMutation(
           throw new Error("A verified customer account is required for credit payment");
         }
         return paymentOrchestrator.chargeHouseAccount(state, {
+          paymentMethodId: method.id,
           tenantId: actor.tenantId,
           branchId: actor.branchId,
           customerId: invoice.customerId,

@@ -90,10 +90,131 @@ it("distinguishes documented credit from unpaid invoices and marketplace receiva
   expect(summary[0].rows[0][1]).toEqual({ minor: 50000 });
   expect(summary[0].rows[3][1]).toEqual({ minor: 25000 });
   expect(summary[0].totals?.[0][1]).toEqual({ minor: 25000 });
-  expect(summary[1].rows).toContainEqual(["Marketplace receivable", { minor: 25000 }]);
-  expect(summary[3].totals).toEqual([["Total", { minor: 0 }]]);
+  expect(summary[1].rows).toContainEqual(["Marketplace receivable", 0, { minor: 25000 }]);
+  expect(summary[1].rows).toContainEqual(["House account", 1, { minor: 25000 }]);
+  expect(summary[3].totals).toEqual([["Total", 0, { minor: 0 }]]);
   expect(summary.at(-1)?.rows).toContainEqual(["Voided invoices", 1, { minor: 25000 }]);
   const sheets = workbookSheets(report);
   expect(sheets.map((s) => s.sheet)).toEqual(["Summary", "Detailed", "Analysis", "Shifts"]);
   expect(sheets[1].data.flat()).toContainEqual({ value: "=1+1", type: String });
+});
+
+it("uses configured names and IDs, retains historical activity and excludes credit from collections", () => {
+  const state = createEmptyTransactionState("one");
+  const method = {
+    id: "terms",
+    code: "A",
+    displayName: "Office tab",
+    category: "CREDIT" as const,
+    enabled: true,
+    tenantId: "one",
+  };
+  const methods = [
+    method,
+    { ...method, id: "new", code: "B", category: "CUSTOM" as const, displayName: "New voucher" },
+    { ...method, id: "old", code: "C", displayName: "Archived", enabled: false },
+    { ...method, id: "other", code: "D", displayName: "Hidden", enabled: false },
+    { ...method, id: "foreign", code: "E", displayName: "Private", tenantId: "two" },
+  ];
+  state.bills.push(bill);
+  for (const [id, paymentMethodId, amountMinor] of [
+    ["a", "terms", 10000],
+    ["b", "old", 15000],
+  ] as const) {
+    state.paymentOperations!.customerAccountEntries.push({
+      id,
+      paymentMethodId,
+      amountMinor,
+      sourceId: bill.id,
+      tenantId: "one",
+      branchId: "west",
+      type: "INVOICE",
+      currency: "KES",
+      customerAccountId: "account",
+      occurredAt: stamp,
+      actor: "manager",
+    });
+  }
+  const report = endOfDay(state, { ...scope, methods });
+  const summary = report.sections.Summary;
+  expect(summary[1].rows).toEqual([
+    ["Office tab", 1, { minor: 10000 }],
+    ["New voucher", 0, { minor: 0 }],
+    ["Archived", 1, { minor: 15000 }],
+  ]);
+  expect(summary.at(-1)?.rows).toContainEqual(["Total credit sales", 2, { minor: 25000 }]);
+  expect(summary[3].totals).toEqual([["Total", 0, { minor: 0 }]]);
+  expect(workbookSheets(report)[0].data).toContainEqual([
+    { value: "Office tab", type: String },
+    { value: 1, type: Number },
+    expect.objectContaining({ value: 100, type: Number }),
+  ]);
+});
+
+it("counts a single provider payment allocated across two invoices once, even with matching display names", () => {
+  const state = createEmptyTransactionState("one");
+  const method = {
+    id: "bank",
+    code: "WIRE",
+    displayName: "Transfer",
+    tenantId: "one",
+    category: "BANK_TRANSFER" as const,
+    enabled: true,
+  };
+  const common = {
+    tenantId: "one",
+    branchId: "west",
+    currency: "KES",
+    createdAt: stamp,
+    createdBy: "operator",
+  };
+  const ops = state.paymentOperations!;
+  ops.transactions.push({
+    ...common,
+    id: "tx",
+    paymentMethodId: "bank",
+    direction: "COLLECTION",
+    amountMinor: 50000,
+    unallocatedAmountMinor: 0,
+    status: "CONFIRMED",
+    providerTransactionId: "ref",
+    merchantReference: "ref",
+    occurredAt: stamp,
+    metadata: { legacyPaymentId: "p2" },
+  });
+  for (const id of ["1", "2"]) {
+    state.bills.push({ ...bill, id, status: "PAID", paymentStatus: "PAID", paid: 250 });
+    ops.allocations.push({
+      ...common,
+      id,
+      paymentTransactionId: "tx",
+      invoiceId: id,
+      amountMinor: 25000,
+    });
+    state.payments.push({
+      ...common,
+      id: "p" + id,
+      invoiceId: id,
+      orderId: id,
+      branch: "West",
+      method: id === "1" ? "WIRE" : "bank",
+      provider: "bank",
+      amount: 250,
+      reference: "ref",
+      cashier: "operator",
+      terminal: "till",
+      timestamp: stamp,
+      reconciliationStatus: "MATCHED",
+      settlementStatus: "SETTLED",
+    });
+  }
+  const summary = endOfDay(state, {
+    ...scope,
+    methods: [method, { ...method, id: "second", code: "ALT" }],
+  }).sections.Summary;
+  expect(summary[1].rows).toEqual([
+    ["Transfer (WIRE)", 1, { minor: 50000 }],
+    ["Transfer (ALT)", 0, { minor: 0 }],
+  ]);
+  expect(summary[3].rows).toEqual([["Transfer (WIRE)", 1, { minor: 50000 }]]);
 });

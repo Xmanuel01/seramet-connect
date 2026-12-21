@@ -10,7 +10,10 @@ import {
 
 type Scope = Omit<TradingReport, "sections"> & {
   cutoff: number;
-  methods: Pick<PaymentMethodDefinition, "id" | "tenantId" | "code" | "displayName" | "category">[];
+  methods: Pick<
+    PaymentMethodDefinition,
+    "id" | "tenantId" | "code" | "displayName" | "category" | "enabled"
+  >[];
   users: Map<string, string>;
 };
 const money = (minor: number) => ({ minor });
@@ -61,21 +64,47 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           ] as const,
       ),
   );
-  const label = (key: string) => methods.get(key)?.displayName ?? key;
+  const configured = scope.methods.filter((m) => m.tenantId === tenantId);
+  const methodKey = (key: string) => methods.get(key)?.id ?? key;
+  const labels = new Map(
+    configured.map((m) => [
+      m.id,
+      configured.some((other) => other.id !== m.id && other.displayName === m.displayName)
+        ? m.displayName + " (" + m.code + ")"
+        : m.displayName,
+    ]),
+  );
+  const label = (key: string) => labels.get(key) ?? key;
   const operator = (id: string) => scope.users.get(id) ?? id;
   const amount = (value: number) => parseMajorAmount(value, currency);
   const ops = state.paymentOperations;
-  const credits = new Map<string, number>();
+  const credits = new Map<string, NonNullable<typeof ops>["customerAccountEntries"]>();
   for (const entry of ops?.customerAccountEntries ?? []) {
-    if (scoped(entry) && entry.type === "INVOICE" && entry.currency === currency)
-      add(credits, entry.sourceId, entry.amountMinor);
+    if (!scoped(entry) || entry.type !== "INVOICE" || entry.currency !== currency) continue;
+    const charges = credits.get(entry.sourceId) ?? [];
+    charges.push(entry);
+    credits.set(entry.sourceId, charges);
   }
   const tenders = new Map<string, number>();
+  const counts = new Map<string, number>();
+  const counted = new Set<string>();
+  for (const method of configured) {
+    if (method.enabled) tenders.set(method.id, 0);
+  }
+  const tender = (key: string, minor: number, reference: string) => {
+    add(tenders, key, minor);
+    if (counted.has(reference)) return;
+    counted.add(reference);
+    add(counts, key, 1);
+  };
   const categories = new Map<string, number>();
   const quantities = new Map<string, number>();
   const incoming = new Map<string, number>();
   const outgoing = new Map<string, number>();
   const returns = new Map<string, number>();
+  const receivedCounts = new Map<string, number>();
+  const outgoingCounts = new Map<string, number>();
+  const returnCounts = new Map<string, number>();
   const flows: ReportCell[][] = [];
   const flow = (
     when: string,
@@ -85,13 +114,17 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     kind: "Received" | "Paid out" | "Return",
   ) => {
     add(kind === "Received" ? incoming : outgoing, method, value);
-    if (kind === "Return") add(returns, method, value);
-    flows.push([local(when).replace("T", " "), reference, kind, method, money(value)]);
+    add(kind === "Received" ? receivedCounts : outgoingCounts, method, 1);
+    if (kind === "Return") {
+      add(returns, method, value);
+      add(returnCounts, method, 1);
+    }
+    flows.push([local(when).replace("T", " "), reference, kind, label(method), money(value)]);
   };
   // Confirmed provider transactions can span several invoice allocations. The
   // legacy payments they mirror remain the per-invoice tender evidence only.
-  const mirrored = new Set<string>();
-  const paymentRefs = new Set<string>();
+  const mirrored = new Map<string, string>();
+  const paymentRefs = new Map<string, string>();
   const transactions = new Map((ops?.transactions ?? []).filter(scoped).map((tx) => [tx.id, tx]));
   // refund-payout.ts writes the original request key and reason onto every
   // operational piece. Use the completed request's business date exactly once.
@@ -128,7 +161,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
   }
   for (const tx of transactions.values()) {
     const legacy = tx.metadata["legacyPaymentId"];
-    if (typeof legacy === "string") mirrored.add(legacy);
+    if (typeof legacy === "string") mirrored.set(legacy, tx.id);
     const stamp = tx.occurredAt;
     if (
       !within(stamp) ||
@@ -136,7 +169,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       !["CONFIRMED", "MANUALLY_CONFIRMED"].includes(tx.status)
     )
       continue;
-    const method = label(tx.paymentMethodId);
+    const method = methodKey(tx.paymentMethodId);
     if (tx.direction === "REFUND" && !mirroredRefunds.has(tx.id))
       flow(stamp, tx.id, method, tx.amountMinor, "Return");
     if (tx.direction === "COLLECTION" && methods.get(tx.paymentMethodId)?.category !== "CREDIT")
@@ -151,10 +184,17 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       tx.customerReference,
       tx.id + "-" + allocation.invoiceId,
     ]) {
-      if (reference) paymentRefs.add(JSON.stringify([allocation.invoiceId, reference]));
+      if (reference)
+        paymentRefs.set(
+          JSON.stringify([allocation.invoiceId, methodKey(tx.paymentMethodId), reference]),
+          tx.id,
+        );
     }
   }
   const payments = new Map<string, TransactionState["payments"]>();
+  const transactionFor = (p: TransactionState["payments"][number]) =>
+    mirrored.get(p.id) ??
+    paymentRefs.get(JSON.stringify([p.invoiceId, methodKey(p.method), p.reference]));
   for (const p of state.payments) {
     if (!scoped(p) || p.currency !== currency) continue;
     const list = payments.get(p.invoiceId) ?? [];
@@ -162,16 +202,15 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     payments.set(p.invoiceId, list);
     if (
       within(p.timestamp, p.businessDate) &&
-      !mirrored.has(p.id) &&
-      !paymentRefs.has(JSON.stringify([p.invoiceId, p.reference])) &&
+      !transactionFor(p) &&
       methods.get(p.method)?.category !== "CREDIT"
     )
-      flow(p.timestamp, p.id, label(p.method), amount(p.amount), "Received");
+      flow(p.timestamp, p.id, methodKey(p.method), amount(p.amount), "Received");
   }
   for (const refund of state.refunds) {
     const stamp = refund.completedAt ?? refund.createdAt;
     if (scoped(refund) && refund.status === "COMPLETED" && within(stamp, refund.businessDate))
-      flow(stamp, refund.id, label(refund.method), amount(refund.amount), "Return");
+      flow(stamp, refund.id, methodKey(refund.method), amount(refund.amount), "Return");
   }
   for (const movement of ops?.cashMovements ?? []) {
     if (
@@ -185,7 +224,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       flow(
         movement.timestamp,
         movement.id,
-        "Cash",
+        "Drawer cash movement",
         Math.abs(movement.amountMinor),
         movement.type === "PAID_IN" ? "Received" : "Paid out",
       );
@@ -215,7 +254,8 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       continue;
     const value = amount(b.total);
     const issued = local(b.issuedAt).replace("T", " ");
-    const onAccount = credits.get(b.id) ?? 0;
+    const charges = credits.get(b.id) ?? [];
+    const onAccount = sumMinor(charges.map((charge) => charge.amountMinor));
     const provider =
       b.paymentStatus === "PROVIDER_RECEIVABLE" || b.status === "PROVIDER_RECEIVABLE";
     const sale =
@@ -234,12 +274,23 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     for (const payment of payments.get(b.id) ?? []) {
       const paid = amount(payment.amount);
       assigned = sumMinor([assigned, paid]);
-      add(tenders, label(payment.method), paid);
+      const tx = transactionFor(payment);
+      tender(methodKey(payment.method), paid, tx ? "tx:" + tx : "payment:" + payment.id);
       if (methods.get(payment.method)?.category === "CREDIT")
         creditTender = sumMinor([creditTender, paid]);
     }
     const house = Math.min(Math.max(0, value - assigned), Math.max(0, onAccount - creditTender));
-    if (house) add(tenders, "House account", house);
+    let remaining = house;
+    for (const charge of charges) {
+      if (!remaining) break;
+      const portion = Math.min(remaining, charge.amountMinor);
+      tender(
+        charge.paymentMethodId ? methodKey(charge.paymentMethodId) : "House account",
+        portion,
+        "credit:" + charge.id,
+      );
+      remaining -= portion;
+    }
     credit = sumMinor([credit, creditTender, house]);
     const remainder = sumMinor([value, -assigned, -house]);
     if (remainder)
@@ -301,10 +352,25 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     rows,
     totals: [["Total", money(total(values))]],
   });
-  const salesTotals = [
-    ["Total sales", money(gross)],
-    ["Net sales (sales - returns)", money(net)],
-  ];
+  const byMethod = (
+    title: string,
+    values: Map<string, number>,
+    transactions: Map<string, number>,
+  ) => ({
+    title,
+    columns: ["Payment method", "Transactions", "Amount"],
+    rows: Array.from(values, ([key, value]) => [
+      label(key),
+      transactions.get(key) ?? 0,
+      money(value),
+    ]),
+    totals: [["Total", total(transactions), money(total(values))]],
+  });
+  const creditCount = [...counts].reduce(
+    (sum, [key, n]) =>
+      sum + (key === "House account" || methods.get(key)?.category === "CREDIT" ? n : 0),
+    0,
+  );
   return {
     tenantId,
     branchId,
@@ -328,10 +394,11 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           totals: [["Non-credit sales", money(sumMinor([net, -credit]))]],
         },
         {
-          title: "Sales per payment method",
-          columns: ["Payment method", "Amount"],
-          rows: keyedRows(tenders),
-          totals: salesTotals,
+          ...byMethod("Sales per payment method", tenders, counts),
+          totals: [
+            ["Total sales", total(counts), money(gross)],
+            ["Net sales (sales - returns)", "", money(net)],
+          ],
         },
         {
           title: "Sales per category",
@@ -342,8 +409,8 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
             ["Net sales (sales - returns)", "", money(net)],
           ],
         },
-        breakdown("Payments received (money in)", "Payment method", incoming),
-        breakdown("Payments made (money out)", "Payment method", outgoing),
+        byMethod("Payments received (money in)", incoming, receivedCounts),
+        byMethod("Payments made (money out)", outgoing, outgoingCounts),
         breakdown("Shorts", "User", shorts, byUser(shorts)),
         breakdown("Overages", "User", overages, byUser(overages)),
         {
@@ -352,7 +419,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           rows: [
             ["Total shorts", "", money(total(shorts))],
             ["Total overages", "", money(total(overages))],
-            ["Total credit sales", "", money(credit)],
+            ["Total credit sales", creditCount, money(credit)],
             [
               "Total voided receipts",
               voidReceipts.length,
@@ -385,7 +452,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           "Hour",
           new Map([...salesByHour].sort(([a], [b]) => a.localeCompare(b))),
         ),
-        breakdown("Returns by method", "Payment method", returns),
+        byMethod("Returns by method", returns, returnCounts),
         {
           title: "Net money movement",
           columns: ["Flow", "Amount"],
