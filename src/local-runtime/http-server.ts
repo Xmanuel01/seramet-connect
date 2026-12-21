@@ -27,6 +27,7 @@ import {
   type RegisteredTerminal,
   type TerminalRegistry,
 } from "@/local-runtime/lan/terminals";
+import { pairingCheckOf } from "@/local-runtime/lan/certificate";
 
 /**
  * Local API v1 (docs/hybrid/phase-3/LOCAL_API.md).
@@ -550,7 +551,7 @@ const routes: Record<string, Route> = {
       ok: true,
       ...created,
       // The device checks the hub's certificate against this before sending the code.
-      fingerprintCheck: hub.fingerprint.slice(0, 12),
+      fingerprintCheck: pairingCheckOf(hub.fingerprint),
       hub: { addresses: hub.addresses, port: hub.port },
     };
   },

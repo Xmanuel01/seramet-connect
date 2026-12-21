@@ -338,6 +338,7 @@ export async function main(argv = process.argv.slice(2)) {
         // Run on the hub by someone with administrator rights on it (the data folder's ACL).
         const { TerminalRegistry } = await import("@/local-runtime/lan/terminals");
         const { hubId, loadOrCreateHubIdentity } = await import("@/local-runtime/lan/hub");
+        const { pairingCheckOf } = await import("@/local-runtime/lan/certificate");
         const { TERMINAL_PEPPER_SECRET } = await import("@/local-runtime/core");
         if (!config.lan.enabled)
           throw new Error("Turn on lan.enabled in the hub configuration first");
@@ -364,7 +365,7 @@ export async function main(argv = process.argv.slice(2)) {
         return print({
           ok: true,
           hubId: hubId(secrets),
-          fingerprintCheck: identity.fingerprint.slice(0, 12),
+          fingerprintCheck: pairingCheckOf(identity.fingerprint),
           ...registry.createPairingCode({
             actorId: "local-administrator",
             terminalType: option(argv, "--type") ?? "",
