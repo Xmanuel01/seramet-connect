@@ -409,8 +409,9 @@ export function hybridSyncRevocationStatements(
       .bind(actor.id, stamp, actor.tenantId, actor.tenantId, hardwareDeviceId),
     db
       .prepare(
+        // Held (LOCAL) or granted and still waiting for confirmation: back to the cloud.
         `UPDATE hybrid_branch_authority SET mode = 'CLOUD', device_id = NULL, updated_by = ?, updated_at = ?
-         WHERE tenant_id = ? AND mode = 'LOCAL' AND device_id IN
+         WHERE tenant_id = ? AND device_id IN
            (SELECT id FROM sync_devices WHERE tenant_id = ? AND hardware_device_id = ?)`,
       )
       .bind(actor.id, stamp, actor.tenantId, actor.tenantId, hardwareDeviceId),

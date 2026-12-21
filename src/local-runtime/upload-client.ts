@@ -12,8 +12,9 @@ import type { CommandDelegator } from "@/local-runtime/transaction-service";
 /**
  * Outbound synchronisation and cloud coordination (docs/hybrid/phase-4/BIDIRECTIONAL_REPLICATION.md).
  *
- * - Authority: adopts the epoch the cloud issued for this installation, confirms it, and stops
- *   new sales when the cloud asks for the branch back.
+ * - Authority: stores the epoch the cloud issued for this installation, confirms it, starts
+ *   selling only once that confirmation handed the branch over (the cloud sells until then), and
+ *   stops new sales when the cloud asks for the branch back.
  * - Upload: numbers held commands 1, 2, 3... in commit order (durably, before sending), uploads
  *   them in bounded batches in that order, and records the cloud's outcome for each. A command
  *   is marked uploaded only after the cloud answered that it committed it (or already had it).
@@ -197,9 +198,16 @@ export class UploadClient {
     if (!epoch) return;
     const local = this.core.authority.current();
     if (epoch.status === "ACTIVE") {
+      // The cloud hands the branch over only when the confirmation succeeds; until then it keeps
+      // selling there, so this till must not. Its view says LOCAL once the hand-over happened
+      // (also for an epoch granted before grants waited for confirmation).
+      const handedOver =
+        view["branchMode"] === "LOCAL" && Number(view["branchEpoch"]) === epoch.epoch;
       if (local.source === "CLOUD" && local.epoch === epoch.epoch) {
+        let confirmed = handedOver;
         if (!local.cloudConfirmed && local.fencingToken)
-          await this.confirm(epoch.epoch, local.fencingToken);
+          confirmed = (await this.confirm(epoch.epoch, local.fencingToken)) || confirmed;
+        if (confirmed) await this.activate(epoch.epoch);
         return;
       }
       if (!epoch.fencingToken) return; // Confirmed earlier by a database this till no longer has.
@@ -213,10 +221,12 @@ export class UploadClient {
         this.core.logger.warn("authority.waiting_for_inbound_sync", { epoch: epoch.epoch });
         return;
       }
+      // The token is stored here before the cloud is told, because confirming erases the cloud's
+      // copy: a till that crashed in between would otherwise hold a branch it cannot sell for.
       try {
         const token = epoch.fencingToken;
         await this.core.queue.run(async () =>
-          this.core.authority.adoptCloudEpoch({
+          this.core.authority.receiveCloudEpoch({
             epoch: epoch.epoch,
             fencingToken: token,
             grantedAt: epoch.grantedAt,
@@ -228,8 +238,9 @@ export class UploadClient {
         });
         return;
       }
-      this.core.logger.info("authority.adopted", { epoch: epoch.epoch });
-      await this.confirm(epoch.epoch, epoch.fencingToken);
+      this.core.logger.info("authority.received", { epoch: epoch.epoch });
+      if ((await this.confirm(epoch.epoch, epoch.fencingToken)) || handedOver)
+        await this.activate(epoch.epoch);
       return;
     }
     // The epoch ended in the cloud (released or force-revoked): stop new sales here.
@@ -242,15 +253,33 @@ export class UploadClient {
       );
   }
 
+  /** True when the cloud accepted the confirmation and now holds the branch for this till. */
   private async confirm(epoch: number, fencingToken: string) {
     try {
-      await this.client.request("POST", "authority/confirm", { epoch, fencingToken });
+      const confirmed = await this.client.request("POST", "authority/confirm", {
+        epoch,
+        fencingToken,
+      });
       await this.core.queue.run(async () => this.core.authority.markCloudConfirmed(epoch));
+      // A cloud from before grants waited for confirmation answers without a mode; it switched
+      // the branch at the grant already.
+      return confirmed["mode"] === undefined || confirmed["mode"] === "LOCAL";
     } catch (error) {
-      // Ingestion may be off for this installation; the epoch still works for uploads.
       if (!(error instanceof CloudRequestError) || error.kind === "NETWORK") throw error;
+      // Refused (the grant lapsed or was cancelled, or ingestion is off): the branch stays with
+      // the cloud, so this till does not start selling. The next pass looks again.
       this.core.logger.warn("authority.confirm_refused", { code: error.code });
+      return false;
     }
+  }
+
+  private async activate(epoch: number) {
+    const before = this.core.authority.current();
+    const after = await this.core.queue.run(async () =>
+      this.core.authority.activateCloudEpoch(epoch),
+    );
+    if (before.mode !== "LOCAL_AUTHORITY" && after.mode === "LOCAL_AUTHORITY")
+      this.core.logger.info("authority.adopted", { epoch });
   }
 
   private noteCloudCheckpoint(ingestSequence: number) {
