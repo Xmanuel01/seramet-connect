@@ -15,6 +15,7 @@ import { diagnostics } from "@/local-runtime/diagnostics";
 import type { LocalPrintService } from "@/local-runtime/print-service";
 import { QueueFullError } from "@/local-runtime/serial-queue";
 import type { SyncClient } from "@/local-runtime/sync-client";
+import type { UploadClient } from "@/local-runtime/upload-client";
 import { LocalCommandError } from "@/local-runtime/transaction-service";
 
 /**
@@ -45,6 +46,7 @@ type Context = {
   core: LocalCore;
   print?: LocalPrintService;
   sync?: () => SyncClient | null;
+  upload?: () => UploadClient | null;
   bootstrap: () => Promise<unknown>;
   onCommitted: () => void;
   subscribers: Set<ServerResponse>;
@@ -335,11 +337,41 @@ const routes: Record<string, Route> = {
     };
   },
 
-  "GET diagnostics": async (request, _url, _body, { core, sync }) => {
+  "GET diagnostics": async (request, _url, _body, { core, sync, upload }) => {
     const actor = core.auth.authenticate(bearer(request));
     requirePermission(actor, permissions.settingsBranchManage);
     const client = sync?.();
-    return { ok: true, ...diagnostics(core, client ? { syncStatistics: client.stats } : {}) };
+    const uploader = upload?.();
+    return {
+      ok: true,
+      ...diagnostics(core, {
+        ...(client ? { syncStatistics: client.stats } : {}),
+        ...(uploader ? { uploadStatistics: uploader.stats } : {}),
+      }),
+    };
+  },
+
+  // Hybrid Phase 4: upload now (a manager's "synchronise" button) and day reconciliation.
+  "POST sync/upload": async (request, _url, _body, { core, upload }) => {
+    const actor = core.auth.authenticate(bearer(request));
+    requirePermission(actor, permissions.settingsBranchManage);
+    const uploader = upload?.();
+    if (!uploader)
+      throw new HttpError(409, "SYNC_NOT_CONFIGURED", "This till has no cloud connection set up");
+    return { ok: true, outcome: await uploader.runOnce(), pending: uploader.pending() };
+  },
+
+  "POST reconciliation": async (request, _url, body, { core, upload }) => {
+    const actor = core.auth.authenticate(bearer(request));
+    requirePermission(actor, permissions.settingsBranchManage);
+    const businessDate = String(object(body)["businessDate"] ?? "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate))
+      throw new HttpError(400, "INVALID_REQUEST", "Give the business date as YYYY-MM-DD");
+    const uploader = upload?.();
+    if (!uploader)
+      throw new HttpError(409, "SYNC_NOT_CONFIGURED", "This till has no cloud connection set up");
+    await uploader.runOnce();
+    return { ok: true, reconciliation: await uploader.reconcile(businessDate) };
   },
 
   "POST authority/grant": async (request, _url, body, { core }) => {

@@ -45,6 +45,45 @@ import {
   snapshotManifest,
 } from "@/server/hybrid-snapshot-store";
 import { recordRefsSchema, snapshotLimits } from "@/hybrid/snapshot-contract";
+import {
+  commandBatchSchema,
+  delegatedCommandSchema,
+  grantAuthoritySchema,
+  inboxAckSchema,
+  ingestionLimits,
+  ingestionRateLimit,
+  authorityConfirmSchema,
+  paymentDecisionSchema,
+  paymentReferenceUploadSchema,
+  releaseAuthoritySchema,
+  resolveConflictSchema,
+  revokeAuthoritySchema,
+} from "@/hybrid/ingestion-contract";
+import { reconciliationRequestSchema } from "@/hybrid/reconciliation-contract";
+import { resolveRuntimeConfiguration } from "@/server/environment";
+import {
+  branchAuthority,
+  confirmDeviceAuthority,
+  deviceAuthorityView,
+  grantBranchAuthority,
+  ingestionPlatformEnabled,
+  releaseDeviceAuthority,
+  revokeBranchAuthority,
+} from "@/server/hybrid-authority-store";
+import { delegateCommand, IngestionService, resolveHeldConflict } from "@/server/hybrid-ingestion";
+import {
+  acknowledgeInbox,
+  branchSyncStatus,
+  decidePaymentReference,
+  freshnessThresholds,
+  listConflicts,
+  readInbox,
+  reconcileDay,
+  uploadPaymentReferences,
+  verifyPendingReferences,
+} from "@/server/hybrid-operations-store";
+import { requestedSyncCapabilities } from "@/server/hybrid-sync-store";
+import { HYBRID_POLICY_KEY } from "@/hybrid/rollout-contract";
 
 /**
  * Hybrid Phase 2 cloud synchronisation API v1 (docs/hybrid/phase-2/SYNC_API.md).
@@ -68,6 +107,24 @@ const deviceRoutes = new Set([
   "snapshot/table",
   "snapshot/records",
   "snapshot/records/by-key",
+  // Hybrid Phase 4: ingestion, authority, inbox, payment references, reconciliation.
+  "commands",
+  "commands/delegate",
+  "authority",
+  "authority/confirm",
+  "authority/release",
+  "inbox",
+  "inbox/ack",
+  "payment-references",
+  "reconciliation",
+]);
+const ingestionRoutes = new Set([
+  "commands",
+  "commands/delegate",
+  "authority/confirm",
+  "authority/release",
+  "payment-references",
+  "reconciliation",
 ]);
 
 type SyncEnv = SerametEnv;
@@ -86,11 +143,11 @@ function logSync(entry: Record<string, unknown>) {
   console.info(JSON.stringify({ component: "hybrid-sync", ...entry }));
 }
 
-async function readJson(request: Request) {
-  if (Number(request.headers.get("content-length") ?? 0) > syncLimits.maxBodyBytes)
+async function readJson(request: Request, maxBytes: number = syncLimits.maxBodyBytes) {
+  if (Number(request.headers.get("content-length") ?? 0) > maxBytes)
     throw new SyncProtocolError(413, "PAYLOAD_TOO_LARGE", "Request body too large");
   const text = await request.text();
-  if (text.length > syncLimits.maxBodyBytes)
+  if (text.length > maxBytes)
     throw new SyncProtocolError(413, "PAYLOAD_TOO_LARGE", "Request body too large");
   try {
     return JSON.parse(text) as unknown;
@@ -165,6 +222,8 @@ async function handleDeviceRoute(
   const device = await authenticateSyncDevice(db, credential, policy, now);
   await rateLimit(db, `hybrid-sync:${device.tenantId}:${device.deviceId}`, deviceRateLimit);
   const url = new URL(request.url);
+  if (ingestionRoutes.has(route) || route === "authority" || route.startsWith("inbox"))
+    return handleIngestionRoute(route, request, db, env, device, now);
 
   if (route === "status") {
     if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
@@ -343,6 +402,151 @@ async function handleDeviceRoute(
   return respond({ ok: true, ...rotated });
 }
 
+function ledgerOption(env: SyncEnv) {
+  return { requireInvoiceLedger: resolveRuntimeConfiguration(env).productionLike };
+}
+
+/** Hybrid Phase 4 device routes (docs/hybrid/phase-4/EVENT_INGESTION_SPECIFICATION.md). */
+async function handleIngestionRoute(
+  route: string,
+  request: Request,
+  db: D1Database,
+  env: SyncEnv,
+  device: SyncDeviceContext,
+  now: Date,
+): Promise<Response> {
+  if (route === "authority") {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+    return respond({ ok: true, ...(await deviceAuthorityView(db, device)) });
+  }
+  if (route === "inbox") {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+    const limit = Math.max(
+      1,
+      integerParam(
+        new URL(request.url),
+        "limit",
+        ingestionLimits.maxInboxPage,
+        ingestionLimits.maxInboxPage,
+      ),
+    );
+    // Provider evidence can arrive after the till uploaded a reference (a statement imported
+    // later), so each inbox read re-checks this till's unverified references first. With none
+    // pending it is one indexed read.
+    await verifyPendingReferences(db, device);
+    return respond({ ok: true, items: await readInbox(db, device, limit) });
+  }
+  if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
+  if (route === "inbox/ack") {
+    const { items } = parse<{
+      items: Array<{ id: string; result: "APPLIED" | "FAILED"; code?: string }>;
+    }>(inboxAckSchema, await readJson(request));
+    return respond({ ok: true, ...(await acknowledgeInbox(db, device, items, now)) });
+  }
+  // Every other Phase 4 route writes on the installation's behalf: it needs the restaurant in
+  // hybrid capture, the rollout to request ingestion for this installation and the platform switch.
+  if (!ingestionPlatformEnabled(env))
+    throw new SyncProtocolError(
+      403,
+      "INGESTION_DISABLED",
+      "Ingestion is not enabled on this platform",
+    );
+  if (!device.ingestRequested)
+    throw new SyncProtocolError(
+      403,
+      "POLICY_DISABLED",
+      "Ingestion is not enabled for this installation",
+    );
+  if (!device.captureEnabled)
+    throw new SyncProtocolError(409, "CAPTURE_OFF", "The restaurant is not in hybrid capture");
+  await rateLimit(db, `hybrid-ingest:${device.tenantId}:${device.deviceId}`, ingestionRateLimit);
+
+  if (route === "authority/confirm") {
+    const input = parse<{ epoch: number; fencingToken: string }>(
+      authorityConfirmSchema,
+      await readJson(request),
+    );
+    return respond({ ok: true, ...(await confirmDeviceAuthority(db, device, input, now)) });
+  }
+  if (route === "authority/release") {
+    const input = parse<{
+      epoch: number;
+      fencingToken: string;
+      finalUploadSequence: number;
+      reason: string;
+    }>(releaseAuthoritySchema, await readJson(request));
+    const released = await releaseDeviceAuthority(db, device, input, now);
+    logSync({
+      outcome: "authority_released",
+      tenantId: device.tenantId,
+      deviceId: device.deviceId,
+    });
+    return respond({ ok: true, ...released });
+  }
+  if (route === "commands") {
+    const batch = parse<{
+      pendingAfterBatch: number;
+      commands: import("@/hybrid/ingestion-contract").LocalCommandSubmission[];
+    }>(commandBatchSchema, await readJson(request, ingestionLimits.maxBodyBytes));
+    const started = Date.now();
+    const service = new IngestionService(db, device, ledgerOption(env));
+    const result = await service.ingest(batch.commands, batch.pendingAfterBatch, now);
+    const held = result.results.filter(
+      (entry) => entry.outcome === "QUARANTINED" || entry.outcome === "BLOCKED",
+    );
+    logSync({
+      outcome: "ingested",
+      tenantId: device.tenantId,
+      deviceId: device.deviceId,
+      commands: batch.commands.length,
+      processed: result.results.length,
+      held: held.length,
+      stop: result.stop?.code ?? null,
+      durationMs: Date.now() - started,
+    });
+    return respond({ ok: true, ...result });
+  }
+  if (route === "commands/delegate") {
+    const input = parse<{
+      commandId: string;
+      idempotencyKey: string;
+      authorityEpoch: number;
+      fencingToken: string;
+      action: string;
+      actorId: string;
+      payload: unknown;
+      payloadHash: string;
+    }>(delegatedCommandSchema, await readJson(request, ingestionLimits.maxPayloadBytes + 4_096));
+    return respond({ ok: true, ...(await delegateCommand(db, device, input, ledgerOption(env))) });
+  }
+  if (route === "payment-references") {
+    const input = parse<{
+      references: Parameters<typeof uploadPaymentReferences>[2];
+    }>(paymentReferenceUploadSchema, await readJson(request, 128 * 1024));
+    return respond({
+      ok: true,
+      ...(await uploadPaymentReferences(db, device, input.references, now)),
+    });
+  }
+  // reconciliation
+  const input = parse<{
+    businessDate: string;
+    summary: import("@/hybrid/reconciliation").DaySummary;
+    pendingCommands: number;
+    unverifiedReferences: number;
+  }>(reconciliationRequestSchema, await readJson(request, 512 * 1024));
+  await verifyPendingReferences(db, device, now);
+  const run = await reconcileDay(db, device, input, ledgerOption(env), now);
+  logSync({
+    outcome: "reconciled",
+    tenantId: device.tenantId,
+    deviceId: device.deviceId,
+    status: run.status,
+    discrepancies: run.discrepancies.length,
+  });
+  return respond({ ok: true, id: run.id, status: run.status, discrepancies: run.discrepancies });
+}
+
 function requireSyncManager(actor: ServerActor) {
   if (
     actor.authLevel !== "FULL" ||
@@ -400,6 +604,9 @@ async function handleAdminRoute(
     );
   }
 
+  const phase4 = await handleAdminPhase4Route(route, request, db, env, actor);
+  if (phase4) return phase4;
+
   const match = /^devices\/([A-Za-z0-9-]{1,200})\/(revoke|failures\/resolve)$/.exec(route);
   if (!match) throw new SerametHttpError(404, "Not found");
   if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
@@ -415,6 +622,182 @@ async function handleAdminRoute(
     await readJson(request),
   );
   return respond({ ok: true, ...(await resolveFailures(db, actor, deviceId!, sequences)) });
+}
+
+/** Phase 4 management routes: authority, conflicts, payment references, freshness. */
+async function handleAdminPhase4Route(
+  route: string,
+  request: Request,
+  db: D1Database,
+  env: SyncEnv,
+  actor: ServerActor,
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  const branchRoute =
+    /^branches\/([A-Za-z0-9_-]{1,200})\/(authority|authority\/revoke|status)$/.exec(route);
+  if (branchRoute) {
+    const [, branchId, action] = branchRoute;
+    if (actor.branchScope.type === "BRANCH" && !actor.assignedBranchIds.includes(branchId!))
+      throw new SerametHttpError(403, "Branch access required");
+    if (action === "status") {
+      if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+      return respond({
+        ok: true,
+        ...(await branchSyncStatus(db, actor.tenantId, branchId!, freshnessThresholds(env))),
+      });
+    }
+    if (action === "authority" && request.method === "GET")
+      return respond({ ok: true, ...(await branchAuthority(db, actor.tenantId, branchId!)) });
+    if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
+    if (action === "authority") {
+      if (!ingestionPlatformEnabled(env))
+        throw new SyncProtocolError(
+          403,
+          "INGESTION_DISABLED",
+          "Ingestion is not enabled on this platform",
+        );
+      const input = parse<{ deviceId: string; reason: string; expectedEpoch: number }>(
+        grantAuthoritySchema,
+        await readJson(request),
+      );
+      const granted = await grantBranchAuthority(db, actor, {
+        branchId: branchId!,
+        ...input,
+        ingestRequested: async (device) => {
+          const flag = await db
+            .prepare(
+              "SELECT enabled, configuration_json FROM feature_flags WHERE tenant_id = ? AND key = ?",
+            )
+            .bind(actor.tenantId, HYBRID_POLICY_KEY)
+            .first<{ enabled: number; configuration_json: string }>();
+          return (
+            requestedSyncCapabilities(
+              actor.tenantId,
+              device.branchId,
+              device.hardwareDeviceId,
+              flag?.enabled ?? null,
+              flag?.configuration_json ?? null,
+            )?.["cloud-ingest"] === true
+          );
+        },
+      });
+      logSync({
+        outcome: "authority_granted",
+        tenantId: actor.tenantId,
+        branchId,
+        epoch: granted.epoch,
+      });
+      return respond({ ok: true, ...granted }, 201);
+    }
+    const input = parse<{ reason: string; expectedEpoch: number; forced: boolean }>(
+      revokeAuthoritySchema,
+      await readJson(request),
+    );
+    const revoked = await revokeBranchAuthority(db, actor, { branchId: branchId!, ...input });
+    logSync({
+      outcome: input.forced ? "authority_force_revoked" : "authority_handover_requested",
+      tenantId: actor.tenantId,
+      branchId,
+    });
+    return respond({ ok: true, ...revoked });
+  }
+  if (route === "conflicts") {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+    const status = url.searchParams.get("status") ?? "OPEN";
+    if (!["OPEN", "RESOLVED", "DISMISSED"].includes(status))
+      throw new SyncProtocolError(400, "INVALID_REQUEST", "Invalid status");
+    const branchId = url.searchParams.get("branchId") ?? undefined;
+    if (branchId !== undefined && !/^[A-Za-z0-9_-]{1,200}$/.test(branchId))
+      throw new SyncProtocolError(400, "INVALID_REQUEST", "Invalid branch");
+    return respond({
+      ok: true,
+      conflicts: await listConflicts(db, actor, {
+        status: status as "OPEN",
+        ...(branchId ? { branchId } : {}),
+        limit: integerParam(url, "limit", 100, 500),
+      }),
+    });
+  }
+  const conflictRoute = /^conflicts\/([0-9a-f-]{36})\/resolve$/.exec(route);
+  if (conflictRoute) {
+    if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
+    requirePermission(actor, permissions.paymentsReconcile);
+    const input = parse<{ action: "RETRY" | "DISMISS"; reason: string }>(
+      resolveConflictSchema,
+      await readJson(request),
+    );
+    const result = await resolveHeldConflict(db, actor, {
+      conflictId: conflictRoute[1]!,
+      ...input,
+      requireInvoiceLedger: ledgerOption(env).requireInvoiceLedger,
+      deviceContext: (deviceId) => deviceContextFor(db, env, actor.tenantId, deviceId),
+    });
+    logSync({
+      outcome: "conflict_resolution",
+      tenantId: actor.tenantId,
+      action: input.action,
+      status: result.status,
+    });
+    return respond({ ok: true, ...result });
+  }
+  const referenceRoute = /^payment-references\/([0-9a-f-]{36})\/decide$/.exec(route);
+  if (referenceRoute) {
+    if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
+    requirePermission(actor, permissions.paymentsReconcile);
+    const input = parse<{ decision: "VERIFY" | "REJECT"; reason: string }>(
+      paymentDecisionSchema,
+      await readJson(request),
+    );
+    return respond({
+      ok: true,
+      ...(await decidePaymentReference(db, actor, { id: referenceRoute[1]!, ...input })),
+    });
+  }
+  return null;
+}
+
+function requirePermission(actor: ServerActor, permission: string) {
+  if (!actor.permissions.includes(permission as never))
+    throw new SerametHttpError(403, "Reconciliation permission required");
+}
+
+/** Device context for an installation, built the way device authentication builds it. */
+async function deviceContextFor(
+  db: D1Database,
+  env: SyncEnv,
+  tenantId: string,
+  deviceId: string,
+): Promise<SyncDeviceContext> {
+  const row = await db
+    .prepare(
+      `SELECT d.tenant_id, d.id, d.branch_id, d.hardware_device_id, d.credential_version,
+              d.credential_expires_at, d.checkpoint_sequence, d.protocol_version, d.ingest_sequence,
+              d.reported_pending, COALESCE(rm.event_sequence, 0) AS head,
+              COALESCE(rm.event_capture, 0) AS capture
+       FROM sync_devices d LEFT JOIN tenant_state_read_models rm ON rm.tenant_id = d.tenant_id
+       WHERE d.tenant_id = ? AND d.id = ?`,
+    )
+    .bind(tenantId, deviceId)
+    .first<Record<string, unknown>>();
+  if (!row) throw new SyncProtocolError(404, "DEVICE_NOT_FOUND", "No such installation");
+  void env;
+  return {
+    tenantId: String(row["tenant_id"]),
+    deviceId: String(row["id"]),
+    branchId: String(row["branch_id"]),
+    hardwareDeviceId: String(row["hardware_device_id"]),
+    credentialVersion: Number(row["credential_version"]),
+    credentialExpiresAt: String(row["credential_expires_at"]),
+    checkpoint: Number(row["checkpoint_sequence"]),
+    head: Number(row["head"]),
+    captureEnabled: Number(row["capture"]) === 1,
+    oldestRetained: null,
+    configurationRevision: 0,
+    protocolVersion: Number(row["protocol_version"]),
+    ingestRequested: true,
+    ingestSequence: Number(row["ingest_sequence"]),
+    reportedPending: Number(row["reported_pending"]),
+  };
 }
 
 export async function handleHybridSyncApi(

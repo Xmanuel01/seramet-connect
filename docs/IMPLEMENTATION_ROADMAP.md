@@ -62,3 +62,9 @@ conflicts, cloud lease, reconciliation, POS wiring, Windows certification).
 Phase 1 is isolated on `hybrid/01-foundation`; no on-device transaction authority or production
 deployment is part of this change. Following phases are separate release candidates with
 explicit compatibility, shadow parity, crash recovery and financial reconciliation gates.
+Phase 4 (owner directive 2026-12-19, branch `feature/hybrid-phase-4-bidirectional-sync`,
+[Phase 4 docs](hybrid/phase-4/README.md)): cloud-issued authority epochs with an in-commit writer
+guard, ingestion that replays till commands through the same rules and compares business
+fingerprints, conflict review, payment-reference verification, day reconciliation and closing
+blockers. Next: [Phase 5 requirements](hybrid/phase-4/PHASE_5_REQUIREMENTS.md) (Windows
+certification, POS wiring, manager screens, staging Postgres, eTIMS, installer).

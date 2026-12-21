@@ -456,7 +456,7 @@ describe("database start-up safety", () => {
     expect(version).toBe(9);
     writeFileSync(join(migrations, broken), original);
     const report = migrateLocalDatabase(database, migrations);
-    expect(report.cloudSchemaVersion).toBe(47);
+    expect(report.cloudSchemaVersion).toBe(48);
     expect(report.appliedCloud[0]).toBe(10);
     database.close();
   });

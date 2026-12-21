@@ -40,7 +40,23 @@ function fileSize(path: string) {
 export function diagnostics(core: LocalCore, extra: Record<string, unknown> = {}) {
   const installation = core.installation();
   const sync = core.database.get<Record<string, unknown>>(
-    "SELECT inbound_checkpoint, cloud_head, configuration_revision, consecutive_failures, last_success_at, last_attempt_at, last_error_code, next_poll_at FROM local_sync_state WHERE id=1",
+    `SELECT inbound_checkpoint, cloud_head, configuration_revision, consecutive_failures, last_success_at,
+            last_attempt_at, last_error_code, next_poll_at, upload_checkpoint, upload_failures,
+            last_upload_at, last_upload_error, next_upload_at FROM local_sync_state WHERE id=1`,
+  );
+  const uploads = core.database.all<{
+    upload_status: string;
+    cloud_outcome: string | null;
+    n: number;
+  }>(
+    "SELECT upload_status, cloud_outcome, COUNT(*) AS n FROM local_outbound_commands GROUP BY upload_status, cloud_outcome",
+  );
+  const reconciliation = core.database.get<{
+    business_date: string;
+    status: string;
+    created_at: string;
+  }>(
+    "SELECT business_date, status, created_at FROM local_reconciliation_runs ORDER BY created_at DESC LIMIT 1",
   );
   const outbound = core.database.get<{ held: number; oldest: string | null; high: number }>(
     "SELECT COUNT(*) AS held, MIN(committed_at) AS oldest, COALESCE(MAX(local_sequence),0) AS high FROM local_outbound_commands WHERE upload_status='HELD'",
@@ -88,8 +104,14 @@ export function diagnostics(core: LocalCore, extra: Record<string, unknown> = {}
       held: outbound?.held ?? 0,
       oldestCommittedAt: outbound?.oldest ?? null,
       highWater: outbound?.high ?? 0,
-      uploadEnabled: false,
+      uploadEnabled: core.config.sync.enabled,
+      byOutcome: uploads.map((row) => ({
+        status: row.upload_status,
+        cloudOutcome: row.cloud_outcome,
+        count: Number(row.n),
+      })),
     },
+    reconciliation: reconciliation ?? null,
     printing: Object.fromEntries(print.map((row) => [row.status, row.n])),
     backup: lastBackup ?? null,
     unverifiedPaymentReferences: unverified?.n ?? 0,

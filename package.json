@@ -48,6 +48,7 @@
     "test:hybrid-sync": "vitest run src/hybrid/domain-events.test.ts src/hybrid/sync-protocol.test.ts src/server/hybrid-sync-api.test.ts src/server/hybrid-sync-postgres.test.ts",
     "local-runtime:build": "node scripts/build-local-runtime.mjs",
     "test:hybrid-local-runtime": "node scripts/build-local-runtime.mjs && vitest run src/local-runtime src/hybrid/snapshot-contract.test.ts",
+    "test:hybrid-bidirectional": "vitest run src/hybrid/phase-4-contracts.test.ts src/local-runtime/local-runtime-bidirectional.integration.test.ts src/server/hybrid-sync-postgres.test.ts",
     "bench:hybrid-local-runtime": "node scripts/build-local-runtime.mjs && SERAMET_RUNTIME_BENCHMARK=.seramet/local-runtime-benchmark.json vitest run src/local-runtime/local-runtime-benchmark.integration.test.ts"
   },
   "dependencies": {

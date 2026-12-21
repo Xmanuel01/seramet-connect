@@ -23,6 +23,7 @@ import {
   readDomainEvents,
   registerSyncDevice,
 } from "./hybrid-sync-store";
+import { grantBranchAuthority } from "./hybrid-authority-store";
 
 /**
  * The same flows as hybrid-sync-api.test.ts on the compiled PostgreSQL schema and the
@@ -227,5 +228,65 @@ describe("hybrid Phase 2 events and sync on compiled PostgreSQL", () => {
       (await pruneSyncEventHistory(db, policy, new Date(Date.now() + 3 * 86_400_000))).removed,
     ).toBe(rows.length);
     expect(await scalar("SELECT COUNT(*) FROM domain_events")).toBe(0);
+  });
+
+  it("Phase 4: fences cloud writers while a till holds the branch, on PostgreSQL", async () => {
+    const repository = new D1AuthoritativeTransactionRepository(db);
+    const deviceId = String(
+      (
+        await postgres.query<{ id: string }>("SELECT id FROM sync_devices WHERE tenant_id=$1", [
+          tenantId,
+        ])
+      ).rows[0]!.id,
+    );
+    const granted = await grantBranchAuthority(db, actor, {
+      branchId,
+      deviceId,
+      reason: "PostgreSQL fencing drill",
+      expectedEpoch: 0,
+      ingestRequested: async () => true,
+    });
+    expect(granted.epoch).toBe(1);
+    expect(
+      await scalar(
+        "SELECT COUNT(*) FROM hybrid_branch_authority WHERE tenant_id=$1 AND mode='LOCAL'",
+        [tenantId],
+      ),
+    ).toBe(1);
+    // A second grant against a stale epoch is refused (compare-and-set).
+    await expect(
+      grantBranchAuthority(db, actor, {
+        branchId,
+        deviceId,
+        reason: "PostgreSQL fencing drill again",
+        expectedEpoch: 0,
+        ingestRequested: async () => true,
+      }),
+    ).rejects.toMatchObject({ code: expect.any(String) });
+
+    const events = await scalar("SELECT COUNT(*) FROM domain_events");
+    await expect(repository.commitMutation(order("pg-fenced"))).rejects.toMatchObject({
+      code: "HYBRID_WRITER_FENCED",
+    });
+    expect(await scalar("SELECT COUNT(*) FROM domain_events")).toBe(events);
+
+    // The holder of the epoch may write; a writer naming an older epoch may not.
+    await repository.commitMutation({
+      ...order("pg-holder"),
+      hybridWriter: { deviceId, branchId, epoch: 1, uploadSequence: 1 },
+    });
+    expect(await scalar("SELECT COUNT(*) FROM domain_events")).toBeGreaterThan(events);
+    await expect(
+      repository.commitMutation({
+        ...order("pg-stale"),
+        hybridWriter: { deviceId, branchId, epoch: 2, uploadSequence: 2 },
+      }),
+    ).rejects.toMatchObject({ code: "HYBRID_WRITER_FENCED" });
+
+    await postgres.query(
+      "UPDATE hybrid_branch_authority SET mode='CLOUD' WHERE tenant_id=$1 AND branch_id=$2",
+      [tenantId, branchId],
+    );
+    await repository.commitMutation(order("pg-cloud-again"));
   });
 });

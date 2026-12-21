@@ -23,9 +23,14 @@ export type CloudFixture = Awaited<ReturnType<typeof createCloudFixture>>;
 
 export const CLOUD_URL = "https://cloud.seramet.test";
 
-export async function createCloudFixture(options: { tenantId?: string } = {}) {
+export async function createCloudFixture(options: { tenantId?: string; ingest?: boolean } = {}) {
   const db: SqliteD1TestDatabase = createMigratedTestDatabase();
-  const env: SerametEnv = { SERAMET_DB: db, SERAMET_ENVIRONMENT: "production" };
+  const env: SerametEnv = {
+    SERAMET_DB: db,
+    SERAMET_ENVIRONMENT: "production",
+    // Phase 4 platform switch: off unless a test asks for ingestion.
+    ...(options.ingest ? { HYBRID_INGEST_ENABLED: "true" } : {}),
+  };
   const tenantId = options.tenantId ?? `tenant-${randomUUID().slice(0, 8)}`;
   const branchId = "branch-west";
   const otherBranchId = "branch-east";
@@ -311,7 +316,10 @@ export async function createCloudFixture(options: { tenantId?: string } = {}) {
     JSON.stringify({
       protocolVersion: 1,
       revision: 1,
-      rules: [{ capability: "cloud-sync", enabled: true }],
+      rules: [
+        { capability: "cloud-sync", enabled: true },
+        ...(options.ingest ? [{ capability: "cloud-ingest", enabled: true }] : []),
+      ],
     }),
     "platform-admin",
     stamp,

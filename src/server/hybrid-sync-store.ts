@@ -25,6 +25,8 @@ import {
  * the tenant and branch from an authenticated identity, never from request input.
  */
 
+import { authorityRevocationStatements } from "@/server/hybrid-authority-store";
+
 export class SyncProtocolError extends Error {
   constructor(
     public readonly status: number,
@@ -53,6 +55,11 @@ export type SyncDeviceContext = {
   oldestRetained: number | null;
   configurationRevision: number;
   protocolVersion: number;
+  /** Phase 4: the rollout asks for ingestion at this branch and device (not the platform switch). */
+  ingestRequested: boolean;
+  /** Phase 4: upload progress (see migration 0048). */
+  ingestSequence: number;
+  reportedPending: number;
 };
 
 type DeviceAuthRow = {
@@ -79,6 +86,8 @@ type DeviceAuthRow = {
   capture: number;
   oldest_retained: number | null;
   configuration_revision: number | null;
+  ingest_sequence: number;
+  reported_pending: number;
 };
 
 export function generateSyncCredential() {
@@ -95,14 +104,14 @@ export function readDeviceCredential(request: Request) {
 }
 
 /** Whether the tenant's rollout policy asks for cloud sync at this branch and device. */
-export function cloudSyncAllowed(
+export function requestedSyncCapabilities(
   tenantId: string,
   branchId: string,
   hardwareDeviceId: string,
   enabled: number | null,
   rawPolicy: string | null,
 ) {
-  if (rawPolicy === null || enabled === null) return false;
+  if (rawPolicy === null || enabled === null) return null;
   let rollout: PersistedRollout;
   try {
     rollout = {
@@ -117,9 +126,21 @@ export function cloudSyncAllowed(
       "Hybrid rollout configuration is invalid; synchronisation unavailable",
     );
   }
-  return requestedCapabilities(rollout, { tenantId, branchId, deviceId: hardwareDeviceId })[
-    "cloud-sync"
-  ];
+  return requestedCapabilities(rollout, { tenantId, branchId, deviceId: hardwareDeviceId });
+}
+
+export function cloudSyncAllowed(
+  tenantId: string,
+  branchId: string,
+  hardwareDeviceId: string,
+  enabled: number | null,
+  rawPolicy: string | null,
+) {
+  return (
+    requestedSyncCapabilities(tenantId, branchId, hardwareDeviceId, enabled, rawPolicy)?.[
+      "cloud-sync"
+    ] === true
+  );
 }
 
 /**
@@ -138,7 +159,7 @@ export async function authenticateSyncDevice(
     .prepare(
       `SELECT d.tenant_id, d.id, d.branch_id, d.hardware_device_id, d.status,
               d.credential_version, d.credential_expires_at, d.checkpoint_sequence,
-              d.last_seen_at, d.protocol_version,
+              d.last_seen_at, d.protocol_version, d.ingest_sequence, d.reported_pending,
               CASE WHEN d.credential_hash = ? THEN 'CURRENT' ELSE 'PENDING' END AS credential_match,
               h.trust_status, h.lifecycle_state, h.revoked_at AS hardware_revoked_at,
               t.active AS tenant_active, b.active AS branch_active,
@@ -175,15 +196,14 @@ export async function authenticateSyncDevice(
     row.branch_lifecycle !== "ACTIVE"
   )
     throw new SyncProtocolError(403, "BRANCH_INACTIVE", "The branch is not active");
-  if (
-    !cloudSyncAllowed(
-      row.tenant_id,
-      row.branch_id,
-      row.hardware_device_id,
-      row.rollout_enabled,
-      row.rollout_policy,
-    )
-  )
+  const requested = requestedSyncCapabilities(
+    row.tenant_id,
+    row.branch_id,
+    row.hardware_device_id,
+    row.rollout_enabled,
+    row.rollout_policy,
+  );
+  if (!requested?.["cloud-sync"])
     throw new SyncProtocolError(403, "POLICY_DISABLED", "Cloud sync is not enabled here");
 
   let credentialVersion = Number(row.credential_version);
@@ -242,6 +262,9 @@ export async function authenticateSyncDevice(
     oldestRetained: row.oldest_retained === null ? null : Number(row.oldest_retained),
     configurationRevision: Number(row.configuration_revision ?? 0),
     protocolVersion: Number(row.protocol_version),
+    ingestRequested: requested["cloud-ingest"] === true,
+    ingestSequence: Number(row.ingest_sequence ?? 0),
+    reportedPending: Number(row.reported_pending ?? 0),
   };
 }
 
@@ -363,6 +386,25 @@ export function hybridSyncRevocationStatements(
          WHERE tenant_id = ? AND hardware_device_id = ? AND status = 'ACTIVE'`,
       )
       .bind(stamp, actor.id, actor.tenantId, hardwareDeviceId),
+    // Phase 4: a revoked installation can no longer hold a branch. Its epoch is revoked with what
+    // it already uploaded as the bound; anything later from it is held for review.
+    db
+      .prepare(
+        `UPDATE hybrid_authority_epochs SET status = 'REVOKED', closed_by = ?, closed_at = ?,
+           close_reason = 'HARDWARE_DEVICE_REVOKED', undelivered_token = NULL,
+           accept_through_sequence = (SELECT d.ingest_sequence FROM sync_devices d
+             WHERE d.tenant_id = hybrid_authority_epochs.tenant_id AND d.id = hybrid_authority_epochs.device_id)
+         WHERE tenant_id = ? AND status = 'ACTIVE' AND device_id IN
+           (SELECT id FROM sync_devices WHERE tenant_id = ? AND hardware_device_id = ?)`,
+      )
+      .bind(actor.id, stamp, actor.tenantId, actor.tenantId, hardwareDeviceId),
+    db
+      .prepare(
+        `UPDATE hybrid_branch_authority SET mode = 'CLOUD', device_id = NULL, updated_by = ?, updated_at = ?
+         WHERE tenant_id = ? AND mode = 'LOCAL' AND device_id IN
+           (SELECT id FROM sync_devices WHERE tenant_id = ? AND hardware_device_id = ?)`,
+      )
+      .bind(actor.id, stamp, actor.tenantId, actor.tenantId, hardwareDeviceId),
     disableIdleCaptureStatement(db, actor.tenantId),
   ];
 }
@@ -602,6 +644,13 @@ export async function revokeSyncDevice(
          WHERE tenant_id = ? AND id = ? AND status = 'ACTIVE'`,
       )
       .bind(stamp, actor.id, reason, actor.tenantId, deviceId),
+    ...authorityRevocationStatements(db, {
+      tenantId: actor.tenantId,
+      deviceId,
+      actorId: actor.id,
+      stamp,
+      reason,
+    }),
     disableIdleCaptureStatement(db, actor.tenantId),
     auditStatement(db, {
       tenantId: actor.tenantId,

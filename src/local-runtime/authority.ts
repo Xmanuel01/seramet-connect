@@ -25,6 +25,10 @@ export type AuthorityState = {
   grantedBy: string | null;
   grantedAt: string | null;
   reason: string | null;
+  /** Phase 4: LOCAL (Phase 3 grant on the till) or CLOUD (an epoch the cloud issued). */
+  source: "LOCAL" | "CLOUD";
+  cloudConfirmed: boolean;
+  handoverRequested: boolean;
 };
 
 export class AuthorityError extends Error {
@@ -51,8 +55,12 @@ export class AuthorityService {
       granted_by: string | null;
       granted_at: string | null;
       reason: string | null;
+      source: "LOCAL" | "CLOUD";
+      cloud_confirmed: number;
+      handover_requested: number;
     }>(
-      "SELECT mode, epoch, fencing_token, granted_by, granted_at, reason FROM local_authority WHERE id=1",
+      `SELECT mode, epoch, fencing_token, granted_by, granted_at, reason, source, cloud_confirmed,
+              handover_requested FROM local_authority WHERE id=1`,
     );
     if (!row)
       return {
@@ -62,6 +70,9 @@ export class AuthorityService {
         grantedBy: null,
         grantedAt: null,
         reason: null,
+        source: "LOCAL",
+        cloudConfirmed: false,
+        handoverRequested: false,
       };
     return {
       mode: row.mode,
@@ -70,6 +81,9 @@ export class AuthorityService {
       grantedBy: row.granted_by,
       grantedAt: row.granted_at,
       reason: row.reason,
+      source: row.source,
+      cloudConfirmed: Number(row.cloud_confirmed) === 1,
+      handoverRequested: Number(row.handover_requested) === 1,
     };
   }
 
@@ -106,6 +120,120 @@ export class AuthorityService {
     return this.transition("SUSPENDED", input.actorId, reason.slice(0, 300), false);
   }
 
+  /**
+   * Phase 4: takes the epoch the cloud issued for this installation (docs/hybrid/phase-4/
+   * TRANSACTION_AUTHORITY_MODEL.md). The cloud's epoch replaces any local one; a lower or equal
+   * epoch than one already used here is refused, so an old grant can never be replayed.
+   */
+  adoptCloudEpoch(input: { epoch: number; fencingToken: string; grantedAt: string }) {
+    if (this.config.environment === "production")
+      throw new AuthorityError(
+        403,
+        "LOCAL_AUTHORITY_NOT_CERTIFIED",
+        "Local transaction authority is not certified for production installations yet",
+      );
+    const installation = this.database.get<{ state: string }>(
+      "SELECT state FROM local_installation WHERE id=1",
+    );
+    if (installation?.state !== "READY")
+      throw new AuthorityError(409, "INSTALLATION_NOT_READY", "Initialise the installation first");
+    const stamp = new Date().toISOString();
+    return this.database.write(() => {
+      const previous = this.current();
+      if (previous.source === "CLOUD" && previous.epoch === input.epoch) return previous;
+      const used = this.database.get<{ epoch: number }>(
+        "SELECT COALESCE(MAX(epoch), 0) AS epoch FROM local_authority_history",
+      );
+      if (input.epoch <= Number(used?.epoch ?? 0))
+        throw new AuthorityError(
+          409,
+          "EPOCH_ALREADY_USED",
+          "This authority epoch was already used here",
+        );
+      this.database.run(
+        `INSERT INTO local_authority (id, mode, epoch, fencing_token, granted_by, granted_at, reason,
+           updated_at, source, cloud_confirmed, handover_requested)
+         VALUES (1,'LOCAL_AUTHORITY',?,?,'cloud',?,?,?,'CLOUD',0,0)
+         ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, epoch=excluded.epoch,
+           fencing_token=excluded.fencing_token, granted_by=excluded.granted_by,
+           granted_at=excluded.granted_at, reason=excluded.reason, updated_at=excluded.updated_at,
+           source='CLOUD', cloud_confirmed=0, handover_requested=0`,
+        input.epoch,
+        input.fencingToken,
+        input.grantedAt,
+        "Granted by the cloud",
+        stamp,
+      );
+      this.database.run(
+        "INSERT INTO local_authority_history (epoch, mode, actor_id, reason, recorded_at) VALUES (?,?,?,?,?)",
+        input.epoch,
+        "LOCAL_AUTHORITY",
+        "cloud",
+        "Cloud lease adopted",
+        stamp,
+      );
+      return this.current();
+    });
+  }
+
+  markCloudConfirmed(epoch: number) {
+    this.database.run(
+      "UPDATE local_authority SET cloud_confirmed=1 WHERE id=1 AND epoch=? AND source='CLOUD'",
+      epoch,
+    );
+  }
+
+  /**
+   * The cloud asked for the branch back (or took it). New sales stop at once; what was already
+   * recorded is still uploaded. The epoch's token is kept for the upload and the release.
+   */
+  stopForHandover(input: { epoch: number; forced: boolean }) {
+    const state = this.current();
+    if (state.source !== "CLOUD" || state.epoch !== input.epoch) return state;
+    const stamp = new Date().toISOString();
+    return this.database.write(() => {
+      this.database.run(
+        `UPDATE local_authority SET mode='SUSPENDED', handover_requested=1, reason=?, updated_at=?
+         WHERE id=1 AND epoch=?`,
+        input.forced ? "The cloud took the branch back" : "The cloud asked for the branch back",
+        stamp,
+        input.epoch,
+      );
+      this.database.run(
+        "INSERT INTO local_authority_history (epoch, mode, actor_id, reason, recorded_at) VALUES (?,?,?,?,?)",
+        input.epoch,
+        "SUSPENDED",
+        "cloud",
+        input.forced ? "Forced revocation" : "Handover requested",
+        stamp,
+      );
+      return this.current();
+    });
+  }
+
+  /** After the cloud accepted the release: the till is a read-only copy again. */
+  completeHandover(epoch: number) {
+    const stamp = new Date().toISOString();
+    return this.database.write(() => {
+      this.database.run(
+        `UPDATE local_authority SET mode='SHADOW', fencing_token=NULL, handover_requested=0,
+           reason='Handed back to the cloud', updated_at=? WHERE id=1 AND epoch=?`,
+        stamp,
+        epoch,
+      );
+      this.database.run(
+        "INSERT INTO local_authority_history (epoch, mode, actor_id, reason, recorded_at) VALUES (?,?,?,?,?)",
+        epoch,
+        "SHADOW",
+        "cloud",
+        "Handed back",
+        stamp,
+      );
+      return this.current();
+    });
+  }
+
+  /** Commands of the current or a past epoch upload with the token they committed under. */
   private transition(mode: AuthorityMode, actorId: string, reason: string, newEpoch: boolean) {
     const installation = this.database.get<{ state: string }>(
       "SELECT state FROM local_installation WHERE id=1",
@@ -122,7 +250,8 @@ export class AuthorityService {
          VALUES (1,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, epoch=excluded.epoch,
            fencing_token=excluded.fencing_token, granted_by=excluded.granted_by,
-           granted_at=excluded.granted_at, reason=excluded.reason, updated_at=excluded.updated_at`,
+           granted_at=excluded.granted_at, reason=excluded.reason, updated_at=excluded.updated_at,
+           source=CASE WHEN excluded.fencing_token IS NULL THEN local_authority.source ELSE 'LOCAL' END`,
         mode,
         epoch,
         token,

@@ -71,6 +71,7 @@ import {
   resolveLegacyWebhookSecret,
 } from "@/integrations/payments/legacy-routes";
 import { createIntegrationRuntime } from "@/integrations/runtime/create-runtime";
+import { hybridClosingBlockers } from "@/server/hybrid-operations-store";
 import { IntegrationError } from "@/integrations/runtime/integration-errors";
 import { assertDatabaseAvailable } from "@/server/database/d1";
 import {
@@ -1564,6 +1565,31 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   );
   if (branches.length === 0) authorizeSerametMutation(actor, body.action);
 
+  // Hybrid Phase 4: the online system may not finalise a branch's day while a till of that branch
+  // still holds transactions, or anything it uploaded waits for review or reconciliation
+  // (docs/hybrid/phase-4/DAILY_CLOSING_AND_PERIODS.md). No installation: nothing changes.
+  if (body.action === "closeBusinessDay" && repo.authoritative && env.SERAMET_DB) {
+    const businessDate = String(
+      (body.payload as { businessDate?: unknown } | undefined)?.businessDate ?? "",
+    );
+    const blockers = await hybridClosingBlockers(
+      env.SERAMET_DB,
+      actor.tenantId,
+      actor.branchId,
+      businessDate,
+    );
+    if (blockers.length)
+      return json(
+        {
+          ok: false,
+          code: "HYBRID_SYNC_PENDING",
+          message:
+            "This branch's till has not finished synchronising this day. Upload and reconcile it before closing.",
+          blockers,
+        },
+        409,
+      );
+  }
   const requestHash = await hashJson({ action: body.action, payload: body.payload });
   const correlationId = request.headers.get("x-correlation-id") ?? crypto.randomUUID();
   let result: TransactionMutationResult;

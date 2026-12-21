@@ -245,6 +245,21 @@ Keep #353 unchanged and retarget this work to main after that release.
   a normal sale writes no event; Phase 2 resource query recorded before and after a pilot.
 
 
+## PRR-P4-BIDIRECTIONAL-SYNC — gate, open (2026-12-19, Phase 4 PR)
+
+- Hybrid Phase 4 adds additive migration **0048** (schema 48): branch authority and epochs,
+  ingestion records, held records, conflicts, payment references, device inbox, reconciliation
+  runs, four columns on `sync_devices`. Merges only after #365, Phase 1, #366 and #370.
+- Dormant on release: ingestion routes answer 403 unless `HYBRID_INGEST_ENABLED="true"` and the
+  tenant policy grants `cloud-ingest`; the writer guard and closing check apply only to
+  restaurants with hybrid capture (none in production); tills refuse cloud epochs while
+  configured as production.
+- Not a pilot gate: Windows certification, POS wiring, manager screens and staging Postgres
+  certification of ingestion must close first ([Phase 5 requirements](hybrid/phase-4/PHASE_5_REQUIREMENTS.md)).
+- Acceptance on release: ingestion routes return 403 `INGESTION_DISABLED`; `closeBusinessDay` and
+  cloud sales unchanged for every existing branch (full suite passes on the branch).
+- Production read-only baseline 2026-12-19: schema 46, database 127 MB, no hybrid tables.
+
 ## PRR-370-LOCAL-RUNTIME — gate, open (2026-12-19, PR #370)
 
 - Hybrid Phase 3 adds the local runtime (`src/local-runtime/`), four read-only device-authenticated

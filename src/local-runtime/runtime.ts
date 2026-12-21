@@ -11,6 +11,7 @@ import type { RuntimePaths } from "@/local-runtime/paths";
 import { LocalPrintService, type PrintTransport } from "@/local-runtime/print-service";
 import type { SecretStore } from "@/local-runtime/secret-store";
 import { SyncClient } from "@/local-runtime/sync-client";
+import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
 
 /**
  * Runtime lifecycle (docs/hybrid/phase-3/WINDOWS_SERVICE.md#lifecycle).
@@ -28,6 +29,7 @@ export type RunningRuntime = {
   http: LocalHttpServer;
   print: LocalPrintService;
   sync: () => SyncClient | null;
+  upload: () => UploadClient | null;
   startupMs: number;
   stop: (reason?: string) => Promise<void>;
 };
@@ -96,6 +98,19 @@ export async function startRuntime(input: {
     syncClient = new SyncClient(local, client);
     return syncClient;
   };
+  // Phase 4: outbound upload, cloud authority and inbox, and delegation of cloud-owned records.
+  let uploadClient: UploadClient | null = null;
+  const upload = () => {
+    if (uploadClient) return uploadClient;
+    const client = local.cloudClient();
+    if (!client || !local.secrets.get(CREDENTIAL_SECRET)) return null;
+    uploadClient = new UploadClient(local, client, {
+      batchSize: local.config.sync.uploadBatchSize,
+    });
+    // The change comes back as an event; pull it now rather than at the next poll.
+    local.transactions.delegator = commandDelegator(client, () => void syncClient?.syncOnce());
+    return uploadClient;
+  };
   const bootstrap = async () => {
     const baseUrl = local.installation()?.cloud_base_url ?? local.config.cloudBaseUrl;
     const client = baseUrl ? local.cloudClient(baseUrl) : null;
@@ -111,23 +126,33 @@ export async function startRuntime(input: {
       }),
     );
     await local.transactions.loadConfiguration(true);
-    if (input.background !== false && local.config.sync.enabled) sync()?.start();
+    if (input.background !== false && local.config.sync.enabled) {
+      sync()?.start();
+      upload()?.start();
+    }
     return result;
   };
   const http = await startLocalHttpServer({
     core: local,
     print,
     sync,
+    upload,
     bootstrap,
-    // Event-driven printing after each commit; tests drive printing explicitly.
+    // Event-driven printing and upload after each commit; tests drive both explicitly.
     onCommitted: () => {
-      if (input.background !== false) print.kick();
+      if (input.background !== false) {
+        print.kick();
+        uploadClient?.kick();
+      }
     },
   });
 
   const timers: NodeJS.Timeout[] = [];
   if (input.background !== false) {
-    if (local.config.sync.enabled && local.installation()?.state === "READY") sync()?.start();
+    if (local.config.sync.enabled && local.installation()?.state === "READY") {
+      sync()?.start();
+      upload()?.start();
+    }
     print.start();
     let lastBackupMark = "";
     const backupTimer = setInterval(async () => {
@@ -164,6 +189,7 @@ export async function startRuntime(input: {
       local.logger.info("runtime.stopping", { reason });
       timers.forEach((timer) => clearInterval(timer));
       syncClient?.stop();
+      uploadClient?.stop();
       print.stop();
       await http.close();
       await local.queue.drain();
@@ -172,5 +198,5 @@ export async function startRuntime(input: {
     })();
     return stopping;
   };
-  return { core: local, http, print, sync, startupMs, stop };
+  return { core: local, http, print, sync, upload, startupMs, stop };
 }

@@ -27,7 +27,7 @@ import type { LocalCore } from "@/local-runtime/core";
  * never overwritten from the cloud (there are none in the cloud until Phase 4 uploads them).
  *
  * Outbound: local commits are durably queued (`local_outbound_commands` + `domain_events`) and
- * HELD. Phase 3 never uploads them: the cloud has no certified ingestion endpoint yet.
+ * uploaded by the Phase 4 upload client (upload-client.ts).
  */
 const aggregateToEntity = new Map(
   Object.entries(domainEventCatalogue).map(([entityType, entry]) => [
@@ -139,10 +139,13 @@ export class SyncClient {
       const stamp = new Date().toISOString();
       this.core.database.run(
         `UPDATE local_sync_state SET consecutive_failures=0, last_success_at=?, last_attempt_at=?,
-           last_error_code=NULL, idle_polls=?, updated_at=? WHERE id=1`,
+           last_error_code=NULL, idle_polls=?, updated_at=?,
+           inbound_caught_up_at=CASE WHEN ? THEN ? ELSE inbound_caught_up_at END WHERE id=1`,
         stamp,
         stamp,
         events.length ? 0 : state.idle_polls + 1,
+        stamp,
+        page["hasMore"] !== true && stopAt >= nextCursor ? 1 : 0,
         stamp,
       );
       this.stats.eventsApplied += applied;
@@ -217,6 +220,9 @@ export class SyncClient {
   ) {
     const installation = this.core.installation()!;
     const db = this.core.database;
+    // A replay of this till's own command that the till no longer holds (it was restored from an
+    // older backup) is applied like any cloud change: it is how the till gets its lost sales back.
+    const ownPrefix = `hybrid:${installation.device_id}:`;
     let applied = 0;
     db.write(() => {
       for (const event of events) {
@@ -230,14 +236,26 @@ export class SyncClient {
         let outcome: string;
         if (!entityType || !catalogueEntry(entityType)) outcome = "UNKNOWN_TYPE";
         else if (
+          event.causationId.startsWith(ownPrefix) &&
+          db.get(
+            "SELECT 1 FROM local_outbound_commands WHERE idempotency_key=?",
+            event.causationId.slice(ownPrefix.length),
+          )
+        )
+          // Phase 4: the cloud's replay of this till's own command. The till still holds that
+          // change (it made it first), so there is nothing to apply and nothing to review.
+          outcome = "ALREADY_CURRENT";
+        else if (
+          !event.causationId.startsWith(ownPrefix) &&
           db.get(
             "SELECT 1 FROM local_owned_records WHERE entity_type=? AND entity_id=?",
             entityType,
             event.aggregateId,
           )
         )
-          // The cloud cannot hold a record this installation created until Phase 4 uploads it;
-          // keep the event for review instead of letting it overwrite the local record.
+          // Another writer changed a record this installation owns (it cannot while the till holds
+          // the branch; it can after a forced revocation). Keep the event for review instead of
+          // letting it overwrite the local record.
           outcome = "DEFERRED_LOCAL_AUTHORITY";
         else if (event.payload.change === "removed") {
           db.run(
