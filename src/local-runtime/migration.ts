@@ -174,8 +174,7 @@ export async function verifyMigration(input: {
     )?.n,
   );
   const ok =
-    mismatches.length === 0 &&
-    (passedBefore || (ingestedCommands === 0 && localCommands === 0));
+    mismatches.length === 0 && (passedBefore || (ingestedCommands === 0 && localCommands === 0));
   const result: MigrationVerificationResult = {
     id: randomUUID(),
     ok,

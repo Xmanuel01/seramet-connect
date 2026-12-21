@@ -310,10 +310,10 @@ export async function handleHybridDeploymentApi(
     result.ok && !authorityAllowed(input.toStage)
       ? await requestHandoverAfterDemotion(db, actor, tenantId, input)
       : false;
-  return Response.json(
-    result.ok ? { ...result, handoverRequested } : result,
-    { status: result.status, headers: noStore },
-  );
+  return Response.json(result.ok ? { ...result, handoverRequested } : result, {
+    status: result.status,
+    headers: noStore,
+  });
 }
 
 /**

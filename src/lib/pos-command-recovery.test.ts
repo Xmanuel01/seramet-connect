@@ -124,18 +124,27 @@ describe("unconfirmed hub commands", () => {
         2_000,
       ),
     ).toBeNull();
-    expect(await unconfirmedHubCommandKey("other", "applyConfiguredPayment", payment, 2_000)).toBeNull();
+    expect(
+      await unconfirmedHubCommandKey("other", "applyConfiguredPayment", payment, 2_000),
+    ).toBeNull();
     // Only a digest of the command is kept, never the payment details.
     expect([...records.values()].join()).not.toContain("inv-1");
     await forgetUnconfirmedHubCommand("scope", "applyConfiguredPayment", payment);
-    expect(await unconfirmedHubCommandKey("scope", "applyConfiguredPayment", payment, 2_000)).toBeNull();
+    expect(
+      await unconfirmedHubCommandKey("scope", "applyConfiguredPayment", payment, 2_000),
+    ).toBeNull();
   });
 
   it("lets the key go after the retry window", async () => {
     fixture();
     await rememberUnconfirmedHubCommand("scope", "payOutRefund", payment, key, 0);
     expect(
-      await unconfirmedHubCommandKey("scope", "payOutRefund", payment, UNCONFIRMED_HUB_COMMAND_TTL_MS + 1),
+      await unconfirmedHubCommandKey(
+        "scope",
+        "payOutRefund",
+        payment,
+        UNCONFIRMED_HUB_COMMAND_TTL_MS + 1,
+      ),
     ).toBeNull();
   });
 });
