@@ -209,11 +209,7 @@ export class ReconciliationEngine {
             ) {
               return false;
             }
-            const bankRemaining = bankResidualMinor(
-              operations,
-              bank.id,
-              Math.abs(bank.amountMinor),
-            );
+            const bankRemaining = bankResidualMinor(operations, bank.id, bankMoneyInMinor(bank));
             if (bankRemaining <= 0) return false;
             const rule = ruleFor(operations, payment, bank, input.timeWindowMinutes);
             if (bankRemaining > remaining && !rule.allowAggregation) return false;
@@ -226,11 +222,7 @@ export class ReconciliationEngine {
             );
           })
           .map((bank) => {
-            const bankRemaining = bankResidualMinor(
-              operations,
-              bank.id,
-              Math.abs(bank.amountMinor),
-            );
+            const bankRemaining = bankResidualMinor(operations, bank.id, bankMoneyInMinor(bank));
             return scoreMatch(
               payment,
               bank,
@@ -279,11 +271,7 @@ export class ReconciliationEngine {
 
         if (!autoApprove) break;
 
-        const bankAfter = bankResidualMinor(
-          operations,
-          best.bank.id,
-          Math.abs(best.bank.amountMinor),
-        );
+        const bankAfter = bankResidualMinor(operations, best.bank.id, bankMoneyInMinor(best.bank));
         replaceBank(operations, best.bank.id, {
           ...best.bank,
           status: bankAfter === 0 ? "MATCHED" : "PARTIAL",
@@ -340,7 +328,7 @@ export class ReconciliationEngine {
             bank.currency === movement.currency &&
             !["DUPLICATE", "IGNORED"].includes(bank.status) &&
             (!input.branchId || !bank.branchId || bank.branchId === input.branchId) &&
-            bankResidualMinor(operations, bank.id, Math.abs(bank.amountMinor)) > 0 &&
+            bankResidualMinor(operations, bank.id, bankMoneyInMinor(bank)) > 0 &&
             !operations.matches.some(
               (match) =>
                 match.leftType === "CUSTODY_MOVEMENT" &&
@@ -355,7 +343,7 @@ export class ReconciliationEngine {
             obligation,
             bank,
             remaining,
-            bankResidualMinor(operations, bank.id, Math.abs(bank.amountMinor)),
+            bankResidualMinor(operations, bank.id, bankMoneyInMinor(bank)),
             operations,
             input.timeWindowMinutes,
           ),
@@ -392,11 +380,7 @@ export class ReconciliationEngine {
       operations.matches.unshift(match);
       if (!autoApprove) continue;
 
-      const bankAfter = bankResidualMinor(
-        operations,
-        best.bank.id,
-        Math.abs(best.bank.amountMinor),
-      );
+      const bankAfter = bankResidualMinor(operations, best.bank.id, bankMoneyInMinor(best.bank));
       replaceBank(operations, best.bank.id, {
         ...best.bank,
         status: bankAfter === 0 ? "MATCHED" : "PARTIAL",
@@ -452,8 +436,10 @@ export class ReconciliationEngine {
     );
     if (!payment || !bank) throw new Error("Tenant-scoped reconciliation records not found");
     assertSameCurrency(payment.currency, bank.currency);
+    assertBankMoneyIn(bank);
+    assertSameBranch(payment.branchId, bank.branchId);
     const paymentRemaining = paymentResidualMinor(operations, payment.id, payment.amountMinor);
-    const bankRemaining = bankResidualMinor(operations, bank.id, Math.abs(bank.amountMinor));
+    const bankRemaining = bankResidualMinor(operations, bank.id, bankMoneyInMinor(bank));
     if (input.amountMinor > paymentRemaining || input.amountMinor > bankRemaining) {
       throw new Error("Manual match amount exceeds the remaining payment or bank balance");
     }
@@ -487,7 +473,7 @@ export class ReconciliationEngine {
       detail: input.reason,
       createdAt: new Date().toISOString(),
     });
-    const bankAfter = bankResidualMinor(operations, bank.id, Math.abs(bank.amountMinor));
+    const bankAfter = bankResidualMinor(operations, bank.id, bankMoneyInMinor(bank));
     replaceBank(operations, bank.id, {
       ...bank,
       status: bankAfter === 0 ? "MATCHED" : "PARTIAL",
@@ -681,12 +667,14 @@ export class ReconciliationEngine {
     if (["POSTED", "REVERSED"].includes(batch.status))
       throw new Error("Posted settlement is locked");
     assertSameCurrency(batch.currency, bank.currency);
+    assertBankMoneyIn(bank);
+    assertSameBranch(batch.branchId, bank.branchId);
 
     const settlementRemaining = Math.max(
       0,
       batch.netExpectedMinor - approvedMatchedMinor(operations, "SETTLEMENT", batch.id, "left"),
     );
-    const bankRemaining = bankResidualMinor(operations, bank.id, Math.abs(bank.amountMinor));
+    const bankRemaining = bankResidualMinor(operations, bank.id, bankMoneyInMinor(bank));
     const amountMinor = input.amountMinor ?? Math.min(settlementRemaining, bankRemaining);
     assertMinorAmount(amountMinor);
     if (amountMinor <= 0) throw new Error("Settlement match has no remaining amount");
@@ -741,7 +729,7 @@ export class ReconciliationEngine {
     batch.bankTransactionId ??= bank.id;
     batch.netSettledMinor = approvedMatchedMinor(operations, "SETTLEMENT", batch.id, "left");
     const settlementAfter = Math.max(0, batch.netExpectedMinor - batch.netSettledMinor);
-    const bankAfter = bankResidualMinor(operations, bank.id, Math.abs(bank.amountMinor));
+    const bankAfter = bankResidualMinor(operations, bank.id, bankMoneyInMinor(bank));
 
     if (settlementAfter > 0 && bankAfter === 0) {
       batch.status = "EXCEPTION";
@@ -1342,6 +1330,26 @@ function paymentResidualMinor(
     0,
     amountMinor - approvedMatchedMinor(operations, "PAYMENT_TRANSACTION", paymentId, "left"),
   );
+}
+
+/**
+ * What a bank entry can settle. Collections, rider deposits and app payouts are all money
+ * coming in, so only credits count; a debit (money out) never matches them, whatever its size.
+ */
+export function bankMoneyInMinor(bank: Pick<BankTransaction, "amountMinor">) {
+  return Math.max(0, bank.amountMinor);
+}
+
+function assertBankMoneyIn(bank: Pick<BankTransaction, "amountMinor">) {
+  if (bank.amountMinor <= 0) {
+    throw new Error("Choose a money-in bank entry. This one is money out of the account.");
+  }
+}
+
+function assertSameBranch(left: string | undefined, right: string | undefined) {
+  if (left && right && left !== right) {
+    throw new Error("The bank entry belongs to another branch");
+  }
 }
 
 function bankResidualMinor(
