@@ -5,7 +5,8 @@
 .DESCRIPTION
   Keeps %ProgramData%\Seramet\Runtime (database, backups, logs, secrets) unless -RemoveData.
   With -RemoveData it first asks the runtime whether this PC holds sales that have not reached
-  the cloud; if it does, nothing is deleted (exit 3) unless -Force is also given.
+  the cloud; if it does, nothing is deleted (exit 3) unless -Force is also given. If the check
+  cannot run or does not answer cleanly, nothing is deleted either (exit 4) unless -Force.
 #>
 [CmdletBinding()]
 param(
@@ -39,7 +40,12 @@ foreach ($name in @("Seramet hub devices (TCP)", "Seramet hub discovery (UDP)"))
 }
 
 if ($RemoveData -and (Test-Path $dataDir)) {
-  if ((Test-Path $exe) -and (Test-Path $config) -and -not $Force) {
+  if (-not $Force) {
+    # A hub's unsent sales exist nowhere else, so delete only on a clean "nothing pending".
+    if (-not ((Test-Path $exe) -and (Test-Path $config))) {
+      Write-Warning "Could not check for sales that have not reached the cloud. The data was kept."
+      exit 4
+    }
     # Exit code only: PowerShell 5.1 would turn the program's stderr into errors here.
     $ErrorActionPreference = "Continue"
     & $exe uninstall-check --config $config 2>&1 | ForEach-Object { "$_" } | Out-Host
@@ -48,6 +54,10 @@ if ($RemoveData -and (Test-Path $dataDir)) {
     if ($code -eq 3) {
       Write-Warning "This PC holds sales that have not reached the cloud yet. The data was kept."
       exit 3
+    }
+    if ($code -ne 0) {
+      Write-Warning "The check for unsent sales failed (code $code). The data was kept."
+      exit 4
     }
   }
   Remove-Item -Recurse -Force $dataDir

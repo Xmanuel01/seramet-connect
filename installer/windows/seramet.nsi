@@ -292,6 +292,8 @@ Section "Uninstall"
   Pop $0
   ${If} $0 == "3"
     MessageBox MB_ICONEXCLAMATION "This PC holds sales that have not reached the cloud yet, so its data was kept in $APPDATA\Seramet\Runtime." /SD IDOK
+  ${ElseIf} $0 == "4"
+    MessageBox MB_ICONEXCLAMATION "Seramet could not confirm that every sale reached the cloud, so the data was kept in $APPDATA\Seramet\Runtime." /SD IDOK
   ${EndIf}
   DeleteRegValue HKLM "${RUN_KEY}" "SerametPrintBridge"
   RMDir /r "$INSTDIR"
