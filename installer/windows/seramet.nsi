@@ -12,7 +12,7 @@
 ;   /LAN=1             hub only: accept branch devices over the network (opens the firewall
 ;                      on the Private profile only)
 ;   /ENV=production|certification|test   default production
-;   /UPGRADE=1         used by the update service; keeps every setting
+;   An existing installation is always upgraded in place with its settings kept.
 ; Uninstaller: /S, /REMOVEDATA=1 (delete the branch data; refused while sales are not
 ; uploaded unless /FORCE=1).
 
@@ -60,7 +60,6 @@ Var Role
 Var HubAddress
 Var EnableLan
 Var Environment
-Var Upgrade
 Var Existing
 Var StoppedRuntime
 Var RemoveData
@@ -95,7 +94,6 @@ Function .onInit
   StrCpy $Role "hub"
   StrCpy $EnableLan "0"
   StrCpy $Environment "production"
-  StrCpy $Upgrade "0"
   StrCpy $StoppedRuntime "0"
   ${GetParameters} $0
   ClearErrors
@@ -119,11 +117,6 @@ Function .onInit
     ${OrIf} $1 == "test"
       StrCpy $Environment $1
     ${EndIf}
-  ${EndIf}
-  ClearErrors
-  ${GetOptions} $0 "/UPGRADE=" $1
-  ${IfNot} ${Errors}
-    StrCpy $Upgrade $1
   ${EndIf}
   ; An existing installation means upgrade or repair: same folder, settings kept. Otherwise
   ; the default folder under Program Files, whatever /D= asked for.

@@ -15,7 +15,8 @@ Off until configured (`updates.manifestUrl` and `updates.trustedKeys` empty by d
    stepping release first; download size and SHA-256 equal to the manifest's; with `--apply`,
    Windows' Authenticode status `Valid` and signer subject equal to `updates.publisher`.
    Without a configured publisher an update is downloaded and verified but never started.
-4. The installer runs as `/S /UPGRADE=1`: the [safe upgrade](WINDOWS_INSTALLER.md#behaviour) path.
+4. The installer runs as `/S`; finding the existing installation, it takes the
+   [safe upgrade](WINDOWS_INSTALLER.md#behaviour) path.
 
 Tested: unit tests for signature, tampering, untrusted key, downgrade, stepping release, channel
 and HTTPS. Not tested: a real download and Authenticode check on Windows (no signed release exists).

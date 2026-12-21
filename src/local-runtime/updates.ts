@@ -198,7 +198,10 @@ export function authenticodeStatus(path: string) {
   });
 }
 
-/** Starts the verified installer in upgrade mode. It stops this service, upgrades and restarts it. */
+/**
+ * Starts the verified installer silently. Finding this installation, it takes its upgrade path:
+ * it stops this service, upgrades and restarts it.
+ */
 export async function startVerifiedInstaller(input: {
   path: string;
   publisher: string | undefined;
@@ -214,7 +217,7 @@ export async function startVerifiedInstaller(input: {
       "AUTHENTICODE_INVALID",
       `The installer's Windows signature is ${signature.status}${signature.subject ? ` (${signature.subject})` : ""}`,
     );
-  const child = spawn(input.path, ["/S", "/UPGRADE=1"], {
+  const child = spawn(input.path, ["/S"], {
     detached: true,
     stdio: "ignore",
     windowsHide: true,
