@@ -604,8 +604,15 @@ export class UploadClient {
         reason: "Handover requested by the cloud",
       });
     } catch (error) {
-      // A forced revocation already ended the epoch in the cloud: nothing left to release.
-      if (!(error instanceof CloudRequestError) || error.kind === "NETWORK") throw error;
+      // Only a forced revocation (the cloud already ended this epoch) means there is nothing
+      // left to release. Any other failure (no network, 5xx, 429, upload still pending, a token
+      // mismatch) leaves the epoch active in the cloud, so the till keeps its authority and
+      // tries again on the next pass rather than leaving the branch with nobody able to sell.
+      if (!(error instanceof CloudRequestError) || error.code !== "AUTHORITY_CHANGED") {
+        if (error instanceof CloudRequestError)
+          this.core.logger.warn("authority.release_failed", { code: error.code, kind: error.kind });
+        throw error;
+      }
       this.core.logger.warn("authority.release_refused", { code: error.code });
     }
     await this.core.queue.run(async () => this.core.authority.completeHandover(authority.epoch));
