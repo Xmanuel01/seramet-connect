@@ -23,7 +23,8 @@ import { z } from "zod";
  *    manifest verifies, the download matches its SHA-256 and size, and Windows reports a valid
  *    Authenticode signature from the configured publisher. Without a configured publisher an
  *    update is downloaded and verified but never started.
- * A manifest can never move a till backwards (no downgrades) or skip a required stepping version.
+ * A manifest can never move a till backwards (no downgrades) or skip a required stepping version,
+ * and one published more than MANIFEST_MAX_AGE_MS ago is refused (no replay of an old manifest).
  */
 export const updateManifestSchema = z
   .object({
@@ -57,6 +58,12 @@ export class UpdateError extends Error {
   }
 }
 
+/**
+ * A signed manifest older than this is refused, so an old one cannot be replayed to hold a till
+ * on its current version: the release pipeline signs a fresh manifest at least this often.
+ */
+export const MANIFEST_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
 export function compareVersions(a: string, b: string) {
   const left = a.split(".").map(Number);
   const right = b.split(".").map(Number);
@@ -74,6 +81,7 @@ export function verifyUpdateManifest(input: {
   trustedKeys: string[];
   currentVersion: string;
   channel: "stable" | "pilot";
+  now?: number;
 }) {
   if (!input.trustedKeys.length)
     throw new UpdateError("UPDATES_NOT_CONFIGURED", "No update signing key is configured");
@@ -96,6 +104,11 @@ export function verifyUpdateManifest(input: {
   } catch {
     throw new UpdateError("MANIFEST_INVALID", "The update manifest is not valid");
   }
+  if ((input.now ?? Date.now()) - Date.parse(parsed.publishedAt) > MANIFEST_MAX_AGE_MS)
+    throw new UpdateError(
+      "MANIFEST_STALE",
+      `The update manifest was published ${parsed.publishedAt} and is too old to trust`,
+    );
   if (parsed.channel !== input.channel)
     throw new UpdateError("WRONG_CHANNEL", "This update is for another release channel");
   if (new URL(parsed.installer.url).protocol !== "https:")
