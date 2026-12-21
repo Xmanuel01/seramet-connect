@@ -10,6 +10,7 @@ Issue [#398](https://github.com/Xmanuel01/seramet-connect/issues/398). Base insp
 2. **Non-cash refunds.** Only cash refunds can be paid out today. M-Pesa, card and bank payments are never marked settled, so a refund on them is refused (KI-398-NONCASH-REFUND-BLOCKED). The day still closes. This needs an owner decision.
 
 This certifies the server commands and the closing record. It does not cover the following:
+
 - Browser screens.
 - Printers.
 - Live M-Pesa, card or Glovo provider traffic.
@@ -37,19 +38,19 @@ This certifies the server commands and the closing record. It does not cover the
 
 Business date 2026-12-18. The clock is simulated; a fixed seed makes every run trade the same day.
 
-| Time | What happens |
-| --- | --- |
-| 07:00 | Morning cashier opens a drawer with KES 5,000 float |
-| 07:00–22:59 | 169 orders on a breakfast / lunch / dinner demand curve: dine-in, takeaway and Glovo. Each order is cooked per station, served, billed and paid. VAT is sent exactly as the till computes it (`vatTotals` + `posInvoicePricing`). |
-| through the day | 5 orders cancelled before cooking; 4 line voids on issued invoices (corrected invoices issued); 6 split bills (M-Pesa + cash); 2 merged bills; cash paid with change |
-| 10:00 | Paid out KES 1,200 (charcoal and gas) |
-| 13:00, 20:00 | Safe drops KES 75,000 and KES 78,000 |
-| 14:00 | Full cash refund (KES 1,050), requested, approved and paid out |
-| 15:00 | Shift change: the supervisor counts and closes the morning drawer; the evening cashier opens with KES 3,000 |
-| 21:00 | Part cash refund (KES 300) |
-| 23:30 | Supervisor counts the evening drawer and closes the business day |
-| 23:45 | A sale on the closed date is attempted |
-| 07:05 next day | Drawer opened; a new order is placed |
+| Time            | What happens                                                                                                                                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 07:00           | Morning cashier opens a drawer with KES 5,000 float                                                                                                                                                                               |
+| 07:00–22:59     | 169 orders on a breakfast / lunch / dinner demand curve: dine-in, takeaway and Glovo. Each order is cooked per station, served, billed and paid. VAT is sent exactly as the till computes it (`vatTotals` + `posInvoicePricing`). |
+| through the day | 5 orders cancelled before cooking; 4 line voids on issued invoices (corrected invoices issued); 6 split bills (M-Pesa + cash); 2 merged bills; cash paid with change                                                              |
+| 10:00           | Paid out KES 1,200 (charcoal and gas)                                                                                                                                                                                             |
+| 13:00, 20:00    | Safe drops KES 75,000 and KES 78,000                                                                                                                                                                                              |
+| 14:00           | Full cash refund (KES 1,050), requested, approved and paid out                                                                                                                                                                    |
+| 15:00           | Shift change: the supervisor counts and closes the morning drawer; the evening cashier opens with KES 3,000                                                                                                                       |
+| 21:00           | Part cash refund (KES 300)                                                                                                                                                                                                        |
+| 23:30           | Supervisor counts the evening drawer and closes the business day                                                                                                                                                                  |
+| 23:45           | A sale on the closed date is attempted                                                                                                                                                                                            |
+| 07:05 next day  | Drawer opened; a new order is placed                                                                                                                                                                                              |
 
 The test keeps its own ledger from the order lines and the amounts it hands over. It never reads its expectations back from the system. Every closed-day figure is asserted against that ledger.
 
@@ -57,22 +58,23 @@ The test keeps its own ledger from the order lines and the amounts it hands over
 
 Both engines produced identical figures.
 
-| Figure | Test's own ledger | Closed day | Result |
-| --- | ---: | ---: | --- |
-| Sales invoiced (incl. VAT) | KES 398,400.00 | KES 398,400.00 | match |
-| VAT | KES 54,951.71 | KES 54,951.71 | match |
-| Taken at the till | KES 387,800.00 | KES 387,800.00 (collections) | match |
-| Owed by Glovo (12 orders) | KES 10,600.00 | KES 10,600.00 outstanding, 12 received / 12 fulfilled | match |
-| Cash | KES 174,925.00 | KES 174,925.00 | match |
-| M-Pesa | KES 180,625.00 | KES 180,625.00 | match |
-| Card | KES 32,250.00 | KES 32,250.00 | match |
-| Refunds | KES 1,350.00 | KES 1,350.00 | match |
-| Expected closing cash, both drawers | KES 27,375.00 | KES 27,375.00 counted | variance KES 0.00 |
-| Invoices / receipts / voids | – | 167 / 155 / 4 | consistent |
+| Figure                              | Test's own ledger |                                            Closed day | Result            |
+| ----------------------------------- | ----------------: | ----------------------------------------------------: | ----------------- |
+| Sales invoiced (incl. VAT)          |    KES 398,400.00 |                                        KES 398,400.00 | match             |
+| VAT                                 |     KES 54,951.71 |                                         KES 54,951.71 | match             |
+| Taken at the till                   |    KES 387,800.00 |                          KES 387,800.00 (collections) | match             |
+| Owed by Glovo (12 orders)           |     KES 10,600.00 | KES 10,600.00 outstanding, 12 received / 12 fulfilled | match             |
+| Cash                                |    KES 174,925.00 |                                        KES 174,925.00 | match             |
+| M-Pesa                              |    KES 180,625.00 |                                        KES 180,625.00 | match             |
+| Card                                |     KES 32,250.00 |                                         KES 32,250.00 | match             |
+| Refunds                             |      KES 1,350.00 |                                          KES 1,350.00 | match             |
+| Expected closing cash, both drawers |     KES 27,375.00 |                                 KES 27,375.00 counted | variance KES 0.00 |
+| Invoices / receipts / voids         |                 – |                                         167 / 155 / 4 | consistent        |
 
 Expected closing cash = 8,000 floats + 174,925 cash − 1,200 paid out − 153,000 safe drops − 1,350 refunds = 27,375.
 
 The other checks:
+
 - **Closing PDF.** It renders 3 pages. Every figure above is printed, including "Safe drops (2) KES 153,000", "Paid out, refunds & other (3) KES 2,550" and "Owed by delivery apps (12 orders) KES 10,600".
 - **Late sale after close.** It is refused: "The authoritative business date is closed; reopen it with permission and a reason". The closed figures are unchanged.
 - **Next morning.** The order is filed under 2026-12-19.
@@ -80,10 +82,10 @@ The other checks:
 
 Server time per command, 1,097 commands:
 
-| Engine | p50 | p95 | max | close day |
-| --- | ---: | ---: | ---: | ---: |
-| SQLite | 30 ms | 62 ms | 94 ms | 85 ms |
-| PostgreSQL (PGlite) | 56 ms | 99 ms | 133 ms | 126 ms |
+| Engine              |   p50 |   p95 |    max | close day |
+| ------------------- | ----: | ----: | -----: | --------: |
+| SQLite              | 30 ms | 62 ms |  94 ms |     85 ms |
+| PostgreSQL (PGlite) | 56 ms | 99 ms | 133 ms |    126 ms |
 
 These are in-process timings without network latency. They are not a production load figure; see `npm run test:load` for load tests.
 
@@ -102,6 +104,7 @@ To reproduce: `SERAMET_SIMULATION_OUT=<dir> npx vitest run src/server/full-day-s
 ## Found and not fixed
 
 See the register entries:
+
 - KI-398-NONCASH-REFUND-BLOCKED (high, owner decision): no code path marks an M-Pesa, card or bank payment `SETTLED`, so `refundableReceiptMinor` always returns 0 for them.
 - KI-398-VOID-VAT-ROUNDING (low): after a line void, the corrected invoice's VAT was KES 20.68 where the till's calculation for the same lines gives KES 20.69. The day's VAT still equals the sum of the recorded invoices.
 - TD-011 update: VAT reaches the closed day only because the till sends it. The server does not apply the configured rule when no override is sent.
