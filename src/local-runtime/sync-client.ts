@@ -136,27 +136,34 @@ export class SyncClient {
         this.applyPage(usable, records, stopAt, head),
       );
       await this.client.request("POST", "ack", { checkpoint: stopAt, failures, resolved: [] });
+      // A corrupt event at the very front of the page means this round moved nothing: wait with
+      // the usual backoff instead of polling again at once, or the loop never rests.
+      const stalled = failures.length > 0 && stopAt <= state.inbound_checkpoint;
+      const stalledRetryMs = stalled ? this.recordFailure("EVENT_HASH_MISMATCH") : 0;
       const stamp = new Date().toISOString();
-      this.core.database.run(
-        `UPDATE local_sync_state SET consecutive_failures=0, last_success_at=?, last_attempt_at=?,
+      if (!stalled)
+        this.core.database.run(
+          `UPDATE local_sync_state SET consecutive_failures=0, last_success_at=?, last_attempt_at=?,
            last_error_code=NULL, idle_polls=?, updated_at=?,
            inbound_caught_up_at=CASE WHEN ? THEN ? ELSE inbound_caught_up_at END WHERE id=1`,
-        stamp,
-        stamp,
-        events.length ? 0 : state.idle_polls + 1,
-        stamp,
-        page["hasMore"] !== true && stopAt >= nextCursor ? 1 : 0,
-        stamp,
-      );
+          stamp,
+          stamp,
+          events.length ? 0 : state.idle_polls + 1,
+          stamp,
+          page["hasMore"] !== true && stopAt >= nextCursor ? 1 : 0,
+          stamp,
+        );
       this.stats.eventsApplied += applied;
       const hasMore = page["hasMore"] === true || stopAt < nextCursor;
       const suggested = Number(page["pollAfterMs"] ?? this.core.config.sync.minimumPollMs);
-      const pollAfterMs = hasMore
-        ? 0
-        : Math.min(
-            this.core.config.sync.maximumPollMs,
-            Math.max(this.core.config.sync.minimumPollMs, suggested),
-          );
+      const pollAfterMs = stalled
+        ? stalledRetryMs
+        : hasMore
+          ? 0
+          : Math.min(
+              this.core.config.sync.maximumPollMs,
+              Math.max(this.core.config.sync.minimumPollMs, suggested),
+            );
       return {
         kind: "applied",
         events: events.length,
