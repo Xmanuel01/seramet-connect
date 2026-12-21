@@ -147,12 +147,27 @@ export function hasInteractiveSignIn() {
   );
 }
 
+// A PIN check on the branch hub while the cloud could not be reached. It lets a reload of this
+// tab start offline again without a second PIN, and never counts as a cloud sign-in.
+const hubPinSignInKey = "seramet.session.hub-pin-sign-in";
+
+export function markHubPinSignIn() {
+  window.sessionStorage.setItem(hubPinSignInKey, "1");
+}
+
+export function hasHubPinSignIn() {
+  return typeof window !== "undefined" && window.sessionStorage.getItem(hubPinSignInKey) === "1";
+}
+
 export function clearInteractiveSignIn() {
   clearPosDrafts();
   clearSavedOperationalMenus();
   // The offline start-up record belongs to the person who signed in; it goes with the sign-in.
   void clearOfflineBoot();
-  if (typeof window !== "undefined") window.sessionStorage?.removeItem(interactiveSignInKey);
+  if (typeof window !== "undefined") {
+    window.sessionStorage?.removeItem(interactiveSignInKey);
+    window.sessionStorage?.removeItem(hubPinSignInKey);
+  }
 }
 
 /** Revoke both account and device-PIN sessions; never treat a failed request as success. */

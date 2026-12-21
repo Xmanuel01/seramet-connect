@@ -21,8 +21,9 @@ import { getSerametAccessToken } from "@/lib/access-token";
 import {
   clearInteractiveSignIn,
   deviceStartup,
+  hasHubPinSignIn,
   hasInteractiveSignIn,
-  markInteractiveSignIn,
+  markHubPinSignIn,
 } from "@/lib/auth-client";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { hubClient } from "@/lib/hub-client-instance";
@@ -236,7 +237,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .catch(() => null)
         .then((saved) => {
           if (!waiting) return;
-          if (saved) setBootstrap({ status: "OFFLINE_LOCKED", saved });
+          // A reload after this tab's hub PIN check starts again without a second PIN, still
+          // only while the cloud cannot be reached.
+          if (saved && hasHubPinSignIn() && hubClient().token(offlineStartScope(saved.actor)))
+            startFromSaved(saved);
+          else if (saved) setBootstrap({ status: "OFFLINE_LOCKED", saved });
           else window.location.replace("/pos-login");
         });
       return () => {
@@ -346,7 +351,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         name={saved.actor.name}
         signIn={async (pin) => {
           await hubClient().signIn(offlineStartScope(saved.actor), pin);
-          markInteractiveSignIn();
+          // Hub only: once the internet returns, the cloud still asks for its own sign-in.
+          markHubPinSignIn();
           startFromSaved(saved);
         }}
       />
