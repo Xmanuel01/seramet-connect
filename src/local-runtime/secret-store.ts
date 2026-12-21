@@ -47,12 +47,13 @@ const PROTECT =
   "Add-Type -AssemblyName System.Security; $in=[Console]::In.ReadToEnd().Trim(); " +
   "[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect(" +
   "[Convert]::FromBase64String($in),$null,'LocalMachine'))";
-// LocalMachine first (Phase 5), then CurrentUser for secrets sealed by the Phase 3 scripts.
+// LocalMachine first (Phase 5), then CurrentUser for secrets sealed by the Phase 3 scripts. The
+// answer is "<scope>:<base64>", so a CurrentUser secret can be sealed again machine-wide.
 const UNPROTECT =
   "Add-Type -AssemblyName System.Security; $in=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); " +
-  "try { $out=[Security.Cryptography.ProtectedData]::Unprotect($in,$null,'LocalMachine') } " +
-  "catch { $out=[Security.Cryptography.ProtectedData]::Unprotect($in,$null,'CurrentUser') }; " +
-  "[Convert]::ToBase64String($out)";
+  "try { $out=[Security.Cryptography.ProtectedData]::Unprotect($in,$null,'LocalMachine'); $scope='M' } " +
+  "catch { $out=[Security.Cryptography.ProtectedData]::Unprotect($in,$null,'CurrentUser'); $scope='U' }; " +
+  "$scope + ':' + [Convert]::ToBase64String($out)";
 
 export function createSecretStore(
   directory: string,
@@ -75,8 +76,20 @@ export function createSecretStore(
       if (protection === "file-permissions") return stored;
       const cached = cache.get(name);
       if (cached && cached.sealed === stored) return cached.value;
-      const value = Buffer.from(powershell(UNPROTECT, stored), "base64").toString("utf8");
+      const answer = powershell(UNPROTECT, stored);
+      const separator = answer.indexOf(":");
+      const scope = separator > 0 ? answer.slice(0, separator) : "M";
+      const value = Buffer.from(answer.slice(separator + 1), "base64").toString("utf8");
       cache.set(name, { sealed: stored, value });
+      // Sealed for one account (the Phase 3 scripts, as LOCAL SERVICE): seal it again machine-wide
+      // so an administrator's command line (export-backup-key, enrol) can read it too.
+      if (scope === "U") {
+        try {
+          store.set(name, value);
+        } catch {
+          // Still readable by this account; the next read tries again.
+        }
+      }
       return value;
     },
     set(name, value) {
