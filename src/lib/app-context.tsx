@@ -28,6 +28,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { hubClient } from "@/lib/hub-client-instance";
 import {
   browserOfflineShellDependencies,
+  offlineBootConfiguration,
   offlineStart,
   offlineStartScope,
   rememberForOfflineStart,
@@ -304,7 +305,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       void rememberForOfflineStart(
         hubClient(),
         actor,
-        repository.snapshot(),
+        offlineBootConfiguration(repository.snapshot(), actor.branchId),
         browserOfflineShellDependencies(),
       ).catch(() => undefined);
     }, 3_000);
