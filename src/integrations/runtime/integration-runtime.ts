@@ -96,9 +96,6 @@ export type IntegrationRuntimeDependencies = {
   catalog: MenuCatalogReader;
 };
 
-/** How long a payment request may stay unsent before a retry closes it. */
-const STALLED_PROVIDER_REQUEST_MS = 2 * 60_000;
-
 export class IntegrationRuntime {
   private events: IntegrationEventStore;
   private idempotency: IdempotencyService;
@@ -208,29 +205,6 @@ export class IntegrationRuntime {
       idempotencyKey: input.idempotencyKey,
       metadata: { operation: input.operation },
     });
-    if (
-      created.replayed &&
-      ["CREATED", "PENDING"].includes(created.intent.status) &&
-      !created.intent.providerReference &&
-      Date.now() - Date.parse(created.intent.createdAt) > STALLED_PROVIDER_REQUEST_MS
-    ) {
-      // A request whose provider call never finished (the worker stopped mid-call) would
-      // otherwise hold this bill forever: every retry replays it, and a new key is refused
-      // while it is outstanding. Close it so the next attempt starts a fresh request.
-      await this.dependencies.transactions.saveState(
-        orchestrator.failIntent(created.state, {
-          tenantId: input.tenantId,
-          intentId: created.intent.id,
-          actor: input.actor,
-          reason: "Provider request did not complete",
-        }),
-        systemActor(input.tenantId, input.branchId, invoice.branch),
-        `Closed an unfinished ${method.displayName} payment request`,
-      );
-      throw new IntegrationValidationError(
-        "The earlier payment request didn't finish. Check the customer's phone, then send it again.",
-      );
-    }
     if (
       created.replayed &&
       (!created.intent.providerReference ||

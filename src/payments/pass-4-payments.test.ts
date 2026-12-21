@@ -1590,7 +1590,7 @@ describe("a payment prompt whose provider call never finished", () => {
     expect(retried.intent?.status).toBe("AWAITING_CUSTOMER");
   });
 
-  it("closes a request left unsent by a stopped worker when the till retries it", async () => {
+  it("keeps a request with an unknown outcome open, however old", async () => {
     const fixture = paymentRuntimeFixture();
     const created = orchestrator.createIntent(fixture.transactions.state, {
       tenantId,
@@ -1600,38 +1600,15 @@ describe("a payment prompt whose provider call never finished", () => {
       amountRequestedMinor: kes(2_000),
       currency,
       createdBy: actor,
-      idempotencyKey: "prompt-stuck",
-      metadata: { operation: "PAYMENT_PROMPT" },
-    });
-    // Saved before the provider call, then the worker stopped: no provider reference.
-    const stuck = savedIntent(created.state, created.intent.id);
-    stuck.createdAt = new Date(Date.now() - 5 * 60_000).toISOString();
-    expect(stuck.providerReference).toBeUndefined();
-    fixture.transactions.state = created.state;
-
-    const replay = fixture.runtime.initiatePayment(promptInput("prompt-stuck"));
-    await expect(replay).rejects.toThrow(/didn't finish/);
-    const intent = savedIntent(fixture.transactions.state, created.intent.id);
-    expect(intent.status).toBe("FAILED");
-    const retryKey = `prompt-stuck:after:${intent.id}`;
-    const retried = await fixture.runtime.initiatePayment(promptInput(retryKey));
-    expect(retried.intent?.status).toBe("AWAITING_CUSTOMER");
-  });
-
-  it("still refuses a replay while the first request may be in flight", async () => {
-    const fixture = paymentRuntimeFixture();
-    fixture.transactions.state = orchestrator.createIntent(fixture.transactions.state, {
-      tenantId,
-      branchId,
-      invoiceIds: ["INV-T-1"],
-      paymentMethodId: "payment-test-runtime",
-      amountRequestedMinor: kes(2_000),
-      currency,
-      createdBy: actor,
       idempotencyKey: "prompt-in-flight",
       metadata: { operation: "PAYMENT_PROMPT" },
-    }).state;
+    });
+    // Saved before the provider call, then the worker stopped: the prompt may have gone out.
+    const unknown = savedIntent(created.state, created.intent.id);
+    unknown.createdAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    fixture.transactions.state = created.state;
     const replay = fixture.runtime.initiatePayment(promptInput("prompt-in-flight"));
     await expect(replay).rejects.toThrow(/Check the previous payment request/);
+    expect(savedIntent(fixture.transactions.state, created.intent.id).status).toBe("PENDING");
   });
 });

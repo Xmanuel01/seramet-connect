@@ -229,6 +229,10 @@ function PaymentControlWorkspace() {
     tenantId: activeTenantId,
     ...(isAllBranches ? {} : { branchId }),
   });
+  // A choice made under another branch no longer counts once the eligible accounts change.
+  const selectedImportAccountId = bankImportOptions.some((row) => row.id === bankImportAccountId)
+    ? bankImportAccountId
+    : "";
   const settlements = scoped(operations?.settlementBatches ?? []);
   const exceptions = scoped(operations?.exceptions ?? []).filter(
     (exception) => exception.status === "OPEN" || exception.status === "INVESTIGATING",
@@ -435,7 +439,7 @@ function PaymentControlWorkspace() {
     const accountChoice = resolveBankImportAccount(
       operations?.accounts ?? [],
       { tenantId: activeTenantId, ...(isAllBranches ? {} : { branchId }) },
-      bankImportAccountId || undefined,
+      selectedImportAccountId || undefined,
     );
     if (accountChoice.kind === "choose") {
       setNotice("Choose which bank account this statement is from, then import.");
@@ -1062,7 +1066,7 @@ function PaymentControlWorkspace() {
               <label className="mb-3 grid max-w-sm gap-1 text-[12px] text-muted-foreground">
                 Bank account this statement is from
                 <select
-                  value={bankImportAccountId}
+                  value={selectedImportAccountId}
                   onChange={(event) => setBankImportAccountId(event.target.value)}
                   className="h-9 rounded-md border border-border bg-card px-2 text-[13px] text-foreground"
                 >
