@@ -248,7 +248,13 @@ export type StockMovement = {
   unit: string;
   unitCost: number;
   type: "RECEIPT" | "SALE_CONSUMPTION" | "WASTAGE" | "ADJUSTMENT" | "TRANSFER_IN" | "TRANSFER_OUT";
+  /**
+   * Unique per movement within a branch (an authoritative-record index enforces it), so it says
+   * which posting this is, e.g. `ORD-00012:RICE`. `sourceId` names the business record (order,
+   * purchase order) that several movements can share.
+   */
   reference: string;
+  sourceId?: string;
   reason?: string;
   actor: string;
   createdAt: string;
@@ -1178,6 +1184,12 @@ function postOrderInventoryConsumption(
 ) {
   if (order.inventoryPostedAt) return;
   const stamp = now();
+  // One movement per stock item per order: lines and recipes that use the same item are summed,
+  // so an order that consumes several items (or one item twice) posts each item exactly once.
+  const consumption = new Map<
+    string,
+    { item: InventoryStock; quantity: number; reasons: string[] }
+  >();
   order.lines.forEach((line) => {
     if (!line.productId || line.quantity <= 0) return;
     const recipe = state.recipes.find((item) => item.productId === line.productId);
@@ -1185,22 +1197,30 @@ function postOrderInventoryConsumption(
     recipe.ingredients.forEach((ingredient) => {
       const item = findInventoryItem(state, order.branch, ingredient.sku);
       if (!item) return;
-      const quantity = roundStock(ingredient.quantity * line.quantity);
-      item.stock = roundStock(Math.max(0, item.stock - quantity));
-      item.updatedAt = stamp;
-      state.stockMovements.unshift({
-        id: id("MOV", state, "stockMovements"),
-        branch: order.branch,
-        sku: item.sku,
-        quantity: -quantity,
-        unit: item.unit,
-        unitCost: item.averageCost,
-        type: "SALE_CONSUMPTION",
-        reference: order.id,
-        reason: `${line.name} x${line.quantity}`,
-        actor,
-        createdAt: stamp,
-      });
+      const entry = consumption.get(item.sku) ?? { item, quantity: 0, reasons: [] };
+      entry.quantity += ingredient.quantity * line.quantity;
+      const reason = `${line.name} x${line.quantity}`;
+      if (!entry.reasons.includes(reason)) entry.reasons.push(reason);
+      consumption.set(item.sku, entry);
+    });
+  });
+  consumption.forEach(({ item, quantity: total, reasons }) => {
+    const quantity = roundStock(total);
+    item.stock = roundStock(Math.max(0, item.stock - quantity));
+    item.updatedAt = stamp;
+    state.stockMovements.unshift({
+      id: id("MOV", state, "stockMovements"),
+      branch: order.branch,
+      sku: item.sku,
+      quantity: -quantity,
+      unit: item.unit,
+      unitCost: item.averageCost,
+      type: "SALE_CONSUMPTION",
+      reference: `${order.id}:${item.sku}`,
+      sourceId: order.id,
+      reason: reasons.join(", "),
+      actor,
+      createdAt: stamp,
     });
   });
   order.inventoryPostedAt = stamp;
@@ -1421,15 +1441,18 @@ export const TransactionEngine = {
         item.averageCost =
           item.stock > 0 ? Math.round((previousValue + incomingValue) / item.stock) : line.unitCost;
         item.updatedAt = stamp;
+        const movementId = id("MOV", next, "stockMovements");
         next.stockMovements.unshift({
-          id: id("MOV", next, "stockMovements"),
+          id: movementId,
           branch: po.branch,
           sku: line.sku,
           quantity: received,
           unit: line.unit,
           unitCost: line.unitCost,
           type: "RECEIPT",
-          reference: po.id,
+          // A purchase order can be received in several lines and deliveries.
+          reference: `${po.id}:${movementId}`,
+          sourceId: po.id,
           actor: user,
           createdAt: stamp,
         });

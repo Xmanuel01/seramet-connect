@@ -263,7 +263,7 @@ describe("KDS production hardening", () => {
     expect(state.inventory[0]!.stock).toBe(9.5);
     expect(
       state.stockMovements.filter(
-        (movement) => movement.reference === "ORD-KDS-001" && movement.type === "SALE_CONSUMPTION",
+        (movement) => movement.sourceId === "ORD-KDS-001" && movement.type === "SALE_CONSUMPTION",
       ),
     ).toHaveLength(1);
 
@@ -277,7 +277,7 @@ describe("KDS production hardening", () => {
     expect(replay.inventory[0]!.stock).toBe(9.5);
     expect(
       replay.stockMovements.filter(
-        (movement) => movement.reference === "ORD-KDS-001" && movement.type === "SALE_CONSUMPTION",
+        (movement) => movement.sourceId === "ORD-KDS-001" && movement.type === "SALE_CONSUMPTION",
       ),
     ).toHaveLength(1);
   });
