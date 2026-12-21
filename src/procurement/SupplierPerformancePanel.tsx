@@ -1,6 +1,7 @@
 import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { Link } from "@tanstack/react-router";
-import { Btn, buttonClass, Metric, Panel, PanelHead, TD, TH } from "@/components/app/ui";
+import { buttonClass } from "@/components/app/button-class";
+import { Btn, Metric, Panel, PanelHead, TD, TH } from "@/components/app/ui";
 import { canAccessPath } from "@/platform/module-access-registry";
 import { useAppContext } from "@/lib/app-context";
 import {

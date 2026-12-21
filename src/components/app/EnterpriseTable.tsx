@@ -1,7 +1,8 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Columns3, Database, Download, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Btn, buttonClass, Chips, Status, TD, TH } from "@/components/app/ui";
+import { buttonClass } from "@/components/app/button-class";
+import { Btn, Chips, Status, TD, TH } from "@/components/app/ui";
 import { downloadCsv } from "@/lib/csv-download";
 import {
   DropdownMenu,

@@ -16,10 +16,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { buttonClass } from "@/components/app/button-class";
 import { AppShell } from "@/components/app/AppShell";
 import {
   Btn,
-  buttonClass,
   InfoTip,
   Metric,
   Panel,

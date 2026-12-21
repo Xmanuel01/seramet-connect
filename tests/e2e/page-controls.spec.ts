@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { fixture } from "./pos-stability-helpers";
 
+const managerHeaders = () => ({
+  authorization: "Bearer " + fixture.managerAccessToken,
+  "x-seramet-tenant-id": fixture.tenantId,
+  "x-seramet-branch-id": fixture.firstBranchId,
+});
+
 test.beforeEach(async ({ page, baseURL }) => {
   if (
     baseURL !== "http://127.0.0.1:4173" ||
@@ -12,9 +18,7 @@ test.beforeEach(async ({ page, baseURL }) => {
     route.continue({
       headers: {
         ...route.request().headers(),
-        authorization: "Bearer " + fixture.managerAccessToken,
-        "x-seramet-tenant-id": fixture.tenantId,
-        "x-seramet-branch-id": fixture.firstBranchId,
+        ...managerHeaders(),
       },
     }),
   );
@@ -72,4 +76,84 @@ test("category table opens Columns, toggles a column and respects page boundarie
   await page.getByPlaceholder("Search table").fill("no-results-" + fixture.tenantId);
   for (const name of ["Previous", "Next", "Export"])
     await expect(page.getByRole("button", { name, exact: true })).toBeDisabled();
+});
+
+test("unmatched payments remain selectable beyond 100 rows on desktop and mobile", async ({
+  page,
+}) => {
+  let mutations = 0;
+  await page.route("**/api/seramet/transactions/mutate", (route) => {
+    mutations++;
+    return route.abort();
+  });
+  // Exercise the list with a large read fixture. Never post synthetic payments.
+  await page.route(/\/api\/seramet\/transactions(?:\?.*)?$/, async (route) => {
+    const response = await route.fetch({
+      headers: { ...route.request().headers(), ...managerHeaders() },
+    });
+    const body = await response.json();
+    const stamp = new Date().toISOString();
+    body.state.paymentOperations.transactions = Array.from({ length: 102 }, (_, i) => ({
+      id: "TEST-PAY-" + (i + 1),
+      tenantId: fixture.tenantId,
+      branchId: fixture.firstBranchId,
+      paymentMethodId: "test",
+      direction: "COLLECTION",
+      amountMinor: 15000,
+      unallocatedAmountMinor: 15000,
+      currency: "KES",
+      status: "UNVERIFIED",
+      merchantReference: "TEST-REF-" + i,
+      occurredAt: stamp,
+      createdAt: stamp,
+      createdBy: "test",
+      metadata: {},
+    }));
+    body.state.paymentOperations.matches = [15000, 5000].map((amountMinor, i) => ({
+      id: "TEST-MATCH-" + i,
+      tenantId: fixture.tenantId,
+      branchId: fixture.firstBranchId,
+      status: "APPROVED",
+      leftType: "PAYMENT_TRANSACTION",
+      leftId: "TEST-PAY-" + (102 - i),
+      rightType: "BANK_TRANSACTION",
+      rightId: "TEST-BANK-" + i,
+      amountMinor,
+    }));
+    body.state.paymentOperations.bankTransactions = [
+      {
+        id: "TEST-BANK-1",
+        tenantId: fixture.tenantId,
+        branchId: fixture.firstBranchId,
+        amountMinor: 12000,
+        currency: "KES",
+        status: "PARTIAL",
+        externalTransactionId: "BANK-1",
+      },
+    ];
+    await route.fulfill({ response, json: body });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/payment-control");
+  await page.getByRole("button", { name: /^Unmatched/ }).click();
+  await page.getByRole("button", { name: "Show more payments (100 of 101)" }).click();
+  const selected = page.getByRole("combobox", { name: "Payment to match", exact: true });
+  await page.getByRole("button", { name: "TEST-PAY-101", exact: true }).press("Enter");
+  await expect(selected).toHaveValue("TEST-PAY-101");
+  await expect(selected.locator("option:checked")).toContainText("100.00 remaining");
+  await expect(selected.locator('option[value="TEST-PAY-102"]')).toHaveCount(0);
+  const bank = page.getByLabel("Bank transaction to match");
+  await bank.selectOption("TEST-BANK-1");
+  await expect(page.getByText(/Amount to match:/)).toContainText("70.00");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: /^TEST-PAY-100/ }).click();
+  await expect(selected).toHaveValue("TEST-PAY-100");
+  await expect(bank).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Match", exact: true })).toBeDisabled();
+  await page.getByPlaceholder("Search reference or transaction").fill("missing-reference");
+  await expect(page.getByText("No payments match these filters.")).toBeVisible();
+  await expect(selected).toHaveValue("");
+  await page.getByLabel("Payment business date").fill("2020-01-01");
+  await expect(page.getByRole("button", { name: "Match payments", exact: true })).toBeDisabled();
+  expect(mutations).toBe(0);
 });

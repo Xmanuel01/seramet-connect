@@ -3,7 +3,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Download, FilePlus2, X } from "lucide-react";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, buttonClass, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { buttonClass } from "@/components/app/button-class";
+import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
 import { canAccessPath } from "@/platform/module-access-registry";
 import {
   exportVisibleFinancialCsv,
