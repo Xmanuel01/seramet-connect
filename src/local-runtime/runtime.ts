@@ -33,6 +33,7 @@ import { patientCloud, readOnlyCloud } from "@/local-runtime/migration";
 import type { PrinterProbe } from "@/local-runtime/onboarding";
 import { createOnboardingRunner } from "@/local-runtime/onboarding-runner";
 import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
+import { startUpdateWatcher, updatesDirectory } from "@/local-runtime/update-check";
 
 /**
  * Runtime lifecycle (docs/hybrid/phase-3/WINDOWS_SERVICE.md#lifecycle).
@@ -40,7 +41,8 @@ import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
  * Start: take the single-instance lock, open and migrate the database (refusing a corrupt or
  * newer one), record any recovery (stale lock, interrupted print jobs), start the loopback API,
  * then the background work: inbound sync (adaptive polling), printing (event-driven with a slow
- * retry timer), scheduled backups (skipped when nothing changed) and housekeeping.
+ * retry timer), scheduled backups (skipped when nothing changed), housekeeping and the daily
+ * update check (reads the signed manifest only; update-check.ts).
  * Stop: stop accepting requests, stop background work, let queued writes finish, checkpoint the
  * WAL, close the database and release the lock. Business state lives only in committed SQLite
  * transactions, so an abrupt stop loses nothing that was acknowledged.
@@ -265,6 +267,7 @@ export async function startRuntime(input: {
   }
 
   const timers: NodeJS.Timeout[] = [];
+  let updateWatcher: ReturnType<typeof startUpdateWatcher> = null;
   if (input.background !== false) {
     if (local.config.sync.enabled && local.installation()?.state === "READY") {
       sync()?.start();
@@ -292,6 +295,14 @@ export async function startRuntime(input: {
     const housekeeping = setInterval(() => local.auth.pruneSessions(), 60 * 60_000);
     housekeeping.unref();
     timers.push(housekeeping);
+    // Daily signed-manifest check, recorded for managers (diagnostics `update`); it never
+    // downloads or installs. Off when no update manifest is configured.
+    updateWatcher = startUpdateWatcher({
+      config: local.config,
+      directory: updatesDirectory(local.paths),
+      logger: local.logger,
+      fetch: globalThis.fetch,
+    });
   }
   const startupMs = performance.now() - started;
   local.logger.info("runtime.started", {
@@ -305,6 +316,7 @@ export async function startRuntime(input: {
     stopping ??= (async () => {
       local.logger.info("runtime.stopping", { reason });
       timers.forEach((timer) => clearInterval(timer));
+      updateWatcher?.stop();
       syncClient?.stop();
       uploadClient?.stop();
       print.stop();
