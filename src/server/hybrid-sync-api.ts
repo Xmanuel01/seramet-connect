@@ -8,6 +8,7 @@ import { permissions } from "@/platform/permissions";
 import type { D1Database } from "@/server/database/d1";
 import { DatabaseRateLimiter } from "@/server/rate-limit";
 import { ServerOperationError } from "@/server/errors";
+import { readBoundedText } from "@/server/bounded-body";
 import {
   acknowledgementSchema,
   adaptivePollDelayMs,
@@ -198,10 +199,8 @@ function logSync(entry: Record<string, unknown>) {
 }
 
 async function readJson(request: Request, maxBytes: number = syncLimits.maxBodyBytes) {
-  if (Number(request.headers.get("content-length") ?? 0) > maxBytes)
-    throw new SyncProtocolError(413, "PAYLOAD_TOO_LARGE", "Request body too large");
-  const text = await request.text();
-  if (text.length > maxBytes)
+  const text = await readBoundedText(request, maxBytes);
+  if (text === null)
     throw new SyncProtocolError(413, "PAYLOAD_TOO_LARGE", "Request body too large");
   try {
     return JSON.parse(text) as unknown;
@@ -449,7 +448,7 @@ async function handleDeviceRoute(
   }
 
   if (route === "resync") {
-    if ((await request.text()).length > 0)
+    if ((await readBoundedText(request, 0)) !== "")
       throw new SyncProtocolError(400, "INVALID_REQUEST", "Resync takes no body");
     const checkpoint = await moveCheckpoint(db, device, device.head, "HYBRID_SYNC_RESYNC", now);
     logSync({
@@ -464,7 +463,7 @@ async function handleDeviceRoute(
   }
 
   // credentials/rotate
-  if ((await request.text()).length > 0)
+  if ((await readBoundedText(request, 0)) !== "")
     throw new SyncProtocolError(400, "INVALID_REQUEST", "Rotation takes no body");
   const rotated = await rotateSyncCredential(db, device, now);
   return respond({ ok: true, ...rotated });
