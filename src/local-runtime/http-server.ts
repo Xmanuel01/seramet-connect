@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { TransactionEngine } from "@/lib/transaction-engine";
 import { permissions } from "@/platform/permissions";
 import { posDraftActions } from "@/lib/transaction-branch-scope";
@@ -679,8 +679,16 @@ const STATIC_TYPES: Record<string, string> = {
 
 function serveStatic(root: string, url: URL, response: ServerResponse) {
   const base = resolve(root);
-  const target = resolve(join(base, normalize(decodeURIComponent(url.pathname))));
-  if (!target.startsWith(base) || !existsSync(target) || !statSync(target).isFile()) return false;
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    throw new HttpError(400, "INVALID_PATH", "Malformed address");
+  }
+  const target = resolve(join(base, normalize(pathname)));
+  // Inside the folder itself: a sibling such as `<root>-old` shares the prefix but not the separator.
+  if (!target.startsWith(base + sep) || !existsSync(target) || !statSync(target).isFile())
+    return false;
   const type = STATIC_TYPES[extname(target)];
   if (!type) return false;
   const body = readFileSync(target);
