@@ -39,12 +39,13 @@ import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import { orderStationRows, type StationReference } from "@/server/database/order-station-status";
 import { PosInvoiceLedger } from "@/server/database/pos-invoice-ledger";
 import { transactionFollowupJob, type TransactionFollowup } from "@/lib/transaction-followup";
+import { deriveDomainEvents, type RecordChange, type RecordSnapshot } from "@/hybrid/domain-events";
 
 const ROOT_ENTITY = "state:root";
 const IDEMPOTENCY_ENTITY = "system:api-idempotency";
 const PROVIDER_EVENT_ENTITY = "system:provider-event";
 
-const transactionCollections = [
+export const transactionCollections = [
   "orders",
   "bills",
   "paymentIntents",
@@ -71,7 +72,7 @@ const transactionCollections = [
   "costControlSnapshots",
 ] as const;
 
-const paymentCollections = [
+export const paymentCollections = [
   "accounts",
   "intents",
   "transactions",
@@ -500,6 +501,16 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     return row?.revision ?? 0;
   }
 
+  /** The revision and whether hybrid event capture is on, in the one read a commit makes. */
+  private async readEventStream(tenantId: string) {
+    await this.assertTenant(tenantId);
+    const row = await this.db
+      .prepare("SELECT revision, event_capture FROM tenant_state_read_models WHERE tenant_id = ?")
+      .bind(tenantId)
+      .first<{ revision: number; event_capture: number }>();
+    return { revision: Number(row?.revision ?? 0), eventCapture: Number(row?.event_capture) === 1 };
+  }
+
   async getIdempotency(tenantId: string, key: string) {
     await this.assertTenant(tenantId);
     const row = await this.db
@@ -569,10 +580,11 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     if (input.currentRows && input.requiredBaseRevision === undefined) {
       throw new Error("Preloaded state rows need the revision they were read at");
     }
-    const [currentRows, observedRevision] = await Promise.all([
+    const [currentRows, stream] = await Promise.all([
       input.currentRows ?? this.loadRows(tenantId),
-      this.revision(tenantId),
+      this.readEventStream(tenantId),
     ]);
+    const observedRevision = stream.revision;
     const baseRevision = input.requiredBaseRevision ?? observedRevision;
     if (observedRevision !== baseRevision) {
       throw new ServerOperationError(
@@ -589,6 +601,11 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const nextKeys = new Set(nextEntities.map((item) => `${item.entityType}:${item.entityId}`));
     const stamp = new Date().toISOString();
     const newRevision = baseRevision + 1;
+    // Hybrid Phase 2: while a restaurant has event capture on, every changed record gets one
+    // domain event in this same transaction (docs/hybrid/phase-2). Capture off costs nothing.
+    const domainEvents = stream.eventCapture
+      ? await deriveDomainEvents(recordChanges(nextEntities, currentByKey, currentDomainRows))
+      : [];
     // Replay answers from the current state (see replayState), so a commit stores only
     // its revision rather than another full copy of the tenant's state.
     const responseJson = JSON.stringify({
@@ -641,7 +658,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           `INSERT INTO mutation_commits
             (tenant_id, id, idempotency_key, action, actor_id, device_id, correlation_id,
              base_revision, new_revision, request_hash, response_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${input.guards?.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) THEN CAST(? AS INTEGER) ELSE NULL END, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${input.guards?.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) AND (${EVENT_CAPTURE_GUARD}) THEN CAST(? AS INTEGER) ELSE NULL END, ?, ?, ?, ?)`,
         )
         .bind(
           tenantId,
@@ -652,6 +669,10 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           input.deviceId ?? null,
           input.correlationId,
           ...(input.guards?.flatMap((guard) => guard.bindings) ?? []),
+          // The commit is refused (as a concurrent change) if capture was switched on or off
+          // after it was read, so no commit can skip events once capture is on.
+          tenantId,
+          stream.eventCapture ? 1 : 0,
           baseRevision,
           newRevision,
           input.requestHash,
@@ -728,7 +749,12 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
              revision = excluded.revision,
              payload_json = excluded.payload_json,
              updated_by = excluded.updated_by,
-             updated_at = excluded.updated_at
+             updated_at = excluded.updated_at${
+               domainEvents.length
+                 ? `,
+             event_sequence = tenant_state_read_models.event_sequence + CAST(? AS INTEGER)`
+                 : ""
+             }
            WHERE tenant_state_read_models.revision = ?`,
         )
         .bind(
@@ -739,9 +765,47 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           "{}",
           input.actor.id,
           stamp,
+          ...(domainEvents.length ? [domainEvents.length] : []),
           baseRevision,
         ),
     );
+    if (domainEvents.length) {
+      // One statement for the whole commit. Positions follow the event_sequence just advanced
+      // above, in derivation order; nothing is inserted unless this commit's revision landed.
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO domain_events
+              (tenant_id, sequence, id, branch_id, event_type, schema_version, aggregate_type,
+               aggregate_id, aggregate_version, commit_revision, command, correlation_id,
+               causation_id, actor_id, device_id, occurred_at, payload_json, payload_hash)
+             SELECT rm.tenant_id,
+               rm.event_sequence - CAST(? AS INTEGER) + 1 + CAST(e.key AS INTEGER),
+               json_extract(e.value, '$.id'), json_extract(e.value, '$.branchId'),
+               json_extract(e.value, '$.type'),
+               CAST(json_extract(e.value, '$.schemaVersion') AS INTEGER),
+               json_extract(e.value, '$.aggregateType'), json_extract(e.value, '$.aggregateId'),
+               CAST(json_extract(e.value, '$.aggregateVersion') AS INTEGER),
+               rm.revision, ?, ?, ?, ?, ?, ?,
+               json_extract(e.value, '$.payloadJson'), json_extract(e.value, '$.payloadHash')
+             FROM tenant_state_read_models rm, json_each(CAST(? AS TEXT)) e
+             WHERE rm.tenant_id = ? AND rm.event_capture = 1
+               AND rm.revision = CAST(? AS INTEGER)`,
+          )
+          .bind(
+            domainEvents.length,
+            input.action,
+            input.correlationId,
+            input.idempotencyKey,
+            input.actor.id,
+            input.deviceId ?? null,
+            stamp,
+            JSON.stringify(domainEvents),
+            tenantId,
+            newRevision,
+          ),
+      );
+    }
     statements.push(
       this.db
         .prepare(
@@ -4176,6 +4240,52 @@ function insertEntity(db: D1Database, tenantId: string, entity: PersistedEntity)
       entity.createdAt,
       entity.updatedAt,
     );
+}
+
+/** Whether the stored capture flag still equals the value the commit read (bind: tenant, flag). */
+const EVENT_CAPTURE_GUARD = `COALESCE((SELECT event_capture FROM tenant_state_read_models
+  WHERE tenant_id = ?), 0) = CAST(? AS INTEGER)`;
+
+/** Each record this commit creates, changes or removes, in the order the commit writes them. */
+function recordChanges(
+  nextEntities: PersistedEntity[],
+  currentByKey: Map<string, AuthoritativeRow>,
+  currentDomainRows: AuthoritativeRow[],
+): RecordChange[] {
+  const changes: RecordChange[] = [];
+  const nextKeys = new Set<string>();
+  for (const entity of nextEntities) {
+    const key = `${entity.entityType}:${entity.entityId}`;
+    nextKeys.add(key);
+    const current = currentByKey.get(key);
+    if (current?.payload_json === entity.payloadJson) continue;
+    changes.push({
+      entityType: entity.entityType,
+      entityId: entity.entityId,
+      ...(current ? { before: snapshotOf(current) } : {}),
+      after: {
+        branchId: entity.branchId ?? null,
+        businessDate: entity.businessDate ?? null,
+        status: entity.status ?? null,
+        payloadJson: entity.payloadJson,
+      },
+    });
+  }
+  for (const row of currentDomainRows) {
+    if (nextKeys.has(`${row.entity_type}:${row.entity_id}`)) continue;
+    changes.push({ entityType: row.entity_type, entityId: row.entity_id, before: snapshotOf(row) });
+  }
+  return changes;
+}
+
+function snapshotOf(row: AuthoritativeRow): RecordSnapshot {
+  return {
+    branchId: row.branch_id,
+    businessDate: row.business_date,
+    status: row.status,
+    payloadJson: row.payload_json,
+    version: Number(row.version),
+  };
 }
 
 function isStateEntity(entityType: string) {

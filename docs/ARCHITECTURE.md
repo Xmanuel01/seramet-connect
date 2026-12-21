@@ -30,3 +30,8 @@ value matches what runs today.
 See [Phase 1 architecture decision and implementation handoff](hybrid/PHASE_1_FOUNDATION.md)
 (#356). Existing cloud transaction authority and runtime remain unchanged; new rollout control
 is deliberately dormant until separately certified adapters are released.
+
+Phase 2 (PR #366, 2026-12-19): transactional domain events derived inside the authoritative
+commit, per-restaurant positions on the read-model row, and the cloud sync API for enrolled
+installations. See [Phase 2 architecture and ADRs](hybrid/phase-2/ARCHITECTURE.md). Open
+boundary question: which non-transaction modules publish events, and how (TD-366-EVENT-COVERAGE).

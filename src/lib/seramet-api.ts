@@ -87,6 +87,7 @@ import { OrderChannelValidationError } from "@/orders/order-channel-service";
 import { handleOperationsApi } from "@/server/operations-api";
 import { handleOfflineSyncApi } from "@/server/offline-sync-api";
 import { handleHybridRolloutApi } from "@/server/hybrid-rollout-api";
+import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
 import { requireFullAuthentication } from "@/server/pos-auth-service";
 import { validActionKey } from "@/integrations/marketplace/manual-actions";
@@ -373,6 +374,8 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
     if (tableManagementResponse) return tableManagementResponse;
     const hybridRolloutResponse = await handleHybridRolloutApi(request, env);
     if (hybridRolloutResponse) return hybridRolloutResponse;
+    const hybridSyncResponse = await handleHybridSyncApi(request, env);
+    if (hybridSyncResponse) return hybridSyncResponse;
     const onboardingResponse = await handleOnboardingApi(request, env);
     if (onboardingResponse) return onboardingResponse;
     const intelligenceResponse = await handleIntelligenceApi(request, env);
