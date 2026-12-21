@@ -62,6 +62,7 @@ Var EnableLan
 Var Environment
 Var Upgrade
 Var Existing
+Var StoppedRuntime
 Var RemoveData
 Var ForceRemove
 Var PowerShell
@@ -95,6 +96,7 @@ Function .onInit
   StrCpy $EnableLan "0"
   StrCpy $Environment "production"
   StrCpy $Upgrade "0"
+  StrCpy $StoppedRuntime "0"
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/ROLE=" $1
@@ -188,6 +190,7 @@ Section "Seramet runtime" SecRuntime
     DetailPrint "Stopping the running Seramet runtime"
     nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\remove-runtime.ps1" -AppDir "$INSTDIR" -KeepTask'
     Pop $0
+    StrCpy $StoppedRuntime "1"
     ${If} ${FileExists} "$APPDATA\Seramet\Runtime\runtime.config.json"
       DetailPrint "Backing up the branch data before upgrading"
       nsExec::ExecToLog '"$INSTDIR\SerametRuntime.exe" backup --config "$APPDATA\Seramet\Runtime\runtime.config.json"'
@@ -219,6 +222,12 @@ Section "Seramet runtime" SecRuntime
   Pop $0
   ${If} $0 != "0"
     MessageBox MB_ICONSTOP "Configuring the Seramet runtime failed (code $0). See the details above." /SD IDOK
+    ; An upgrade stopped the runtime above: start its task again rather than leave the branch without it.
+    ${If} $StoppedRuntime == "1"
+      DetailPrint "Restarting the Seramet runtime"
+      nsExec::ExecToLog `"$PowerShell" -NoProfile -ExecutionPolicy Bypass -Command "Start-ScheduledTask -TaskName 'Seramet Local Runtime'"`
+      Pop $1
+    ${EndIf}
     SetErrorLevel 2
     Abort
   ${EndIf}
