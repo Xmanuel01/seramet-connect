@@ -5,6 +5,7 @@ import {
   type ServerActor,
 } from "@/lib/seramet-auth";
 import {
+  authorityAllowed,
   branchStage,
   defaultGateThresholds,
   DEPLOYMENT_KEY,
@@ -21,6 +22,7 @@ import {
 } from "@/hybrid/progressive-deployment";
 import type { D1Database } from "@/server/database/d1";
 import { canManageHybridRollout } from "@/server/hybrid-rollout-api";
+import { branchAuthority, revokeBranchAuthority } from "@/server/hybrid-authority-store";
 
 /**
  * Branch deployment stages (docs/hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md).
@@ -304,5 +306,44 @@ export async function handleHybridDeploymentApi(
     throw new SerametHttpError(400, "Invalid deployment change");
   }
   const result = await changeStage(db, env, actor, tenantId, input);
-  return Response.json(result, { status: result.status, headers: noStore });
+  const handoverRequested =
+    result.ok && !authorityAllowed(input.toStage)
+      ? await requestHandoverAfterDemotion(db, actor, tenantId, input)
+      : false;
+  return Response.json(
+    result.ok ? { ...result, handoverRequested } : result,
+    { status: result.status, headers: noStore },
+  );
+}
+
+/**
+ * Moving a branch below the authority stage is the switch-off, so a hub that holds the branch's
+ * sales is asked to hand them back (it uploads what it holds, then releases). Authority is only
+ * checked when it is granted, so without this the hub would keep selling after the switch-off.
+ */
+async function requestHandoverAfterDemotion(
+  db: D1Database,
+  actor: ServerActor,
+  tenantId: string,
+  input: DeploymentUpdate,
+) {
+  const current = await branchAuthority(db, tenantId, input.branchId);
+  if (current.mode !== "LOCAL") return false;
+  try {
+    await revokeBranchAuthority(
+      // The platform administrator acts on this restaurant's branch.
+      { ...actor, tenantId },
+      {
+        branchId: input.branchId,
+        reason: `Deployment stage moved back to ${input.toStage}: ${input.reason}`.slice(0, 300),
+        expectedEpoch: current.epoch,
+        forced: false,
+      },
+    );
+    return true;
+  } catch (error) {
+    // Authority changed meanwhile (already handed back or revoked): nothing left to ask for.
+    if ((error as { code?: string }).code === "AUTHORITY_CHANGED") return false;
+    throw error;
+  }
 }
