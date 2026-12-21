@@ -1,5 +1,5 @@
 {
-  "environment": "test",
+  "environment": "production",
   "port": 47821,
   "cloudBaseUrl": "https://pos.seramet.co.ke",
   "allowedOrigins": ["https://pos.seramet.co.ke"],
