@@ -156,7 +156,7 @@ const routes: Record<string, Route> = {
     };
   },
 
-  "POST installation/enroll": async (_request, _url, body, { core }) => {
+  "POST installation/enroll": async (request, _url, body, { core }) => {
     const input = object(body);
     if (core.installation()?.state === "READY")
       throw new HttpError(409, "ALREADY_ENROLLED", "This till is already set up");
@@ -165,6 +165,10 @@ const routes: Record<string, Route> = {
       throw new HttpError(400, "INVALID_CREDENTIAL", "Invalid installation credential");
     if (core.secrets.get(CREDENTIAL_SECRET) && input["replace"] !== true)
       throw new HttpError(409, "CREDENTIAL_PRESENT", "This till already holds a credential");
+    // Once a download has started, swapping the credential would move the till to another
+    // business: only a manager signed in here may (or an administrator's `enroll` command).
+    if (input["replace"] === true && core.installation())
+      requirePermission(actorOf(core, request), permissions.deviceActivate);
     core.secrets.set(CREDENTIAL_SECRET, credential);
     return { ok: true };
   },
