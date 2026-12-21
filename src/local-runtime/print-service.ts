@@ -273,7 +273,7 @@ export class LocalPrintService {
       installation.tenant_id,
       input.receiptId,
     );
-    if (!row) throw new Error("RECEIPT_NOT_FOUND");
+    if (!row) throw new LocalCommandError(404, "RECEIPT_NOT_FOUND", "Receipt not found");
     const receipt = JSON.parse(row.payload_json) as ReceiptRecord;
     const printer = this.printerFor("RECEIPT") ?? this.printerFor("FRONT");
     const identity = this.core.database.get<{ trading_name: string }>(
@@ -294,7 +294,8 @@ export class LocalPrintService {
       input.receiptId,
     );
     const copy = Number(previous?.n ?? 0);
-    if (copy > 0 && !input.reprintReason?.trim()) throw new Error("REPRINT_REASON_REQUIRED");
+    if (copy > 0 && !input.reprintReason?.trim())
+      throw new LocalCommandError(400, "REPRINT_REASON_REQUIRED", "Give a reason for the reprint");
     const document = renderSalesReceipt(
       {
         business: { name: identity?.trading_name ?? "", branch: receipt.branch },
