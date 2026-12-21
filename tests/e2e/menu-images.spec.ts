@@ -107,7 +107,12 @@ test("bulk progress excludes failures and retries only the failed searches", asy
       query: "Meals",
       candidates: [],
       status: index < 10 ? "REVIEW" : retried.includes(id) ? "QUEUED" : "FAILED",
-      error: index < 10 ? null : "Daily photo search limit reached",
+      error:
+        index < 10
+          ? null
+          : retried.includes(id)
+            ? "Photo provider unavailable (429)"
+            : "Daily photo search limit reached",
       retry_at: retried.includes(id) ? reset : null,
     }));
     return route.fulfill({
@@ -129,6 +134,8 @@ test("bulk progress excludes failures and retries only the failed searches", asy
   await expect(page.getByText("Waiting: 326")).toBeVisible();
   expect(retried).toEqual(items.slice(10).map((item) => item.id));
   await expect(page.getByText(/Next automatic retry/)).toBeVisible();
+  await expect(page.getByText("Waiting for provider", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Photo provider unavailable \(429\)/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Retry failed" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Generate Images (0)" })).toBeDisabled();
 });
