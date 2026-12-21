@@ -15,10 +15,37 @@ const auth = "https://127.0.0.1:54329";
 const run = Date.now().toString(36);
 const owner = {
   name: "Amina Otieno",
-  email: `owner-${run}@journey.example.test`,
+  email: process.env.SERAMET_JOURNEY_OWNER_EMAIL || `owner-${run}@journey.example.test`,
   password: `Journey-${run}-Pass!9`,
   restaurant: `Journey Grill ${run}`,
 };
+// Vite can fail to serve the client entry on a cold secondary context. Retry
+// only that initial GET, before entering credentials or submitting anything.
+async function loginScreen(page: Page, path: string) {
+  const errors: string[] = [];
+  const onError = (error: Error) => errors.push(error.message);
+  page.on("pageerror", onError);
+  try {
+    await page.goto(path);
+    const ready =
+      path === "/pos-login"
+        ? page.getByLabel("Email or employee code")
+        : page.getByRole("button", { name: "Sign in", exact: true });
+    try {
+      await expect(ready).toBeEnabled({ timeout: 10000 });
+    } catch (error) {
+      if (
+        !errors.some((message) => message.includes("Failed to fetch dynamically imported module"))
+      )
+        throw error;
+      console.warn("Retrying cold login screen after client entry load failure");
+      await page.reload();
+      await expect(ready).toBeEnabled();
+    }
+  } finally {
+    page.off("pageerror", onError);
+  }
+}
 let step = 0;
 async function shot(page: Page, name: string) {
   step += 1;
@@ -75,7 +102,7 @@ const pinReplaced: Record<keyof typeof staff, boolean> = {
 /** Staff code + PIN on the POS keypad; replaces a temporary PIN on first sign-in. */
 async function staffSignIn(page: Page, who: keyof typeof staff) {
   const signIn = async (pin: string) => {
-    await page.goto("/pos-login");
+    await loginScreen(page, "/pos-login");
     await page.getByLabel("Email or employee code").fill(codes[who]);
     for (const digit of pin) await page.getByRole("button", { name: digit, exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -103,7 +130,7 @@ async function staffSignIn(page: Page, who: keyof typeof staff) {
 }
 
 async function ownerSignIn(page: Page) {
-  await page.goto("/login?account=1");
+  await loginScreen(page, "/login?account=1");
   await page.getByLabel("Email", { exact: true }).fill(owner.email);
   await page.getByLabel("Password", { exact: true }).fill(owner.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -112,7 +139,8 @@ async function ownerSignIn(page: Page) {
 
 async function setupDevices(page: Page) {
   await page.goto("/seramet-setup");
-  await page.getByRole("button", { name: /^Printers & devices/ }).click();
+  await page.getByRole("button", { name: /Kitchen and printing$/ }).click();
+  await page.getByRole("tab", { name: "Printers and devices", exact: true }).click();
   await expect(page.getByRole("button", { name: "Register device", exact: true })).toBeVisible();
 }
 
@@ -278,6 +306,17 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
   const kitchen = await (
     await browser.newContext({ viewport: { width: 1280, height: 900 } })
   ).newPage();
+  kitchen.on("pageerror", (error) =>
+    console.warn("Kitchen client error:", error.name, error.message.split("http")[0]),
+  );
+  kitchen.on("requestfailed", (request) => {
+    if (request.resourceType() === "script")
+      console.warn(
+        "Kitchen script load failed:",
+        new URL(request.url()).pathname,
+        request.failure()?.errorText,
+      );
+  });
 
   await test.step("4. Kitchen tablet is activated and the chef signs in", async () => {
     await ownerSignIn(kitchen);
@@ -528,6 +567,18 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     const total = Math.round((takings.cash! + takings.mpesa! + takings.card!) * 100);
     expect(day.snapshot!.invoicedMinor).toBe(total);
     expect(day.snapshot!.settledMinor).toBe(total);
+    expect(day.snapshot!.collectedMinor).toBe(total);
+    expect(day.snapshot!.cashVarianceMinor).toBe(0);
+    await page.getByRole("button", { name: "End of day report" }).click();
+    const trading = page.getByRole("region", { name: "End of day report" });
+    await expect(trading.getByRole("table", { name: "Sales summary" })).toBeVisible();
+    const excel = page.waitForEvent("download");
+    await trading.getByRole("button", { name: "Export Excel" }).click();
+    await (await excel).saveAs(resolve(evidence, "trading.xlsx"));
+    await shot(page, "trading-report");
+    await trading.getByRole("tab", { name: "Shifts" }).click();
+    await expect(trading.getByRole("table", { name: "Cashier shifts" })).toBeVisible();
+    await shot(page, "cashier-shifts");
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download PDF", exact: true }).click();
     await (await download).saveAs(resolve(evidence, "closing-report.pdf"));

@@ -75,6 +75,43 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
   await page.getByRole("button", { name: "Daily closing", exact: true }).click();
   await expect(page).toHaveURL(/\/period-close\?tab=daily$/);
   await expect(page.getByRole("region", { name: "Daily closing" })).toHaveCount(1);
+  const trading = page.getByRole("region", { name: "End of day report" });
+  const reportButton = page.getByRole("button", { name: "End of day report" });
+  await reportButton.click();
+  for (const name of [
+    "Sales summary",
+    "Sales per payment method",
+    "Sales per category",
+    "Payments received (money in)",
+    "Payments made (money out)",
+    "Shorts",
+    "Summary",
+  ]) {
+    await expect(trading.getByRole("table", { name, exact: true })).toBeVisible();
+  }
+  const workbook = page.waitForEvent("download");
+  await trading.getByRole("button", { name: "Export Excel" }).click();
+  const file = await workbook;
+  expect(file.suggestedFilename()).toMatch(/^end-of-day-.*\.xlsx$/);
+  await file.saveAs(resolve(".seramet/daily-closing/trading.xlsx"));
+  for (const [tab, table] of [
+    ["Detailed", "Invoices"],
+    ["Analysis", "Gross sales by hour"],
+    ["Shifts", "Cashier shifts"],
+  ] as const) {
+    await trading.getByRole("tab", { name: tab }).click();
+    await expect(trading.getByRole("table", { name: table })).toBeVisible();
+  }
+  await expect(trading.getByText("Not counted", { exact: true }).first()).toBeVisible();
+  const day = await page.getByLabel("Closing business date", { exact: true }).inputValue();
+  await trading.getByLabel("From date & time").fill(day + "T12:00");
+  await trading.getByLabel("To date & time").fill(day + "T11:00");
+  await expect(trading.getByRole("button", { name: "Export Excel" })).toBeDisabled();
+  await trading.getByLabel("To date & time").fill(day + "T13:00");
+  await trading.getByRole("button", { name: "Apply" }).click();
+  await expect(trading.getByText(/Provider reconciliation is shown/)).toBeVisible();
+  await expect(page.getByLabel("Closing business date", { exact: true })).toHaveValue(day);
+  await reportButton.click();
   const close = page.getByRole("button", { name: "Close Business Day", exact: true });
   await expect(close).toBeEnabled();
   await close.click();
@@ -142,6 +179,10 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
     await page.setViewportSize({ width: 390, height: 844 });
     const region = page.getByRole("region", { name: "Daily closing" });
     await expect(region).toBeVisible();
+    await reportButton.click();
+    await expect(trading.getByRole("table", { name: "Sales summary" })).toBeVisible();
+    await trading.getByRole("tab", { name: "Shifts" }).click();
+    await expect(trading.getByRole("table", { name: "Cashier shifts" })).toBeVisible();
     expect(await region.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,
     );

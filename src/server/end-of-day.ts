@@ -1,0 +1,416 @@
+import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
+import { parseMajorAmount, sumMinor } from "@/payments/money";
+import type { PaymentMethodDefinition } from "@/platform/types";
+import {
+  tradingHours,
+  validReportRange,
+  type ReportCell,
+  type TradingReport,
+} from "@/finance/end-of-day";
+
+type Scope = Omit<TradingReport, "sections"> & {
+  cutoff: number;
+  methods: Pick<PaymentMethodDefinition, "id" | "tenantId" | "code" | "displayName" | "category">[];
+  users: Map<string, string>;
+};
+const money = (minor: number) => ({ minor });
+const total = (values: Map<string, number>) => sumMinor([...values.values()]);
+function add(values: Map<string, number>, key: string, amount: number) {
+  values.set(key, sumMinor([values.get(key) ?? 0, amount]));
+}
+const keyedRows = (values: Map<string, number>) =>
+  Array.from(values, ([key, value]) => [key, money(value)]);
+
+// Issuance, collection and drawer activity are independent populations. This is a
+// live trading report, not a replacement for the signed-off closing revision.
+export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
+  const { tenantId, branchId, branch, currency, timeZone, from, to, businessDate } = scope;
+  if (state.tenantId !== tenantId || !validReportRange(from, to))
+    throw new Error("Invalid trading report scope");
+  if (businessDate) {
+    const hours = tradingHours(businessDate, scope.cutoff);
+    if (hours.from !== from || hours.to !== to)
+      throw new Error("Business date does not match reporting hours");
+  }
+  const fmt = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const local = (timestamp: string) => fmt.format(new Date(timestamp)).replace(" ", "T");
+  const within = (timestamp: string, explicit?: string) => {
+    if (businessDate && explicit) return explicit === businessDate;
+    const stamp = local(timestamp);
+    return stamp >= from && stamp <= to;
+  };
+  const scoped = (row: { tenantId?: string; branchId?: string }) =>
+    row.branchId === branchId && (!row.tenantId || row.tenantId === tenantId);
+  const methods = new Map(
+    scope.methods
+      .filter((m) => m.tenantId === tenantId)
+      .flatMap(
+        (m) =>
+          [
+            [m.code, m],
+            [m.id, m],
+          ] as const,
+      ),
+  );
+  const label = (key: string) => methods.get(key)?.displayName ?? key;
+  const operator = (id: string) => scope.users.get(id) ?? id;
+  const amount = (value: number) => parseMajorAmount(value, currency);
+  const ops = state.paymentOperations;
+  const credits = new Map<string, number>();
+  for (const entry of ops?.customerAccountEntries ?? []) {
+    if (scoped(entry) && entry.type === "INVOICE" && entry.currency === currency)
+      add(credits, entry.sourceId, entry.amountMinor);
+  }
+  const tenders = new Map<string, number>();
+  const categories = new Map<string, number>();
+  const quantities = new Map<string, number>();
+  const incoming = new Map<string, number>();
+  const outgoing = new Map<string, number>();
+  const returns = new Map<string, number>();
+  const flows: ReportCell[][] = [];
+  const flow = (
+    when: string,
+    reference: string,
+    method: string,
+    value: number,
+    kind: "Received" | "Paid out" | "Return",
+  ) => {
+    add(kind === "Received" ? incoming : outgoing, method, value);
+    if (kind === "Return") add(returns, method, value);
+    flows.push([local(when).replace("T", " "), reference, kind, method, money(value)]);
+  };
+  // Confirmed provider transactions can span several invoice allocations. The
+  // legacy payments they mirror remain the per-invoice tender evidence only.
+  const mirrored = new Set<string>();
+  const paymentRefs = new Set<string>();
+  const transactions = new Map((ops?.transactions ?? []).filter(scoped).map((tx) => [tx.id, tx]));
+  // refund-payout.ts writes the original request key and reason onto every
+  // operational piece. Use the completed request's business date exactly once.
+  const completed = new Map(
+    state.refunds
+      .filter((r) => scoped(r) && r.status === "COMPLETED")
+      .map((r) => [r.id + ": " + r.reason, r]),
+  );
+  const pieces = new Map<string, string[]>();
+  for (const refund of ops?.refunds ?? []) {
+    if (
+      !scoped(refund) ||
+      !completed.has(refund.reason) ||
+      refund.status !== "CONFIRMED" ||
+      !refund.refundTransactionId
+    )
+      continue;
+    const ids = pieces.get(refund.reason) ?? [];
+    ids.push(refund.refundTransactionId);
+    pieces.set(refund.reason, ids);
+  }
+  const mirroredRefunds = new Set<string>();
+  for (const [key, ids] of pieces) {
+    const values = ids
+      .map((id) => transactions.get(id))
+      .filter(
+        (tx) => tx?.direction === "REFUND" && tx.currency === currency && tx.status === "CONFIRMED",
+      );
+    if (
+      values.length === ids.length &&
+      sumMinor(values.map((tx) => tx!.amountMinor)) === amount(completed.get(key)!.amount)
+    )
+      ids.forEach((id) => mirroredRefunds.add(id));
+  }
+  for (const tx of transactions.values()) {
+    const legacy = tx.metadata["legacyPaymentId"];
+    if (typeof legacy === "string") mirrored.add(legacy);
+    const stamp = tx.occurredAt;
+    if (
+      !within(stamp) ||
+      tx.currency !== currency ||
+      !["CONFIRMED", "MANUALLY_CONFIRMED"].includes(tx.status)
+    )
+      continue;
+    const method = label(tx.paymentMethodId);
+    if (tx.direction === "REFUND" && !mirroredRefunds.has(tx.id))
+      flow(stamp, tx.id, method, tx.amountMinor, "Return");
+    if (tx.direction === "COLLECTION" && methods.get(tx.paymentMethodId)?.category !== "CREDIT")
+      flow(stamp, tx.id, method, tx.amountMinor, "Received");
+  }
+  for (const allocation of ops?.allocations ?? []) {
+    if (!scoped(allocation)) continue;
+    const tx = transactions.get(allocation.paymentTransactionId);
+    if (!tx) continue;
+    for (const reference of [
+      tx.providerTransactionId,
+      tx.customerReference,
+      tx.id + "-" + allocation.invoiceId,
+    ]) {
+      if (reference) paymentRefs.add(JSON.stringify([allocation.invoiceId, reference]));
+    }
+  }
+  const payments = new Map<string, TransactionState["payments"]>();
+  for (const p of state.payments) {
+    if (!scoped(p) || p.currency !== currency) continue;
+    const list = payments.get(p.invoiceId) ?? [];
+    list.push(p);
+    payments.set(p.invoiceId, list);
+    if (
+      within(p.timestamp, p.businessDate) &&
+      !mirrored.has(p.id) &&
+      !paymentRefs.has(JSON.stringify([p.invoiceId, p.reference])) &&
+      methods.get(p.method)?.category !== "CREDIT"
+    )
+      flow(p.timestamp, p.id, label(p.method), amount(p.amount), "Received");
+  }
+  for (const refund of state.refunds) {
+    const stamp = refund.completedAt ?? refund.createdAt;
+    if (scoped(refund) && refund.status === "COMPLETED" && within(stamp, refund.businessDate))
+      flow(stamp, refund.id, label(refund.method), amount(refund.amount), "Return");
+  }
+  for (const movement of ops?.cashMovements ?? []) {
+    if (
+      !scoped(movement) ||
+      movement.currency !== currency ||
+      !within(movement.timestamp) ||
+      movement.paymentTransactionId
+    )
+      continue;
+    if (["PAID_IN", "PAID_OUT", "PETTY_CASH"].includes(movement.type))
+      flow(
+        movement.timestamp,
+        movement.id,
+        "Cash",
+        Math.abs(movement.amountMinor),
+        movement.type === "PAID_IN" ? "Received" : "Paid out",
+      );
+  }
+
+  const bills = state.bills.filter(scoped);
+  const byId = new Map(bills.map((b) => [b.id, b]));
+  const invoices: ReportCell[][] = [];
+  const items: ReportCell[][] = [];
+  const salesByHour = new Map<string, number>();
+  const splitTotals = new Map<string, number>();
+  const voidIds = new Set<string>();
+  let credit = 0,
+    gross = 0,
+    voidAmount = 0;
+  function lines(bill: BillingRecord) {
+    for (const line of bill.lines) {
+      const category = line.category.trim() || "Uncategorised";
+      const value = Math.round(amount(line.unitPrice) * line.quantity);
+      add(categories, category, value);
+      quantities.set(category, (quantities.get(category) ?? 0) + line.quantity);
+      items.push([bill.id, category, line.name, line.quantity, money(value)]);
+    }
+  }
+  for (const b of bills) {
+    if (!within(b.issuedAt, b.businessDate) || ["MERGED", "SPLIT", "DRAFT_BILL"].includes(b.status))
+      continue;
+    const value = amount(b.total);
+    const issued = local(b.issuedAt).replace("T", " ");
+    const onAccount = credits.get(b.id) ?? 0;
+    const provider =
+      b.paymentStatus === "PROVIDER_RECEIVABLE" || b.status === "PROVIDER_RECEIVABLE";
+    const sale =
+      b.status !== "VOID" &&
+      (b.status === "PAID" || b.paymentStatus === "PAID" || provider || onAccount > 0);
+    invoices.push([issued, b.id, b.status, money(value), money(sale ? value : 0)]);
+    if (b.status === "VOID") {
+      voidIds.add(b.id);
+      voidAmount = sumMinor([voidAmount, value]);
+    }
+    if (!sale) continue;
+    gross = sumMinor([gross, value]);
+    add(salesByHour, issued.slice(0, 13) + ":00", value);
+    let assigned = 0,
+      creditTender = 0;
+    for (const payment of payments.get(b.id) ?? []) {
+      const paid = amount(payment.amount);
+      assigned = sumMinor([assigned, paid]);
+      add(tenders, label(payment.method), paid);
+      if (methods.get(payment.method)?.category === "CREDIT")
+        creditTender = sumMinor([creditTender, paid]);
+    }
+    const house = Math.min(Math.max(0, value - assigned), Math.max(0, onAccount - creditTender));
+    if (house) add(tenders, "House account", house);
+    credit = sumMinor([credit, creditTender, house]);
+    const remainder = sumMinor([value, -assigned, -house]);
+    if (remainder)
+      add(tenders, provider ? "Marketplace receivable" : "Unallocated difference", remainder);
+    if (b.splitFromBillId && b.splitMethod === "CUSTOM") add(splitTotals, b.splitFromBillId, value);
+    else lines(b);
+  }
+  // Amount splits copy all parent lines, not a quantity share.
+  for (const [id, settled] of splitTotals) {
+    const parent = byId.get(id);
+    if (parent?.status === "SPLIT" && amount(parent.total) === settled) lines(parent);
+    else add(categories, "Split sales without item allocation", settled);
+  }
+  const adjustment = sumMinor([gross, -total(categories)]);
+  const categoryRows: ReportCell[][] = Array.from(categories, ([name, value]) => [
+    name,
+    quantities.get(name) ?? "",
+    money(value),
+  ]);
+  if (adjustment)
+    categoryRows.push(["Taxes, charges, discounts and rounding", "", money(adjustment)]);
+  const qty = Array.from(quantities.values()).reduce((a, b) => a + b, 0);
+  const returned = total(returns);
+  const net = sumMinor([gross, -returned]);
+  const voidReceipts = state.receipts.filter((r) => scoped(r) && voidIds.has(r.invoiceId));
+  const shorts = new Map<string, number>();
+  const overages = new Map<string, number>();
+  const shifts: ReportCell[][] = [];
+  for (const drawer of ops?.drawerSessions ?? []) {
+    if (
+      !scoped(drawer) ||
+      drawer.baseCurrency !== currency ||
+      !within(drawer.openedAt, drawer.businessDate)
+    )
+      continue;
+    const variance = drawer.varianceMinor;
+    if (variance !== undefined && variance < 0) add(shorts, drawer.employeeId, -variance);
+    if (variance !== undefined && variance > 0) add(overages, drawer.employeeId, variance);
+    shifts.push([
+      operator(drawer.employeeId),
+      local(drawer.openedAt).replace("T", " "),
+      drawer.closedAt ? local(drawer.closedAt).replace("T", " ") : drawer.status,
+      money(drawer.openingFloatMinor),
+      money(drawer.expectedCashMinor),
+      drawer.countedCashMinor === undefined ? "Not counted" : money(drawer.countedCashMinor),
+      variance === undefined ? "Pending" : money(variance),
+    ]);
+  }
+  const byUser = (values: Map<string, number>) =>
+    Array.from(values, ([id, value]) => [operator(id), money(value)]);
+  const breakdown = (
+    title: string,
+    column: string,
+    values: Map<string, number>,
+    rows = keyedRows(values),
+  ) => ({
+    title,
+    columns: [column, "Amount"],
+    rows,
+    totals: [["Total", money(total(values))]],
+  });
+  const salesTotals = [
+    ["Total sales", money(gross)],
+    ["Net sales (sales - returns)", money(net)],
+  ];
+  return {
+    tenantId,
+    branchId,
+    branch,
+    currency,
+    timeZone,
+    from,
+    to,
+    ...(businessDate ? { businessDate } : {}),
+    sections: {
+      Summary: [
+        {
+          title: "Sales summary",
+          columns: ["Sales", "Amount"],
+          rows: [
+            ["Total sales (gross)", money(gross)],
+            ["Less: sales returns", money(returned)],
+            ["Total net sales", money(net)],
+            ["Less: credit sales", money(credit)],
+          ],
+          totals: [["Non-credit sales", money(sumMinor([net, -credit]))]],
+        },
+        {
+          title: "Sales per payment method",
+          columns: ["Payment method", "Amount"],
+          rows: keyedRows(tenders),
+          totals: salesTotals,
+        },
+        {
+          title: "Sales per category",
+          columns: ["Category", "Quantity", "Amount"],
+          rows: categoryRows,
+          totals: [
+            ["Total", qty, money(gross)],
+            ["Net sales (sales - returns)", "", money(net)],
+          ],
+        },
+        breakdown("Payments received (money in)", "Payment method", incoming),
+        breakdown("Payments made (money out)", "Payment method", outgoing),
+        breakdown("Shorts", "User", shorts, byUser(shorts)),
+        breakdown("Overages", "User", overages, byUser(overages)),
+        {
+          title: "Summary",
+          columns: ["Measure", "Count", "Amount"],
+          rows: [
+            ["Total shorts", "", money(total(shorts))],
+            ["Total overages", "", money(total(overages))],
+            ["Total credit sales", "", money(credit)],
+            [
+              "Total voided receipts",
+              voidReceipts.length,
+              money(sumMinor(voidReceipts.map((r) => amount(r.total)))),
+            ],
+            ["Voided invoices", voidIds.size, money(voidAmount)],
+          ],
+        },
+      ],
+      Detailed: [
+        {
+          title: "Invoices",
+          columns: ["Issued", "Invoice", "Status", "Invoice total", "Gross sales"],
+          rows: invoices,
+        },
+        {
+          title: "Items sold",
+          columns: ["Invoice", "Category", "Item", "Quantity", "Amount"],
+          rows: items,
+        },
+        {
+          title: "Payment activity",
+          columns: ["Time", "Record", "Activity", "Method", "Amount"],
+          rows: flows,
+        },
+      ],
+      Analysis: [
+        breakdown(
+          "Gross sales by hour",
+          "Hour",
+          new Map([...salesByHour].sort(([a], [b]) => a.localeCompare(b))),
+        ),
+        breakdown("Returns by method", "Payment method", returns),
+        {
+          title: "Net money movement",
+          columns: ["Flow", "Amount"],
+          rows: [
+            ["Money in", money(total(incoming))],
+            ["Money out", money(total(outgoing))],
+          ],
+          totals: [["Net movement", money(sumMinor([total(incoming), -total(outgoing)]))]],
+        },
+      ],
+      Shifts: [
+        {
+          title: "Cashier shifts",
+          columns: [
+            "User",
+            "Opened",
+            "Closed / status",
+            "Float",
+            "Expected",
+            "Counted",
+            "Variance",
+          ],
+          rows: shifts,
+        },
+      ],
+    },
+  };
+}

@@ -74,6 +74,7 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       SERAMET_ENVIRONMENT: "development",
+      SERAMET_JOURNEY_RUN: String(Date.now()),
       SERAMET_ENABLE_LOCAL_DATABASE: "true",
       SERAMET_IDENTITY_PROVIDER: "supabase",
       SERAMET_SUPABASE_URL: `https://127.0.0.1:${journeyAuthPort}`,
