@@ -89,11 +89,24 @@ export function inspectImage(path: string) {
           .get() as { n: number }
       ).n,
     );
+    let restoreEpoch = 0;
+    try {
+      restoreEpoch = Number(
+        (
+          db
+            .prepare("SELECT COALESCE(MAX(restore_epoch),0) AS n FROM local_restore_fence")
+            .get() as { n: number }
+        ).n,
+      );
+    } catch {
+      // An image from before restore fences: never restored.
+    }
     return {
       ok: integrity.length === 1 && integrity[0] === "ok",
       integrity,
       installation,
       outboundHighWater: highWater,
+      restoreEpoch,
     };
   } finally {
     db.close();
@@ -247,6 +260,23 @@ export function listBackups(core: LocalCore) {
   );
 }
 
+/** The highest restore epoch used on this installation, beside the database file. */
+const epochMarkPath = (databasePath: string) => `${databasePath}.restore-epoch`;
+
+function readEpochMark(path: string) {
+  try {
+    const value = Number.parseInt(readFileSync(path, "utf8").trim(), 10);
+    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeEpochMark(path: string, epoch: number) {
+  writeFileSync(`${path}.partial`, String(epoch), { mode: 0o600 });
+  renameSync(`${path}.partial`, path);
+}
+
 /**
  * Restores an image over the database file. The runtime must be stopped (the caller holds the
  * instance lock and has not opened the database). Returns what was done for the recovery log.
@@ -271,11 +301,13 @@ export function restoreBackup(input: {
     if (!image.ok)
       throw new BackupError("BACKUP_VERIFICATION_FAILED", "The backup failed its integrity check");
     let liveHighWater = 0;
+    let liveEpoch = 0;
     let live: { tenant_id: string; device_id: string } | undefined;
     if (existsSync(input.databasePath)) {
       try {
         const current = inspectImage(input.databasePath);
         liveHighWater = current.outboundHighWater;
+        liveEpoch = current.restoreEpoch;
         live = current.installation;
       } catch {
         // A corrupt live database is exactly when restore is needed; nothing to compare.
@@ -296,13 +328,13 @@ export function restoreBackup(input: {
         "LATER_TRANSACTIONS_WOULD_BE_LOST",
         `The live database holds ${liveHighWater - image.outboundHighWater} local transactions newer than this backup`,
       );
+    // Above every epoch this installation has used, not just the image's: restoring the same
+    // image twice, or an image taken before an earlier restore, must not reuse a namespace.
+    const restoreEpoch =
+      Math.max(image.restoreEpoch, liveEpoch, readEpochMark(epochMarkPath(input.databasePath))) + 1;
     const restored = new DatabaseSync(plainPath);
     const stamp = new Date().toISOString();
     try {
-      const fence = restored
-        .prepare("SELECT COALESCE(MAX(restore_epoch),0) AS n FROM local_restore_fence")
-        .get() as { n: number };
-      const restoreEpoch = Number(fence.n) + 1;
       restored.exec("BEGIN IMMEDIATE");
       if (image.installation) {
         // New numbers from here on: nothing issued after the image can be issued twice.
@@ -352,6 +384,8 @@ export function restoreBackup(input: {
     } finally {
       restored.close();
     }
+    // Kept outside the database so the next restore sees it whatever image it starts from.
+    writeEpochMark(epochMarkPath(input.databasePath), restoreEpoch);
     if (existsSync(input.databasePath)) {
       const aside = `${input.databasePath}.before-restore-${Date.now()}`;
       renameSync(input.databasePath, aside);
