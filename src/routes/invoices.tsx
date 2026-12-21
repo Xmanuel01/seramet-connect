@@ -47,7 +47,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { SettlementService, settlementReferenceLabel } from "@/payments/settlement-service";
+import {
+  SettlementService,
+  settlementReferenceLabel,
+  providerAttemptKey,
+} from "@/payments/settlement-service";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { RequestError, UserFacingError, reportError, userMessage } from "@/lib/user-facing-error";
@@ -248,7 +252,7 @@ function Invoices() {
     return () => controller.abort();
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role, canCollect, settleInvoice]);
   const settlementService = new SettlementService();
-  const settlementMethods = settlementService.listMethods(activeTenantId);
+  const settlementMethods = settlementService.listMethods(activeTenantId, branchId);
   const selectedSettlementMethod = settlementMethods.find(
     (method) => method.id === settlementMethod,
   );
@@ -779,11 +783,18 @@ function Invoices() {
             ...(settlementCustomerPhone.trim()
               ? { customerPhone: settlementCustomerPhone.trim() }
               : {}),
-            idempotencyKey: `invoice:${settleInvoice.id}:${selectedSettlementMethod.id}:${amount}`,
+            idempotencyKey: providerAttemptKey(
+              state,
+              settleInvoice,
+              selectedSettlementMethod.id,
+              amount,
+            ),
           }),
         },
       );
       if (!response.ok) {
+        await syncFromBackend();
+        if (scopeRef.current !== scope) return;
         const body = (await response.json().catch(() => ({}))) as { message?: string };
         setWarning(
           reportError(

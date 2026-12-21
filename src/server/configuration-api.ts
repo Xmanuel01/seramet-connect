@@ -79,6 +79,7 @@ export async function handleConfigurationApi(
       requireDatabase(env),
       actor,
       await readSettingsBody(request, createPaymentMethodInputSchema),
+      env.SERAMET_ENVIRONMENT,
     );
     await refreshConfiguration(requireDatabase(env), env, actor.tenantId);
     return json({ ok: true, ...result });

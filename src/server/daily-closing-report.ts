@@ -70,7 +70,7 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
   for (const marketplace of report.marketplace ?? []) {
     const money = (minor: number) => formatMinor(minor, marketplace.currency);
     sections.push({
-      title: `Marketplace ${marketplace.connectionId}`,
+      title: `Marketplace ${marketplace.displayName || marketplace.connectionId}`,
       rows: [
         ["Received / confirmed accepted", `${marketplace.received} / ${marketplace.accepted}`],
         ["Fulfilled / cancelled", `${marketplace.fulfilled} / ${marketplace.cancelled}`],
@@ -163,6 +163,13 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
           ? [["Carried over because", report.mpesaCarryOverReason] as [string, string]]
           : []),
         ["Failed payment prompts", String(mpesa.failedPrompts.length)],
+        ...(mpesa.pendingPrompts ?? []).map(
+          (row) =>
+            [
+              `STK ${row.invoiceId ?? row.intentId} (not counted)`,
+              `${mpesaMoney(row.amountMinor)} / ${row.awaitingReceipt ? "Awaiting receipt" : "Awaiting confirmation"}`,
+            ] as [string, string],
+        ),
       ],
     });
     sections.push({

@@ -5,6 +5,7 @@ import { parseMajorAmount, sumMinor } from "@/payments/money";
 export type MarketplaceDayRow = {
   connectionId: string;
   providerId: string;
+  displayName?: string;
   currency: string;
   received: number;
   accepted: number;
@@ -26,6 +27,12 @@ export function marketplaceDaySummary(
     businessDate: string;
     timeZone: string;
     cutoffMinutes: number;
+    connections?: ReadonlyArray<{
+      id: string;
+      tenantId: string;
+      branchId?: string;
+      displayName: string;
+    }>;
     currency: string;
   },
 ): MarketplaceDayRow[] {
@@ -37,8 +44,15 @@ export function marketplaceDaySummary(
     const key = `${connectionId}:${currency}`;
     let row = rows.get(key);
     if (!row) {
+      const displayName = input.connections?.find(
+        (c) =>
+          c.id === connectionId &&
+          c.tenantId === input.tenantId &&
+          (!c.branchId || c.branchId === input.branchId),
+      )?.displayName;
       row = {
         connectionId,
+        ...(displayName ? { displayName } : {}),
         providerId,
         currency,
         received: 0,
@@ -60,6 +74,7 @@ export function marketplaceDaySummary(
     const source = order.externalSource;
     if (
       !source ||
+      (order.tenantId && order.tenantId !== input.tenantId) ||
       order.branchId !== input.branchId ||
       date(source.receivedAt) > input.businessDate
     )

@@ -26,6 +26,34 @@ import { getSerametAccessToken } from "@/lib/access-token";
 import { ClosingDeliveryStatus } from "@/components/app/ClosingDeliveryStatus";
 import { MpesaDaySummaryView } from "@/components/app/MpesaDaySummaryView";
 import { mpesaDaySummary } from "@/payments/mpesa-day-summary";
+import { marketplaceDaySummary, type MarketplaceDayRow } from "@/payments/marketplace-day-summary";
+
+function MarketplaceReview({ rows }: { rows: MarketplaceDayRow[] }) {
+  if (!rows.length) return null;
+  return (
+    <section className="w-full space-y-2 text-sm">
+      <h4 className="font-semibold">Marketplace reconciliation</h4>
+      {rows.map((row) => (
+        <div key={row.connectionId + row.currency} className="border-t py-2">
+          <strong>{row.displayName ?? row.connectionId}</strong>
+          <p>
+            {row.received} received · {row.accepted} accepted · {row.fulfilled} fulfilled ·{" "}
+            {row.cancelled} cancelled · {row.openOrderIds.length} open
+          </p>
+          <p>
+            Gross {formatMinor(row.grossMinor, row.currency)} · Settled{" "}
+            {formatMinor(row.settledMinor, row.currency)} · Outstanding{" "}
+            {formatMinor(row.outstandingMinor, row.currency)}
+          </p>
+          <p>
+            Charges {formatMinor(row.feesMinor, row.currency)} · Carried forward (all days){" "}
+            {formatMinor(row.carriedOutstandingMinor, row.currency)}
+          </p>
+        </div>
+      ))}
+    </section>
+  );
+}
 
 type Engine = ReturnType<typeof useTransactionEngine>;
 export function DailyClosingPanel({
@@ -149,6 +177,19 @@ export function DailyClosingPanel({
     businessDayCutoffMinutes: cutoff,
     currency,
   });
+  const canReviewMarketplace = hasPermission(permissions.financeView);
+  const marketplace =
+    canReviewMarketplace && date && state.tenantId === activeTenantId
+      ? marketplaceDaySummary(state, {
+          tenantId: activeTenantId,
+          branchId,
+          businessDate: date,
+          timeZone: zone,
+          cutoffMinutes: cutoff,
+          currency,
+          connections: repository.listConnections(activeTenantId, branchId),
+        })
+      : [];
   const pendingPayments =
     (state.paymentOperations?.intents ?? []).filter(
       (intent) =>
@@ -162,6 +203,7 @@ export function DailyClosingPanel({
     pendingPayments,
     date,
     mpesa,
+    marketplace,
     projection: { ...projection, calculatedAt: undefined },
     drawers,
     readiness,
@@ -310,6 +352,14 @@ export function DailyClosingPanel({
                 <div>
                   {day.businessDate} / Revision {snapshot.revision} <Status>{day.status}</Status>
                 </div>
+                {canReviewMarketplace && !!snapshot.dailyReport?.marketplace?.length && (
+                  <details className="w-full text-sm">
+                    <summary className="cursor-pointer text-muted-foreground">
+                      Marketplaces for this close
+                    </summary>
+                    <MarketplaceReview rows={snapshot.dailyReport.marketplace} />
+                  </details>
+                )}
                 {snapshot.dailyReport?.mpesa && (
                   <details className="w-full text-sm">
                     <summary className="cursor-pointer text-muted-foreground">
@@ -681,6 +731,7 @@ export function DailyClosingPanel({
                   closing.
                 </p>
               )}
+              {!targetShift && <MarketplaceReview rows={marketplace} />}
               {!targetShift && mpesa && (
                 <>
                   <MpesaDaySummaryView summary={mpesa} />

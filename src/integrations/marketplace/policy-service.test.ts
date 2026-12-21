@@ -145,6 +145,18 @@ describe.sequential("marketplace persisted policy HC-001/002/003/005/007", () =>
     await expect(
       saveMarketplacePolicy(db, actor, {
         ...change,
+        policy: { ...change.policy, uberOrderApi: "EATS_POS" },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      saveMarketplacePolicy(db, actor, {
+        ...change,
+        policy: { ...change.policy, unmappedItemPolicy: "USE_EXTERNAL_DESCRIPTION" },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      saveMarketplacePolicy(db, actor, {
+        ...change,
         policy: { ...change.policy, maximumPrepMinutes: 10 },
       }),
     ).rejects.toMatchObject({ status: 400 });

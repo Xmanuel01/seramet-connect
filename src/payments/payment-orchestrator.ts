@@ -328,6 +328,94 @@ export class PaymentOrchestrator {
    * The collection was booked when it arrived, so this only links it to the invoices and issues
    * their receipts; it never posts the money twice.
    */
+  /** A C2B notification can arrive before the signed-in till receives the STK result.
+   * Link the prompt only when the existing receipt proves the same single-bill payment. */
+  reconcilePromptReceipt(
+    state: TransactionState,
+    input: {
+      tenantId: string;
+      branchId: string;
+      connectionId: string;
+      transactionId: string;
+      checkoutId: string;
+      receipt: string;
+      amountMinor: number;
+      currency: string;
+      actor: string;
+    },
+  ) {
+    let next = normalizeTransactionState(state);
+    this.assertTenant(next, input.tenantId);
+    const operations = requiredOperations(next);
+    const intent = operations.intents.find(
+      (row) =>
+        row.tenantId === input.tenantId &&
+        row.branchId === input.branchId &&
+        row.providerConnectionId === input.connectionId &&
+        row.providerReference === input.checkoutId,
+    );
+    const payment = operations.transactions.find((row) => row.id === input.transactionId);
+    if (
+      !intent ||
+      intent.invoiceIds.length !== 1 ||
+      intent.currency !== input.currency ||
+      intent.amountRequestedMinor !== input.amountMinor ||
+      intent.amountCollectedMinor !== 0 ||
+      !["PENDING", "AWAITING_CUSTOMER", "PROCESSING"].includes(intent.status) ||
+      !payment ||
+      payment.tenantId !== input.tenantId ||
+      payment.branchId !== input.branchId ||
+      payment.providerConnectionId !== input.connectionId ||
+      payment.providerTransactionId !== input.receipt ||
+      payment.direction !== "COLLECTION" ||
+      payment.status !== "CONFIRMED" ||
+      payment.intentId ||
+      payment.amountMinor !== input.amountMinor ||
+      payment.currency !== input.currency ||
+      operations.intents.some((row) => row.metadata["matchedReceiptId"] === payment.id)
+    )
+      throw new Error("M-Pesa receipt conflicts with the payment prompt; review the payment");
+    const invoiceId = intent.invoiceIds[0]!;
+    const allocations = operations.allocations.filter(
+      (row) => row.paymentTransactionId === payment.id,
+    );
+    if (!allocations.length && payment.unallocatedAmountMinor === input.amountMinor) {
+      next = this.applyUnallocatedCollection(next, {
+        tenantId: input.tenantId,
+        transactionId: payment.id,
+        actor: input.actor,
+        allocations: [{ invoiceId, amountMinor: input.amountMinor }],
+        matchedBy: "RECEIPT_CODE",
+      });
+    } else if (
+      payment.unallocatedAmountMinor !== 0 ||
+      allocations.length !== 1 ||
+      allocations[0]!.invoiceId !== invoiceId ||
+      allocations[0]!.amountMinor !== input.amountMinor ||
+      allocations[0]!.branchId !== input.branchId ||
+      allocations[0]!.tenantId !== input.tenantId
+    ) {
+      throw new Error("M-Pesa receipt is allocated differently; review the payment");
+    }
+    const updated = requiredOperations(next);
+    const prompt = updated.intents.find((row) => row.id === intent.id)!;
+    prompt.status = "CONFIRMED";
+    prompt.amountAuthorizedMinor = prompt.amountCollectedMinor = input.amountMinor;
+    prompt.metadata = { ...prompt.metadata, matchedReceiptId: payment.id };
+    prompt.updatedAt = new Date().toISOString();
+    this.audit(
+      updated,
+      input.tenantId,
+      input.branchId,
+      input.actor,
+      "PAYMENT_CONFIRMED",
+      "PaymentIntent",
+      prompt.id,
+      `Matched existing receipt ${payment.id}`,
+    );
+    return next;
+  }
+
   applyUnallocatedCollection(
     state: TransactionState,
     input: {

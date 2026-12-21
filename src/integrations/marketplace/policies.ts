@@ -24,6 +24,10 @@ export const marketplacePolicySchema = z
     defaultPauseDuration: durationSchema,
     defaultPauseDelayMinutes: z.number().int().min(0).max(MAX_MARKETPLACE_DURATION_MINUTES),
     defaultUnavailableDuration: durationSchema,
+    unmappedItemPolicy: z
+      .enum(["MANAGER_REVIEW", "AUTO_REJECT", "USE_EXTERNAL_DESCRIPTION"])
+      .optional(),
+    uberOrderApi: z.enum(["EATS_POS", "DELIVERY"]).optional(),
   })
   .strict()
   .refine((value) => value.defaultPrepMinutes <= value.maximumPrepMinutes, {

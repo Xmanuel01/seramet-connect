@@ -52,6 +52,7 @@ const accessColumns = [
 function Settings() {
   const {
     activeTenantId,
+    branchId: currentBranchId,
     branches,
     branchRecords,
     roles,
@@ -71,6 +72,14 @@ function Settings() {
   const [paymentName, setPaymentName] = useState("");
   const [paymentCode, setPaymentCode] = useState("");
   const [paymentCategory, setPaymentCategory] = useState<PaymentMethodCategory>("CUSTOM");
+  const [promptConnection, setPromptConnection] = useState("");
+  const darajaConnections = platformState.connections.filter(
+    (row) =>
+      row.tenantId === activeTenantId &&
+      row.branchId === currentBranchId &&
+      row.providerId === "provider-daraja" &&
+      ["CONFIGURED", "ACTIVE", "SANDBOX"].includes(row.status),
+  );
   const [channelName, setChannelName] = useState("");
   const [channelCode, setChannelCode] = useState("");
   const [channelType, setChannelType] = useState<OrderChannelType>("OTHER");
@@ -184,10 +193,14 @@ function Settings() {
         displayName,
         code,
         category: paymentCategory,
+        ...(paymentCategory === "DIGITAL_WALLET" && promptConnection
+          ? { mpesaPromptConnectionId: promptConnection }
+          : {}),
         reason: "Created from Settings payment methods",
       });
       setPaymentName("");
       setPaymentCode("");
+      setPromptConnection("");
       setConfigNotice({
         kind: "success",
         message: `${displayName} was saved and is now available to POS payment selection.`,
@@ -1010,9 +1023,10 @@ function Settings() {
                   <select
                     value={paymentCategory}
                     disabled={!canManagePaymentMethods}
-                    onChange={(event) =>
-                      setPaymentCategory(event.target.value as PaymentMethodCategory)
-                    }
+                    onChange={(event) => {
+                      setPromptConnection("");
+                      setPaymentCategory(event.target.value as PaymentMethodCategory);
+                    }}
                     className="h-9 rounded-md border border-border bg-card px-3 text-foreground"
                   >
                     {(
@@ -1032,10 +1046,31 @@ function Settings() {
                     ))}
                   </select>
                 </label>
+                {paymentCategory === "DIGITAL_WALLET" &&
+                  hasPermission(platformPermissions.settingsIntegrationManage) && (
+                    <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
+                      Payment collection
+                      <select
+                        className="h-9 rounded-md border border-border bg-card px-3 text-foreground"
+                        value={promptConnection}
+                        onChange={(e) => setPromptConnection(e.target.value)}
+                        disabled={!canManagePaymentMethods}
+                      >
+                        <option value="">Manual reference</option>
+                        {darajaConnections.map((row) => (
+                          <option key={row.id} value={row.id}>
+                            M-Pesa STK Push: {row.displayName} ({row.environment})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 <Btn
                   className="self-end"
                   disabled={
                     !canManagePaymentMethods ||
+                    (Boolean(promptConnection) &&
+                      !darajaConnections.some((row) => row.id === promptConnection)) ||
                     Boolean(configSaving) ||
                     !paymentName.trim() ||
                     !paymentCode.trim()
@@ -1055,6 +1090,8 @@ function Settings() {
                       <div className="text-[13px] font-semibold">{method.displayName}</div>
                       <div className="text-[11px] text-muted-foreground">
                         {method.code} - {method.category}
+                        {method.metadata["providerOperation"] === "PAYMENT_PROMPT" &&
+                          " / Payment prompt"}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

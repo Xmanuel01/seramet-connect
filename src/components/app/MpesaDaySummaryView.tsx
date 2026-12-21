@@ -41,6 +41,17 @@ export function MpesaDaySummaryView({
           {money(summary.stillToMatchMinor)} ({summary.stillToMatch.length})
         </span>
       </div>
+      {Boolean(summary.pendingPrompts?.length) && (
+        <div className="text-[13px]">
+          <h5 className="font-semibold">Unresolved STK prompts (not counted as received)</h5>
+          {summary.pendingPrompts?.map((row) => (
+            <p key={row.intentId}>
+              {row.invoiceId ?? row.intentId} · {money(row.amountMinor)}:{" "}
+              {row.awaitingReceipt ? "Paid status, awaiting receipt" : "Awaiting confirmation"}
+            </p>
+          ))}
+        </div>
+      )}
       {summary.failedPrompts.length > 0 && (
         <details className="text-[13px]">
           <summary className="cursor-pointer text-muted-foreground">

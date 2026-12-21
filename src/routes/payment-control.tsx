@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { projectFinancialLifecycle } from "@/lib/financial-lifecycle";
 import { recordBusinessDate } from "@/lib/pos-workflow";
 import { MpesaPrompts, MpesaToMatch } from "@/components/app/MpesaToMatch";
+import { mpesaMethodIds } from "@/payments/mpesa-day-summary";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { closingPolicy } from "@/payments/daily-closing";
@@ -165,9 +166,16 @@ function PaymentControlWorkspace() {
     },
     [branchRecords, timeZone],
   );
+  const mpesaMethods =
+    paymentView === "M-Pesa" && tab === "payments" ? mpesaMethodIds(activeTenantId) : undefined;
   const transactions = useMemo(
     () =>
       scoped(operations?.transactions ?? [])
+        .filter(
+          (transaction) =>
+            !mpesaMethods ||
+            (transaction.branchId === branchId && mpesaMethods.has(transaction.paymentMethodId)),
+        )
         .filter(
           (transaction) =>
             !periodDate ||
@@ -184,7 +192,15 @@ function PaymentControlWorkspace() {
           );
         })
         .slice(0, 100),
-    [operationBusinessDate, operations?.transactions, periodDate, query, scoped],
+    [
+      operationBusinessDate,
+      operations?.transactions,
+      periodDate,
+      query,
+      scoped,
+      mpesaMethods,
+      branchId,
+    ],
   );
   const selectedTransaction = transactions.find(
     (transaction) => transaction.id === selectedTransactionId,
@@ -630,21 +646,22 @@ function PaymentControlWorkspace() {
             ))}
           </div>
         )}
-        {tab === "payments" && paymentView === "All" && (
-          <div className="grid xl:grid-cols-[minmax(0,1fr)_360px]">
-            <TransactionList
-              rows={transactions}
-              selectedId={selectedTransactionId}
-              onSelect={setSelectedTransactionId}
-            />
-            <PaymentDetails
-              transaction={selectedTransaction}
-              allocations={operations?.allocations ?? []}
-              audit={operations?.auditEvents ?? []}
-              methods={configuration.listPaymentMethods(activeTenantId, false)}
-            />
-          </div>
-        )}
+        {tab === "payments" &&
+          (paymentView === "All" || (paymentView === "M-Pesa" && !isAllBranches)) && (
+            <div className="grid xl:grid-cols-[minmax(0,1fr)_360px]">
+              <TransactionList
+                rows={transactions}
+                selectedId={selectedTransactionId}
+                onSelect={setSelectedTransactionId}
+              />
+              <PaymentDetails
+                transaction={selectedTransaction}
+                allocations={operations?.allocations ?? []}
+                audit={operations?.auditEvents ?? []}
+                methods={configuration.listPaymentMethods(activeTenantId, false)}
+              />
+            </div>
+          )}
 
         {tab === "payments" &&
           paymentView === "M-Pesa" &&
@@ -655,6 +672,7 @@ function PaymentControlWorkspace() {
           ) : (
             <>
               <MpesaPrompts
+                canCheck={hasPermission(permissions.paymentsCollect)}
                 state={state}
                 tenantId={activeTenantId}
                 branchId={branchId}

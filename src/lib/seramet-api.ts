@@ -454,6 +454,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       return json({
         ok: true,
         ...(await createIntegrationRuntime(env).checkPendingPrompts(actor.tenantId, {
+          branchId: actor.branchId,
           ...(input.intentId ? { intentId: input.intentId, olderThanMs: 0 } : {}),
         })),
       });
@@ -1741,14 +1742,24 @@ async function createConfiguredProviderPayment(
     bill.tenantId ?? actor.tenantId,
     bill.branchId ?? actor.branchId,
   );
-  const requestHash = await hashJson(body);
-  const cached = await loadCachedIdempotency(
-    repo,
-    actor.tenantId,
-    body.idempotencyKey,
-    requestHash,
-  );
-  if (cached) return cached;
+  const requestHash = await hashJson({
+    body,
+    paymentMethodIdOrCode,
+    capability,
+    branchId: actor.branchId,
+  });
+  const cached = await repo.getIdempotency(actor.tenantId, body.idempotencyKey);
+  if (cached) {
+    if (cached.actorId !== actor.id || cached.requestHash !== requestHash)
+      throw new SerametHttpError(
+        409,
+        "Payment request already exists. Refresh this invoice before retrying.",
+      );
+    const prior = JSON.parse(cached.responseJson);
+    return json({ ...prior, state: filterStateForActor(current, actor) }, prior.ok ? 200 : 424, {
+      "x-seramet-idempotent-replay": "true",
+    });
+  }
 
   const tenant = getConfigurationRepository().getTenant(actor.tenantId);
   const result = await createIntegrationRuntime(env, { transactions: repo }).initiatePayment({
@@ -1766,6 +1777,9 @@ async function createConfiguredProviderPayment(
   const next = await repo.loadState(actor.tenantId);
   const response = {
     ok: !result.provider || result.provider.ok,
+    ...(result.provider && !result.provider.ok
+      ? { message: "Payment request was not confirmed. Check Payment Control before retrying." }
+      : {}),
     provider: result.provider,
     intent: result.intent,
     state: filterStateForActor(next, actor),

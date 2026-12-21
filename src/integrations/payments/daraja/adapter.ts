@@ -87,9 +87,21 @@ export function createDarajaAdapter(
           intent: PaymentIntent | PaymentIntentRecord;
           customerPhone: string;
         };
+        const details = intentDetails(request.intent);
+        const phone = normalizePhone(request.customerPhone);
+        if (!/^254[17]\d{8}$/.test(phone))
+          return failure("VALIDATION", "Enter a Kenyan mobile number");
+        if (
+          request.intent.currency !== "KES" ||
+          !Number.isSafeInteger(details.amountMajor) ||
+          details.amountMajor <= 0
+        )
+          return failure(
+            "VALIDATION",
+            "M-Pesa prompts require a positive whole shilling amount in KES",
+          );
         const token = await darajaToken(context, runtime);
         const config = darajaConfig(connection, context, env);
-        const details = intentDetails(request.intent);
         const timestamp = darajaTimestamp();
         const response = await runtime.http.request<{
           MerchantRequestID?: string;
@@ -109,11 +121,11 @@ export function createDarajaAdapter(
             Password: base64(`${config.shortcode}${config.passkey}${timestamp}`),
             Timestamp: timestamp,
             TransactionType: config.transactionType,
-            Amount: Math.round(details.amountMajor),
-            PartyA: normalizePhone(request.customerPhone),
+            Amount: details.amountMajor,
+            PartyA: phone,
             // A till is paid directly; its store number authorises the request.
             PartyB: config.partyB,
-            PhoneNumber: normalizePhone(request.customerPhone),
+            PhoneNumber: phone,
             CallBackURL: config.callbackUrl,
             AccountReference: accountReference(details.merchantReference),
             TransactionDesc: "Payment",
@@ -245,6 +257,11 @@ export function createDarajaAdapter(
             CheckoutRequestID: providerReference,
           },
         });
+        if (
+          response.data.CheckoutRequestID &&
+          response.data.CheckoutRequestID !== providerReference
+        )
+          return failure("VALIDATION", "The response refers to a different M-Pesa prompt");
         const code = String(response.data.ResultCode ?? "");
         // 4999: Safaricom is still processing the prompt.
         const status: NormalizedPaymentProviderStatus["status"] =
@@ -309,6 +326,8 @@ function parseDarajaWebhook(
   } catch {
     return failure("VALIDATION", "Invalid Daraja callback JSON");
   }
+  if (!payload || typeof payload !== "object")
+    return failure("VALIDATION", "Invalid Daraja callback");
   const root = payload as {
     Body?: { stkCallback?: Record<string, unknown> };
     TransID?: string;
@@ -325,10 +344,24 @@ function parseDarajaWebhook(
       { Item?: Array<{ Name?: string; Value?: string | number }> } | undefined;
     const metadataValue = (name: string) =>
       metadata?.Item?.find((item) => item.Name === name)?.Value;
-    const checkoutId = String(callback["CheckoutRequestID"] ?? callback["MerchantRequestID"] ?? "");
+    const checkoutId = String(callback["CheckoutRequestID"] ?? "").trim();
+    if (!checkoutId || !/^-?\d+$/.test(String(callback["ResultCode"])))
+      return failure("VALIDATION", "Missing M-Pesa checkout ID or result code");
     const resultCode = Number(callback["ResultCode"]);
-    const receipt = String(metadataValue("MpesaReceiptNumber") ?? checkoutId);
+    const receipt = String(metadataValue("MpesaReceiptNumber") ?? "").trim();
     const amount = metadataValue("Amount");
+    const occurredAt = darajaTime(String(metadataValue("TransactionDate") ?? ""));
+    if (
+      resultCode === 0 &&
+      (!receipt ||
+        receipt === checkoutId ||
+        !Number.isFinite(Number(amount)) ||
+        Number(amount) <= 0)
+    )
+      return failure(
+        "VALIDATION",
+        "Successful M-Pesa prompts require a receipt and a positive amount",
+      );
     return {
       ok: true,
       value: {
@@ -343,7 +376,8 @@ function parseDarajaWebhook(
               ),
             }),
         externalResourceId: checkoutId,
-        providerTransactionId: receipt,
+        ...(receipt ? { providerTransactionId: receipt } : {}),
+        ...(occurredAt ? { occurredAt } : {}),
         ...(amount === undefined ? {} : { amountMinor: parseMajorAmount(String(amount), "KES") }),
         currency: "KES",
         payload,
@@ -560,7 +594,8 @@ function darajaTime(value: string | undefined) {
   const match = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(value ?? "");
   if (!match) return undefined;
   const [, year, month, day, hour, minute, second] = match.map(Number) as number[];
-  return new Date(Date.UTC(year!, month! - 1, day!, hour! - 3, minute!, second!)).toISOString();
+  const date = new Date(Date.UTC(year!, month! - 1, day!, hour! - 3, minute!, second!));
+  return darajaTimestamp(date) === value ? date.toISOString() : undefined;
 }
 
 // Daraja timestamps are East Africa Time (UTC+3, no daylight saving); servers run on UTC.
@@ -571,7 +606,8 @@ export function darajaTimestamp(now = new Date()) {
 }
 
 function normalizePhone(phone: string) {
-  const digits = phone.replace(/\D/g, "");
+  const digits = phone.replace(/[\s()-]/g, "").replace(/^\+/, "");
+  if (/^[17]\d{8}$/.test(digits)) return `254${digits}`;
   if (digits.startsWith("254")) return digits;
   if (digits.startsWith("0")) return `254${digits.slice(1)}`;
   return digits;

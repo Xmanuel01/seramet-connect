@@ -10,6 +10,7 @@ import {
 import type { ObjectStoreBinding } from "@/server/environment";
 import { RestaurantRegistrationService } from "@/server/registration-service";
 import { createSecretStore } from "@/server/secrets";
+import { createPaymentMethod } from "@/server/settings-configuration-service";
 
 describe.sequential("connecting a restaurant's own M-Pesa", () => {
   let db: SqliteD1TestDatabase;
@@ -64,6 +65,50 @@ describe.sequential("connecting a restaurant's own M-Pesa", () => {
     ) as Record<string, string>;
     expect(stored).toMatchObject({ consumerKey: "ck-live", passkey: "pk-live" });
     expect(stored["webhookSecret"]).toMatch(/^[A-Za-z0-9_-]{32}$/);
+  });
+
+  it("enables STK only for a matching, configured branch and an authorized manager", async () => {
+    const { service, owner } = await restaurant("mpesa-prompt");
+    const saved = await service.configureProviderConnection({
+      providerId: "provider-daraja",
+      branchId: owner.branchId,
+      environment: "SANDBOX",
+      configuration: { accountType: "PAYBILL", shortcode: "600100" },
+      credentials: { consumerKey: "ck", consumerSecret: "cs", passkey: "pk" },
+      enabled: true,
+    });
+    const input = {
+      code: "MAIN_PUSH",
+      displayName: "Prompt",
+      category: "DIGITAL_WALLET" as const,
+      reason: "Connect branch prompt",
+      mpesaPromptConnectionId: saved.id,
+    };
+    await expect(
+      createPaymentMethod(db, { ...owner, permissions: ["settings.payment.manage"] }, input),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      createPaymentMethod(db, { ...owner, branchId: "another" }, input),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(createPaymentMethod(db, owner, input, "production")).rejects.toMatchObject({
+      status: 400,
+    });
+    const { paymentMethod } = await createPaymentMethod(db, owner, input, "test");
+    expect(paymentMethod).toMatchObject({
+      providerConnectionId: saved.id,
+      metadata: { providerOperation: "PAYMENT_PROMPT" },
+      requiresCustomer: true,
+      requiresReference: false,
+    });
+    expect(
+      db.sqlite
+        .prepare("SELECT provider_connection_id FROM payment_methods WHERE tenant_id=? AND id=?")
+        .get(owner.tenantId, paymentMethod.id),
+    ).toMatchObject({ provider_connection_id: saved.id });
+    expect((await createPaymentMethod(db, owner, input)).duplicate).toBe(true);
+    await expect(
+      createPaymentMethod(db, owner, { ...input, mpesaPromptConnectionId: undefined }),
+    ).rejects.toMatchObject({ status: 409 });
   });
 
   it("keeps saved keys and the callback key when an owner changes only the numbers", async () => {

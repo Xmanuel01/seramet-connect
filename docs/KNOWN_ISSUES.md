@@ -265,6 +265,17 @@ message, item count and VAT detail, plus more spacing.
 
 ### KI-003 follow-up, 2026-12-14, high, fix in review
 
+**2026-12-20 recheck, high, still blocked on sandbox proof** ([#380](https://github.com/Xmanuel01/seramet-connect/issues/380), branch `fix/marketplace-mpesa-day-close` at base `2b24ae6c`, also KI-335-uber-order-contract).
+Read-only counts on the linked deployment: three configured and three disabled Uber sandbox connections; the configured set had three mapped stores, no item/modifier mappings, four dead-lettered creates, four processed cancellations and one successful rejection job.
+This is historical evidence, not a new test. No events were replayed. No production Uber app secret names were observed in the Worker secret list; sandbox names are present, not proof of valid credentials.
+The store policy now permits manager review and explicit selection of the Eats POS decision endpoints. Existing connections retain their API until deliberately changed. Confirm approved scopes, webhook key and version, map an isolated store's menu, then verify fresh accept/deny/cancel and closing per [PRR-380](PRODUCTION_READINESS.md#prr-380-provider-acceptance). No live activation.
+
+#### KI-380-payments-and-delivery
+
+2026-12-20, high, candidate in review; external acceptance blocked. Owner: Xmanuel01, [#380](https://github.com/Xmanuel01/seramet-connect/issues/380), [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Base `2b24ae6c`: `src/server/settings-configuration-service.ts:221` did not persist provider linkage on new methods. `src/integrations/payments/daraja/adapter.ts:328` substituted checkout IDs for receipts; `src/integrations/runtime/integration-runtime.ts:733,2913` queried across branches and could leave a prompt open if a till notification came first. Risk: wrong payment evidence or blocked close. The branch adds authorized setup, scoped queries, validation, reciprocal receipt matching and closing evidence. No Daraja or Glovo connections were present in the aggregate read. Neither can be signed off without approved test credentials, webhook delivery and independent reconciliation. See PRR-380 for acceptance steps. The transaction reader here is Daraja C2B/STK, not phone SMS access. No automatic retry of uncertain financial actions.
+
+#### Earlier evidence
+
 Read-only production diagnostics (Supabase `provider_events`,
 `integration_dead_letters`, `integration_outbox`, `provider_mappings`) on
 2026-12-14, code inspected at 1f326aa. The only marketplace in use is the Uber

@@ -206,6 +206,52 @@ describe("payments that reach the till without a Seramet prompt", () => {
     expect(transactions.state.paymentOperations!.intents[0]!.status).not.toBe("CONFIRMED");
   });
 
+  it("reconciles a till notification that arrives before its STK confirmation exactly once", async () => {
+    const { runtime, transactions } = runtimeFixture();
+    transactions.state = withOpenIntent(transactions.state, "INV-KE-000123", 2000, "CHECKOUT-9");
+    await runtime.handleWebhook(envelope(c2b("RKS5RECEIPT", "2000", "")));
+    const callback = envelope(stkCallback("CHECKOUT-9", "RKS5RECEIPT", 2000));
+    await runtime.handleWebhook(callback);
+    await runtime.handleWebhook(callback);
+    const ops = transactions.state.paymentOperations!;
+    expect(ops.transactions).toHaveLength(1);
+    expect(ops.allocations).toHaveLength(1);
+    expect(ops.allocations[0]).toMatchObject({ amountMinor: 200000, invoiceId: "INV-KE-000123" });
+    expect(ops.intents[0]).toMatchObject({
+      status: "CONFIRMED",
+      metadata: { matchedReceiptId: ops.transactions[0]!.id },
+    });
+    expect(transactions.state.bills[0]!.paid).toBe(2000);
+  });
+
+  it("requires receipt evidence and uses the transaction date rather than callback arrival", async () => {
+    const adapter = createDarajaAdapter({});
+    expect(await adapter.parseWebhook!(webhook(stkCallback("CHECKOUT-9", "", 2000)))).toMatchObject(
+      { ok: false },
+    );
+    const payload = stkCallback("CHECKOUT-9", "RK001", 2000);
+    payload.Body.stkCallback.CallbackMetadata.Item.push({
+      Name: "TransactionDate",
+      Value: 20261220235950,
+    });
+    expect(await adapter.parseWebhook!(webhook(payload))).toMatchObject({
+      ok: true,
+      value: { occurredAt: "2026-12-20T20:59:50.000Z" },
+    });
+  });
+
+  it("does not apply a mismatched till receipt to an STK prompt", async () => {
+    const { runtime, transactions } = runtimeFixture();
+    transactions.state = withOpenIntent(transactions.state, "INV-KE-000123", 2000, "CHECKOUT-9");
+    await runtime.handleWebhook(envelope(c2b("RKS5RECEIPT", "1500", "")));
+    await expect(
+      runtime.handleWebhook(envelope(stkCallback("CHECKOUT-9", "RKS5RECEIPT", 2000))),
+    ).rejects.toThrow();
+    expect(transactions.state.paymentOperations!.allocations).toHaveLength(0);
+    expect(transactions.state.paymentOperations!.transactions).toHaveLength(1);
+    expect(transactions.state.bills[0]!.paid).toBe(0);
+  });
+
   it("records a prompted payment once when M-Pesa also sends a till notification", async () => {
     const { runtime, transactions } = runtimeFixture();
     transactions.state = withOpenIntent(transactions.state, "INV-KE-000123", 2_000, "CHECKOUT-9");

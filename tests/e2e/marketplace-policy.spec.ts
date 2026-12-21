@@ -93,14 +93,19 @@ test("store defaults persist per store without a marketplace operation", async (
     await page.getByLabel("Reason for change").fill("Change kitchen timing");
     await expect(save).toBeDisabled();
     await prep.fill("22");
+    await page.getByLabel("Unmapped items or modifiers").selectOption("MANAGER_REVIEW");
+    await page.getByLabel("Uber order API").selectOption("EATS_POS");
     await save.click();
     await expect(page.getByText("Store defaults saved. No marketplace update sent.")).toBeVisible();
     await manage.last().click();
     await expect(prep).toHaveValue("39");
+    await expect(page.getByLabel("Uber order API")).toHaveValue("DELIVERY");
     await page.reload();
     await openStores();
     await manage.first().click();
     await expect(prep).toHaveValue("22");
+    await expect(page.getByLabel("Unmapped items or modifiers")).toHaveValue("MANAGER_REVIEW");
+    await expect(page.getByLabel("Uber order API")).toHaveValue("EATS_POS");
     expect(writes).toEqual([api]);
     const restricted = auth(fixture.restrictedUserId, fixture.restrictedAccessToken);
     expect(

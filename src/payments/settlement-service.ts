@@ -30,6 +30,28 @@ export type SettlementDisposition =
 
 const compactCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
+/** Retry the same request until the server has recorded a terminal outcome. */
+export function providerAttemptKey(
+  state: TransactionState,
+  invoice: BillingRecord,
+  methodId: string,
+  amount: number,
+) {
+  const key = `invoice:${invoice.id}:${methodId}:${amount}`;
+  const last = state.paymentOperations?.intents.find(
+    (row) =>
+      row.tenantId === state.tenantId &&
+      row.branchId === invoice.branchId &&
+      row.paymentMethodId === methodId &&
+      row.invoiceIds.includes(invoice.id) &&
+      (row.idempotencyKey === key || row.idempotencyKey.startsWith(key + ":after:")),
+  );
+  if (!last) return key;
+  return ["FAILED", "EXPIRED", "CANCELLED", "CONFIRMED"].includes(last.status)
+    ? `${key}:after:${last.id}`
+    : last.idempotencyKey;
+}
+
 export class SettlementService {
   constructor(private readonly configuredRepository?: ConfigurationRepository) {}
 
@@ -37,12 +59,24 @@ export class SettlementService {
     return this.configuredRepository ?? getConfigurationRepository();
   }
 
-  listMethods(tenantId: string) {
-    return this.repository.listPaymentMethods(tenantId, true);
+  listMethods(tenantId: string, branchId?: string) {
+    const methods = this.repository.listPaymentMethods(tenantId, true);
+    if (!branchId) return methods;
+    const allowed = new Set(
+      this.repository
+        .listConnections(tenantId, branchId)
+        .filter((row) => !["DISABLED", "CREDENTIALS_REQUIRED", "UNCONFIGURED"].includes(row.status))
+        .map((row) => row.id),
+    );
+    return methods.filter(
+      (method) =>
+        !method.metadata["providerOperation"] ||
+        (method.providerConnectionId && allowed.has(method.providerConnectionId)),
+    );
   }
 
   recommendMethod(tenantId: string, invoice: BillingRecord, state: TransactionState) {
-    const methods = this.listMethods(tenantId);
+    const methods = this.listMethods(tenantId, invoice.branchId);
     const order = state.orders.find((candidate) => invoice.orderIds.includes(candidate.id));
     const channel = order
       ? this.repository

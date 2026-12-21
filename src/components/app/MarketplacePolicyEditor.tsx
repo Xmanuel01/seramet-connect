@@ -20,6 +20,7 @@ export function MarketplacePolicyEditor({
   onSaved: () => Promise<void>;
 }) {
   const [policy, setPolicy] = useState<MarketplacePolicy>();
+  const [canReject, setCanReject] = useState(false);
   const [revision, setRevision] = useState("");
   const [reason, setReason] = useState("");
   const [notice, setNotice] = useState("");
@@ -38,6 +39,7 @@ export function MarketplacePolicyEditor({
           throw new Error(result.message ?? "Cannot load store defaults");
         if (!abort.signal.aborted) {
           setPolicy(marketplacePolicySchema.parse(result.policy));
+          setCanReject(result.canReject === true);
           setRevision(result.revision);
           setNotice("");
         }
@@ -87,6 +89,45 @@ export function MarketplacePolicyEditor({
       {policy && (
         <>
           <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm">
+              Unmapped items or modifiers
+              <select
+                className="mt-1 block h-10 w-full rounded-md border border-border bg-card px-2"
+                value={policy.unmappedItemPolicy}
+                onChange={(event) =>
+                  setPolicy({
+                    ...policy,
+                    unmappedItemPolicy: event.target.value as NonNullable<
+                      MarketplacePolicy["unmappedItemPolicy"]
+                    >,
+                  })
+                }
+              >
+                <option value="MANAGER_REVIEW">Hold for manager review</option>
+                {canReject && <option value="AUTO_REJECT">Request rejection</option>}
+                {policy.unmappedItemPolicy === "USE_EXTERNAL_DESCRIPTION" && (
+                  <option value="USE_EXTERNAL_DESCRIPTION">Use provider descriptions</option>
+                )}
+              </select>
+            </label>
+            {policy.uberOrderApi && (
+              <label className="text-sm">
+                Uber order API
+                <select
+                  className="mt-1 block h-10 w-full rounded-md border border-border bg-card px-2"
+                  value={policy.uberOrderApi}
+                  onChange={(event) =>
+                    setPolicy({
+                      ...policy,
+                      uberOrderApi: event.target.value === "EATS_POS" ? "EATS_POS" : "DELIVERY",
+                    })
+                  }
+                >
+                  <option value="DELIVERY">Order Fulfillment</option>
+                  <option value="EATS_POS">Eats POS</option>
+                </select>
+              </label>
+            )}
             {(
               [
                 ["defaultPrepMinutes", "Preparation minutes", 1, 240],

@@ -137,6 +137,14 @@ export class IntegrationRuntime {
       throw new IntegrationValidationError("Configured provider payment method is required");
     }
     const connection = this.requireTenantConnection(input.tenantId, method.providerConnectionId);
+    this.assertConnectionEnabled(connection);
+    if (
+      method.metadata["providerOperation"] &&
+      method.metadata["providerOperation"] !== input.operation
+    )
+      throw new IntegrationValidationError(
+        "This operation does not match the configured payment method",
+      );
     if (connection.branchId && connection.branchId !== input.branchId) {
       throw new IntegrationValidationError("Provider connection is not assigned to this branch");
     }
@@ -163,6 +171,27 @@ export class IntegrationRuntime {
         candidate.branchId === input.branchId,
     );
     if (!invoice) throw new MappingError("Tenant-scoped invoice was not found");
+    if (connection.providerId === "provider-daraja" && input.operation === "PAYMENT_PROMPT") {
+      if (
+        input.amountMinor > invoiceBalanceMinor(invoice, input.currency) ||
+        !["OPEN", "PARTIAL", "PENDING"].includes(invoice.status)
+      )
+        throw new IntegrationValidationError("This prompt exceeds the available invoice balance");
+      const waiting = current.paymentOperations?.intents.some(
+        (row) =>
+          row.tenantId === input.tenantId &&
+          row.branchId === input.branchId &&
+          row.invoiceIds.includes(input.invoiceId) &&
+          row.providerConnectionId === connection.id &&
+          row.metadata["operation"] === "PAYMENT_PROMPT" &&
+          ["CREATED", "PENDING", "AWAITING_CUSTOMER", "PROCESSING"].includes(row.status) &&
+          row.idempotencyKey !== input.idempotencyKey,
+      );
+      if (waiting)
+        throw new IntegrationValidationError(
+          "An M-Pesa prompt is already outstanding on this bill",
+        );
+    }
     const created = orchestrator.createIntent(current, {
       tenantId: input.tenantId,
       branchId: input.branchId,
@@ -176,6 +205,19 @@ export class IntegrationRuntime {
       idempotencyKey: input.idempotencyKey,
       metadata: { operation: input.operation },
     });
+    if (
+      created.replayed &&
+      (!created.intent.providerReference ||
+        created.intent.paymentMethodId !== method.id ||
+        created.intent.branchId !== input.branchId ||
+        !created.intent.invoiceIds.includes(input.invoiceId) ||
+        created.intent.amountRequestedMinor !== input.amountMinor ||
+        created.intent.currency !== input.currency ||
+        ["FAILED", "CANCELLED", "EXPIRED"].includes(created.intent.status))
+    )
+      throw new IntegrationValidationError(
+        "Check the previous payment request before trying again",
+      );
     await this.dependencies.transactions.saveState(
       created.state,
       systemActor(input.tenantId, input.branchId, invoice.branch),
@@ -353,7 +395,10 @@ export class IntegrationRuntime {
     const parsed = parsedResult.value;
     const payloadHash = await stableHash(envelope.rawBody);
     const idempotencyKey =
-      parsed.providerEventId ?? `${parsed.eventType}:${parsed.externalResourceId ?? payloadHash}`;
+      parsed.providerEventId ??
+      (parsed.eventType === "ORDER_UPDATED"
+        ? `ORDER_UPDATED:${parsed.externalResourceId ?? ""}:${payloadHash}`
+        : `${parsed.eventType}:${parsed.externalResourceId ?? payloadHash}`);
     const eventId = crypto.randomUUID();
     const claimed = await this.idempotency.claim(
       envelope.tenantId,
@@ -732,7 +777,7 @@ export class IntegrationRuntime {
    */
   async checkPendingPrompts(
     tenantId: string,
-    options: { intentId?: string; olderThanMs?: number; limit?: number } = {},
+    options: { branchId?: string; intentId?: string; olderThanMs?: number; limit?: number } = {},
   ) {
     const olderThan = Date.now() - (options.olderThanMs ?? 45_000);
     const newerThan = Date.now() - 24 * 60 * 60 * 1000;
@@ -741,6 +786,8 @@ export class IntegrationRuntime {
         .filter(
           (intent) =>
             intent.tenantId === tenantId &&
+            (options.branchId === undefined || intent.branchId === options.branchId) &&
+            intent.metadata["operation"] !== "QR_PAYMENT" &&
             intent.providerConnectionId &&
             intent.providerReference &&
             ["PENDING", "AWAITING_CUSTOMER", "PROCESSING"].includes(intent.status) &&
@@ -766,7 +813,12 @@ export class IntegrationRuntime {
       const adapter = connection
         ? this.dependencies.registry.get(connection.providerId)
         : undefined;
-      if (!connection || !adapter?.queryPayment) {
+      if (
+        !connection ||
+        connection.status === "DISABLED" ||
+        (connection.branchId && connection.branchId !== intent.branchId) ||
+        !adapter?.queryPayment
+      ) {
         results.push({ intentId: intent.id, outcome: "UNSUPPORTED" });
         continue;
       }
@@ -919,7 +971,10 @@ export class IntegrationRuntime {
     };
     const fetched = await adapter.getOrder(record.resourceId, context);
     if (!fetched.ok) throw resultToError(fetched);
-    const normalized = await adapter.normalizeIncomingOrder(fetched.value, connection, context);
+    const normalized = await adapter.normalizeIncomingOrder(fetched.value, connection, {
+      ...context,
+      tenantCurrency: this.dependencies.configuration.getTenant(tenantId).defaultCurrency,
+    });
     if (!normalized.ok) throw resultToError(normalized);
     if (normalized.value.providerOrderId !== record.resourceId)
       throw new IntegrationValidationError("Provider returned another order");
@@ -2829,7 +2884,7 @@ export class IntegrationRuntime {
       connection.id,
       parsed.providerTransactionId,
     );
-    if (typed) {
+    if (typed && typed.branchId === branchId) {
       const verified = orchestrator.verifyPendingCollection(state, {
         tenantId: event.tenantId,
         transactionId: typed.id,
@@ -2912,22 +2967,30 @@ export class IntegrationRuntime {
     if (!parsed.externalResourceId)
       throw new IntegrationValidationError("Payment callback is missing its intent reference");
     const state = await this.dependencies.transactions.loadState(event.tenantId);
-    let operationIntent = state.paymentOperations?.intents.find(
-      (item) =>
-        item.tenantId === event.tenantId &&
-        (item.id === parsed.externalResourceId ||
-          item.providerReference === parsed.externalResourceId ||
-          item.externalReference === parsed.externalResourceId),
-    );
-    const legacyIntent = state.paymentIntents.find(
-      (item) =>
-        item.id === parsed.externalResourceId ||
-        item.externalReference === parsed.externalResourceId,
-    );
+    const daraja = connection.providerId === "provider-daraja";
+    const operationIntent = parsed.directPayment
+      ? openIntentForReference(state, event.tenantId, connection, parsed)
+      : state.paymentOperations?.intents.find(
+          (item) =>
+            item.tenantId === event.tenantId &&
+            (!connection.branchId || item.branchId === connection.branchId) &&
+            item.providerConnectionId === connection.id &&
+            (item.providerReference === parsed.externalResourceId ||
+              (!daraja &&
+                (item.id === parsed.externalResourceId ||
+                  item.externalReference === parsed.externalResourceId))),
+        );
+    const legacyIntent =
+      daraja || operationIntent
+        ? undefined
+        : state.paymentIntents.find(
+            (item) =>
+              (!connection.branchId || item.branchId === connection.branchId) &&
+              (item.id === parsed.externalResourceId ||
+                item.externalReference === parsed.externalResourceId),
+          );
     if (!operationIntent && !legacyIntent && parsed.directPayment) {
-      operationIntent = openIntentForReference(state, event.tenantId, connection.id, parsed);
-      if (!operationIntent)
-        return this.recordDirectPayment(event, parsed, connection, state, parsed.directPayment);
+      return this.recordDirectPayment(event, parsed, connection, state, parsed.directPayment);
     }
     if (!operationIntent && !legacyIntent) {
       throw new MappingError("Payment callback does not match a Seramet payment intent");
@@ -2967,6 +3030,39 @@ export class IntegrationRuntime {
         item.providerConnectionId === connection.id && item.providerTransactionId === reference,
     );
     if (recorded && providerStatus === "CONFIRMED") {
+      if (
+        daraja &&
+        !parsed.directPayment &&
+        operationIntent &&
+        !recorded.intentId &&
+        operationIntent.metadata["matchedReceiptId"] !== recorded.id
+      ) {
+        if (!currency || !amountMinor)
+          throw new IntegrationValidationError("Incomplete STK confirmation");
+        const reconciled = new PaymentOrchestrator(
+          this.dependencies.configuration,
+        ).reconcilePromptReceipt(state, {
+          tenantId: event.tenantId,
+          branchId,
+          connectionId: connection.id,
+          transactionId: recorded.id,
+          checkoutId: parsed.externalResourceId,
+          receipt: reference,
+          amountMinor,
+          currency,
+          actor: `${connection.displayName} callback`,
+        });
+        await this.dependencies.transactions.saveState(
+          reconciled,
+          systemActor(event.tenantId, branch.id, branch.name),
+          "Matched M-Pesa prompt to existing receipt",
+        );
+        return {
+          paymentIntentId: operationIntent.id,
+          paymentTransactionId: recorded.id,
+          status: "CONFIRMED",
+        };
+      }
       return {
         paymentIntentId: operationIntent?.id ?? legacyIntent!.id,
         paymentTransactionId: recorded.id,
@@ -3089,9 +3185,14 @@ export class IntegrationRuntime {
       if (!fetched.ok) throw resultToError(fetched);
       rawOrder = fetched.value;
     }
-    const normalized = await adapter.normalizeIncomingOrder(rawOrder, connection, context);
+    const normalized = await adapter.normalizeIncomingOrder(rawOrder, connection, {
+      ...context,
+      tenantCurrency: this.dependencies.configuration.getTenant(event.tenantId).defaultCurrency,
+    });
     if (!normalized.ok) throw resultToError(normalized);
     const order = normalized.value;
+    if (parsed.externalResourceId && order.providerOrderId !== parsed.externalResourceId)
+      throw new IntegrationValidationError("Provider returned another order");
     let existingOrder = await this.mappings.resolveExternal(
       event.tenantId,
       connection.id,
@@ -3175,7 +3276,12 @@ export class IntegrationRuntime {
       throw new MappingError("Store mapping does not belong to this connection branch");
     order.branchId = store.branchId;
     const marketplaceConfig = parseMarketplaceConnectionConfig(connection.configuration);
-    const unmappedPolicy = asUnmappedPolicy(marketplaceConfig.unmappedItemPolicy);
+    const configuredPolicy = asUnmappedPolicy(marketplaceConfig.unmappedItemPolicy);
+    const unmappedPolicy =
+      configuredPolicy === "AUTO_REJECT" &&
+      !adapter.definition.capabilities.includes("REJECT_ORDER")
+        ? "MANAGER_REVIEW"
+        : configuredPolicy;
     const mappedItems = await this.mapItems(event.tenantId, connection.id, order, store.branchId);
     const acceptancePolicy = asAcceptancePolicy(marketplaceConfig.acceptancePolicy);
     const channel = this.resolveChannel(event.tenantId, connection, order.channelId);
@@ -3194,7 +3300,7 @@ export class IntegrationRuntime {
     );
     if (missingRequired && unmappedPolicy === "AUTO_REJECT") {
       await this.queueRejection(event, connection, order.providerOrderId, "ITEM_MAPPING_ERROR");
-      throw new MappingError("Order contains unmapped items or modifiers and was rejected");
+      throw new MappingError("Order contains unmapped items or modifiers; rejection queued");
     }
     const validForAcceptance =
       (!missingRequired || unmappedPolicy === "USE_EXTERNAL_DESCRIPTION") &&
@@ -3508,8 +3614,20 @@ export class IntegrationRuntime {
       if (!response.ok) throw resultToError(response);
       payload = response.value;
     }
-    const normalized = await adapter.normalizeIncomingOrder(payload, connection, context);
+    const tenantCurrency = this.dependencies.configuration.getTenant(
+      event.tenantId,
+    ).defaultCurrency;
+    const normalized = await adapter.normalizeIncomingOrder(payload, connection, {
+      ...context,
+      tenantCurrency,
+    });
     if (!normalized.ok) throw resultToError(normalized);
+    if (
+      (parsed.externalResourceId &&
+        normalized.value.providerOrderId !== parsed.externalResourceId) ||
+      normalized.value.currency.toUpperCase() !== tenantCurrency.toUpperCase()
+    )
+      throw new IntegrationValidationError("Order update has a different order ID or currency");
     const mapping = await this.mappings.resolveExternal(
       event.tenantId,
       connection.id,
@@ -3517,6 +3635,16 @@ export class IntegrationRuntime {
       normalized.value.providerOrderId,
     );
     if (!mapping) throw new MappingError("Updated provider order is not mapped to Seramet");
+    const store = await this.mappings.resolveStore(
+      event.tenantId,
+      connection.id,
+      normalized.value.externalStoreId,
+    );
+    if (
+      (mapping.branchId && mapping.branchId !== store.branchId) ||
+      (connection.branchId && connection.branchId !== store.branchId)
+    )
+      throw new MappingError("Order update belongs to a different branch");
     const mappedItems = await this.mapItems(
       event.tenantId,
       connection.id,
@@ -4551,13 +4679,19 @@ function systemActor(tenantId: string, branchId: string, branch: string) {
 function openIntentForReference(
   state: TransactionState,
   tenantId: string,
-  connectionId: string,
+  connection: IntegrationConnection,
   parsed: ParsedProviderEvent,
 ) {
   const typed = normalizedReference(parsed.merchantReference);
   if (typed.length < 4 || parsed.amountMinor === undefined) return undefined;
   const candidates = (state.paymentOperations?.intents ?? []).filter((intent) => {
-    if (intent.tenantId !== tenantId || intent.providerConnectionId !== connectionId) return false;
+    if (
+      intent.tenantId !== tenantId ||
+      intent.providerConnectionId !== connection.id ||
+      (connection.branchId && intent.branchId !== connection.branchId) ||
+      intent.currency !== parsed.currency
+    )
+      return false;
     if (!["CREATED", "PENDING", "AWAITING_CUSTOMER", "PROCESSING"].includes(intent.status))
       return false;
     if (intent.amountRequestedMinor !== parsed.amountMinor) return false;

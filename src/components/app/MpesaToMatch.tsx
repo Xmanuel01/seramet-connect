@@ -4,6 +4,7 @@ import { Btn, InfoTip, Status } from "@/components/app/ui";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { formatMinor } from "@/payments/money";
 import { unmatchedDirectPayments } from "@/payments/mpesa-matching";
+import { mpesaMethodIds } from "@/payments/mpesa-day-summary";
 import { reportError } from "@/lib/user-facing-error";
 
 /**
@@ -29,7 +30,7 @@ export function MpesaToMatch({
     return (
       <div className="flex items-center gap-2 p-6 text-[13px] text-muted-foreground">
         <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />
-        Every M-Pesa payment for this branch is on a bill.
+        No unmatched till or Paybill receipts for this branch.
       </div>
     );
   return (
@@ -123,26 +124,30 @@ export function MpesaPrompts({
   tenantId,
   branchId,
   onCheck,
+  canCheck,
 }: {
   state: TransactionState;
   tenantId: string;
   branchId: string;
   onCheck: (intentId: string) => Promise<string>;
+  canCheck: boolean;
 }) {
   const [checking, setChecking] = useState("");
   const [results, setResults] = useState<Record<string, string>>({});
+  const methods = mpesaMethodIds(tenantId);
   const since = Date.now() - 2 * 60 * 60 * 1000;
   const prompts = (state.paymentOperations?.intents ?? [])
     .filter(
       (intent) =>
         intent.tenantId === tenantId &&
         intent.branchId === branchId &&
+        methods.has(intent.paymentMethodId) &&
+        intent.metadata["operation"] !== "QR_PAYMENT" &&
         intent.providerReference &&
-        Date.parse(intent.updatedAt) >= since &&
-        (waitingStatuses.includes(intent.status) || intent.status === "FAILED"),
+        (waitingStatuses.includes(intent.status) ||
+          (intent.status === "FAILED" && Date.parse(intent.updatedAt) >= since)),
     )
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-    .slice(0, 12);
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   if (!prompts.length) return null;
   const check = async (intentId: string) => {
     setChecking(intentId);
@@ -160,7 +165,7 @@ export function MpesaPrompts({
   };
   return (
     <div className="space-y-2 px-4 pt-4">
-      <h3 className="text-[13px] font-semibold">Payment prompts in the last 2 hours</h3>
+      <h3 className="text-[13px] font-semibold">Unresolved prompts and recent failures</h3>
       <ul className="divide-y divide-border rounded-md border border-border">
         {prompts.map((intent) => {
           const waiting = waitingStatuses.includes(intent.status);
@@ -194,7 +199,7 @@ export function MpesaPrompts({
                         : "Not completed")}
                 </span>
               </span>
-              {waiting && (
+              {waiting && canCheck && (
                 <Btn disabled={checking === intent.id} onClick={() => void check(intent.id)}>
                   {checking === intent.id ? "Checking…" : "Check now"}
                 </Btn>
