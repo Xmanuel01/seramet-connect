@@ -2,6 +2,41 @@
 
 ## Current disposition: promotion blocked
 
+### PRR-289-mixed-shift
+
+2026-12-21, [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), base
+`47967d91`. Local accelerated shift passed twice; production endurance gate remains
+open (high, QA). Run from the repository root with Node supporting node:sqlite:
+
+```powershell
+$env:SERAMET_ENDURANCE_ORDERS = '300'
+try {
+  npx vitest run src/finance/full-day-simulation.test.ts -t mixed-payment --silent=false --reporter=verbose
+} finally {
+  Remove-Item Env:SERAMET_ENDURANCE_ORDERS
+}
+```
+
+Disposable migrated SQLite, one sequential cashier, repository commands, no live payments.
+150 takeaway and 150 dine-in orders, one line each, 30 split between cash and M-Pesa.
+Both runs: 300 invoices paid, 300 receipts, 330 payments, 30 duplicate retries recognized.
+Amounts in KES: cash 120 / 134,675; manual M-Pesa 150 / 178,575; card 30 / 39,300;
+bank 30 / 36,850. Invoiced and collected 389,400, opening float 5,000, drawer
+139,675 expected and counted, zero variance or open bills. Revenue, receivables, clearing
+and drawer ledger assertions passed. Cash-only bills included change.
+
+Open through close and reload: 128.32 s with concurrent type checking; repeat 109.46 s
+including 294 ms to close. Repeat additionally verified each database invoice total,
+paid amount, confirmed allocations and unique receipt numbers. Command p95 (ms):
+kitchen 186, invoice 228, settlement 258. First vs last 25 orders: 0.964 vs 17.252 s
+on repeat (TD-370-WORKING-SET). See KI-289-pending-allocation for separate pending path.
+No HTTP, real printers, provider callbacks, stock recipes, credit accounts or outages
+exercised. Still require a disposable four-terminal PostgreSQL test on the release
+candidate for 14 real hours and at least 1,000 sales with PRP 9 thresholds and full
+reconciliation before full-day certification.
+
+### Baseline checkpoint
+
 This checkpoint supersedes the pre-merge notes below. [Owner approval](https://github.com/Xmanuel01/seramet-connect/pull/290#issuecomment-7670373955)
 for a78e3b10 was verified and [#290](https://github.com/Xmanuel01/seramet-connect/pull/290)
 merged through protection at 10:14:57 UTC. Main 268fb9e431ee99d4f23b14361e03bd3728ea2eb1
