@@ -979,6 +979,9 @@ export function useTransactionEngine() {
             correlationId?: string;
             current?: { revision?: number; state?: TransactionState };
           };
+          // The branch's hub holds authority now: drop the cached cloud-only answer so the
+          // till's next send routes to the hub. This send is not retried.
+          if (failure.code === "HYBRID_WRITER_FENCED") void resolveExecution(true);
           if (response.status === 409 && failure.current?.state) {
             serverConflict = true;
             const currentRevision = failure.current.revision ?? revisionRef.current;
