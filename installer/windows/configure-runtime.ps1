@@ -44,10 +44,30 @@ New-Item -ItemType Directory -Force -Path (Join-Path $dataDir "logs") | Out-Null
 # A record of every install, repair and upgrade for support (no secrets are printed here).
 Start-Transcript -Path (Join-Path $dataDir "logs\install.log") -Append | Out-Null
 
+# A standard user may create folders in %ProgramData%. Whoever created Seramet or Runtime first
+# would stay its owner and could grant themselves access again, so Administrators take ownership
+# of both, as well as replacing their permissions.
+$administrators = New-Object Security.Principal.NTAccount("BUILTIN\Administrators")
+
+# Parent folder ACL: no inheritance; SYSTEM and Administrators full, everyone else may only look.
+$parentDir = Split-Path -Parent $dataDir
+$parentAcl = New-Object Security.AccessControl.DirectorySecurity
+$parentAcl.SetOwner($administrators)
+$parentAcl.SetAccessRuleProtection($true, $false)
+$inherit = [Security.AccessControl.InheritanceFlags]"ContainerInherit,ObjectInherit"
+foreach ($rule in @(
+    @("NT AUTHORITY\SYSTEM", "FullControl"),
+    @("BUILTIN\Administrators", "FullControl"),
+    @("NT AUTHORITY\LOCAL SERVICE", "ReadAndExecute"),
+    @("BUILTIN\Users", "ReadAndExecute"))) {
+  $parentAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($rule[0], $rule[1], $inherit, "None", "Allow")))
+}
+Set-Acl -Path $parentDir -AclObject $parentAcl
+
 # Data directory ACL: no inheritance; LOCAL SERVICE modify, SYSTEM and Administrators full.
 $acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetOwner($administrators)
 $acl.SetAccessRuleProtection($true, $false)
-$inherit = [Security.AccessControl.InheritanceFlags]"ContainerInherit,ObjectInherit"
 foreach ($rule in @(
     @("NT AUTHORITY\SYSTEM", "FullControl"),
     @("BUILTIN\Administrators", "FullControl"),
