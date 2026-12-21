@@ -129,8 +129,23 @@ export async function uploadPaymentReferences(
     }
     const clash = (existing.results ?? [])[0];
     if (clash) {
-      const conflictId = crypto.randomUUID();
       const classification = classifyConflict({ type: "PAYMENT_REFERENCE", domain: "PAYMENTS" });
+      // A clashing reference is never stored, so a re-upload (a retry after a timeout) finds
+      // the conflict it already opened instead of opening another.
+      const open = await db
+        .prepare(
+          `SELECT id FROM hybrid_sync_conflicts
+           WHERE tenant_id = ? AND conflict_type = ? AND status = 'OPEN'
+             AND json_extract(detail_json, '$.referenceId') = ?
+           LIMIT 1`,
+        )
+        .bind(device.tenantId, classification.type, reference.id)
+        .first<{ id: string }>();
+      if (open) {
+        results.push({ id: reference.id, status: "CONFLICT", conflictId: open.id });
+        continue;
+      }
+      const conflictId = crypto.randomUUID();
       await db.batch([
         db
           .prepare(
