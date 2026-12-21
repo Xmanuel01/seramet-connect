@@ -8,9 +8,7 @@ import type { BankTransaction, PaymentAccount, SettlementBatch } from "@/payment
  */
 
 export type Selection<T> =
-  | { kind: "one"; value: T }
-  | { kind: "choose"; options: T[] }
-  | { kind: "none" };
+  { kind: "one"; value: T } | { kind: "choose"; options: T[] } | { kind: "none" };
 
 /** Active bank accounts a statement for this branch can be imported into, in a stable order. */
 export function bankImportAccounts(
