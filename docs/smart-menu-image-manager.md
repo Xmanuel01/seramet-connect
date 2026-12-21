@@ -59,7 +59,8 @@ files and metadata-labelled illustrations/AI images are excluded. This deliberat
 reduces coverage. Metadata cannot establish authenticity; human approval remains
 required. Do not approve photographs implying an endorsement or falsely depicting
 the restaurant's own dish. Sourced images display representative-photo disclosure,
-creator, source and licence links in Image Manager, POS and supported guest menus.
+creator, source and licence links in Image Manager and supported guest menus.
+POS product cards show the photo without credit links or an info button.
 
 Downloads allow only HTTPS `images.pexels.com/photos/`,
 `upload.wikimedia.org/wikipedia/commons/`, and

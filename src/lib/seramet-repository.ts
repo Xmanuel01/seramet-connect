@@ -144,6 +144,15 @@ export type TransactionMutationCommit = {
   correlationId: string;
   expectedRevision?: number;
   deviceId?: string;
+  /**
+   * Trusted in-process hook (hybrid Phase 3 local runtime only; the cloud never sets it):
+   * extra statements committed in the same database transaction as the mutation, such as the
+   * local outbound command record. They see the committed revision and the after-state.
+   */
+  additionalStatements?: (
+    db: import("@/server/database/d1").D1Database,
+    commit: { baseRevision: number; newRevision: number; stamp: string; state: TransactionState },
+  ) => Promise<import("@/server/database/d1").D1PreparedStatement[]>;
 };
 
 export type TransactionMutationResult = {

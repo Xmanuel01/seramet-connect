@@ -308,6 +308,55 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
   }
 
   /**
+   * Hybrid Phase 3 bootstrap: one keyset page of the working set (the same rows `loadWorkingSet`
+   * reads) restricted to one branch and its restaurant-wide records, as stored rows with their
+   * versions. Read-only.
+   */
+  async loadWorkingSetRowsPage(input: {
+    tenantId: string;
+    branchId: string;
+    after: { entityType: string; entityId: string } | null;
+    limit: number;
+    now?: Date;
+  }) {
+    await this.assertTenant(input.tenantId);
+    const now = input.now ?? new Date();
+    const cutoff = new Date(now.getTime() - WORKING_SET_LOOKBACK_MS).toISOString();
+    const after = input.after
+      ? ` AND (ws.entity_type > ? OR (ws.entity_type = ? AND ws.entity_id > ?))`
+      : "";
+    const result = await this.db
+      .prepare(
+        `SELECT ws.* FROM (${WORKING_SET_SQL}) ws
+         WHERE (ws.branch_id = ? OR ws.branch_id IS NULL)${after}
+         ORDER BY ws.entity_type, ws.entity_id LIMIT ?`,
+      )
+      .bind(
+        input.tenantId,
+        cutoff.slice(0, 10),
+        cutoff,
+        input.branchId,
+        ...(input.after
+          ? [input.after.entityType, input.after.entityType, input.after.entityId]
+          : []),
+        input.limit,
+      )
+      .all<AuthoritativeRow>();
+    return result.results ?? [];
+  }
+
+  /** Hybrid Phase 3 event application: stored rows by key, limited to one branch. Read-only. */
+  async loadBranchRowsByKey(
+    tenantId: string,
+    branchId: string,
+    keys: Array<{ entityType: string; entityId: string }>,
+  ) {
+    await this.assertTenant(tenantId);
+    const rows = await this.loadRowsByKey(tenantId, keys);
+    return rows.filter((row) => row.branch_id === null || row.branch_id === branchId);
+  }
+
+  /**
    * Only the named records and the records they link to, read by key however old they are:
    * a kitchen ticket's order; a receipt's bill, order and payments; a bill's orders, payments
    * and receipts; an order's bills. Read-only, like the working set.
@@ -456,6 +505,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         followup,
         followupJobIds,
         ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+        ...(input.additionalStatements ? { additionalStatements: input.additionalStatements } : {}),
       });
       return { state: next, revision, duplicate: false, orderId, followupJobIds };
     } catch (error) {
@@ -573,6 +623,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     orderId?: string;
     followup?: TransactionFollowup;
     followupJobIds?: string[];
+    additionalStatements?: TransactionMutationCommit["additionalStatements"];
     reason: string;
   }) {
     await this.assertTenant(input.actor.tenantId);
@@ -806,6 +857,15 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           ),
       );
     }
+    if (input.additionalStatements)
+      statements.push(
+        ...(await input.additionalStatements(this.db, {
+          baseRevision,
+          newRevision,
+          stamp,
+          state: input.state,
+        })),
+      );
     statements.push(
       this.db
         .prepare(

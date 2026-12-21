@@ -83,6 +83,34 @@ Inspected at `33696189` (branch `feature/hybrid-phase-2-cloud-event-foundation`)
   2026-12-19 renumbering. TD-356-pg-runtime-role also applies to the three Phase 2 tables. The new
   sync endpoints have their own rate limits; TD-356-admin-rate-limit (rollout PUT) is unchanged.
 
+
+## Hybrid Phase 3 follow-up — PR #370 (2026-12-19)
+
+Branch `feature/hybrid-phase-3-local-runtime`. Details:
+[Phase 3 certification](hybrid/phase-3/CERTIFICATION.md#known-limitations).
+
+- **TD-370-UI-ROUTING** — open / Phase 4, high. Wire `src/lib/hybrid-execution-router.ts` into the
+  POS request layer and serve an offline POS shell (client build or service worker). Acceptance:
+  an offline E2E run from the real screens against the local runtime.
+- **TD-370-WINDOWS-CERT** — open / before pilot, high. Run the service scripts, ACLs, DPAPI, spooler
+  and USB printing on Windows 10/11 x64 till hardware; power-loss drill. Acceptance: recorded run.
+- **TD-370-MEMORY** — open / before pilot, medium. RSS 176–180 MiB after 300 open orders (idle about
+  80 MiB). Bound the heap or the working set. Acceptance: below 150 MB after a busy shift.
+- **TD-370-WORKING-SET** — open, medium. Every command loads the branch working state (same as
+  cloud); commit p95 grows from about 22 to 60 ms over 300 open orders. Acceptance: flat latency.
+- **TD-370-ENGINE-MONEY** — open, medium (cloud-wide). The engine computes money as numbers in major
+  units with rounding helpers. Move to integer minor units with parity tests.
+- **TD-370-DOCUMENT-NUMBERS** — open / owner decision, medium. Customer-facing numbers are the
+  namespaced record ids; decide eTIMS-compatible numbering (preallocated ranges or other).
+- **TD-370-NEGATIVE-STOCK** — open, low. No configurable negative-stock policy (engine floors at zero).
+- **TD-370-LOCAL-RETENTION** — open / Phase 4, low. Prune `local_inbound_events` and uploaded
+  outbound rows once upload exists.
+- **TD-370-BACKUP-KEY** — open / installer phase, medium. The backup key exists only in the till's
+  secret store; add escrow so a lost disk does not make mirrored backups unreadable.
+- **TD-370-BUILD-ROLLDOWN** — open, low. `scripts/build-local-runtime.mjs` imports `rolldown`, which
+  is installed through Vite rather than declared. Declare it or build through Vite's API.
+- Updates: TD-366-EVENT-COVERAGE and TD-366-SYNC-BUDGET still apply; Phase 3 consumes events but
+  added no cloud polling beyond Phase 2's design.
 ## Hybrid programme follow-up — #356
 
 - **TD-356-offline-sequence** — open / Phase 4. Existing `src/offline/offline-store.ts`

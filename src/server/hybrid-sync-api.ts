@@ -38,6 +38,13 @@ import {
   syncMonitor,
   type SyncDeviceContext,
 } from "@/server/hybrid-sync-store";
+import {
+  readSnapshotRecords,
+  readSnapshotRecordsByKey,
+  readSnapshotTable,
+  snapshotManifest,
+} from "@/server/hybrid-snapshot-store";
+import { recordRefsSchema, snapshotLimits } from "@/hybrid/snapshot-contract";
 
 /**
  * Hybrid Phase 2 cloud synchronisation API v1 (docs/hybrid/phase-2/SYNC_API.md).
@@ -49,7 +56,19 @@ import {
  */
 const prefix = "/api/seramet/hybrid/sync/v1/";
 const noStore = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
-const deviceRoutes = new Set(["status", "events", "ack", "replay", "resync", "credentials/rotate"]);
+const deviceRoutes = new Set([
+  "status",
+  "events",
+  "ack",
+  "replay",
+  "resync",
+  "credentials/rotate",
+  // Hybrid Phase 3 bootstrap snapshot (read-only, scoped by the enrollment).
+  "snapshot/manifest",
+  "snapshot/table",
+  "snapshot/records",
+  "snapshot/records/by-key",
+]);
 
 type SyncEnv = SerametEnv;
 
@@ -202,7 +221,54 @@ async function handleDeviceRoute(
     });
   }
 
+  if (route === "snapshot/manifest") {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+    return respond({ ok: true, ...(await snapshotManifest(db, device)) });
+  }
+
+  if (route === "snapshot/table") {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+    const name = url.searchParams.get("name") ?? "";
+    if (!/^[a-z_]{1,64}$/.test(name))
+      throw new SyncProtocolError(400, "INVALID_REQUEST", "Invalid table name");
+    return respond({
+      ok: true,
+      ...(await readSnapshotTable(db, device, {
+        name,
+        cursor: url.searchParams.get("cursor"),
+        limit: integerParam(url, "limit", snapshotLimits.maxTablePage, snapshotLimits.maxTablePage),
+      })),
+    });
+  }
+
+  if (route === "snapshot/records") {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Method not allowed");
+    const cursor = url.searchParams.get("cursor");
+    if (cursor !== null && cursor.length > 420)
+      throw new SyncProtocolError(400, "INVALID_REQUEST", "Invalid snapshot cursor");
+    return respond({
+      ok: true,
+      ...(await readSnapshotRecords(db, device, {
+        cursor,
+        limit: integerParam(
+          url,
+          "limit",
+          snapshotLimits.maxRecordPage,
+          snapshotLimits.maxRecordPage,
+        ),
+      })),
+    });
+  }
+
   if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
+
+  if (route === "snapshot/records/by-key") {
+    const { refs } = parse<{ refs: Array<{ entityType: string; entityId: string }> }>(
+      recordRefsSchema,
+      await readJson(request),
+    );
+    return respond({ ok: true, ...(await readSnapshotRecordsByKey(db, device, refs)) });
+  }
 
   if (route === "ack") {
     const input = parse<{
