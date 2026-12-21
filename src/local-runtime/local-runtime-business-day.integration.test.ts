@@ -401,7 +401,7 @@ describe("a full offline trading day", () => {
         .filter((row) => row.productId === "menu-pilau")
         .reduce((sum, row) => sum + row.quantity, 0);
       const posted = consumption
-        .filter((row) => row.reference === order.id)
+        .filter((row) => (row.sourceId ?? row.reference) === order.id)
         .reduce((sum, row) => sum - row.quantity, 0);
       expect(posted).toBeCloseTo(plates * 0.25, 6);
       expectedRice += plates * 0.25;
