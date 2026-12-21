@@ -130,6 +130,9 @@ export async function main(argv = process.argv.slice(2)) {
       directory: join(paths.root, "updates"),
       apply: argv.includes("--apply"),
       fetch,
+    }).catch((error: Error & { code?: string }) => {
+      logger.warn("update.failed", { code: error.code ?? null, message: error.message });
+      throw error;
     });
     logger.info("update.checked", { ...result });
     return print({ ok: true, ...result });

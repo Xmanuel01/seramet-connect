@@ -206,6 +206,19 @@ export async function startVerifiedInstaller(input: {
     stdio: "ignore",
     windowsHide: true,
   });
+  // A missing or blocked file is reported through 'error', not thrown by spawn: without a
+  // listener it would crash the process, and the caller would be told the update started.
+  await new Promise<void>((resolve, reject) => {
+    child.once("spawn", () => resolve());
+    child.once("error", (error) =>
+      reject(
+        new UpdateError(
+          "INSTALLER_START_FAILED",
+          `The installer could not be started: ${error.message}`,
+        ),
+      ),
+    );
+  });
   child.unref();
   return { started: true };
 }
