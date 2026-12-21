@@ -331,6 +331,7 @@ async function requestHandoverAfterDemotion(
   if (current.mode !== "LOCAL") return false;
   try {
     await revokeBranchAuthority(
+      db,
       // The platform administrator acts on this restaurant's branch.
       { ...actor, tenantId },
       {
