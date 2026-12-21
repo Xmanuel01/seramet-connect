@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { PhotoCredit } from "@/components/app/PhotoCredit";
 import { Check, ChevronRight, Clock3, Plus, ShoppingBag, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -565,12 +566,15 @@ function GuestMenu() {
                       </div>
                     </div>
                     {item.imageUrl ? (
-                      <img
-                        src={item.imageUrl}
-                        alt=""
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
+                      <div className="flex h-full min-w-0 flex-col">
+                        <img
+                          src={item.imageUrl}
+                          alt=""
+                          loading="lazy"
+                          className="min-h-0 w-full flex-1 object-cover"
+                        />
+                        <PhotoCredit credit={item.imageCredit} />
+                      </div>
                     ) : (
                       // No photo: a light tile with the dish's initial, not the restaurant cover.
                       <div

@@ -1,5 +1,6 @@
 import { isReservedHybridFlag } from "@/hybrid/rollout-contract";
 import type { ServerActor, SerametEnv } from "@/lib/seramet-auth";
+import { effectiveMenuImage } from "@/menu-images/image-state";
 import { knownUnitScale, knownUnitScaleSql } from "@/inventory/standard-units";
 import type { ManualMenuItemCreateInput, MenuItemUpdateInput } from "@/onboarding/manual-menu-item";
 import { isCurrentFlow, onboardingStepNumber } from "@/onboarding/onboarding-steps";
@@ -718,7 +719,8 @@ export class OnboardingService {
         ...row,
         online_price_minor:
           typeof payload["onlinePriceMinor"] === "number" ? payload["onlinePriceMinor"] : null,
-        image_url: typeof payload["imageUrl"] === "string" ? payload["imageUrl"] : null,
+        image_url: effectiveMenuImage(payload, scopedBranchId).imageUrl ?? null,
+        image_credit: effectiveMenuImage(payload, scopedBranchId).imageCredit,
         unit_of_measure:
           typeof payload["unitOfMeasure"] === "string" ? payload["unitOfMeasure"] : null,
       };
@@ -1598,9 +1600,14 @@ export class OnboardingService {
     else delete payload["unitOfMeasure"];
     payload["recipePending"] = Boolean(recipeReference && !recipe);
     if (input.imageObjectId === null) {
+      delete payload["libraryId"];
       delete payload["imageUrl"];
       delete payload["imageObjectId"];
+      delete payload["imageCredit"];
+      delete payload["thumbnailUrl"];
+      delete payload["thumbnailObjectId"];
     } else if (input.imageObjectId) {
+      delete payload["libraryId"];
       // Only an image this restaurant uploaded as a public asset can be shown on its menu.
       const image = await this.db
         .prepare(
@@ -1611,9 +1618,31 @@ export class OnboardingService {
         .bind(this.actor.tenantId, input.imageObjectId)
         .first<{ id: string; slug: string }>();
       if (!image) throw validation("The image upload wasn't found; choose the photo again");
+      delete payload["imageCredit"];
+      delete payload["thumbnailUrl"];
+      delete payload["thumbnailObjectId"];
       payload["imageObjectId"] = image.id;
       payload["imageUrl"] =
         `/api/seramet/public/assets/${encodeURIComponent(image.slug)}/${encodeURIComponent(image.id)}`;
+    }
+    // An explicit edit must also replace an existing override in the edited branch.
+    const branchImages = payload["branchImages"] as Record<string, unknown> | undefined;
+    if (
+      input.imageObjectId !== undefined &&
+      input.branch &&
+      branchImages &&
+      Object.hasOwn(branchImages, input.branch.branchId)
+    ) {
+      payload["branchImages"] = {
+        ...branchImages,
+        [input.branch.branchId]:
+          input.imageObjectId === null
+            ? {}
+            : {
+                imageUrl: payload["imageUrl"],
+                imageObjectId: payload["imageObjectId"],
+              },
+      };
     }
 
     const stamp = now();

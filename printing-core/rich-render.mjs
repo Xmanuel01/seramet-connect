@@ -203,7 +203,7 @@ export function withLogo(doc, logo) {
 const decoded = new Map();
 
 function font(paper, style) {
-  const entry = RICH_STYLES[paper]?.[style];
+  const entry = paper.styles[style];
   if (!entry) throw new Error("INVALID_RICH_STYLE");
   const key = `${entry[0]}/${entry[1]}`;
   let f = decoded.get(key);
@@ -311,7 +311,10 @@ function lineMetrics(paper, styles) {
     ascent = Math.max(ascent, f.ascent);
     descent = Math.max(descent, f.descent);
   }
-  return { ascent, descent, height: ascent + descent };
+  const natural = ascent + descent;
+  const height = Math.round(natural * paper.spacing);
+  const top = Math.floor((height - natural) / 2);
+  return { ascent: ascent + top, descent: height - ascent - top, height };
 }
 
 /** Word-wraps styled runs into lines of pieces [{s, text, w}]. */
@@ -409,7 +412,7 @@ const runsWidth = (paper, runs) =>
 // Blocks
 
 function layoutBlock(paper, block, width, depth = 0) {
-  const g = GEOMETRY[paper];
+  const g = GEOMETRY[paper.width];
   switch (block.t) {
     case "gap":
       return { height: block.h, draw() {} };
@@ -784,6 +787,15 @@ export function validateRichDocument(doc) {
   )
     throw new Error("INVALID_RICH_DOCUMENT");
   const styles = RICH_STYLES[doc.paper];
+  const prefs = doc.typography;
+  if (
+    prefs !== undefined &&
+    (!prefs ||
+      !["Roboto", "Classic"].includes(prefs.family) ||
+      !["small", "normal", "large"].includes(prefs.size) ||
+      ![1, 1.5, 2].includes(prefs.spacing))
+  )
+    throw new Error("INVALID_RICH_DOCUMENT");
   let count = 0;
   let chars = 0;
   const str = (value) => {
@@ -888,13 +900,44 @@ export function validateRichDocument(doc) {
  * Renders at 203 dpi to `widthDots`. Returns packed 1-bit rows (MSB first),
  * the format GS v 0 takes.
  */
+// Keep the layout context local to each job, including fallbacks and simultaneous branch previews.
+const available = new Map();
+for (const key of Object.keys(RICH_FONTS)) {
+  const [face, size] = key.split("/");
+  if (!available.has(face)) available.set(face, []);
+  available.get(face).push(Number(size));
+}
+function layoutContext(doc) {
+  const styles = RICH_STYLES[doc.paper];
+  const prefs = doc.typography;
+  if (!prefs) return { styles, width: doc.paper, spacing: 1 };
+  const factor = prefs.size === "large" ? 1.12 : prefs.size === "small" ? 0.88 : 1;
+  const adjusted = Object.fromEntries(
+    Object.entries(styles).map(([style, [original, size]]) => {
+      const face =
+        prefs.family === "Roboto"
+          ? original.includes("Bold")
+            ? "robotoBold"
+            : "roboto"
+          : original;
+      const target = size * factor;
+      const closest = available
+        .get(face)
+        .reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a));
+      return [style, [face, closest]];
+    }),
+  );
+  return { styles: adjusted, width: doc.paper, spacing: prefs.spacing };
+}
+
 export function renderRichDocument(doc, widthDots) {
   validateRichDocument(doc);
   if (!Number.isInteger(widthDots) || widthDots < 256 || widthDots > 832 || widthDots % 8)
     throw new Error("INVALID_RICH_WIDTH");
   const g = GEOMETRY[doc.paper];
   const width = widthDots - 2 * g.margin;
-  const blocks = doc.blocks.map((b) => layoutBlock(doc.paper, b, width));
+  const context = layoutContext(doc);
+  const blocks = doc.blocks.map((b) => layoutBlock(context, b, width));
   const height = blocks.reduce((sum, b) => sum + b.height, 0) + 8;
   const canvas = new Canvas(widthDots, height);
   let top = 4;

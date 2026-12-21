@@ -1,3 +1,4 @@
+import type { TransactionDomainPlan } from "@/lib/transaction-followup";
 import { storeMenuCatalog } from "@/integrations/marketplace/store-menu";
 import type { ProviderRegistry } from "@/integrations/provider-registry";
 import type { CredentialResolver } from "@/integrations/runtime/credential-resolver";
@@ -2381,63 +2382,34 @@ export class IntegrationRuntime {
     });
   }
 
-  async captureTransactionDomainEvents(previous: TransactionState, next: TransactionState) {
+  planTransactionDomainEvents(
+    previous: TransactionState,
+    next: TransactionState,
+  ): TransactionDomainPlan {
+    const plan: TransactionDomainPlan = { orderEvents: [], availability: [] };
     const tenantId = next.tenantId ?? previous.tenantId;
-    if (!tenantId) return { readyQueued: 0, availabilityQueued: 0, cancellationsQueued: 0 };
-    let readyQueued = 0;
-    let availabilityQueued = 0;
-    let cancellationsQueued = 0;
+    if (!tenantId) return plan;
+    const beforeById = new Map(previous.orders.map((order) => [order.id, order]));
     for (const order of next.orders) {
-      const before = previous.orders.find((candidate) => candidate.id === order.id);
+      const before = beforeById.get(order.id);
       const source = order.externalSource;
       if (!source || !order.branchId) continue;
-      const becameProductionReady =
-        source.readyAt !== undefined && !before?.externalSource?.readyAt;
-      if ((order.status === "READY" && before?.status !== "READY") || becameProductionReady) {
-        const adapter = this.dependencies.registry.resolve(
-          this.requireTenantConnection(tenantId, source.connectionId),
-        );
-        if (adapter.definition.capabilities.includes("MARK_ORDER_READY")) {
-          const orderMapping = await this.mappings.resolveExternal(
-            tenantId,
-            source.connectionId,
-            "ORDER",
-            source.externalOrderId,
-          );
-          await this.enqueueOutbound({
-            tenantId,
-            branchId: order.branchId,
-            connectionId: source.connectionId,
-            eventType: "ORDER_READY",
-            resourceType: "ORDER",
-            resourceId: source.externalOrderId,
-            payload: {
-              readyAt: source.readyAt ?? order.updatedAt,
-              items: Array.isArray(orderMapping?.metadata["externalItems"])
-                ? orderMapping.metadata["externalItems"]
-                : [],
-            },
-            idempotencyKey: `ready:${source.connectionId}:${source.externalOrderId}`,
-          });
-          readyQueued += 1;
-        }
-      }
+      const event = {
+        orderId: order.id,
+        branchId: order.branchId,
+        connectionId: source.connectionId,
+        externalOrderId: source.externalOrderId,
+        changedAt: order.updatedAt,
+      };
       if (order.status === "CANCELLED" && before?.status !== "CANCELLED") {
-        const connection = this.requireTenantConnection(tenantId, source.connectionId);
-        const adapter = this.dependencies.registry.resolve(connection);
-        if (adapter.definition.capabilities.includes("CANCEL_ORDER")) {
-          await this.enqueueOutbound({
-            tenantId,
-            branchId: order.branchId,
-            connectionId: source.connectionId,
-            eventType: "ORDER_CANCELLED",
-            resourceType: "ORDER",
-            resourceId: source.externalOrderId,
-            payload: { reason: order.cancellation?.reason ?? "Restaurant cancellation" },
-            idempotencyKey: `cancel:${source.connectionId}:${source.externalOrderId}:${order.updatedAt}`,
-          });
-          cancellationsQueued += 1;
-        }
+        plan.orderEvents.push({ ...event, kind: "CANCELLED" });
+      } else if (
+        order.status !== "CANCELLED" &&
+        order.status !== "REFUNDED" &&
+        ((order.status === "READY" && before?.status !== "READY") ||
+          (source.readyAt !== undefined && !before?.externalSource?.readyAt))
+      ) {
+        plan.orderEvents.push({ ...event, kind: "READY" });
       }
     }
     const recipeProductIds = [...new Set(next.recipes.map((recipe) => recipe.productId))];
@@ -2445,20 +2417,105 @@ export class IntegrationRuntime {
       for (const productId of recipeProductIds) {
         const before = TransactionEngine.getProductAvailability(previous, branch.name, productId);
         const after = TransactionEngine.getProductAvailability(next, branch.name, productId);
-        if (before.available === after.available && before.portions === after.portions) continue;
-        const queued = await this.queueAvailabilitySync({
-          tenantId,
-          branchId: branch.id,
-          internalItemId: productId,
-          available: after.available,
-          ...(after.portions === undefined
-            ? {}
-            : { quantityAvailable: Math.max(0, Math.floor(after.portions)) }),
-        });
-        availabilityQueued += queued.length;
+        if (before.available !== after.available || before.portions !== after.portions)
+          plan.availability.push({ branchId: branch.id, productId });
       }
     }
+    return plan;
+  }
+
+  async dispatchTransactionDomainEvents(
+    tenantId: string,
+    plan: TransactionDomainPlan,
+    state: TransactionState,
+  ) {
+    let readyQueued = 0;
+    let availabilityQueued = 0;
+    let cancellationsQueued = 0;
+    for (const event of plan.orderEvents) {
+      const order = state.orders.find(
+        (candidate) => candidate.id === event.orderId && candidate.branchId === event.branchId,
+      );
+      const source = order?.externalSource;
+      if (
+        !order ||
+        !source ||
+        source.connectionId !== event.connectionId ||
+        source.externalOrderId !== event.externalOrderId
+      )
+        continue;
+      // A delayed/retried ready job must not overwrite a later cancellation.
+      if (event.kind === "READY" && (order.status === "CANCELLED" || order.status === "REFUNDED"))
+        continue;
+      if (event.kind === "CANCELLED" && order.status !== "CANCELLED") continue;
+      const connection = this.requireTenantConnection(tenantId, source.connectionId);
+      const adapter = this.dependencies.registry.resolve(connection);
+      if (event.kind === "READY" && adapter.definition.capabilities.includes("MARK_ORDER_READY")) {
+        const orderMapping = await this.mappings.resolveExternal(
+          tenantId,
+          source.connectionId,
+          "ORDER",
+          source.externalOrderId,
+        );
+        await this.enqueueOutbound({
+          tenantId,
+          branchId: event.branchId,
+          connectionId: source.connectionId,
+          eventType: "ORDER_READY",
+          resourceType: "ORDER",
+          resourceId: source.externalOrderId,
+          payload: {
+            readyAt: source.readyAt ?? event.changedAt,
+            items: Array.isArray(orderMapping?.metadata["externalItems"])
+              ? orderMapping.metadata["externalItems"]
+              : [],
+          },
+          idempotencyKey: `ready:${source.connectionId}:${source.externalOrderId}`,
+        });
+        readyQueued += 1;
+      }
+      if (event.kind === "CANCELLED" && adapter.definition.capabilities.includes("CANCEL_ORDER")) {
+        await this.enqueueOutbound({
+          tenantId,
+          branchId: event.branchId,
+          connectionId: source.connectionId,
+          eventType: "ORDER_CANCELLED",
+          resourceType: "ORDER",
+          resourceId: source.externalOrderId,
+          payload: { reason: order.cancellation?.reason ?? "Restaurant cancellation" },
+          idempotencyKey: `cancel:${source.connectionId}:${source.externalOrderId}:${event.changedAt}`,
+        });
+        cancellationsQueued += 1;
+      }
+    }
+    const branches = this.dependencies.configuration.listBranches(tenantId);
+    for (const item of plan.availability) {
+      const branch = branches.find((candidate) => candidate.id === item.branchId);
+      if (!branch) continue;
+      // Recalculate availability at delivery time rather than publishing a stale stock quantity.
+      const after = TransactionEngine.getProductAvailability(state, branch.name, item.productId);
+      const queued = await this.queueAvailabilitySync({
+        tenantId,
+        branchId: branch.id,
+        internalItemId: item.productId,
+        available: after.available,
+        ...(after.portions === undefined
+          ? {}
+          : { quantityAvailable: Math.max(0, Math.floor(after.portions)) }),
+      });
+      availabilityQueued += queued.length;
+    }
     return { readyQueued, availabilityQueued, cancellationsQueued };
+  }
+
+  async captureTransactionDomainEvents(previous: TransactionState, next: TransactionState) {
+    const tenantId = next.tenantId ?? previous.tenantId;
+    if (!tenantId) return { readyQueued: 0, availabilityQueued: 0, cancellationsQueued: 0 };
+    return this.dispatchTransactionDomainEvents(
+      tenantId,
+      this.planTransactionDomainEvents(previous, next),
+      next,
+    );
   }
 
   /** Ready and kitchen times for a scheduled app order; pickup and dine-in need no rider trip. */

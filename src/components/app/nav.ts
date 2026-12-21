@@ -385,6 +385,7 @@ export const navGroups: NavGroup[] = [
           "/settings",
           "/seramet-setup",
           "/menu-import",
+          "/menu-images",
           "/seramet-printers",
           "/integrations",
           "/system-health",

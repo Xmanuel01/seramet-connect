@@ -71,34 +71,70 @@ async function assertTrustedDevice(
   if (!found) throw new SerametHttpError(403, "Device is not active in this branch");
 }
 
-async function readRolloutRecord(
-  db: D1Database,
-  tenantId: string,
-): Promise<{ rollout: PersistedRollout; rawPolicy: string | null }> {
+type RolloutRecord =
+  | {
+      corrupt: false;
+      rollout: PersistedRollout;
+      rawPolicy: string | null;
+      rawEnabled: number | null;
+    }
+  | { corrupt: true; rawPolicy: string; rawEnabled: number; recoveredRevision: number };
+
+async function readRolloutRecord(db: D1Database, tenantId: string): Promise<RolloutRecord> {
   const row = await db
     .prepare("SELECT enabled,configuration_json FROM feature_flags WHERE tenant_id=? AND key=?")
     .bind(tenantId, HYBRID_POLICY_KEY)
     .first<{ enabled: number; configuration_json: string }>();
-  if (!row) return { rollout: emptyRollout(tenantId), rawPolicy: null };
+  if (!row)
+    return { corrupt: false, rollout: emptyRollout(tenantId), rawPolicy: null, rawEnabled: null };
   try {
     if (row.enabled !== 0 && row.enabled !== 1) throw new Error("Invalid flag state");
     const policy = rolloutPolicySchema.parse(JSON.parse(row.configuration_json));
     if (policy.revision === 0) throw new Error("Invalid persisted revision");
     return {
+      corrupt: false,
       rollout: { tenantId, enabled: row.enabled === 1, policy },
       rawPolicy: row.configuration_json,
+      rawEnabled: row.enabled,
     };
   } catch {
-    // Do not accept corrupted or future policy formats or display a false successful status.
+    return {
+      corrupt: true,
+      rawPolicy: row.configuration_json,
+      rawEnabled: row.enabled,
+      recoveredRevision: recoverRevision(row.configuration_json),
+    };
+  }
+}
+
+/** Best-effort revision from an unreadable record, so a reset never moves the revision backwards. */
+function recoverRevision(raw: string) {
+  try {
+    const revision = (JSON.parse(raw) as { revision?: unknown } | null)?.revision;
+    return typeof revision === "number" &&
+      Number.isSafeInteger(revision) &&
+      revision >= 0 &&
+      revision < Number.MAX_SAFE_INTEGER - 1
+      ? revision
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function readValidRolloutRecord(db: D1Database, tenantId: string) {
+  const record = await readRolloutRecord(db, tenantId);
+  // Do not accept corrupted or future policy formats or display a false successful status.
+  if (record.corrupt)
     throw new SerametHttpError(
       503,
       "Hybrid rollout configuration is invalid; activation unavailable",
     );
-  }
+  return record;
 }
 
 async function readHybridRollout(db: D1Database, tenantId: string) {
-  return (await readRolloutRecord(db, tenantId)).rollout;
+  return (await readValidRolloutRecord(db, tenantId)).rollout;
 }
 
 async function writeHybridRollout(
@@ -111,8 +147,16 @@ async function writeHybridRollout(
   if (!db.transaction) throw new SerametHttpError(503, "Transactional rollout storage unavailable");
   return db.transaction(async (tx) => {
     await assertActiveTenant(tx, tenantId);
-    const { rollout: previous, rawPolicy } = await readRolloutRecord(tx, tenantId);
-    if (previous.policy.revision !== input.expectedRevision) {
+    const record = await readRolloutRecord(tx, tenantId);
+    // An unreadable record can only be replaced by the disabled reset (enabled:false, rules:[]),
+    // so the emergency switch-off always works without a manual database edit. It is guarded
+    // by compare-and-set on the stored raw values instead of the unreadable revision.
+    if (record.corrupt && (input.enabled || input.rules.length))
+      throw new SerametHttpError(
+        503,
+        "Hybrid rollout configuration is invalid; reset it with enabled:false and no rules",
+      );
+    if (!record.corrupt && record.rollout.policy.revision !== input.expectedRevision) {
       throw new SerametHttpError(409, "Rollout revision changed; refresh and retry");
     }
     // Validate all target scopes. A disabled master switch can always clear stale rules.
@@ -136,13 +180,15 @@ async function writeHybridRollout(
       enabled: input.enabled,
       policy: {
         protocolVersion: HYBRID_PROTOCOL_VERSION,
-        revision: input.expectedRevision + 1,
+        revision: record.corrupt
+          ? Math.max(record.recoveredRevision, input.expectedRevision) + 1
+          : input.expectedRevision + 1,
         rules: input.rules,
       },
     };
     const timestamp = new Date().toISOString();
     const result =
-      input.expectedRevision === 0
+      record.rawPolicy === null
         ? await tx
             .prepare(
               `INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at)
@@ -169,8 +215,8 @@ async function writeHybridRollout(
               timestamp,
               tenantId,
               HYBRID_POLICY_KEY,
-              rawPolicy,
-              Number(previous.enabled),
+              record.rawPolicy,
+              record.rawEnabled,
             )
             .run();
     if (!result.success || result.meta?.changes !== 1)
@@ -186,13 +232,23 @@ async function writeHybridRollout(
         null,
         actor.id,
         null,
-        "HYBRID_ROLLOUT_CHANGED",
+        record.corrupt ? "HYBRID_ROLLOUT_RESET" : "HYBRID_ROLLOUT_CHANGED",
         "FEATURE_FLAG",
         HYBRID_POLICY_KEY,
         input.reason,
         crypto.randomUUID(),
         actor.sessionId ?? null,
-        JSON.stringify({ actorTenantId: actor.tenantId, previous, next }),
+        JSON.stringify({
+          actorTenantId: actor.tenantId,
+          previous: record.corrupt
+            ? {
+                corrupt: true,
+                enabled: record.rawEnabled,
+                rawPolicy: record.rawPolicy.slice(0, 4096),
+              }
+            : record.rollout,
+          next,
+        }),
         timestamp,
       )
       .run();

@@ -213,4 +213,80 @@ describe("hybrid platform rollout API on migrated schema", () => {
       .run();
     await expect(call(status)).rejects.toMatchObject({ status: 503 });
   });
+  it("lets only the disabled reset replace a corrupt record, audited and without moving the revision backwards", async () => {
+    await db
+      .prepare(
+        "INSERT INTO feature_flags(tenant_id,key,enabled,configuration_json,updated_by,updated_at) VALUES (?,?,?,?,?,?)",
+      )
+      .bind(
+        tenantId,
+        HYBRID_POLICY_KEY,
+        1,
+        '{"protocolVersion":99,"revision":7,"rules":"bad"}',
+        admin.id,
+        "2026-01-01",
+      )
+      .run();
+    await expect(call(target)).rejects.toMatchObject({ status: 503 });
+    await expect(call(target, "PUT", { ...input, expectedRevision: 7 })).rejects.toMatchObject({
+      status: 503,
+    });
+    await expect(
+      call(target, "PUT", { ...input, expectedRevision: 7, enabled: false }),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(await audits()).toBe(0);
+    const reset = {
+      expectedRevision: 0,
+      enabled: false,
+      rules: [],
+      reason: "Reset corrupt record",
+    };
+    expect(await (await call(target, "PUT", reset))!.json()).toMatchObject({
+      enabled: false,
+      policy: { revision: 8, rules: [] },
+    });
+    expect(
+      await db
+        .prepare("SELECT COUNT(*) n FROM audit_events WHERE action='HYBRID_ROLLOUT_RESET'")
+        .first("n"),
+    ).toBe(1);
+    expect(await (await call(target))!.json()).toMatchObject({
+      enabled: false,
+      policy: { revision: 8 },
+    });
+    expect(await (await call(status))!.json()).toMatchObject({ mode: "cloud", revision: 8 });
+    await expect(call(target, "PUT", reset)).rejects.toMatchObject({ status: 409 });
+  });
+  it("rejects a corrupt-record reset when the stored record changed underneath it", async () => {
+    await db
+      .prepare(
+        "INSERT INTO feature_flags(tenant_id,key,enabled,configuration_json,updated_by,updated_at) VALUES (?,?,?,?,?,?)",
+      )
+      .bind(tenantId, HYBRID_POLICY_KEY, 0, "not json", admin.id, "2026-01-01")
+      .run();
+    await db
+      .prepare(
+        "CREATE TRIGGER race_hybrid_policy BEFORE UPDATE ON feature_flags WHEN OLD.configuration_json='not json' BEGIN SELECT RAISE(IGNORE); END",
+      )
+      .run();
+    await expect(
+      call(target, "PUT", {
+        expectedRevision: 0,
+        enabled: false,
+        rules: [],
+        reason: "Reset corrupt record",
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(
+      await db
+        .prepare("SELECT configuration_json c FROM feature_flags WHERE tenant_id=? AND key=?")
+        .bind(tenantId, HYBRID_POLICY_KEY)
+        .first("c"),
+    ).toBe("not json");
+    expect(
+      await db
+        .prepare("SELECT COUNT(*) n FROM audit_events WHERE action LIKE 'HYBRID_%'")
+        .first("n"),
+    ).toBe(0);
+  });
 });

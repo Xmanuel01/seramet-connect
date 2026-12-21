@@ -84,7 +84,10 @@ describe.sequential("identity, device and branch hardening", () => {
     ]);
 
     const service = new PosIdentityService(db);
-    await expect(service.loginEmployee(undefined, "CASH-01", "602947")).rejects.toThrow(/device/i);
+    // No such employee yet, so a sign-in from a device that isn't a till finds no one.
+    await expect(service.loginEmployee(undefined, "CASH-01", "602947")).rejects.toThrow(
+      /incorrect/i,
+    );
     const device = await service.issueDeviceCredential(actor, deviceId, "test-build");
     expect((await service.deviceStartup(device.credential)).state).toBe("ACTIVE");
     await expect(

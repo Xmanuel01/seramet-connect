@@ -130,6 +130,7 @@ export function orderTicketRich(input: OrderTicketInput, paper: RichPaper): Rich
       meta("TIME", input.time),
       line,
       meta("CUSTOMER", clean(input.customer) || "Walk-in"),
+      ...(clean(input.orderType) ? [meta("TYPE", clean(input.orderType))] : []),
       ...(clean(input.table) ? [meta("TABLE", clean(input.table))] : []),
       line,
       ...(voided ? [centred("banner", "DO NOT PREPARE THESE ITEMS", 4)] : []),
@@ -171,15 +172,14 @@ function headerBlocks(business: DocumentBusiness, pin?: string): RichBlock[] {
     ...(sub
       ? [{ t: "flanked", runs: [run("nameSub", sub)], tracking: 6, pad: 0 } as RichBlock]
       : []),
-    ...(clean(business.address) ? [centred("address", clean(business.address), 1)] : []),
+    ...(clean(business.address) ? [centred("address", clean(business.address), 3)] : []),
     ...(clean(business.phone)
-      ? [text([raw("phone", `\u260e ${clean(business.phone)}`)], { align: "center", pad: 1 })]
+      ? [text([raw("address", `Tel: ${clean(business.phone)}`)], { align: "center", pad: 3 })]
       : []),
-    // How to pay this branch by M-Pesa, set per branch on the Printers page.
-    ...(business.payTo ?? [])
+    ...(business.socials ?? [])
       .map(clean)
       .filter(Boolean)
-      .map((line) => centred("address", line, 1)),
+      .map((line) => centred("address", line, 3)),
     // A KRA eTIMS receipt shows the supplier's PIN (TIS specification, Article 3).
     ...(clean(pin) ? [centred("address", `PIN: ${clean(pin)}`, 1)] : []),
     { t: "rule", style: "solid", weight: "heavy", pad: 8 },
@@ -287,7 +287,11 @@ function itemsTable(lines: SaleLine[], currency: string, paper: RichPaper): Rich
   };
 }
 
-function totalsBlocks(totals: DocumentTotals, currency: string): RichBlock[] {
+function totalsBlocks(
+  totals: DocumentTotals,
+  currency: string,
+  payTo: readonly string[] = [],
+): RichBlock[] {
   const rows: Array<[string, string]> = [["SUBTOTAL", money(totals.subtotal)]];
   if (totals.serviceCharge) rows.push(["SERVICE CHARGE", money(totals.serviceCharge)]);
   if (totals.discount) rows.push(["DISCOUNT", `(${money(totals.discount)})`]);
@@ -303,6 +307,10 @@ function totalsBlocks(totals: DocumentTotals, currency: string): RichBlock[] {
       pad: 6,
     },
     { t: "rule", style: "solid", pad: 8 },
+    ...payTo
+      .map(clean)
+      .filter(Boolean)
+      .map((line) => text([run("payHead", line)], { align: "left", pad: 3 })),
     ...(totals.totalExclVat !== undefined
       ? [
           {
@@ -329,7 +337,7 @@ export function invoiceRich(
   const payload = clean(input.mpesa?.qrPayload);
   const issued = input.mpesa?.qrModules;
   const modules = issued?.length ? issued : payload ? qrModules(payload) : undefined;
-  // The header already names the till or paybill when the branch has set it.
+  // The line below the total already names the till or paybill when the branch has set it.
   const named = Boolean(input.business.payTo?.length);
   const details: RichBlock[] = [
     ...(till && !named
@@ -391,7 +399,7 @@ export function invoiceRich(
       dashed,
       itemsTable(input.lines, currency, paper),
       breathe(paper),
-      ...totalsBlocks(input.totals, currency),
+      ...totalsBlocks(input.totals, currency, input.business.payTo),
       ...(paid > 0
         ? [
             {
@@ -505,7 +513,7 @@ export function receiptRich(
       dashed,
       itemsTable(input.lines, currency, paper),
       breathe(paper),
-      ...totalsBlocks(input.totals, currency),
+      ...totalsBlocks(input.totals, currency, input.business.payTo),
       breathe(paper),
       ...(input.etims
         ? [

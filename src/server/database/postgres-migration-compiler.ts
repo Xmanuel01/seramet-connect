@@ -63,8 +63,22 @@ export function compileSqliteMigrationForPostgres(source: string): CompiledPostg
   );
   const output: string[] = [];
   let triggerCount = 0;
+  // SQLite-only statements, such as a table rebuild that PostgreSQL does with one ALTER, sit
+  // between "-- POSTGRES_SKIP_BEGIN" and "-- POSTGRES_SKIP_END". SQLite reads both as comments.
+  let skipping = false;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!;
+    if (/^\s*--\s*POSTGRES_SKIP_BEGIN\s*$/i.test(line)) {
+      if (skipping) throw new Error("POSTGRES_SKIP_BEGIN is already open");
+      skipping = true;
+      continue;
+    }
+    if (/^\s*--\s*POSTGRES_SKIP_END\s*$/i.test(line)) {
+      if (!skipping) throw new Error("POSTGRES_SKIP_END has no matching POSTGRES_SKIP_BEGIN");
+      skipping = false;
+      continue;
+    }
+    if (skipping) continue;
     const postgresOnly = /^\s*--\s*POSTGRES_ONLY:\s*(.+)$/i.exec(line);
     if (postgresOnly) {
       output.push(postgresOnly[1]!);
@@ -98,6 +112,7 @@ export function compileSqliteMigrationForPostgres(source: string): CompiledPostg
     output.push(compileTrigger(triggerLines.join("\n")));
     triggerCount += 1;
   }
+  if (skipping) throw new Error("POSTGRES_SKIP_BEGIN has no matching POSTGRES_SKIP_END");
   let sql = output.join("\n");
   sql = sql.replace(/\bINSERT\s+OR\s+IGNORE\s+INTO\b/gi, "INSERT INTO");
   sql = sql.replace(/(\b[a-z_][a-z0-9_]*_(?:minor|bytes)\s+)INTEGER\b/gi, "$1BIGINT");

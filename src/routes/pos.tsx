@@ -1,5 +1,6 @@
 import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { PhotoCredit } from "@/components/app/PhotoCredit";
 import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charge";
 import { DeliveryChargeFields } from "@/delivery/DeliveryChargeFields";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -147,7 +148,39 @@ async function digestOrder(order: TransactionOrder) {
 }
 
 function ScopedPOS() {
-  const { activeTenantId, branchId, currentUser } = useAppContext();
+  const {
+    activeTenantId,
+    branchId,
+    currentUser,
+    isAllBranches,
+    switchableBranchRecords,
+    setBranchScope,
+  } = useAppContext();
+  if (isAllBranches) {
+    return (
+      <AppShell title="Point of sale">
+        <section className="mx-auto max-w-lg space-y-4 p-6">
+          <h1 className="text-lg font-semibold">Choose the branch for this sale</h1>
+          <p className="text-sm text-muted-foreground">
+            All Branches is for oversight. Select a restaurant branch before opening the till. Any
+            saved cart stays with its original branch.
+          </p>
+          <div className="grid gap-2">
+            {switchableBranchRecords.map((candidate) => (
+              <button
+                key={candidate.id}
+                type="button"
+                className="rounded-md border border-border bg-card px-4 py-3 text-left font-medium hover:bg-secondary"
+                onClick={() => setBranchScope({ type: "BRANCH", branchId: candidate.id })}
+              >
+                {candidate.name}
+              </button>
+            ))}
+          </div>
+        </section>
+      </AppShell>
+    );
+  }
   return (
     <POS
       key={`${activeTenantId}:${branchId}:${currentUser.id}:${currentUser.deviceId ?? "account"}`}
@@ -276,7 +309,7 @@ function POS() {
         !outcome &&
         kind !== "warning" &&
         current &&
-        ["placed", "saved", "failed"].includes(current.kind)
+        ["placed", "saved", "failed", "uncertain"].includes(current.kind)
       ) {
         return current;
       }
@@ -374,7 +407,14 @@ function POS() {
     activeMutationCount,
     offlineReplayInProgress,
     offlineStorageAvailable,
+    pendingPosCommand,
+    checkPendingPosCommand,
+    acknowledgePendingPosCommand,
+    completePendingPosCommand,
   } = useTransactionEngine();
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const [confirmedCommand, setConfirmedCommand] = useState<string | null>(null);
+  const [checkingCommand, setCheckingCommand] = useState(false);
   const {
     profile,
     configurationError,
@@ -875,9 +915,11 @@ function POS() {
       ? `${selectedChannel?.displayName ?? "Online"} channel order`
       : selectedChannel?.channelType === "TAKEAWAY"
         ? "Take away order"
-        : selectedTableNo
-          ? `Table ${selectedTableNo} selected`
-          : "Select table when sending to kitchen";
+        : !selectedChannel?.requiresTable
+          ? `${selectedChannel?.displayName ?? "Configured channel"} order`
+          : selectedTableNo
+            ? `Table ${selectedTableNo} selected`
+            : "Select table when sending to kitchen";
 
   const buildPrintOrder = (tableNo = orderTable): OrderForPrint => ({
     orderId: currentOrderNumber,
@@ -973,7 +1015,7 @@ function POS() {
     return {
       tenantId: activeTenantId,
       branchId,
-      branch,
+      branch: branchRecord.name,
       ...(tableNo ? { table: tableNo } : {}),
       ...linkedOrderCustomer(
         linkedCustomer,
@@ -1025,6 +1067,18 @@ function POS() {
     message = "Ready for the next POS order.",
     noticeType: "idle" | "success" | "warning" = "idle",
   ) => {
+    // Retire a confirmed command only after its old draft cannot be restored on reload.
+    const cleared = writePosDraft(draftKey, {
+      lines: {},
+      itemNotes: {},
+      kitchenNote: "",
+      activeOrderId: null,
+      selectedTableNo: null,
+      orderSource: preferredChannelId || orderSource,
+      customerId: null,
+      savedAt: Date.now(),
+    });
+    if (cleared) completePendingPosCommand();
     setActiveOrderId(null);
     setShowAllActiveOrders(false);
     setActiveOrderFilterNotice("");
@@ -1060,8 +1114,12 @@ function POS() {
       draft,
       targetStatus,
     });
-    const order = activeOrder?.id
-      ? result?.state.orders.find((candidate) => candidate.id === activeOrder.id)
+    const returnedId =
+      result && "orderId" in result && typeof result.orderId === "string"
+        ? result.orderId
+        : activeOrder?.id;
+    const order = returnedId
+      ? result?.state.orders.find((candidate) => candidate.id === returnedId)
       : result?.state.orders.find((candidate) => !knownOrderIds.has(candidate.id));
     if (!order) throw new Error("Server did not return the active order");
     return order.id;
@@ -1145,45 +1203,26 @@ function POS() {
         printResult: null,
       };
     }
-    if (!profile && !printBypass) {
-      throw new Error(
-        `Kitchen routing is unavailable: ${configurationError ?? "configure a KDS or printer route first"}.`,
-      );
-    }
-    if (profile && !printBypass) {
-      const preflight = SerametPrintService.createProductionTicketJobs(
-        profile,
-        { ...buildPrintOrder(tableNo), lines: previewLines },
-        printJobs,
-        amendmentType,
-      );
-      const physicalJobs = preflight.jobs.filter((job) => job.printerId !== "KDS-DISPLAY");
-      if (
-        !preflight.jobs.length ||
-        preflight.jobs.some((job) => job.printerId === "UNASSIGNED") ||
-        (physicalJobs.length > 0 && !bridgeConfigReady(bridgeConfig))
-      ) {
-        throw new Error(
-          "Kitchen dispatch requires a configured printer/KDS route and an installed " +
-            "print bridge for physical jobs. Check Printers & Devices before dispatching.",
-        );
-      }
-    }
-
     const resultState = await mutateTransaction("upsertAndSendKitchen", {
       ...(activeOrder?.id ? { orderId: activeOrder.id } : {}),
       draft,
       ...(appOrder ? { appOrder } : {}),
     });
-    kitchenOrderAcceptedRef.current = true;
     if (resultState && "offline" in resultState && resultState.offline) {
-      throw new Error(
-        "You're offline, so the kitchen hasn't got this order yet. Don't send it " +
-          "again; check it in Printers when you're back online.",
+      clearCurrentOrder(
+        "Order queued offline. Do not ring it again; check synchronization.",
+        "warning",
       );
+      showOrderIsland("warning", "Queued offline · kitchen not confirmed");
+      return null;
     }
-    const authoritativeOrder = activeOrder?.id
-      ? resultState?.state.orders.find((candidate) => candidate.id === activeOrder.id)
+    kitchenOrderAcceptedRef.current = true;
+    const returnedId =
+      resultState && "orderId" in resultState && typeof resultState.orderId === "string"
+        ? resultState.orderId
+        : activeOrder?.id;
+    const authoritativeOrder = returnedId
+      ? resultState?.state.orders.find((candidate) => candidate.id === returnedId)
       : resultState?.state.orders.find((candidate) => !knownOrderIds.has(candidate.id));
     if (!authoritativeOrder || !resultState?.state) {
       throw new Error(
@@ -1234,6 +1273,33 @@ function POS() {
     if (!obligations.length) {
       throw new Error("The kitchen ticket wasn't created. Check Printers before sending again.");
     }
+    // Printer routing is checked only after authoritative order acceptance.
+    // Leave durable obligations pending if no route is ready; do not claim or lose them.
+    if (!profile && !printBypass) {
+      throw new Error(
+        `Kitchen routing is unavailable: ${configurationError ?? "configure a KDS or printer route first"}.`,
+      );
+    }
+    if (profile && !printBypass) {
+      const preflight = SerametPrintService.createProductionTicketJobs(
+        profile,
+        { ...buildPrintOrder(tableNo), lines: previewLines },
+        printJobs,
+        amendmentType,
+      );
+      const physicalJobs = preflight.jobs.filter((job) => job.printerId !== "KDS-DISPLAY");
+      if (
+        !preflight.jobs.length ||
+        preflight.jobs.some((job) => job.printerId === "UNASSIGNED") ||
+        (physicalJobs.length > 0 && !bridgeConfigReady(bridgeConfig))
+      ) {
+        throw new Error(
+          "Kitchen dispatch requires a configured printer/KDS route and an installed " +
+            "print bridge for physical jobs. Check Printers & Devices before dispatching.",
+        );
+      }
+    }
+
     // Claim the entire multi-station dispatch in one authoritative mutation.
     // A partial claim could strand one station in CLAIMED if another station
     // conflicts before any printer handoff, so this is intentionally all-or-none.
@@ -1404,10 +1470,18 @@ function POS() {
         }
       } catch (error) {
         if (kitchenOrderAcceptedRef.current) {
-          showOrderIsland("saved", "In Orders · check the ticket in Printers");
+          // Keep the authoritative saved outcome; a second warning notice would replace it.
+          clearCurrentOrder(IDLE_PRINT_NOTICE);
+          showOrderIsland("saved", "In Orders · notify the kitchen and check Printers");
         } else {
           const reason = kitchenFailureReason(error);
-          showOrderIsland("failed", reason.text, reason.printer);
+          showOrderIsland(
+            /unconfirmed|previous order|could not be confirmed/i.test(reason.text)
+              ? "uncertain"
+              : "failed",
+            reason.text,
+            reason.printer,
+          );
         }
       }
     });
@@ -1430,11 +1504,20 @@ function POS() {
       return;
     }
     setBillConfirmOpen(false);
+    let billAccepted = false;
     try {
       const billed = await mutateTransaction("requestBillWithDraft", {
         orderId: activeOrder.id,
         draft: buildTransactionDraft(),
       });
+      if ("offline" in billed && billed.offline) {
+        clearCurrentOrder(
+          "Billing queued offline. Check synchronization before collecting payment.",
+          "warning",
+        );
+        return;
+      }
+      billAccepted = true;
       const invoice = billed.state.bills.find((bill) => bill.orderIds.includes(activeOrder.id));
       if (!invoice) throw new Error("The invoice isn't available yet. Check Invoices.");
       if (printBill) {
@@ -1458,8 +1541,14 @@ function POS() {
       }
       clearCurrentOrder(`${invoice.id} is in Invoices as unpaid.`, "success");
     } catch (error) {
-      setPrintNotice(cashierErrorMessage(error, "Couldn't bill this order. Try again."));
-      setPrintNoticeType("warning");
+      if (billAccepted) {
+        clearCurrentOrder("Bill saved. Check Invoices before retrying or printing.", "warning");
+      } else {
+        setPrintNotice(
+          cashierErrorMessage(error, "Couldn't confirm billing. Check the previous order."),
+        );
+        setPrintNoticeType("warning");
+      }
     } finally {
       orderActionRef.current = false;
       setOrderActionBusy(false);
@@ -1584,6 +1673,72 @@ function POS() {
           </div>
         </div>
 
+        {pendingPosCommand && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm"
+          >
+            <div className="min-w-0 flex-1">
+              <strong>Previous order awaiting confirmation.</strong>{" "}
+              {recoveryMessage ||
+                "Retry only the identical cart, or check whether it was already saved."}
+            </div>
+            <button
+              type="button"
+              disabled={checkingCommand || orderActionBusy}
+              className="rounded-md border px-3 py-2 font-semibold"
+              onClick={async () => {
+                setCheckingCommand(true);
+                setConfirmedCommand(null);
+                try {
+                  const result = await checkPendingPosCommand();
+                  if (result.outcome === "COMMITTED" && "key" in result && result.key) {
+                    setConfirmedCommand(result.key);
+                    setRecoveryMessage(
+                      `Order ${result.orderId ?? "reference"} is already saved. Review Orders or Invoices; do not recreate it.`,
+                    );
+                  } else {
+                    setRecoveryMessage(
+                      "No committed record confirmed yet. Retry only the identical cart; ask a manager if it has changed.",
+                    );
+                  }
+                } catch (error) {
+                  setRecoveryMessage(
+                    cashierErrorMessage(error, "Unable to check the previous order."),
+                  );
+                } finally {
+                  setCheckingCommand(false);
+                }
+              }}
+            >
+              Check previous order
+            </button>
+            {confirmedCommand === pendingPosCommand.key && (
+              <button
+                type="button"
+                disabled={checkingCommand || orderActionBusy}
+                className="rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground"
+                onClick={async () => {
+                  setCheckingCommand(true);
+                  try {
+                    await acknowledgePendingPosCommand(pendingPosCommand.key);
+                    clearCurrentOrder("Previous order confirmed saved. Cart cleared.", "success");
+                    setRecoveryMessage("");
+                    setConfirmedCommand(null);
+                  } catch (error) {
+                    setRecoveryMessage(
+                      cashierErrorMessage(error, "Previous order still needs review."),
+                    );
+                  } finally {
+                    setCheckingCommand(false);
+                  }
+                }}
+              >
+                Acknowledge saved order and clear cart
+              </button>
+            )}
+          </div>
+        )}
         {printBypass && (
           <div
             role="status"
@@ -2136,6 +2291,7 @@ function POS() {
                           </span>
                         )}
                       </div>
+                      <PhotoCredit credit={p.imageCredit} />
                       <div className="min-w-0 px-0.5">
                         <div className="truncate text-[11px] text-muted-foreground">
                           {p.category}

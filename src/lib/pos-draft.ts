@@ -59,8 +59,10 @@ export function writePosDraft(key: string, value: PosDraft) {
         ...(value.orderBaseline ? { orderBaseline: value.orderBaseline } : {}),
       }),
     );
+    return true;
   } catch {
     /* A storage-denied browser can keep the mounted in-memory draft. */
+    return false;
   }
 }
 export function clearPosDrafts() {

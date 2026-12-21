@@ -25,6 +25,7 @@ function PosLoginPage() {
   const [identifier, setIdentifier] = useState("");
   const [pin, setPin] = useState("");
   const [mustChangePin, setMustChangePin] = useState(false);
+  const [newPinLength, setNewPinLength] = useState<4 | 6 | undefined>(undefined);
   const [replacementPin, setReplacementPin] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
@@ -34,8 +35,15 @@ function PosLoginPage() {
   const administratorLinkRef = useRef<HTMLAnchorElement>(null);
   const deviceContextRef = useRef("");
   const submittingRef = useRef(false);
-  const requiredLength = startup?.policy?.pinLength ?? 6;
   const deviceReady = startup?.state === "ACTIVE" && Boolean(startup.device) && !startupPending;
+  // A device that isn't a till doesn't know the business yet, so it can't know the PIN
+  // length. It accepts either supported length and lets the server check the PIN.
+  const anyDevice = !startupPending && startup?.state === "UNREGISTERED";
+  const pinLengths = startup?.policy?.pinLength ? [startup.policy.pinLength] : [4, 6];
+  const requiredLength = Math.max(...pinLengths);
+  const pinComplete = pinLengths.includes(pin.length);
+  const pinLengthLabel = pinLengths.join(" or ");
+  const replacementLength = newPinLength ?? requiredLength;
   const entryDisabled =
     busy || startupPending || (!deviceReady && (!online || startup?.state !== "UNREGISTERED"));
   const connectionVerified = online && Boolean(startup);
@@ -63,7 +71,8 @@ function PosLoginPage() {
       }
       deviceContextRef.current = nextDeviceContext;
       setStartup(result);
-      if (result.state !== "ACTIVE") setMessage(deviceMessage(result.state));
+      if (result.state !== "ACTIVE" && result.state !== "UNREGISTERED")
+        setMessage(deviceMessage(result.state));
     } catch {
       if (!controller.signal.aborted && startupRequest.current === controller)
         setMessage("Cannot connect. Try again.");
@@ -89,19 +98,14 @@ function PosLoginPage() {
 
   const submit = useCallback(async () => {
     if (submittingRef.current || entryDisabled) return;
-    if (!deviceReady) {
-      setPin("");
-      setMessage(NOT_A_TILL);
-      administratorLinkRef.current?.focus();
-      return;
-    }
+    if (!deviceReady && !anyDevice) return;
     if (!identifier.trim()) {
       setMessage("Enter your email or employee code.");
       identifierRef.current?.focus();
       return;
     }
-    if (pin.length !== requiredLength) {
-      setMessage(`Enter your ${requiredLength}-digit PIN.`);
+    if (!pinComplete) {
+      setMessage(`Enter your ${pinLengthLabel}-digit PIN.`);
       return;
     }
     if (!online) {
@@ -115,6 +119,7 @@ function PosLoginPage() {
       const result = await employeePinLogin(identifier, pin);
       if (result.mustChangePin) {
         clearInteractiveSignIn();
+        setNewPinLength(result.pinLength);
         setMustChangePin(true);
         return;
       }
@@ -129,7 +134,7 @@ function PosLoginPage() {
       submittingRef.current = false;
       setBusy(false);
     }
-  }, [deviceReady, entryDisabled, identifier, online, pin, requiredLength]);
+  }, [anyDevice, deviceReady, entryDisabled, identifier, online, pin, pinComplete, pinLengthLabel]);
 
   useEffect(() => {
     void load();
@@ -152,14 +157,14 @@ function PosLoginPage() {
       if (/^\d$/.test(event.key)) appendDigit(event.key);
       if (event.key === "Backspace") setPin((current) => current.slice(0, -1));
       if (event.key === "Escape") setPin("");
-      if (event.key === "Enter" && pin.length === requiredLength) {
+      if (event.key === "Enter" && pinComplete) {
         event.preventDefault();
         void submit();
       }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [appendDigit, entryDisabled, mustChangePin, pin.length, requiredLength, submit]);
+  }, [appendDigit, entryDisabled, mustChangePin, pinComplete, submit]);
 
   const maskedPin = useMemo(
     () => Array.from({ length: requiredLength }, (_, index) => index < pin.length),
@@ -229,8 +234,8 @@ function PosLoginPage() {
               inputMode="numeric"
               autoComplete="new-password"
               required
-              minLength={requiredLength}
-              maxLength={requiredLength}
+              minLength={replacementLength}
+              maxLength={replacementLength}
               className="h-12 rounded-md border border-input bg-background px-3"
               value={replacementPin}
               onChange={(event) => setReplacementPin(event.target.value.replace(/\D/g, ""))}
@@ -243,8 +248,8 @@ function PosLoginPage() {
               inputMode="numeric"
               autoComplete="new-password"
               required
-              minLength={requiredLength}
-              maxLength={requiredLength}
+              minLength={replacementLength}
+              maxLength={replacementLength}
               className="h-12 rounded-md border border-input bg-background px-3"
               value={confirmation}
               onChange={(event) => setConfirmation(event.target.value.replace(/\D/g, ""))}
@@ -258,7 +263,7 @@ function PosLoginPage() {
           <button
             type="submit"
             disabled={
-              busy || replacementPin.length !== requiredLength || confirmation !== replacementPin
+              busy || replacementPin.length !== replacementLength || confirmation !== replacementPin
             }
             className="h-12 rounded-md bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-50"
           >
@@ -316,10 +321,12 @@ function PosLoginPage() {
                   <p>
                     {startupPending
                       ? "Connecting to Seramet..."
-                      : message ||
-                        (startup
-                          ? deviceMessage(startup.state)
-                          : "Sign in is temporarily unavailable.")}
+                      : anyDevice
+                        ? ANY_DEVICE_NOTE
+                        : message ||
+                          (startup
+                            ? deviceMessage(startup.state)
+                            : "Sign in is temporarily unavailable.")}
                   </p>
                   <button
                     type="button"
@@ -423,7 +430,7 @@ function PosLoginPage() {
                 />
               </div>
               {/* On a phone the panel above is off screen, so this reason shows here too. */}
-              {message && (deviceReady || message === NOT_A_TILL) ? (
+              {message && (deviceReady || anyDevice) ? (
                 <p
                   role="alert"
                   className="mt-5 rounded-md bg-danger-soft px-3 py-2 text-center text-sm text-danger"
@@ -434,7 +441,7 @@ function PosLoginPage() {
               <button
                 type="button"
                 onClick={() => void submit()}
-                disabled={entryDisabled || pin.length !== requiredLength}
+                disabled={entryDisabled || !pinComplete}
                 className="mt-5 h-11 w-full rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {busy ? "Signing in..." : "Sign in"}
@@ -497,13 +504,13 @@ function ScreenMessage({
   );
 }
 
-const NOT_A_TILL =
-  "This phone or computer isn't set up as a till yet, so staff PINs don't work on it. Use the restaurant's POS device, or set this one up with the administrator account.";
+const ANY_DEVICE_NOTE =
+  "This device isn't a till. You can still sign in with your email or employee code and PIN. Taking orders and payments needs the restaurant's till.";
 
 function deviceMessage(state: DeviceStartup["state"]) {
   if (state === "LOCKED") return "Device locked. Contact your administrator.";
   if (state === "REVOKED") return "Device access revoked.";
   if (state === "RETIRED") return "Device retired.";
   if (state === "ACTIVATION_PENDING") return "Waiting for device activation.";
-  return "Device not activated.";
+  return ANY_DEVICE_NOTE;
 }

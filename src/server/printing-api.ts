@@ -1,3 +1,4 @@
+import { templateSchema } from "@/printing/template-rows";
 import { z } from "zod";
 import {
   authenticateSerametRequest,
@@ -33,6 +34,7 @@ import { pairableBridgeId } from "@/lib/print-bridge-client-config";
 import { invalidateAuthoritativeConfiguration } from "@/server/database/authoritative-configuration";
 import {
   normalizeReceiptPayment,
+  readReceiptContact,
   receiptPaymentLines,
   receiptPaymentMethods,
   type ReceiptPaymentDetails,
@@ -786,7 +788,7 @@ export async function handlePrintingApi(
     return respond(await readReceiptLogos(db, actor.tenantId, actor.branchId));
   }
   if (url.pathname === "/api/seramet/printing/receipt-payment" && request.method === "PUT") {
-    // How customers pay this branch by M-Pesa, printed under the address and phone on
+    // How customers pay this branch by M-Pesa, printed below the grand total on
     // receipts, bills and invoices. Also a setup step, so whoever may run setup can set it.
     requireFullAuthentication(actor);
     if (
@@ -797,14 +799,53 @@ export async function handlePrintingApi(
     const parsedInput = z
       .object({
         branchId: z.string().min(1).optional(),
+        contact: z
+          .object({
+            templates: templateSchema.optional(),
+            typography: z
+              .object({
+                family: z.enum(["Roboto", "Classic"]),
+                size: z.enum(["small", "normal", "large"]),
+                spacing: z.union([z.literal(1), z.literal(1.5), z.literal(2)]),
+              })
+              .strict()
+              .optional(),
+            location: z
+              .string()
+              .trim()
+              .max(120)
+              .regex(/^[^\p{Cc}]*$/u),
+            phone: z
+              .string()
+              .trim()
+              .max(40)
+              .regex(/^[^\p{Cc}]*$/u),
+            socials: z
+              .array(
+                z
+                  .string()
+                  .trim()
+                  .min(1)
+                  .max(64)
+                  .regex(/^[^\p{Cc}]*$/u),
+              )
+              .max(3),
+          })
+          .strict()
+          .optional(),
         method: z.enum(["NONE", ...receiptPaymentMethods]),
         number: z.string().max(40).optional(),
         accountNumber: z.string().max(40).optional(),
       })
       .strict()
-      .safeParse(await parse(request));
+      .safeParse(await parse(request, 100000));
     if (!parsedInput.success)
-      throw new SerametHttpError(400, "Choose how customers pay you by M-Pesa.");
+      throw new SerametHttpError(
+        400,
+        parsedInput.error.issues.some((i) => i.path.includes("templates"))
+          ? "Invalid print template rows."
+          : "Choose how customers pay you by M-Pesa.",
+      );
     const input = parsedInput.data;
     const branchId = input.branchId ?? actor.branchId;
     if (
@@ -828,6 +869,14 @@ export async function handlePrintingApi(
       metadata?: Record<string, unknown>;
     };
     const { receiptPayment: before, ...otherMetadata } = branchPayload.metadata ?? {};
+    const previousContact = otherMetadata["receiptContact"];
+    if (input.contact)
+      otherMetadata["receiptContact"] = {
+        ...input.contact,
+        templates: input.contact.templates ?? readReceiptContact(branchPayload.metadata).templates,
+        typography:
+          input.contact.typography ?? readReceiptContact(branchPayload.metadata).typography,
+      };
     await db.batch([
       db.prepare("UPDATE branches SET payload_json=? WHERE tenant_id=? AND id=?").bind(
         JSON.stringify({
@@ -843,7 +892,13 @@ export async function handlePrintingApi(
         `RECEIPT-PAYMENT:${crypto.randomUUID()}`,
         "RECEIPT_PAYMENT_SET",
         `Branch ${branchId}: ${details ? receiptPaymentLines(details).join(", ") : "removed"}`,
-        { before: before ?? null, after: details ?? null },
+        {
+          before: before ?? null,
+          after: details ?? null,
+          ...(input.contact
+            ? { previousContact: previousContact ?? null, contact: input.contact }
+            : {}),
+        },
       ),
     ]);
     await invalidateAuthoritativeConfiguration(db, actor.tenantId);
@@ -1205,6 +1260,16 @@ export async function handlePrintingApi(
   const hasRaster = [profile, fallbackProfile].some((p) => p?.renderingMode === "RASTER_ESC_POS");
   // Raster printers print the approved typeset layout when the document has one.
   const typeset = hasRaster && rich?.paper === printer.paperWidth ? rich : undefined;
+  // Preserve connected text-mode table edges. Raster printers space the glyphs instead.
+  if (!hasRaster && rich?.typography && rich.typography.spacing > 1) {
+    content = content
+      .split("\n")
+      .map((line, i, lines) => {
+        const next = lines[i + 1];
+        return line && next && !(/^[+|]/.test(line) && /^[+|]/.test(next)) ? line + "\n" : line;
+      })
+      .join("\n");
+  }
   const version = typeset ? 3 : hasRaster ? 2 : 1;
   if (hasRaster && fallback && fallback.paperWidth !== printer.paperWidth)
     throw new SerametHttpError(400, "Raster fallback requires the same paper profile");

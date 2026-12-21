@@ -133,6 +133,26 @@ Next code candidates (not started; each needs its own design and tests):
 2. Cut per-request identity overhead (session, identity facts, configuration revision and the
    per-minute schema check are separate statements).
 
+## 2026-12-18: background work (#360)
+
+Measured in production `pg_stat_statements`, 12:45 to 13:05 UTC with nobody using the app:
+about 510 statements in 20 minutes (~37k/day), nearly all from the scheduler and its jobs.
+Hyperdrive also counts reads it answers from its cache, so Cloudflare's figure is higher.
+
+| Change                                                                                                          | Saving (estimate)                          |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Job bookkeeping writes on `worker_jobs` use `runStandalone` (one autocommitted statement, no `BEGIN`/`COMMIT`). | ~4 per job, ~5k/day                        |
+| Rate-limit check is one `INSERT … RETURNING` statement.                                                         | 3 per rate-limited request                 |
+| End-of-day summary check rests 20 h per branch after its summary is queued.                                     | ~480 of 576 jobs/day                       |
+| Six hourly recalculations run every 6 h for a restaurant quiet for 24 h.                                        | up to 5 of 6 runs/day per quiet restaurant |
+
+## 2026-12-18: opening the app and order alerts
+
+| Change                                                                                                                                                                                                                                                                                                      | Saving (estimate)                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Opening the app no longer asks `/api/seramet/health/operational` first in production builds ([app-context.tsx](../src/lib/app-context.tsx)); every API request already refuses a missing database or wrong schema, and the probe is read only to explain a server failure. Development builds still ask it. | 2 database queries and one request per app open or reload                                 |
+| Marketplace order alerts re-read on a live `transactions` event (one read per burst, 1 s later) and on the app's fallback refresh; the timer is a 1-minute backstop instead of 15 s ([marketplace-attention-watch.ts](../src/hooks/marketplace-attention-watch.ts)).                                        | 3 of 4 polls per open screen of staff who manage marketplace orders, each several queries |
+
 ## Open items (owner decisions)
 
 See TD-312-hourly-recalculations, TD-312-summary-dispatch and PRR-312-hyperdrive-budget in the

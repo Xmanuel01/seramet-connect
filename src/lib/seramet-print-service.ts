@@ -1,3 +1,5 @@
+import { textRows, richRows, type TemplateKey } from "@/printing/template-rows";
+import { defaultTypography } from "@/printing/receipt-payment";
 import { activeLocale, activeCurrency } from "@/lib/currency";
 import { parseMajorAmount, formatMinor, minorDigits } from "@/payments/money";
 import {
@@ -78,7 +80,8 @@ export type BranchPrintIdentity = {
   email: string;
   pin: string;
   tillNumber: string;
-  /** M-Pesa payment lines for the header: till, paybill and account, or Pochi la Biashara. */
+  receiptContact?: import("@/printing/receipt-payment").ReceiptContact;
+  /** M-Pesa payment lines below the total: till, paybill and account, or Pochi la Biashara. */
   payTo?: string[];
   bankName: string;
   bankAccountName: string;
@@ -1066,8 +1069,58 @@ function createJob({
   amendmentType?: PrintJob["amendmentType"];
   duplicateKey?: string;
 }): PrintJob {
-  const content = typeof rendered === "string" ? rendered : rendered.content;
-  const rich = typeof rendered === "string" ? undefined : rendered.rich;
+  let content = typeof rendered === "string" ? rendered : rendered.content;
+  const rich =
+    typeof rendered === "string" || !rendered.rich
+      ? undefined
+      : {
+          ...rendered.rich,
+          typography: profile.printIdentity.receiptContact?.typography ?? defaultTypography,
+        };
+  const layout = profile.printIdentity.receiptContact?.templates?.[documentType as TemplateKey];
+  if (
+    layout &&
+    kitchenDelivery !== "KDS_DISPLAY" &&
+    resolution.destination !== "KDS" &&
+    (layout.top.length || layout.bottom.length)
+  ) {
+    const customer =
+      documentType === "BILL" || documentType === "RECEIPT" || documentType === "INVOICE";
+    const paper =
+      rich?.paper ?? (customer ? profile.templateSettings[documentType].width : undefined);
+    const width =
+      paper === "A4"
+        ? 78
+        : paper === "58mm"
+          ? 32
+          : paper === "80mm"
+            ? 42
+            : productionTicketWidth(profile, documentType);
+    const values = {
+      Branch: profile.printIdentity.branchName,
+      Reference:
+        (documentType === "RECEIPT"
+          ? order.receiptNumber
+          : customer
+            ? order.invoiceNumber
+            : undefined) || order.orderId,
+      Type: order.orderType,
+      Table: order.table,
+      "Requested by": order.requestedBy,
+      Date: approvedDateTime(order.createdAt, profile.printIdentity.timeZone).date,
+    };
+    content = [
+      ...textRows(layout.top, values, width),
+      content,
+      ...textRows(layout.bottom, values, width),
+    ].join("\n");
+    if (rich)
+      rich.blocks = [
+        ...richRows(layout.top, values),
+        ...rich.blocks,
+        ...richRows(layout.bottom, values),
+      ];
+  }
   const assignedPrinter =
     resolution.routeMode === "fallback" ? resolution.fallbackPrinter : resolution.printer;
   const isKdsTicket = resolution.destination === "KDS" || documentType === "KDS_TICKET";
@@ -1299,6 +1352,7 @@ function renderApprovedOrderTicket(
       station,
       status: amendmentType,
       orderNumber: cleanOrderId(order.orderId),
+      orderType: set(order.orderType),
       date: issued.date,
       time: issued.time,
       customer: ticketCustomer(order),
@@ -1339,8 +1393,9 @@ function renderApprovedCustomerDocument(
     : identity.receiptBrand;
   const business = {
     name: set(brand) ?? identity.businessName,
-    ...(set(identity.address) ? { address: set(identity.address) } : {}),
-    ...(set(identity.phone) ? { phone: set(identity.phone) } : {}),
+    address: set(identity.receiptContact?.location) ?? set(identity.address),
+    socials: identity.receiptContact?.socials,
+    phone: set(identity.receiptContact?.phone) ?? set(identity.phone),
     ...(identity.payTo?.length ? { payTo: identity.payTo } : {}),
   };
   const issued = approvedDateTime(order.createdAt, identity.timeZone);
@@ -1469,7 +1524,7 @@ function renderApprovedCustomerDocument(
   const bank = [identity.bankName, identity.bankAccountName, identity.bankAccountNumber]
     .map(set)
     .filter((value): value is string => Boolean(value));
-  // Instructions that only repeat the till, or the M-Pesa details in the header, are dropped.
+  // Instructions that only repeat the till, or the M-Pesa details below the total, are dropped.
   const headerNumbers = (identity.payTo ?? []).flatMap(
     (line) => line.match(/\d[\d ]{3,}\d/g) ?? [],
   );
@@ -1684,6 +1739,7 @@ function renderCustomerDocument(
     ),
     thermalItems(order.lines, width, true, money, false, documentType === "INVOICE"),
     thermalTotals(order, template, width, money),
+    ...(identity.payTo ?? []).flatMap((line) => wrap(line, width)),
     settlementBanner,
     ...paymentRows,
     ...loyaltyRows,
@@ -1720,8 +1776,9 @@ function renderTableDocument(
     ]
       .filter(Boolean)
       .join(", "),
-    address: set(identity.address),
-    phone: set(identity.phone),
+    address: set(identity.receiptContact?.location) ?? set(identity.address),
+    socials: identity.receiptContact?.socials,
+    phone: set(identity.receiptContact?.phone) ?? set(identity.phone),
     email: set(identity.email),
     taxPin: set(identity.pin),
   };
@@ -1811,6 +1868,7 @@ function renderTableDocument(
     return renderTaxInvoice(
       {
         ...common,
+        payTo: identity.payTo,
         // The title follows whether tax was charged, not whether the tax line is shown.
         tax: { vatRegistered: order.tax !== 0, pricesIncludeVat: false },
         client: {
@@ -1823,7 +1881,7 @@ function renderTableDocument(
         ...(till || bank
           ? {
               payment: {
-                ...(till ? { till, account: "" } : {}),
+                ...(till && !identity.payTo?.length ? { till, account: "" } : {}),
                 ...(bank ? { bank } : {}),
                 ...(bankAccount ? { bankAccount } : {}),
               },
@@ -1894,6 +1952,7 @@ function renderA4Invoice(
     ),
     thermalItems(order.lines, width, true, money, false, true),
     thermalTotals(order, template, width, money),
+    ...(identity.payTo ?? []).flatMap((line) => wrap(line, width)),
     thermalBox("PAYMENT INFORMATION", identity.paymentInstructions, width),
     ...centeredLines("THANK YOU", width),
     ...centeredLines("Authorised Signatory", width),
@@ -2012,10 +2071,13 @@ function thermalHeader(
     brand,
     identity.businessName !== brand ? identity.businessName : "",
     branch ? identity.branchName : "",
-    contact ? identity.address : "",
-    contact && identity.phone.trim() && identity.phone.trim() !== "-"
-      ? `Tel: ${identity.phone}`
+    contact ? identity.receiptContact?.location || identity.address : "",
+    contact &&
+    (identity.receiptContact?.phone || identity.phone.trim()) &&
+    (identity.receiptContact?.phone || identity.phone.trim()) !== "-"
+      ? `Tel: ${identity.receiptContact?.phone || identity.phone}`
       : "",
+    ...(contact ? (identity.receiptContact?.socials ?? []) : []),
     contact ? identity.email : "",
     pin && identity.pin.trim() && identity.pin.trim() !== "-" ? `PIN: ${identity.pin}` : "",
   ];

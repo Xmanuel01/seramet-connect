@@ -22,6 +22,7 @@ it("gathers restaurant administration under one Setup entry, without the UI kit"
     "/settings",
     "/seramet-setup",
     "/menu-import",
+    "/menu-images",
     "/seramet-printers",
     "/integrations",
     "/system-health",

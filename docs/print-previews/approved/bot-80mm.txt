@@ -6,6 +6,7 @@ DATE: 21 Nov 2026
 TIME: 3:00 PM
 - - - - - - - - - - - - - - - - - - - - -
 CUSTOMER: Walk-in
+TYPE: Takeaway
 - - - - - - - - - - - - - - - - - - - - -
 1 x Still Water 500ml
 - - - - - - - - - - - - - - - - - - - - -
