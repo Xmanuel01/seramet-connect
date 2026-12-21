@@ -1,10 +1,9 @@
 # Frontend execution routing
 
 `src/lib/hybrid-execution-router.ts` (pure functions, unit-tested in
-`src/local-runtime/local-runtime.unit.test.ts`). **Status: rules implemented and tested; not yet
-called by the POS screens.** Today every screen keeps calling the cloud exactly as before, which
-is the CLOUD_ONLY mode below. Wiring the screens is a Phase 4 item, because switching a live
-restaurant's writes to the till must wait for upload and conflict handling.
+`src/local-runtime/local-runtime.unit.test.ts`). **Status: rules implemented and tested; called by the
+POS screens since 2026-12-20 through `src/lib/hybrid-hub-client.ts`** ([POS on the
+hub](../phase-6/POS_HUB_ROUTING.md)). Branches that are not released stay in CLOUD_ONLY, below.
 
 ## Modes
 

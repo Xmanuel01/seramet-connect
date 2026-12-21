@@ -311,12 +311,10 @@ Keep #353 unchanged and retarget this work to main after that release.
   deployment stage DEVELOPMENT, authority-bearing capabilities and cloud authority leases are
   refused below PILOT, and PILOT needs the owner's named approval
   ([progressive deployment](hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md)).
-- Production is at schema 47 (read-only check 2026-12-20 17:2x UTC: `0047_user_staff_metrics` was
-  applied at 09:07 UTC). The hybrid migrations are renumbered to follow it: Phase 2 0047 → **0048**,
-  Phase 4 0048 → **0049**, Phase 5 0049 → **0050** (`CURRENT_SCHEMA_VERSION` 50). Entries above
-  that name 0047–0049 for the hybrid migrations mean these files. They need an owner-dispatched
-  release after a Postgres staging run (TD-P6-STAGING).
-- Pilot blockers: KI-P6-HUB-NOT-ON-POS, KI-P5-WINDOWS-INSTALLER-UNVERIFIED (on-site till drill).
+- Production is at schema 46 (read-only check 2026-12-20); migrations 0047–0049 need an
+  owner-dispatched release after a Postgres staging run (TD-P6-STAGING).
+- Pilot blockers: KI-P6-HUB-NOT-ON-POS (code done 2026-12-20; real browser and till check open,
+  KI-P6-POS-HUB-BROWSER), KI-P5-WINDOWS-INSTALLER-UNVERIFIED (on-site till drill).
 - Verdict: [not ready for production activation](hybrid/phase-6/READINESS_VERDICT.md).
 
 ### PR-367 — Mobile delivery verification

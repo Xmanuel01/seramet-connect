@@ -126,6 +126,11 @@ export function requestedCapabilities(rollout: PersistedRollout, scope: RolloutS
 export const releasedHybridCapabilities: readonly HybridCapability[] = [
   "cloud-sync",
   "cloud-ingest",
+  // Tills sell through their branch hub (docs/hybrid/phase-6/POS_HUB_ROUTING.md). A tenant can
+  // request it for a branch only at deployment stage PILOT or later (owner approval), and a till
+  // still sells through the hub only while that hub holds the branch's authority lease. Being
+  // effective here never grants execution by itself: it only lets the till look for its hub.
+  "offline-sales",
 ];
 
 /** No phase-one adapter is shipped. Later phases register their certified adapters
