@@ -1,6 +1,7 @@
 import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { Link } from "@tanstack/react-router";
-import { Btn, Metric, Panel, PanelHead, TD, TH } from "@/components/app/ui";
+import { Btn, buttonClass, Metric, Panel, PanelHead, TD, TH } from "@/components/app/ui";
+import { canAccessPath } from "@/platform/module-access-registry";
 import { useAppContext } from "@/lib/app-context";
 import {
   configuredTenantCurrency,
@@ -12,7 +13,7 @@ import {
 import { useManagementIntelligence } from "@/management/use-management-intelligence";
 
 export function SupplierPerformancePanel() {
-  const { activeTenantId, branchLabel, platformState } = useAppContext();
+  const { activeTenantId, branchLabel, platformState, moduleAccess } = useAppContext();
   const management = useManagementIntelligence();
   const suppliers = management.control?.suppliers ?? [];
   const currency =
@@ -41,9 +42,11 @@ export function SupplierPerformancePanel() {
     <>
       <div className="mb-3 flex flex-wrap justify-end gap-2">
         <>
-          <Link to="/supplier-bills">
-            <Btn>Supplier bills</Btn>
-          </Link>
+          {canAccessPath(moduleAccess, "/supplier-bills") && (
+            <Link to="/supplier-bills" className={buttonClass()}>
+              Supplier bills
+            </Link>
+          )}
           <Btn onClick={() => void management.refresh()}>Refresh</Btn>
         </>
       </div>

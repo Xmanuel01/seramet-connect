@@ -93,6 +93,7 @@ test("bulk progress excludes failures and retries only the failed searches", asy
     imageUrl: null,
   }));
   const retried: string[] = [];
+  let reads = 0;
   const reset = new Date(Date.now() + 3600000).toISOString();
   await page.route("**/api/seramet/menu-images?*", async (route) => {
     if (route.request().method() === "POST") {
@@ -101,6 +102,7 @@ test("bulk progress excludes failures and retries only the failed searches", asy
       retried.push(...body.ids);
       return route.fulfill({ status: 202, json: { ids: body.ids } });
     }
+    reads++;
     const searches = items.map(({ id }, index) => ({
       id,
       item_id: id,
@@ -123,6 +125,11 @@ test("bulk progress excludes failures and retries only the failed searches", asy
   });
   await page.goto("/menu-images");
   await expect(page.getByText("Completed: 10/336")).toBeVisible();
+  const initial = reads;
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  expect(reads).toBe(initial + 1);
   await expect(page.getByRole("progressbar")).toHaveAttribute("value", "10");
   await expect(page.getByRole("button", { name: "Generate Images (326)" })).toBeEnabled();
   await page.getByRole("button", { name: "Retry failed" }).click();

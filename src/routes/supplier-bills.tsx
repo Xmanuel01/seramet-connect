@@ -3,7 +3,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { FilePlus2, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { Btn, buttonClass, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { canAccessPath } from "@/platform/module-access-registry";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -20,7 +21,7 @@ export const Route = createFileRoute("/supplier-bills")({
 });
 
 function SupplierBills() {
-  const { branchId, branchLabel, currency } = useAppContext();
+  const { branchId, branchLabel, currency, moduleAccess } = useAppContext();
   const { persistenceMode } = useTransactionEngine();
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
@@ -84,9 +85,11 @@ function SupplierBills() {
       subtitle={branchLabel}
       actions={
         <>
-          <Link to="/receiving">
-            <Btn>Receiving</Btn>
-          </Link>
+          {canAccessPath(moduleAccess, "/receiving") && (
+            <Link to="/receiving" className={buttonClass()}>
+              Receiving
+            </Link>
+          )}
           <Btn disabled={!authoritative} onClick={() => void control.refresh()}>
             <RefreshCw className="h-4 w-4" /> Refresh
           </Btn>

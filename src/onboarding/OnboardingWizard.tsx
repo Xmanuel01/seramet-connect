@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, InfoTip, Panel } from "@/components/app/ui";
 import { useAppContext } from "@/lib/app-context";
+import { barScreenEnabled } from "@/kitchen/kds-availability";
+import { permissions } from "@/platform/permissions";
 import {
   ONBOARDING_REVIEW_STEP,
   ONBOARDING_STEP_COUNT,
@@ -46,7 +48,8 @@ const kitchenRoles: Record<string, StationPreset["stationType"][]> = {
 };
 
 export function OnboardingWizard({ centre }: { centre: Centre }) {
-  const { activeTenantId, branchId, platformState, refreshConfiguration } = useAppContext();
+  const { activeTenantId, branchId, platformState, refreshConfiguration, hasPermission } =
+    useAppContext();
   const state = centre.onboarding!;
   const step = state.currentStep;
   const stepId = onboardingStep(step)?.id ?? "review";
@@ -118,8 +121,12 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
   const [stationCodes, setStationCodes] = useState<string[]>([]);
   const [customStations, setCustomStations] = useState<StationPreset[]>([]);
   // Tills can't send orders to the kitchen until the branch chooses this.
-  const savedKitchenMode = platformState.branches.find((item) => item.id === onboardingBranchId)
-    ?.metadata["kitchenMode"] as KitchenOperatingMode | undefined;
+  const branchMetadata = platformState.branches.find(
+    (item) => item.tenantId === activeTenantId && item.id === onboardingBranchId,
+  )?.metadata;
+  const savedKitchenMode = branchMetadata?.["kitchenMode"] as KitchenOperatingMode | undefined;
+  const [barDraft, setBarDraft] = useState<boolean>();
+  const barScreen = barDraft ?? barScreenEnabled(branchMetadata);
   const [kitchenMode, setKitchenMode] = useState<KitchenOperatingMode>(
     savedKitchenMode ?? "KDS_ONLY",
   );
@@ -171,6 +178,14 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
   const stationSuggestions = preset.stations.filter(
     (station) => !branchStations.some((row) => text(row["code"]) === station.code),
   );
+  const newStations = [
+    ...stationSuggestions.filter((item) => stationCodes.includes(item.code)),
+    ...customStations,
+  ];
+  const canSetBar =
+    hasPermission(permissions.settingsHardwareManage) &&
+    (branchStations.some((row) => ["BAR", "COFFEE"].includes(text(row["station_type"]))) ||
+      newStations.some((station) => ["BAR", "COFFEE"].includes(station.stationType)));
 
   const summary = useMemo(
     () => [
@@ -350,10 +365,7 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
         await refreshConfiguration();
         return {};
       case "stations":
-        for (const station of [
-          ...stationSuggestions.filter((item) => stationCodes.includes(item.code)),
-          ...customStations,
-        ]) {
+        for (const station of newStations) {
           await centre.send("/api/seramet/setup/stations", {
             branchId: onboardingBranchId,
             ...station,
@@ -361,7 +373,11 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
         }
         await centre.send(
           "/api/seramet/printing/kitchen-mode",
-          { branchId: onboardingBranchId, kitchenMode },
+          {
+            branchId: onboardingBranchId,
+            kitchenMode,
+            ...(canSetBar && barDraft !== undefined ? { barScreen } : {}),
+          },
           "PUT",
         );
         await centre.refreshOptions();
@@ -925,6 +941,13 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
                   />
                 ))}
               </div>
+            )}
+            {canSetBar && (
+              <CheckCard
+                checked={barScreen}
+                label="Enable Bar screen"
+                onChange={() => setBarDraft(!barScreen)}
+              />
             )}
             {customStations.map((station) => (
               <div key={station.code} className="text-sm text-muted-foreground">

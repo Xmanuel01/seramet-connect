@@ -219,6 +219,7 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     const kitchenMode = page.getByRole("combobox", { name: /How do orders reach the kitchen/ });
     await expect(kitchenMode).toHaveValue("KDS_ONLY");
     await kitchenMode.selectOption({ label: "Kitchen screens" });
+    await page.getByRole("checkbox", { name: "Enable Bar screen" }).check();
     await shot(page, "onboarding-stations");
     await next(page, "Your first menu items");
     for (const item of menu) {
@@ -390,16 +391,16 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     await shot(kitchen, "kitchen-screen-only");
   });
 
-  await test.step("Owner serves the drink on the Bar station in Kitchen Display", async () => {
+  await test.step("Owner serves the drink on the enabled Bar screen", async () => {
     await ownerSignIn(page);
-    await page.goto("/kitchen");
+    await page.goto("/bar");
     const drink = page
-      .getByRole("article")
+      .getByRole("row")
       .filter({ hasText: orders.takeaway! })
       .filter({ hasText: "Passion Juice" });
     await expect(drink).toBeVisible();
     await shot(page, "bar-order");
-    for (const action of ["Start", "Ready", "Served"]) {
+    for (const action of ["Start", "Mark ready", "Mark served"]) {
       await drink.getByRole("button", { name: action, exact: true }).click();
     }
     await expect(drink).toHaveCount(0);
@@ -581,7 +582,13 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
   await test.step("9. Supervisor counts the drawer and closes the business day", async () => {
     await staffSignIn(page, "supervisor");
     await page.goto("/payment-control");
+    const managementReads: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/seramet/management/control-centre")
+        managementReads.push(request.method());
+    });
     await page.getByRole("button", { name: "Daily closing", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).first().click();
     const drawer = (await state(page)).paymentOperations!.drawerSessions.find(
       (row) => row.status === "OPEN",
     )!;
@@ -605,6 +612,14 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     await page.getByRole("button", { name: "End of day report" }).click();
     const trading = page.getByRole("region", { name: "End of day report" });
     await expect(trading.getByRole("table", { name: "Sales summary" })).toBeVisible();
+    expect(managementReads).toEqual([]);
+    const tenders = trading.getByRole("table", { name: "Sales per payment method" });
+    await expect(tenders.getByRole("columnheader", { name: "Transactions" })).toBeVisible();
+    for (const method of ["Cash", "M-Pesa", "Card"]) {
+      await expect(
+        tenders.getByRole("row").filter({ hasText: method }).locator("td").nth(1),
+      ).toHaveText("1");
+    }
     const excel = page.waitForEvent("download");
     await trading.getByRole("button", { name: "Export Excel" }).click();
     await (await excel).saveAs(resolve(evidence, "trading.xlsx"));

@@ -916,6 +916,7 @@ export async function handlePrintingApi(
     const parsedMode = z
       .object({
         branchId: z.string().min(1).optional(),
+        barScreen: z.boolean().optional(),
         kitchenMode: z.enum([
           "KDS_ONLY",
           "PRINTER_ONLY",
@@ -928,6 +929,7 @@ export async function handlePrintingApi(
     if (!parsedMode.success)
       throw new SerametHttpError(400, "Choose how orders reach the kitchen.");
     const input = parsedMode.data;
+    if (input.barScreen !== undefined) requirePermission(actor, permissions.settingsHardwareManage);
     const branchId = input.branchId ?? actor.branchId;
     if (
       branchId !== actor.branchId &&
@@ -943,11 +945,30 @@ export async function handlePrintingApi(
     const branchPayload = JSON.parse(branchRow.payload_json) as {
       metadata?: Record<string, unknown>;
     };
+    if (input.barScreen) {
+      const station = await db
+        .prepare(
+          "SELECT id FROM stations WHERE tenant_id=? AND branch_id=? AND active=1 AND station_type IN ('BAR','COFFEE') LIMIT 1",
+        )
+        .bind(actor.tenantId, branchId)
+        .first();
+      if (!station) throw new SerametHttpError(400, "Add an active bar or coffee station first.");
+    }
+    const capabilities = branchPayload.metadata?.["capabilities"];
+    const barSetting =
+      input.barScreen === undefined
+        ? {}
+        : {
+            capabilities: {
+              ...(typeof capabilities === "object" && capabilities !== null ? capabilities : {}),
+              BAR_MODULE: input.barScreen,
+            },
+          };
     await db.batch([
       db.prepare("UPDATE branches SET payload_json=? WHERE tenant_id=? AND id=?").bind(
         JSON.stringify({
           ...branchPayload,
-          metadata: { ...branchPayload.metadata, kitchenMode: input.kitchenMode },
+          metadata: { ...branchPayload.metadata, kitchenMode: input.kitchenMode, ...barSetting },
         }),
         actor.tenantId,
         branchId,
@@ -957,7 +978,8 @@ export async function handlePrintingApi(
         actor,
         `KITCHEN-MODE:${crypto.randomUUID()}`,
         "KITCHEN_MODE_SET",
-        `Branch ${branchId}: ${input.kitchenMode}`,
+        `Branch ${branchId}: ${input.kitchenMode}` +
+          (input.barScreen === undefined ? "" : `; bar screen: ${input.barScreen}`),
       ),
     ]);
     await invalidateAuthoritativeConfiguration(db, actor.tenantId);

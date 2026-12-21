@@ -19,6 +19,7 @@ import {
 import { AppShell } from "@/components/app/AppShell";
 import {
   Btn,
+  buttonClass,
   InfoTip,
   Metric,
   Panel,
@@ -33,6 +34,7 @@ import { useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { deriveBranchOperations } from "@/lib/restaurant-operations";
 import { permissions } from "@/platform/permissions";
+import { canAccessPath } from "@/platform/module-access-registry";
 import { buildDashboardFinancials } from "@/lib/dashboard-financials";
 
 export const Route = createFileRoute("/")({
@@ -78,6 +80,7 @@ function Home() {
     role,
     currentUser,
     hasPermission,
+    moduleAccess,
     locale,
     timeZone,
     activeTenantId,
@@ -191,9 +194,11 @@ function Home() {
           >
             Export
           </Btn>
-          <Link to="/pos">
-            <Btn variant="primary">Open POS</Btn>
-          </Link>
+          {canAccessPath(moduleAccess, "/pos") && (
+            <Link to="/pos" className={buttonClass("primary")}>
+              Open POS
+            </Link>
+          )}
         </>
       }
     >

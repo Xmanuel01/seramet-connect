@@ -16,6 +16,7 @@ import {
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { formatNumber, formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
+import { permissions } from "@/platform/permissions";
 import { majorFromMinor } from "@/payments/money";
 
 type SuppliersView = "list" | "performance";
@@ -46,9 +47,11 @@ type SupplierView = ProcurementSupplierRow & {
 };
 
 function Suppliers() {
-  const { branchLabel } = useAppContext();
+  const { branchLabel, hasPermission } = useAppContext();
+  const canViewPerformance = hasPermission(permissions.managementView);
   const navigate = useNavigate({ from: "/suppliers" });
-  const view = Route.useSearch().view ?? "list";
+  const requested = Route.useSearch().view;
+  const view = canViewPerformance ? (requested ?? "list") : "list";
   return (
     <AppShell title="Suppliers" subtitle={branchLabel}>
       <div
@@ -56,27 +59,29 @@ function Suppliers() {
         aria-label="View"
         className="mb-4 flex flex-wrap items-center gap-1 border-b border-border"
       >
-        {supplierViews.map((item) => (
-          <button
-            key={item.id}
-            role="tab"
-            aria-selected={item.id === view}
-            onClick={() =>
-              void navigate({
-                search: item.id === "list" ? {} : { view: item.id },
-                replace: true,
-              })
-            }
-            className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors",
-              item.id === view
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
+        {supplierViews
+          .filter((item) => item.id === "list" || canViewPerformance)
+          .map((item) => (
+            <button
+              key={item.id}
+              role="tab"
+              aria-selected={item.id === view}
+              onClick={() =>
+                void navigate({
+                  search: item.id === "list" ? {} : { view: item.id },
+                  replace: true,
+                })
+              }
+              className={cn(
+                "-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors",
+                item.id === view
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
       </div>
       {/* The list stays mounted while Performance is open, so a supplier still being saved
           keeps its in-progress guard and can't be submitted twice by switching tabs. */}

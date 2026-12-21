@@ -3,7 +3,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Download, FilePlus2, X } from "lucide-react";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { Btn, buttonClass, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { canAccessPath } from "@/platform/module-access-registry";
 import {
   exportVisibleFinancialCsv,
   FinanceDates,
@@ -330,7 +331,7 @@ export function ReceivablesPage() {
 }
 
 export function PayablesPage() {
-  const { branchLabel, isAllBranches, hasPermission } = useAppContext();
+  const { branchLabel, isAllBranches, hasPermission, moduleAccess } = useAppContext();
   const branchName = useBranchName();
   const dates = useFinancePeriod();
   const result = useFinanceReport<PayableReport>("payables", dates.from, dates.to);
@@ -345,11 +346,10 @@ export function PayablesPage() {
       title="Payables"
       subtitle={branchLabel}
       actions={
-        hasPermission(permissions.procurementView) && (
-          <Link to="/supplier-bills">
-            <Btn variant="primary">
-              <FilePlus2 className="h-4 w-4" /> Enter a bill
-            </Btn>
+        hasPermission(permissions.procurementView) &&
+        canAccessPath(moduleAccess, "/supplier-bills") && (
+          <Link to="/supplier-bills" className={buttonClass("primary")}>
+            <FilePlus2 className="h-4 w-4" /> Enter a bill
           </Link>
         )
       }
