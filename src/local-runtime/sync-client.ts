@@ -346,6 +346,7 @@ export class SyncClient {
     for (const table of snapshotTables) {
       const rows: Array<Record<string, unknown>> = [];
       let cursor: string | null = null;
+      let complete = false;
       for (let page = 0; page < 200; page += 1) {
         const response = await this.client.request("GET", "snapshot/table", undefined, {
           name: table.name,
@@ -353,8 +354,19 @@ export class SyncClient {
           limit: snapshotLimits.maxTablePage,
         });
         rows.push(...((response["rows"] as Array<Record<string, unknown>>) ?? []));
-        if (response["hasMore"] !== true) break;
+        if (response["hasMore"] !== true) {
+          complete = true;
+          break;
+        }
         cursor = response["nextCursor"] as string;
+      }
+      // Replacing the table with a partial copy would drop the rest of it: keep the old copy.
+      if (!complete) {
+        this.core.logger.error("sync.configuration_refresh_incomplete", {
+          table: table.name,
+          rows: rows.length,
+        });
+        throw new Error(`Configuration table ${table.name} has more pages than the refresh allows`);
       }
       downloaded.set(table.name, rows);
     }
