@@ -578,31 +578,40 @@ export async function renderDailyClosingPdf(snapshot: ClosingSnapshot): Promise<
     if (reasons.length > 1) note(`${reasons.length - 1} more explanations in the closing record.`);
   }
   heading("Cash refunds, payouts & adjustments");
-  const movements = new Map<string, number[]>();
-  for (const movement of report.cashMovements.filter(
-    (m) => !["SALE", "OPENING_FLOAT"].includes(m.type),
-  )) {
-    const key = `${movement.type} / ${movement.currency}`;
-    movements.set(key, [...(movements.get(key) ?? []), movement.amountMinor]);
-  }
-  selectedRows(
-    [...movements].map(([key, amounts]): [string, string] => {
-      const [type, currency] = key.split(" / ") as [string, string];
-      const label = type.charAt(0) + type.slice(1).toLowerCase().replaceAll("_", " ");
-      return [`${label} / ${currency}`, formatMinor(sumMinor(amounts), currency)];
-    }),
-    1,
+  // Two lines at most (the page has no room for more): safe drops, and everything else that
+  // left the drawers. Each movement stays itemised in the saved closing record.
+  const cashOut = report.cashMovements.filter(
+    (m) => !["SALE", "OPENING_FLOAT"].includes(m.type) && m.currency === snapshot.currency,
   );
+  const drops = cashOut.filter((m) => m.type === "CASH_DROP");
+  const others = cashOut.filter((m) => m.type !== "CASH_DROP");
+  const otherTypes = new Set(others.map((m) => m.type)).size;
+  if (!cashOut.length) note("None recorded");
+  if (drops.length)
+    row(`Safe drops (${drops.length})`, money(sumMinor(drops.map((m) => m.amountMinor))));
+  if (others.length)
+    row(
+      otherTypes === 1
+        ? `${others[0]!.type.charAt(0)}${others[0]!.type.slice(1).toLowerCase().replaceAll("_", " ")} (${others.length})`
+        : `Paid out, refunds & other (${others.length})`,
+      money(sumMinor(others.map((m) => m.amountMinor))),
+    );
   heading("Outstanding obligations");
   row(
     `Unpaid invoices (${report.outstandingInvoices.length})`,
     money(sumMinor(report.outstandingInvoices.map((i) => i.balanceMinor))),
   );
   row("Other reported exceptions", String(report.nonblocking.length));
+  // Delivery-app orders the app collected for: sold today, not yet paid to the business.
+  const apps = (report.marketplace ?? []).filter((m) => m.currency === snapshot.currency);
+  if (apps.length)
+    row(
+      `Owed by delivery apps (${sumMinor(apps.map((m) => m.received))} orders)`,
+      money(sumMinor(apps.map((m) => m.outstandingMinor))),
+    );
   const cutoff = section("Closing details").find(([label]) => label === "Timezone / cutoff")![1];
-  note(`Timezone / cutoff: ${cutoff}`);
   note(
-    `Closing mode: ${report.mode === "SUPERVISOR_DAILY_CLOSE" ? "Supervisor daily close" : "Multiple cashier shifts"}`,
+    `Timezone / cutoff: ${cutoff} · ${report.mode === "SUPERVISOR_DAILY_CLOSE" ? "Supervisor daily close" : "Multiple cashier shifts"}`,
   );
 
   page = pdf.addPage([width, height]);

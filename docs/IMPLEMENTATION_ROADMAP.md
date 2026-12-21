@@ -48,6 +48,13 @@ gate hourly recalculations on change events where the owner approves
 slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after deploy
 (PRR-312-hyperdrive-budget).
 
+## Full-day certification follow-ups (#398, 2026-12-21)
+
+- **ROADMAP-398-MULTI-BRANCH-DAY:** run `full-day-simulation.test.ts` for two branches of one business on the same date. Check that each close sees only its own branch and that the business-level report adds up.
+- **ROADMAP-398-BROWSER-DAY:** drive a shortened day through the till, kitchen screen, Invoices and Period Close in the browser (Playwright) against a disposable database. The simulation covers server commands only.
+- **ROADMAP-398-SERVER-PRICING:** server-side pricing and VAT (TD-011 update), then drop the client `financialOverride` from the simulation so it proves the server's own figures.
+- **ROADMAP-398-NONCASH-REFUND:** after the owner decision on KI-398-NONCASH-REFUND-BLOCKED, add an M-Pesa refund to the simulation.
+
 ## Hybrid programme — #356 (2026-12-18)
 
 See [six-phase architecture and gated migration plan](hybrid/PHASE_1_FOUNDATION.md).

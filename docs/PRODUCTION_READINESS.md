@@ -48,6 +48,22 @@ with bold off must be switched on per printer by an administrator.
 - Rollback: `DELETE FROM menu_item_branch_settings WHERE tenant_id='b06dee43-522e-48d4-b1f3-5f6dab2f3dbb' AND payload_json LIKE '%9a75ecad-d4d9-4569-9400-4e97a3df9d97%'`, then the same on `menu_catalog_items`, before any orders reference these items.
 - Next step (owner): review the menu in the POS for the Ngong branch and clean up duplicates/categories there. Engineering: decide whether a retroactive audit record is required for direct loads ([#344](https://github.com/Xmanuel01/seramet-connect/issues/344)).
 
+## PRR-398-FULL-DAY-EOD, 2026-12-21, certified in test, deployment and live acceptance open
+
+- **Owner and issue:** Xmanuel01, [#398](https://github.com/Xmanuel01/seramet-connect/issues/398). Evidence is in [FULL_DAY_EOD_CERTIFICATION_2026-12-21.md](FULL_DAY_EOD_CERTIFICATION_2026-12-21.md).
+- **Certified in test:** a 169-order day with VAT, three tenders, a Glovo channel, cancellations, voids, splits, merges, refunds, safe drops and a shift change closes on the SQLite and compiled PostgreSQL schemas with zero variance, and the figures match an independent ledger. No synthetic transactions were made on production.
+- **Blocker on `47967d91` (production):** a served delivery-app order blocks the close (KI-398-APP-ORDER-BLOCKS-CLOSE). Ngong `ORD-00001` (Glovo, 2026-12-15) is live in that state. Ngong's 15 Dec day also has the unpaid `ORD-00003`. 17 Dec has unbilled `ORD-00004` and `ORD-00006` and a held `ORD-00007`. Staff must finish or cancel these before those days can close.
+- **Gate:** exact-candidate CI, then owner promotion under the existing release controls. No schema change, so rollback is redeploying the previous Worker version.
+- **Post-deploy acceptance:**
+  1. A manager marks `ORD-00001` served.
+  2. The 15 Dec close readiness shows no `OPEN_ORDER` for it.
+  3. After the remaining orders are settled or cancelled, the day closes and the emailed PDF shows "Owed by delivery apps".
+- **Not certified:**
+  - Browser screens and printers.
+  - Live M-Pesa, card or Glovo provider traffic.
+  - Multi-branch days.
+  - Non-cash refunds, which are blocked: KI-398-NONCASH-REFUND-BLOCKED.
+
 ## Earlier checkpoints
 
 Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.

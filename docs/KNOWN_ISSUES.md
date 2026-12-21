@@ -1,5 +1,60 @@
 # Known issues and evidence
 
+## KI-398 — Full-day end-of-day certification findings
+
+2026-12-21, base `main` at `47967d91`, issue [#398](https://github.com/Xmanuel01/seramet-connect/issues/398). Found by `src/server/full-day-simulation.test.ts` (SQLite and compiled PostgreSQL). Report: [FULL_DAY_EOD_CERTIFICATION_2026-12-21.md](FULL_DAY_EOD_CERTIFICATION_2026-12-21.md).
+
+### KI-398-APP-ORDER-BLOCKS-CLOSE
+
+- **Status:** high, fixed in the #398 PR, not deployed.
+- **Cause:**
+  - A delivery-app order the app collected for (payment `PROVIDER_RECEIVABLE`, created through `upsertAndSendKitchen` with `appOrder`) has no till payment, so it never reaches `PAID`.
+  - `financialCloseReadiness` (`src/lib/financial-lifecycle.ts:214-221` at base) counted it as `OPEN_ORDER`.
+  - The close exemption in `src/payments/daily-closing.ts:535-552` covers only orders with an outstanding `OPEN`/`PARTIAL`/`PENDING` invoice.
+  - Separately, `markOrderServed` (`src/lib/transaction-engine.ts:2676`) did not set `externalSource.completedAt`, so the marketplace summary listed served orders as open, carried forward.
+- **Impact:** any branch that takes a manual Glovo, Uber Eats or Bolt order cannot close that business day.
+- **Live evidence:** a read-only `SELECT` on 2026-12-21 found Ngong `ORD-00001` (Glovo, 2026-12-15) with payment `PROVIDER_RECEIVABLE` and status `SENT_TO_KITCHEN`. Even once served, it would block the 15 Dec close on `47967d91`.
+- **Fix:**
+  - A served `PROVIDER_RECEIVABLE` order is no longer open. App orders still in the kitchen keep blocking.
+  - `markOrderServed` now records completion.
+- **Acceptance:**
+  - `src/lib/financial-lifecycle.test.ts` "does not hold the day open for a delivery-app order…".
+  - The simulation closes with 12 Glovo orders: 12 fulfilled, none open, KES 10,600 outstanding.
+  - After deployment: the Ngong 15 Dec order is marked served and the day closes (see PRR-398).
+
+### KI-398-CLOSING-PDF-CASH-OUT
+
+- **Status:** medium, fixed in the #398 PR, not deployed.
+- **Cause:** `src/server/daily-closing-report.ts:580-595` at base printed one cash-movement type and "N more entries".
+- **Impact:** safe drops and refunds were missing from the 3-page PDF, as was any line for money owed by delivery apps. In the simulation, KES 153,000 of safe drops was not printed, and KES 10,600 of sales vs collections went unexplained.
+- **Fix:**
+  - Safe drops print, and all other movements print as one total, in the same two lines.
+  - A new "Owed by delivery apps (N orders)" row.
+  - The timezone and closing-mode notes are joined, so the worst-case layout fixture still fits 3 pages.
+- **Acceptance:** `daily-closing-report.test.ts` passes with 3 pages, and the simulation's PDF text shows the rows.
+
+### KI-398-NONCASH-REFUND-BLOCKED
+
+- **Status:** high, open, owner decision.
+- **Cause:**
+  - `src/payments/refund-eligibility.ts:12-22` refunds only payments with `settlementStatus` `SETTLED` or `NOT_REQUIRED`.
+  - Non-cash payments are created `PENDING`, for example at `src/payments/payment-orchestrator.ts:1851` and `src/lib/transaction-engine.ts:3343,3408,3444`.
+  - A repository search at `47967d91` found no code that sets a payment's `settlementStatus` to `SETTLED`.
+- **Reproduction:** settle an invoice by M-Pesa with a reference, then request a refund of any amount by M-Pesa. It fails with "Refund exceeds the remaining confirmed collection for this method".
+- **Impact:** M-Pesa, card and bank sales cannot be refunded in Seramet; only cash can. The day still closes.
+- **What was tried:** the simulation's M-Pesa refund was replaced with a cash refund. Nothing in the code was changed.
+- **Owner decision needed:** either mark payments `SETTLED` when settlement or bank matching confirms them (`postSettlement` / reconciliation), or allow refunds of payments that carry a verified provider reference. Refunding money that may not have arrived is a payment-control risk.
+- **Acceptance:** a test where an M-Pesa sale is confirmed, refunded by M-Pesa and the day closes, with the refund on the closing record.
+
+### KI-398-VOID-VAT-ROUNDING
+
+- **Status:** low, open.
+- **Finding:** after `voidOrder` removes a line from an issued invoice, the corrected invoice's VAT can differ by one cent from the till's `vatTotals` for the same remaining lines. In the simulation the corrected invoice had KES 150.00 total and KES 20.68 VAT; the till's calculation gives KES 20.69.
+- **Impact:** the day's VAT equals the sum of recorded invoices, so the close balances, but the corrected invoice disagrees with a fresh sale of the same items by up to KES 0.01.
+- **Next step:** compare the void recomputation in `transaction-engine.ts` with `vatTotals` rounding (largest-group remainder). Use one function for both.
+- **Acceptance:** a test that a voided-then-corrected invoice and a new invoice of the same lines carry equal VAT.
+
+
 ## KI-371 — Image Manager bulk quota exhaustion
 
 - 2026-12-19, P1, candidate pending production verification. Owner: platform and menu team, [#371](https://github.com/Xmanuel01/seramet-connect/issues/371), branch `fix/menu-photo-quota-recovery`.
