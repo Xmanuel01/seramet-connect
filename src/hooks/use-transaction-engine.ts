@@ -39,7 +39,10 @@ import {
 import type { ExecutionMode } from "@/lib/hybrid-execution-router";
 import {
   clearPendingPosCommand,
+  forgetUnconfirmedHubCommand,
   pendingCommandTarget,
+  rememberUnconfirmedHubCommand,
+  unconfirmedHubCommandKey,
   setPendingPosCommandTarget,
   updatePendingPosCommandRevision,
   preparePosCommand,
@@ -679,7 +682,7 @@ export function useTransactionEngine() {
         payload = tracked.payload;
         setPendingPosCommand(tracked.pending);
       }
-      const idempotencyKey = tracked?.pending.key ?? `command:${crypto.randomUUID()}`;
+      let idempotencyKey = tracked?.pending.key ?? `command:${crypto.randomUUID()}`;
       const finishTracked = () => {
         if (!tracked) return;
         try {
@@ -739,6 +742,10 @@ export function useTransactionEngine() {
           throw new UserFacingError(refusal);
         }
         if (tracked) setPendingPosCommandTarget(scopeKey, tracked.pending.key, "LOCAL");
+        // An identical command whose earlier send got no answer goes again under the same key.
+        if (!tracked)
+          idempotencyKey =
+            (await unconfirmedHubCommandKey(scopeKey, action, payload)) ?? idempotencyKey;
         const requestScope = scopeKey;
         mutationInFlightRef.current += 1;
         setActiveMutationCount((count) => count + 1);
@@ -801,6 +808,7 @@ export function useTransactionEngine() {
               "The order outcome could not be confirmed. Check the previous order before retrying.",
             );
           markTrackedCompleted();
+          if (!tracked) void forgetUnconfirmedHubCommand(requestScope, action, payload);
           if (scopeRef.current !== requestScope) return body;
           setState(body.state);
           const nextRevision = body.revision ?? revisionRef.current + 1;
@@ -818,6 +826,8 @@ export function useTransactionEngine() {
             );
           }
           if (error instanceof HubRequestError) {
+            // The hub answered, so the command's outcome is known: no key to keep.
+            if (!tracked) void forgetUnconfirmedHubCommand(requestScope, action, payload);
             if (
               tracked &&
               !tracked.resumed &&
@@ -831,6 +841,8 @@ export function useTransactionEngine() {
           }
           // No answer from the hub: the outcome is unknown. Keep the recovery reference; a retry
           // goes back to the hub with the same key and the hub records it at most once.
+          if (!tracked)
+            await rememberUnconfirmedHubCommand(requestScope, action, payload, idempotencyKey);
           void resolveExecution(true);
           if (scopeRef.current === requestScope) setBackendStatus("service-error");
           if (tracked)
