@@ -967,6 +967,19 @@ export async function resolveHeldConflict(
     return { status: "DISMISSED" as const, cascade };
   }
 
+  // A retry skips the dependency check that ingestion makes, so refuse it while an earlier
+  // command on the same records is still held: the child must not be applied before its parent.
+  const held = await service.heldCommand(Number(conflict.upload_sequence));
+  if (held) {
+    const waitingFor = await heldDependencies(db, device, entityKeys(held), held.uploadSequence);
+    if (waitingFor.length)
+      throw new SyncProtocolError(
+        409,
+        "RESOLVE_PARENT_FIRST",
+        "Resolve the command this one waits for first",
+        { waitingFor },
+      );
+  }
   const retried = await retryOne(
     db,
     actor,
