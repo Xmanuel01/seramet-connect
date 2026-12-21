@@ -78,9 +78,14 @@ export function signFiles(paths) {
       ];
     }
     for (const path of paths) {
-      execFileSync(tool, [...common, ...identity, path], {
-        stdio: ["ignore", "inherit", "inherit"],
-      });
+      try {
+        execFileSync(tool, [...common, ...identity, path], {
+          stdio: ["ignore", "inherit", "inherit"],
+        });
+      } catch (error) {
+        // execFileSync's error repeats the whole command line, which holds the PFX password.
+        throw new Error(`signtool could not sign ${path} (exit ${error.status ?? "unknown"})`);
+      }
       execFileSync(tool, ["verify", "/pa", "/v", path], {
         stdio: ["ignore", "inherit", "inherit"],
       });

@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import type { PlatformState } from "@/platform/types";
 import { createHubClient, DEFAULT_HUB_ENDPOINT } from "@/lib/hybrid-hub-client";
 import {
   disableOfflineShell,
   enableOfflineShell,
   OFFLINE_BOOT_MAX_AGE_MS,
   OFFLINE_SHELL_SCRIPT,
+  offlineBootConfiguration,
   offlineStart,
   rememberForOfflineStart,
   type OfflineShellDependencies,
@@ -186,6 +188,8 @@ describe("offline POS page: starting without the cloud", () => {
     await saved(old);
     old.advance(OFFLINE_BOOT_MAX_AGE_MS + 1);
     expect(await offlineStart(old.hub, old.deps, {})).toBeNull();
+    // An expired record is deleted, not just ignored.
+    expect(old.preferences.get("hybrid-offline-boot-v1")).toBeNull();
   });
 
   it("refuses another restaurant's record and a restart while the cloud answers", async () => {
@@ -202,5 +206,38 @@ describe("offline POS page: starting without the cloud", () => {
     const t = setup({ cloud: "down" });
     expect(await offlineStart(t.hub, t.deps, {})).toBeNull();
     expect(t.loopback).not.toHaveBeenCalled();
+  });
+});
+
+describe("offline POS page: what the start-up record holds", () => {
+  it("drops connection settings, staff e-mail addresses and other branches' printers", () => {
+    const state = {
+      connections: [
+        {
+          id: "c1",
+          displayName: "M-Pesa",
+          configuration: { shortcode: "123456" },
+          metadata: { note: "x" },
+          secretReference: "vault://c1",
+          externalAccountId: "acct-1",
+        },
+      ],
+      devices: [
+        { id: "d1", branchId: "branch-a" },
+        { id: "d2", branchId: "branch-b" },
+      ],
+      printRoutes: [
+        { id: "r1", branchId: "branch-a" },
+        { id: "r2", branchId: "branch-b" },
+      ],
+      users: [{ id: "user-amina", name: "Amina", email: "amina@example.com" }],
+    } as unknown as PlatformState;
+    const kept = offlineBootConfiguration(state, "branch-a");
+    expect(kept.connections).toEqual([
+      { id: "c1", displayName: "M-Pesa", configuration: {}, metadata: {} },
+    ]);
+    expect(kept.devices.map((device) => device.id)).toEqual(["d1"]);
+    expect(kept.printRoutes.map((route) => route.id)).toEqual(["r1"]);
+    expect(kept.users).toEqual([{ id: "user-amina", name: "Amina" }]);
   });
 });

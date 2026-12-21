@@ -136,27 +136,34 @@ export class SyncClient {
         this.applyPage(usable, records, stopAt, head),
       );
       await this.client.request("POST", "ack", { checkpoint: stopAt, failures, resolved: [] });
+      // A corrupt event at the very front of the page means this round moved nothing: wait with
+      // the usual backoff instead of polling again at once, or the loop never rests.
+      const stalled = failures.length > 0 && stopAt <= state.inbound_checkpoint;
+      const stalledRetryMs = stalled ? this.recordFailure("EVENT_HASH_MISMATCH") : 0;
       const stamp = new Date().toISOString();
-      this.core.database.run(
-        `UPDATE local_sync_state SET consecutive_failures=0, last_success_at=?, last_attempt_at=?,
+      if (!stalled)
+        this.core.database.run(
+          `UPDATE local_sync_state SET consecutive_failures=0, last_success_at=?, last_attempt_at=?,
            last_error_code=NULL, idle_polls=?, updated_at=?,
            inbound_caught_up_at=CASE WHEN ? THEN ? ELSE inbound_caught_up_at END WHERE id=1`,
-        stamp,
-        stamp,
-        events.length ? 0 : state.idle_polls + 1,
-        stamp,
-        page["hasMore"] !== true && stopAt >= nextCursor ? 1 : 0,
-        stamp,
-      );
+          stamp,
+          stamp,
+          events.length ? 0 : state.idle_polls + 1,
+          stamp,
+          page["hasMore"] !== true && stopAt >= nextCursor ? 1 : 0,
+          stamp,
+        );
       this.stats.eventsApplied += applied;
       const hasMore = page["hasMore"] === true || stopAt < nextCursor;
       const suggested = Number(page["pollAfterMs"] ?? this.core.config.sync.minimumPollMs);
-      const pollAfterMs = hasMore
-        ? 0
-        : Math.min(
-            this.core.config.sync.maximumPollMs,
-            Math.max(this.core.config.sync.minimumPollMs, suggested),
-          );
+      const pollAfterMs = stalled
+        ? stalledRetryMs
+        : hasMore
+          ? 0
+          : Math.min(
+              this.core.config.sync.maximumPollMs,
+              Math.max(this.core.config.sync.minimumPollMs, suggested),
+            );
       return {
         kind: "applied",
         events: events.length,
@@ -339,6 +346,7 @@ export class SyncClient {
     for (const table of snapshotTables) {
       const rows: Array<Record<string, unknown>> = [];
       let cursor: string | null = null;
+      let complete = false;
       for (let page = 0; page < 200; page += 1) {
         const response = await this.client.request("GET", "snapshot/table", undefined, {
           name: table.name,
@@ -346,8 +354,19 @@ export class SyncClient {
           limit: snapshotLimits.maxTablePage,
         });
         rows.push(...((response["rows"] as Array<Record<string, unknown>>) ?? []));
-        if (response["hasMore"] !== true) break;
+        if (response["hasMore"] !== true) {
+          complete = true;
+          break;
+        }
         cursor = response["nextCursor"] as string;
+      }
+      // Replacing the table with a partial copy would drop the rest of it: keep the old copy.
+      if (!complete) {
+        this.core.logger.error("sync.configuration_refresh_incomplete", {
+          table: table.name,
+          rows: rows.length,
+        });
+        throw new Error(`Configuration table ${table.name} has more pages than the refresh allows`);
       }
       downloaded.set(table.name, rows);
     }

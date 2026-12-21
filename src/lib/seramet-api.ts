@@ -1573,10 +1573,23 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   // Hybrid Phase 4: the online system may not finalise a branch's day while a till of that branch
   // still holds transactions, or anything it uploaded waits for review or reconciliation
   // (docs/hybrid/phase-4/DAILY_CLOSING_AND_PERIODS.md). No installation: nothing changes.
-  if (body.action === "closeBusinessDay" && repo.authoritative && env.SERAMET_DB) {
-    const businessDate = String(
-      (body.payload as { businessDate?: unknown } | undefined)?.businessDate ?? "",
-    );
+  // closeDay and recordPeriodClose close the day through the same closeBusinessDay step.
+  const closingPayload = (body.payload ?? {}) as Record<string, unknown>;
+  const closingDate =
+    body.action === "closeBusinessDay" || body.action === "recordPeriodClose"
+      ? String(closingPayload["businessDate"] ?? "")
+      : body.action === "closeDay"
+        ? current.paymentOperations?.dayCloses.find(
+            (day) =>
+              day.id ===
+                (closingPayload["input"] as { dayCloseId?: unknown } | undefined)?.dayCloseId &&
+              day.branchId === actor.branchId &&
+              day.tenantId === actor.tenantId,
+          )?.businessDate
+        : undefined;
+  // An unknown day close is refused by the mutation itself ("Day close was not found").
+  if (closingDate !== undefined && repo.authoritative && env.SERAMET_DB) {
+    const businessDate = closingDate;
     const blockers = await hybridClosingBlockers(
       env.SERAMET_DB,
       actor.tenantId,

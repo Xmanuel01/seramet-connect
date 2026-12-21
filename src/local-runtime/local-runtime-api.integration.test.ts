@@ -336,7 +336,7 @@ describe("offline trading through the local API", () => {
     expect(receiptJob.document_json).toContain("NYAMA");
     expect(receiptJob.document_json).toContain(receiptBill.total.toLocaleString("en-KE"));
     expect(receiptJob.document_json).toContain("Tax validation");
-    expect((await api("print/receipt", { token: cashier, body: { receiptId } })).status).toBe(500);
+    expect((await api("print/receipt", { token: cashier, body: { receiptId } })).status).toBe(400);
     const reprint = await api("print/receipt", {
       token: cashier,
       body: { receiptId, reprintReason: "Customer asked" },

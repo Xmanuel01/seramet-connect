@@ -127,6 +127,36 @@ describe("offline POS page service worker", () => {
     expect([...cache.keys()].some((key) => key.includes("/assets/pos-abc123.js"))).toBe(false);
   });
 
+  it("keeps the previous version's files while another saved page still comes from it", async () => {
+    let build = BUILD_A;
+    const sw = worker((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/pos" || path === "/kitchen") return basic(page(build, path));
+      return basic(
+        new Response(`file ${path}`, { headers: { "content-type": "text/javascript" } }),
+      );
+    });
+    const saved = () => [...[...sw.stores.values()][0]!.keys()].map((key) => new URL(key).pathname);
+    await sw.request(`${ORIGIN}/kitchen`, { navigate: true });
+    await sw.request(`${ORIGIN}/assets/kitchen-a.js`);
+    build = BUILD_B;
+    await sw.request(`${ORIGIN}/pos`, { navigate: true });
+    await sw.request(`${ORIGIN}/assets/pos-b.js`);
+    // The saved kitchen page is still version A: it opens offline with its own files.
+    sw.setOnline(false);
+    expect(await (await sw.request(`${ORIGIN}/kitchen`, { navigate: true }))!.text()).toContain(
+      BUILD_A,
+    );
+    expect(await (await sw.request(`${ORIGIN}/assets/kitchen-a.js`))!.text()).toBe(
+      "file /assets/kitchen-a.js",
+    );
+    // Once the kitchen page is saved again from version B, version A's files go.
+    sw.setOnline(true);
+    await sw.request(`${ORIGIN}/kitchen`, { navigate: true });
+    expect(saved()).toContain("/assets/pos-b.js");
+    expect(saved()).not.toContain("/assets/kitchen-a.js");
+  });
+
   it("never touches API requests, other sites, writes or pages that are not for selling", async () => {
     const sw = worker(() => basic(page(BUILD_A)));
     expect(await sw.request(`${ORIGIN}/api/seramet/transactions`)).toBeUndefined();

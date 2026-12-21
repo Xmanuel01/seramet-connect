@@ -1,4 +1,5 @@
 import { closeSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { uptime } from "node:os";
 
 /**
  * One runtime per data directory. A second process on the same database would bypass the
@@ -48,12 +49,24 @@ export function acquireInstanceLock(path: string): InstanceLock {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       let pid = 0;
+      let startedAt = Number.NaN;
       try {
-        pid = Number((JSON.parse(readFileSync(path, "utf8")) as { pid?: number }).pid);
+        const holder = JSON.parse(readFileSync(path, "utf8")) as {
+          pid?: number;
+          startedAt?: string;
+        };
+        pid = Number(holder.pid);
+        startedAt = Date.parse(String(holder.startedAt));
       } catch {
         pid = 0;
       }
-      if (pid && (pid === process.pid || processAlive(pid))) throw new InstanceLockError(pid);
+      // A lock written before this boot is stale whatever its PID now names: after a restart
+      // the number can belong to another account's process, which answers EPERM as if alive.
+      // A minute of slack covers the clock and the whole seconds uptime() reports.
+      const bootedAt = Date.now() - uptime() * 1000;
+      const beforeBoot = Number.isFinite(startedAt) && startedAt < bootedAt - 60_000;
+      if (pid && !beforeBoot && (pid === process.pid || processAlive(pid)))
+        throw new InstanceLockError(pid);
       recoveredStalePid = pid || -1;
       rmSync(path, { force: true });
     }

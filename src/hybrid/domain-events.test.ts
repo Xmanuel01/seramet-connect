@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   paymentCollections,
   transactionCollections,
@@ -103,12 +103,19 @@ describe("hybrid domain event derivation", () => {
     ).toEqual([]);
   });
 
-  it("fails closed for a record type without a contract instead of dropping its event", async () => {
-    await expect(
-      deriveDomainEvents([
+  it("skips a record it cannot describe instead of failing the business commit", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const events = await deriveDomainEvents([
         { entityType: "state:unknownThing", entityId: "x", after: { payloadJson: "{}" } },
-      ]),
-    ).rejects.toThrow(/No domain event contract/);
+        { entityType: "state:orders", entityId: "o".repeat(201), after: { payloadJson: "{}" } },
+        { entityType: "state:orders", entityId: "order-2", after: { payloadJson: "{}" } },
+      ]);
+      expect(events.map((event) => event.aggregateId)).toEqual(["order-2"]);
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("never copies record contents (amounts, names, references) into an event", async () => {

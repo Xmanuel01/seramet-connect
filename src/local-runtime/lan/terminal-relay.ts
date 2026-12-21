@@ -350,7 +350,9 @@ export class HubConnection {
       await this.relocate(pairing).catch(() => false);
       if (!input.retrySafe) {
         this.markFailure(error);
-        throw error;
+        // The hub may have acted on it before the connection failed (a receipt already printed),
+        // so the POS must not be told to send it again.
+        throw new RelayError(error.status, error.code, error.message, false);
       }
       this.stats.retried++;
       try {

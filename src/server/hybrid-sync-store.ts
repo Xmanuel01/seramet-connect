@@ -41,6 +41,8 @@ export class SyncProtocolError extends Error {
 const CREDENTIAL_PREFIX = "ssd1.";
 /** last_seen_at is refreshed at most this often, so polling does not write on every request. */
 const LAST_SEEN_RESOLUTION_MS = 5 * 60_000;
+/** A rotated credential not used within this long is refused; the device rotates again. */
+const PENDING_CREDENTIAL_MAX_AGE_MS = 7 * 86_400_000;
 
 export type SyncDeviceContext = {
   tenantId: string;
@@ -74,6 +76,7 @@ type DeviceAuthRow = {
   last_seen_at: string | null;
   protocol_version: number;
   credential_match: string;
+  pending_credential_issued_at: string | null;
   trust_status: string;
   lifecycle_state: string;
   hardware_revoked_at: string | null;
@@ -161,6 +164,7 @@ export async function authenticateSyncDevice(
               d.credential_version, d.credential_expires_at, d.checkpoint_sequence,
               d.last_seen_at, d.protocol_version, d.ingest_sequence, d.reported_pending,
               CASE WHEN d.credential_hash = ? THEN 'CURRENT' ELSE 'PENDING' END AS credential_match,
+              d.pending_credential_issued_at,
               h.trust_status, h.lifecycle_state, h.revoked_at AS hardware_revoked_at,
               t.active AS tenant_active, b.active AS branch_active,
               b.lifecycle_state AS branch_lifecycle,
@@ -210,6 +214,11 @@ export async function authenticateSyncDevice(
   let credentialExpiresAt = row.credential_expires_at;
   const stamp = now.toISOString();
   if (row.credential_match === "PENDING") {
+    const issuedAt = row.pending_credential_issued_at
+      ? Date.parse(row.pending_credential_issued_at)
+      : Number.NaN;
+    if (!Number.isFinite(issuedAt) || now.getTime() - issuedAt > PENDING_CREDENTIAL_MAX_AGE_MS)
+      throw new SyncProtocolError(401, "CREDENTIAL_INVALID", "Unknown sync credential");
     credentialVersion += 1;
     credentialExpiresAt = new Date(
       now.getTime() + policy.credentialDays * 86_400_000,
@@ -1024,9 +1033,16 @@ const PRUNE_BATCH = 5_000;
 /**
  * Hourly retention (workers.ts). Only restaurants that still hold events are visited, so with
  * no installation anywhere this is one read. For each: events every active installation has
- * acknowledged, not named by an unresolved failure and older than the minimum retention are
- * removed; anything older than the maximum retention is removed regardless (an installation
- * offline that long resynchronises). At most one bounded batch per restaurant per run.
+ * acknowledged, below any unresolved failure and older than the minimum retention are
+ * removed; anything older than the maximum retention is removed even if unacknowledged (an
+ * installation offline that long resynchronises), but still never at or past an unresolved
+ * failure. At most one bounded batch per restaurant per run.
+ *
+ * Only a contiguous prefix `sequence <= limit` is ever removed. occurred_at is taken before
+ * the commit, so timestamps need not follow sequence order; deleting row by row on age could
+ * drop position N+1 and keep N, and installations, which compare only against the lowest
+ * retained position, would miss N+1 without noticing. The age bounds therefore stop just below
+ * the first position that is still too young.
  */
 export async function pruneSyncEventHistory(
   db: D1Database,
@@ -1057,22 +1073,41 @@ export async function pruneSyncEventHistory(
   const maxAge = new Date(at.getTime() - policy.maxRetentionDays * 86_400_000).toISOString();
   let removed = 0;
   for (const tenant of tenants.results ?? []) {
+    const head = Number(tenant.head);
+    const failureLimit = tenant.min_failure === null ? head : Number(tenant.min_failure) - 1;
     const floor = retentionFloor({
-      head: Number(tenant.head),
+      head,
       activeCheckpoints:
         Number(tenant.active_devices) > 0 && tenant.min_checkpoint !== null
           ? [Number(tenant.min_checkpoint)]
           : [],
       oldestUnresolvedFailure: tenant.min_failure === null ? null : Number(tenant.min_failure),
     });
+    // The first position still younger than each age bound; everything below it may go.
+    const young = await db
+      .prepare(
+        `SELECT
+           (SELECT MIN(sequence) FROM domain_events
+             WHERE tenant_id = ? AND occurred_at >= ?) AS first_recent,
+           (SELECT MIN(sequence) FROM domain_events
+             WHERE tenant_id = ? AND occurred_at >= ?) AS first_unexpired`,
+      )
+      .bind(tenant.tenant_id, minAge, tenant.tenant_id, maxAge)
+      .first<{ first_recent: number | null; first_unexpired: number | null }>();
+    const below = (first: number | null | undefined) =>
+      first === null || first === undefined ? head : Number(first) - 1;
+    const acknowledgedLimit = Math.min(floor, below(young?.first_recent));
+    const expiredLimit = Math.min(failureLimit, below(young?.first_unexpired));
+    const limit = Math.max(0, acknowledgedLimit, expiredLimit);
+    if (limit === 0) continue;
     const result = await db
       .prepare(
         `DELETE FROM domain_events WHERE tenant_id = ? AND sequence IN (
            SELECT sequence FROM domain_events WHERE tenant_id = ?
-             AND ((sequence <= CAST(? AS INTEGER) AND occurred_at < ?) OR occurred_at < ?)
+             AND sequence <= CAST(? AS INTEGER)
            ORDER BY sequence LIMIT ${PRUNE_BATCH})`,
       )
-      .bind(tenant.tenant_id, tenant.tenant_id, floor, minAge, maxAge)
+      .bind(tenant.tenant_id, tenant.tenant_id, limit)
       .run();
     removed += Number(result.meta?.changes ?? 0);
   }

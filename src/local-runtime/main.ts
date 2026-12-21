@@ -3,7 +3,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { restoreBackup, verifyBackupFile, createBackup } from "@/local-runtime/backup";
 import { loadRuntimeConfig, LOCAL_RUNTIME_VERSION } from "@/local-runtime/config";
-import { createLocalCore, CREDENTIAL_SECRET } from "@/local-runtime/core";
+import {
+  createLocalCore,
+  CREDENTIAL_SECRET,
+  LOCAL_ADMIN_HEADER,
+  LOCAL_ADMIN_SECRET,
+} from "@/local-runtime/core";
 import { checkDatabaseIntegrity } from "@/local-runtime/database";
 import { diagnostics } from "@/local-runtime/diagnostics";
 import { acquireInstanceLock } from "@/local-runtime/instance-lock";
@@ -125,6 +130,9 @@ export async function main(argv = process.argv.slice(2)) {
       directory: join(paths.root, "updates"),
       apply: argv.includes("--apply"),
       fetch,
+    }).catch((error: Error & { code?: string }) => {
+      logger.warn("update.failed", { code: error.code ?? null, message: error.message });
+      throw error;
     });
     logger.info("update.checked", { ...result });
     return print({ ok: true, ...result });
@@ -222,11 +230,21 @@ export async function main(argv = process.argv.slice(2)) {
       held = null;
     }
     if (!held) {
+      // On a READY till the service asks for a manager or this administrator token.
+      let adminToken: string | null = null;
+      try {
+        adminToken = secrets.get(LOCAL_ADMIN_SECRET);
+      } catch {
+        adminToken = null;
+      }
       const response = await fetch(
         `http://127.0.0.1:${config.port}/local/v1/installation/${route}`,
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...(adminToken ? { [LOCAL_ADMIN_HEADER]: adminToken } : {}),
+          },
           body: "{}",
           signal: AbortSignal.timeout(30 * 60_000),
         },

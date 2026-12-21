@@ -15,6 +15,12 @@ export const CREDENTIAL_SECRET = "sync-credential";
 export const SESSION_PEPPER_SECRET = "session-pepper";
 export const BACKUP_KEY_SECRET = "backup-key";
 export const TERMINAL_PEPPER_SECRET = "terminal-pepper";
+/**
+ * Lets an administrator's command line call the service's setup routes on a READY till: only
+ * the service account and administrators can read the secret store (docs/hybrid/phase-3/SECURITY.md).
+ */
+export const LOCAL_ADMIN_SECRET = "local-admin-token";
+export const LOCAL_ADMIN_HEADER = "x-seramet-local-admin";
 
 /**
  * Wires the runtime's services around one database (docs/hybrid/phase-3/APPLICATION_ARCHITECTURE.md).

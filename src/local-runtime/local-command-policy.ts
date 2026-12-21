@@ -78,6 +78,7 @@ export const referenceFields: ReadonlyArray<{ path: string[]; entityType: string
   { path: ["refundId"], entityType: "state:refunds" },
   { path: ["paymentId"], entityType: "state:payments" },
   { path: ["obligationId"], entityType: "state:kitchenPrintObligations" },
+  { path: ["receiptId"], entityType: "state:receipts" },
   { path: ["wastageId"], entityType: "state:wastageRecords" },
   { path: ["breakageId"], entityType: "state:breakageRecords" },
   { path: ["drawerSessionId"], entityType: "payments:drawerSessions" },
@@ -98,10 +99,14 @@ export function referencedRecords(payload: unknown) {
     if (typeof value === "string" && value)
       refs.push({ entityType: field.entityType, entityId: value });
   }
-  const billIds = (payload as Record<string, unknown>)["billIds"];
-  if (Array.isArray(billIds))
-    for (const id of billIds)
-      if (typeof id === "string") refs.push({ entityType: "state:bills", entityId: id });
+  for (const [field, entityType] of [
+    ["billIds", "state:bills"],
+    ["obligationIds", "state:kitchenPrintObligations"],
+  ] as const) {
+    const ids = (payload as Record<string, unknown>)[field];
+    if (Array.isArray(ids))
+      for (const id of ids) if (typeof id === "string") refs.push({ entityType, entityId: id });
+  }
   return refs;
 }
 

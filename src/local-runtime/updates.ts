@@ -23,7 +23,8 @@ import { z } from "zod";
  *    manifest verifies, the download matches its SHA-256 and size, and Windows reports a valid
  *    Authenticode signature from the configured publisher. Without a configured publisher an
  *    update is downloaded and verified but never started.
- * A manifest can never move a till backwards (no downgrades) or skip a required stepping version.
+ * A manifest can never move a till backwards (no downgrades) or skip a required stepping version,
+ * and one published more than MANIFEST_MAX_AGE_MS ago is refused (no replay of an old manifest).
  */
 export const updateManifestSchema = z
   .object({
@@ -57,6 +58,12 @@ export class UpdateError extends Error {
   }
 }
 
+/**
+ * A signed manifest older than this is refused, so an old one cannot be replayed to hold a till
+ * on its current version: the release pipeline signs a fresh manifest at least this often.
+ */
+export const MANIFEST_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
 export function compareVersions(a: string, b: string) {
   const left = a.split(".").map(Number);
   const right = b.split(".").map(Number);
@@ -74,6 +81,7 @@ export function verifyUpdateManifest(input: {
   trustedKeys: string[];
   currentVersion: string;
   channel: "stable" | "pilot";
+  now?: number;
 }) {
   if (!input.trustedKeys.length)
     throw new UpdateError("UPDATES_NOT_CONFIGURED", "No update signing key is configured");
@@ -96,6 +104,11 @@ export function verifyUpdateManifest(input: {
   } catch {
     throw new UpdateError("MANIFEST_INVALID", "The update manifest is not valid");
   }
+  if ((input.now ?? Date.now()) - Date.parse(parsed.publishedAt) > MANIFEST_MAX_AGE_MS)
+    throw new UpdateError(
+      "MANIFEST_STALE",
+      `The update manifest was published ${parsed.publishedAt} and is too old to trust`,
+    );
   if (parsed.channel !== input.channel)
     throw new UpdateError("WRONG_CHANNEL", "This update is for another release channel");
   if (new URL(parsed.installer.url).protocol !== "https:")
@@ -185,7 +198,10 @@ export function authenticodeStatus(path: string) {
   });
 }
 
-/** Starts the verified installer in upgrade mode. It stops this service, upgrades and restarts it. */
+/**
+ * Starts the verified installer silently. Finding this installation, it takes its upgrade path:
+ * it stops this service, upgrades and restarts it.
+ */
 export async function startVerifiedInstaller(input: {
   path: string;
   publisher: string | undefined;
@@ -201,10 +217,23 @@ export async function startVerifiedInstaller(input: {
       "AUTHENTICODE_INVALID",
       `The installer's Windows signature is ${signature.status}${signature.subject ? ` (${signature.subject})` : ""}`,
     );
-  const child = spawn(input.path, ["/S", "/UPGRADE=1"], {
+  const child = spawn(input.path, ["/S"], {
     detached: true,
     stdio: "ignore",
     windowsHide: true,
+  });
+  // A missing or blocked file is reported through 'error', not thrown by spawn: without a
+  // listener it would crash the process, and the caller would be told the update started.
+  await new Promise<void>((resolve, reject) => {
+    child.once("spawn", () => resolve());
+    child.once("error", (error) =>
+      reject(
+        new UpdateError(
+          "INSTALLER_START_FAILED",
+          `The installer could not be started: ${error.message}`,
+        ),
+      ),
+    );
   });
   child.unref();
   return { started: true };

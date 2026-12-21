@@ -8,6 +8,7 @@ import { permissions } from "@/platform/permissions";
 import type { D1Database } from "@/server/database/d1";
 import { rolloutRulesWithinStages, type DeploymentRecord } from "@/hybrid/progressive-deployment";
 import { readDeploymentRecord } from "@/server/hybrid-deployment-api";
+import { readBoundedText } from "@/server/bounded-body";
 import {
   emptyRollout,
   HYBRID_POLICY_KEY,
@@ -283,25 +284,8 @@ async function writeHybridRollout(
 }
 
 async function readUpdate(request: Request): Promise<RolloutUpdate> {
-  if (Number(request.headers.get("content-length") ?? 0) > payloadLimit)
-    throw new SerametHttpError(413, "Rollout payload too large");
-  const reader = request.body?.getReader();
-  const decoder = new TextDecoder();
-  let text = "",
-    size = 0;
-  if (reader) {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > payloadLimit) {
-        await reader.cancel();
-        throw new SerametHttpError(413, "Rollout payload too large");
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-    text += decoder.decode();
-  }
+  const text = await readBoundedText(request, payloadLimit);
+  if (text === null) throw new SerametHttpError(413, "Rollout payload too large");
   try {
     return rolloutUpdateSchema.parse(JSON.parse(text));
   } catch {

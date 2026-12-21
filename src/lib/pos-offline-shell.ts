@@ -20,6 +20,7 @@
  */
 import { offlineStore } from "@/offline/offline-store";
 import { isHubMode, type HubClient, type HubScope } from "@/lib/hybrid-hub-client";
+import type { BranchId, PlatformState } from "@/platform/types";
 
 export const OFFLINE_SHELL_SCRIPT = "/pos-offline-sw.js";
 const OFFLINE_SHELL_CACHE_PREFIX = "seramet-pos-shell-";
@@ -103,6 +104,29 @@ export async function clearOfflineBoot(store: OfflineShellDependencies["store"] 
 }
 
 /**
+ * The restaurant set-up an offline start needs, and no more: the record sits in this browser's
+ * IndexedDB for up to `OFFLINE_BOOT_MAX_AGE_MS`. Payment connections keep their names and
+ * status but not their settings or account references; staff keep their names and roles but
+ * not their e-mail addresses; only the saved branch's printers and print routes are kept, since
+ * the till prints its own receipts and tickets while offline.
+ */
+export function offlineBootConfiguration(state: PlatformState, branchId: BranchId): PlatformState {
+  return {
+    ...state,
+    connections: state.connections.map(
+      ({ secretReference: _s, externalAccountId: _e, statusMessage: _m, ...connection }) => ({
+        ...connection,
+        configuration: {},
+        metadata: {},
+      }),
+    ),
+    devices: state.devices.filter((device) => device.branchId === branchId),
+    printRoutes: state.printRoutes.filter((route) => route.branchId === branchId),
+    users: state.users.map(({ email: _email, ...user }) => user),
+  };
+}
+
+/**
  * After a successful cloud start: on a hub till, keep the page and the start-up record current;
  * on a till the cloud says is cloud-only, remove both. When the answer is unknown (cloud not
  * reached), change nothing.
@@ -152,9 +176,20 @@ export async function offlineStart<Actor extends ScopedActor, Configuration>(
   const record = await deps.store
     .getPreference<OfflineBootRecord<Actor, Configuration> | null>(OFFLINE_BOOT_KEY)
     .catch(() => null);
-  if (!record || record.version !== 1 || !record.actor || !record.configuration) return null;
+  if (!record) return null;
   const age = deps.now() - Date.parse(record.savedAt);
-  if (!Number.isFinite(age) || age < 0 || age > OFFLINE_BOOT_MAX_AGE_MS) return null;
+  if (
+    record.version !== 1 ||
+    !record.actor ||
+    !record.configuration ||
+    !Number.isFinite(age) ||
+    age < 0 ||
+    age > OFFLINE_BOOT_MAX_AGE_MS
+  ) {
+    // Unusable or past its offline period: it can never start the app, so it is not kept.
+    await clearOfflineBoot(deps.store);
+    return null;
+  }
   if (expected.tenantId && expected.tenantId !== record.actor.tenantId) return null;
   const execution = await hub.resolve(scopeOf(record.actor), { force: true });
   if (expected.requireCloudUnreachable && execution.cloud !== "UNAVAILABLE") return null;

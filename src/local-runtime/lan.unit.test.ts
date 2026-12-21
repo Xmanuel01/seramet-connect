@@ -142,6 +142,7 @@ describe("signed updates", () => {
       trustedKeys: trusted,
       currentVersion,
       channel: "stable",
+      now: Date.parse("2026-12-21T00:00:00.000Z"),
     });
 
   it("accepts only manifests signed by a trusted key, unchanged", () => {
@@ -184,6 +185,13 @@ describe("signed updates", () => {
     });
     expect(() => check(plain, signed(plain))).toThrow(/HTTPS/);
     expect(compareVersions("0.10.0", "0.9.9")).toBe(1);
+  });
+
+  it("refuses a signed manifest published more than 30 days ago", () => {
+    const old = manifest({ publishedAt: "2026-11-20T00:00:00.000Z" });
+    expect(() => check(old, signed(old))).toThrow(/too old/);
+    const recent = manifest({ publishedAt: "2026-11-22T00:00:00.000Z" });
+    expect(check(recent, signed(recent)).newer).toBe(true);
   });
 });
 

@@ -129,8 +129,23 @@ export async function uploadPaymentReferences(
     }
     const clash = (existing.results ?? [])[0];
     if (clash) {
-      const conflictId = crypto.randomUUID();
       const classification = classifyConflict({ type: "PAYMENT_REFERENCE", domain: "PAYMENTS" });
+      // A clashing reference is never stored, so a re-upload (a retry after a timeout) finds
+      // the conflict it already opened instead of opening another.
+      const open = await db
+        .prepare(
+          `SELECT id FROM hybrid_sync_conflicts
+           WHERE tenant_id = ? AND conflict_type = ? AND status = 'OPEN'
+             AND json_extract(detail_json, '$.referenceId') = ?
+           LIMIT 1`,
+        )
+        .bind(device.tenantId, classification.type, reference.id)
+        .first<{ id: string }>();
+      if (open) {
+        results.push({ id: reference.id, status: "CONFLICT", conflictId: open.id });
+        continue;
+      }
+      const conflictId = crypto.randomUUID();
       await db.batch([
         db
           .prepare(
@@ -221,8 +236,24 @@ export async function verifyPendingReferences(
   for (const row of pending.results ?? []) {
     const evidence = await evidenceFor(db, device.tenantId, row.reference_normalized);
     const exact = evidence.filter((entry) => entry.amountMinor === Number(row.amount_minor));
-    if (exact.length !== 1) continue;
-    const match = exact[0]!;
+    if (exact.length === 0) continue;
+    // Every row found carries this code. One row per source is the same provider transaction
+    // seen twice (a statement line and its callback); two rows from one source are two
+    // transactions, so the reference stays for a manager to decide.
+    if (new Set(exact.map((entry) => entry.source)).size !== exact.length) continue;
+    const match = exact.find((entry) => entry.source === "payments:transactions") ?? exact[0]!;
+    // Provider evidence settles one reference only: if any of these rows already verified
+    // another reference (for example under another payment method), leave this one for review.
+    const used = await db
+      .prepare(
+        `SELECT id FROM hybrid_payment_references
+         WHERE tenant_id = ? AND status = 'VERIFIED' AND id <> ?
+           AND (${exact.map(() => "(matched_source = ? AND matched_id = ?)").join(" OR ")})
+         LIMIT 1`,
+      )
+      .bind(device.tenantId, row.id, ...exact.flatMap((entry) => [entry.source, entry.id]))
+      .first<{ id: string }>();
+    if (used) continue;
     const changed = await db.batch([
       db
         .prepare(

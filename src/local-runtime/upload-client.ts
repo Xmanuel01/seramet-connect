@@ -193,7 +193,7 @@ export class UploadClient {
       fencingToken?: string;
     } | null;
     const ingestSequence = Number(view["ingestSequence"] ?? 0);
-    this.noteCloudCheckpoint(ingestSequence);
+    await this.noteCloudCheckpoint(ingestSequence);
     if (!epoch) return;
     const local = this.core.authority.current();
     if (epoch.status === "ACTIVE") {
@@ -256,9 +256,11 @@ export class UploadClient {
   private noteCloudCheckpoint(ingestSequence: number) {
     // The cloud is the reference for what it has processed. A till restored from an older backup
     // learns here that numbers up to ingestSequence are taken.
-    this.db.run(
-      "UPDATE local_sync_state SET upload_checkpoint=MAX(upload_checkpoint, ?) WHERE id=1",
-      ingestSequence,
+    return this.locked(() =>
+      this.db.run(
+        "UPDATE local_sync_state SET upload_checkpoint=MAX(upload_checkpoint, ?) WHERE id=1",
+        ingestSequence,
+      ),
     );
   }
 
@@ -476,13 +478,15 @@ export class UploadClient {
           },
           this.remoteHooks,
         );
-        this.db.run(
-          "INSERT OR IGNORE INTO local_inbox_applied (id, sequence, kind, result, applied_at) VALUES (?,?,?,?,?)",
-          item.id,
-          item.sequence,
-          item.kind,
-          outcome.result,
-          new Date().toISOString(),
+        await this.locked(() =>
+          this.db.run(
+            "INSERT OR IGNORE INTO local_inbox_applied (id, sequence, kind, result, applied_at) VALUES (?,?,?,?,?)",
+            item.id,
+            item.sequence,
+            item.kind,
+            outcome.result,
+            new Date().toISOString(),
+          ),
         );
         acks.push({
           id: item.id,
@@ -523,13 +527,15 @@ export class UploadClient {
           kind: item.kind,
           message: (error as Error).message,
         });
-        this.db.run(
-          "INSERT OR IGNORE INTO local_inbox_applied (id, sequence, kind, result, applied_at) VALUES (?,?,?,?,?)",
-          item.id,
-          item.sequence,
-          item.kind,
-          "FAILED",
-          new Date().toISOString(),
+        await this.locked(() =>
+          this.db.run(
+            "INSERT OR IGNORE INTO local_inbox_applied (id, sequence, kind, result, applied_at) VALUES (?,?,?,?,?)",
+            item.id,
+            item.sequence,
+            item.kind,
+            "FAILED",
+            new Date().toISOString(),
+          ),
         );
       }
       acks.push({ id: item.id, result, ...(code ? { code } : {}) });

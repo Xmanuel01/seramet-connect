@@ -7,8 +7,11 @@
  * the hub. It never stores or answers API requests: business data always comes from the hub or
  * the cloud, never from this copy.
  *
- * - Selling pages (navigations): network first, the copy only when the network does not answer.
- * - Built files (/assets/*, hashed): copy first, saved the first time they load.
+ * - Selling pages (navigations): network first, the copy only when the network fails (or, while
+ *   the browser reports no connection, does not answer within NAVIGATION_TIMEOUT_MS).
+ * - Built files (/assets/*, hashed): copy first, saved the first time they load, each marked with
+ *   the Seramet version current when it was saved. A version's files are kept while any saved
+ *   page still comes from that version.
  * - Everything else, other sites and /api/*: not touched.
  */
 const VERSION = "v1";
@@ -25,7 +28,9 @@ const SELLING_PAGES = [
   "/delivery",
   "/refunds",
 ];
-const NAVIGATION_TIMEOUT_MS = 4000;
+/** Used only while the browser reports no connection; online, a slow network is waited for. */
+const NAVIGATION_TIMEOUT_MS = 15000;
+const BUILD_HEADER = "x-seramet-pos-shell-build";
 
 const isSellingPage = (pathname) => SELLING_PAGES.includes(pathname.replace(/\/+$/, "") || "/");
 const isBuiltFile = (pathname) =>
@@ -67,30 +72,79 @@ const savable = (response) =>
   (response.headers.get("content-type") || "").includes("text/html");
 
 const BUILD_KEY = "/__seramet-pos-shell-build";
+const BUILD_PATTERN = /<meta name="seramet-build-id" content="([a-f0-9]{40})"/;
+
+const buildOf = (html) => (BUILD_PATTERN.exec(html) || [])[1] || "";
+const isAsset = (href) => new URL(href).pathname.startsWith("/assets/");
+
+async function currentBuild(cache) {
+  const saved = await cache.match(new URL(BUILD_KEY, self.location.origin).href);
+  return saved ? await saved.text() : "";
+}
+
+/** Saves a built file, marked with the version of the page last saved. */
+async function saveFile(cache, key, response) {
+  if (!isAsset(typeof key === "string" ? key : key.url)) return cache.put(key, response);
+  const build = await currentBuild(cache);
+  const headers = [...response.headers].filter(([name]) => name !== BUILD_HEADER);
+  if (build) headers.push([BUILD_HEADER, build]);
+  await cache.put(
+    key,
+    new Response(await response.arrayBuffer(), {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    }),
+  );
+}
 
 /**
- * Saves a selling page. When the page comes from a new Seramet version, the old version's built
- * files are dropped first: the new page loads its own, so the copy never grows without bound.
+ * Drops the built files of versions no saved page comes from any more. Files saved before files
+ * were marked count as the previous version's.
+ */
+async function dropUnusedFiles(cache, previousBuild) {
+  const keys = await cache.keys();
+  const inUse = new Set();
+  for (const request of keys) {
+    if (!isSellingPage(new URL(request.url).pathname)) continue;
+    const saved = await cache.match(request);
+    const build = saved ? buildOf(await saved.text()) : "";
+    if (build) inUse.add(build);
+  }
+  for (const request of keys) {
+    if (!isAsset(request.url)) continue;
+    const saved = await cache.match(request);
+    const build = (saved && saved.headers.get(BUILD_HEADER)) || previousBuild;
+    if (!inUse.has(build)) await cache.delete(request);
+  }
+}
+
+/**
+ * Saves a selling page. When the page comes from a new Seramet version, built files that no saved
+ * page needs any more are dropped: the copy never grows without bound, and a saved page of the
+ * previous version still opens offline until it is saved again.
  */
 async function savePage(cache, url, response) {
-  const html = await response.clone().text();
-  const build = (/<meta name="seramet-build-id" content="([a-f0-9]{40})"/.exec(html) || [])[1];
-  if (build) {
-    const previous = await cache.match(new URL(BUILD_KEY, url.origin).href);
-    const previousBuild = previous ? await previous.text() : "";
-    if (previousBuild && previousBuild !== build) {
-      for (const request of await cache.keys())
-        if (new URL(request.url).pathname.startsWith("/assets/")) await cache.delete(request);
-    }
-    await cache.put(new URL(BUILD_KEY, url.origin).href, new Response(build));
-  }
+  const build = buildOf(await response.clone().text());
+  const replaced = await cache.match(pageKey(url));
+  const replacedBuild = replaced ? buildOf(await replaced.text()) : "";
+  const previousBuild = await currentBuild(cache);
+  if (build) await cache.put(new URL(BUILD_KEY, url.origin).href, new Response(build));
   await cache.put(pageKey(url), response);
+  if (
+    build &&
+    ((previousBuild && previousBuild !== build) || (replacedBuild && replacedBuild !== build))
+  )
+    await dropUnusedFiles(cache, previousBuild);
 }
 
 async function navigation(request, url) {
   const cache = await caches.open(CACHE);
   try {
-    const response = await withTimeout(fetch(request), NAVIGATION_TIMEOUT_MS);
+    const offline = self.navigator && self.navigator.onLine === false;
+    const response = await (offline
+      ? withTimeout(fetch(request), NAVIGATION_TIMEOUT_MS)
+      : fetch(request));
     if (savable(response)) await savePage(cache, url, response.clone());
     return response;
   } catch {
@@ -113,7 +167,7 @@ async function builtFile(request, url) {
   }
   try {
     const response = await fetch(request);
-    if (response.ok && response.type === "basic") await cache.put(request, response.clone());
+    if (response.ok && response.type === "basic") await saveFile(cache, request, response.clone());
     return response;
   } catch (error) {
     const saved = await cache.match(request, { ignoreSearch: true });
@@ -139,7 +193,7 @@ async function saveCurrent(urls) {
         if (savable(response)) await savePage(cache, url, response);
       } else if (isBuiltFile(url.pathname) && !(await cache.match(url.href))) {
         const response = await fetch(url.href);
-        if (response.ok && response.type === "basic") await cache.put(url.href, response);
+        if (response.ok && response.type === "basic") await saveFile(cache, url.href, response);
       }
     } catch {
       /* Offline or refused: saved the next time it loads. */

@@ -1,6 +1,7 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { TransactionEngine } from "@/lib/transaction-engine";
 import { permissions } from "@/platform/permissions";
 import { posDraftActions } from "@/lib/transaction-branch-scope";
@@ -11,7 +12,12 @@ import { BackupError, createBackup, listBackups } from "@/local-runtime/backup";
 import { BootstrapError } from "@/local-runtime/bootstrap";
 import { CloudRequestError } from "@/local-runtime/cloud-client";
 import { LOCAL_API_VERSION, LOCAL_RUNTIME_VERSION } from "@/local-runtime/config";
-import { CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
+import {
+  CREDENTIAL_SECRET,
+  LOCAL_ADMIN_HEADER,
+  LOCAL_ADMIN_SECRET,
+  type LocalCore,
+} from "@/local-runtime/core";
 import { diagnostics } from "@/local-runtime/diagnostics";
 import { assessReadiness } from "@/local-runtime/readiness";
 import { latestMigrationVerification } from "@/local-runtime/migration";
@@ -142,6 +148,31 @@ function requirePermission(actor: { permissions: string[] }, permission: string)
     throw new HttpError(403, "PERMISSION_DENIED", `Permission ${permission} is required`);
 }
 
+/**
+ * Setup steps on a till that is already READY: a manager with device activation, or an
+ * administrator's command line holding the local admin token. Before READY no staff exist to
+ * sign in, and these routes only answer on loopback.
+ */
+function requireSetupManager(core: LocalCore, request: IncomingMessage) {
+  if (core.installation()?.state !== "READY") return;
+  const presented = request.headers[LOCAL_ADMIN_HEADER];
+  if (typeof presented === "string" && presented) {
+    let expected: string | null = null;
+    try {
+      expected = core.secrets.get(LOCAL_ADMIN_SECRET);
+    } catch {
+      expected = null;
+    }
+    if (
+      expected &&
+      presented.length === expected.length &&
+      timingSafeEqual(Buffer.from(presented), Buffer.from(expected))
+    )
+      return;
+  }
+  requirePermission(actorOf(core, request), permissions.deviceActivate);
+}
+
 const routes: Record<string, Route> = {
   "GET health": async (_request, _url, _body, { core }) => {
     const installation = core.installation();
@@ -156,7 +187,7 @@ const routes: Record<string, Route> = {
     };
   },
 
-  "POST installation/enroll": async (_request, _url, body, { core }) => {
+  "POST installation/enroll": async (request, _url, body, { core }) => {
     const input = object(body);
     if (core.installation()?.state === "READY")
       throw new HttpError(409, "ALREADY_ENROLLED", "This till is already set up");
@@ -165,6 +196,10 @@ const routes: Record<string, Route> = {
       throw new HttpError(400, "INVALID_CREDENTIAL", "Invalid installation credential");
     if (core.secrets.get(CREDENTIAL_SECRET) && input["replace"] !== true)
       throw new HttpError(409, "CREDENTIAL_PRESENT", "This till already holds a credential");
+    // Once a download has started, swapping the credential would move the till to another
+    // business: only a manager signed in here may (or an administrator's `enroll` command).
+    if (input["replace"] === true && core.installation())
+      requirePermission(actorOf(core, request), permissions.deviceActivate);
     core.secrets.set(CREDENTIAL_SECRET, credential);
     return { ok: true };
   },
@@ -175,8 +210,9 @@ const routes: Record<string, Route> = {
   }),
 
   // Phase 6 (docs/hybrid/phase-6/ONBOARDING.md): every remaining onboarding step, resumable.
-  "POST installation/onboard": async (_request, _url, _body, context) => {
+  "POST installation/onboard": async (request, _url, _body, context) => {
     if (!context.onboard) throw new HttpError(409, "NOT_AVAILABLE", "Onboarding is not available");
+    requireSetupManager(context.core, request);
     return { ok: true, onboarding: await context.onboard() };
   },
 
@@ -186,9 +222,10 @@ const routes: Record<string, Route> = {
     migration: latestMigrationVerification(core.database) ?? null,
   }),
 
-  "POST installation/verify-migration": async (_request, _url, _body, context) => {
+  "POST installation/verify-migration": async (request, _url, _body, context) => {
     if (!context.verifyMigration)
       throw new HttpError(409, "NOT_AVAILABLE", "Migration verification is not available");
+    requireSetupManager(context.core, request);
     return { ok: true, verification: await context.verifyMigration() };
   },
 
@@ -269,12 +306,19 @@ const routes: Record<string, Route> = {
         new_revision: number;
         receipt: string | null;
       }>(
-        `SELECT action, new_revision,
-                CASE WHEN length(response_json) <= 4096 THEN response_json ELSE NULL END AS receipt
-         FROM mutation_commits WHERE tenant_id=? AND idempotency_key=? AND actor_id=?`,
+        `SELECT m.action, m.new_revision,
+                CASE WHEN length(m.response_json) <= 4096 THEN m.response_json ELSE NULL END AS receipt
+         FROM mutation_commits m
+         WHERE m.tenant_id=? AND m.idempotency_key=? AND m.actor_id=?
+           AND COALESCE(m.device_id,'')=?
+           AND EXISTS (SELECT 1 FROM audit_events a WHERE a.tenant_id=m.tenant_id
+             AND a.correlation_id=m.correlation_id AND a.entity_id=m.idempotency_key
+             AND a.branch_id=?)`,
         actor.tenantId,
         commandKey,
         actor.id,
+        actor.deviceId ?? "",
+        actor.branchId,
       );
       if (!row || !posDraftActions.has(row.action)) return { ok: true, outcome: "UNCONFIRMED" };
       let receipt: { orderId?: unknown; branchId?: unknown } = {};
@@ -408,7 +452,7 @@ const routes: Record<string, Route> = {
     const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     const input = object(body);
-    const changed = print?.retry(String(input["jobId"] ?? ""), actor.id) ?? false;
+    const changed = (await print?.retry(String(input["jobId"] ?? ""), actor.id)) ?? false;
     print?.kick();
     return { ok: true, changed };
   },
@@ -483,12 +527,12 @@ const routes: Record<string, Route> = {
   "POST authority/suspend": async (request, _url, body, { core }) => {
     const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
+    const reason = String(object(body)["reason"] ?? "");
     return {
       ok: true,
-      authority: core.authority.suspend({
-        actorId: actor.id,
-        reason: String(object(body)["reason"] ?? ""),
-      }),
+      authority: await core.queue.run(async () =>
+        core.authority.suspend({ actorId: actor.id, reason }),
+      ),
     };
   },
 
@@ -642,8 +686,16 @@ const STATIC_TYPES: Record<string, string> = {
 
 function serveStatic(root: string, url: URL, response: ServerResponse) {
   const base = resolve(root);
-  const target = resolve(join(base, normalize(decodeURIComponent(url.pathname))));
-  if (!target.startsWith(base) || !existsSync(target) || !statSync(target).isFile()) return false;
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    throw new HttpError(400, "INVALID_PATH", "Malformed address");
+  }
+  const target = resolve(join(base, normalize(pathname)));
+  // Inside the folder itself: a sibling such as `<root>-old` shares the prefix but not the separator.
+  if (!target.startsWith(base + sep) || !existsSync(target) || !statSync(target).isFile())
+    return false;
   const type = STATIC_TYPES[extname(target)];
   if (!type) return false;
   const body = readFileSync(target);
@@ -694,7 +746,6 @@ const SUPERVISOR_ROUTES = new Set([
   "POST lan/pairing-codes",
   "POST lan/terminals/revoke",
   "GET lan/hub",
-  "GET remote/commands",
   "GET readiness",
 ]);
 
@@ -739,6 +790,12 @@ export function createLocalApi(
   context: Omit<Context, "subscribers" | "onCommitted"> & { onCommitted?: () => void },
 ) {
   const { core } = context;
+  // Created by the service so an administrator's command line can read it (requireSetupManager).
+  try {
+    core.secrets.getOrCreate(LOCAL_ADMIN_SECRET);
+  } catch (error) {
+    core.logger.warn("http.local_admin_token_unavailable", { message: (error as Error).message });
+  }
   const subscribers = new Set<ServerResponse>();
   const allowed = new Set(core.config.allowedOrigins.map((origin) => origin.replace(/\/$/, "")));
   const notify = (event: Record<string, unknown>) => {

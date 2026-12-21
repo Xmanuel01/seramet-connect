@@ -7,6 +7,7 @@ import {
 } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
 import { PosIdentityService, requireFullAuthentication } from "@/server/pos-auth-service";
+import { invalidateAuthoritativeConfiguration } from "@/server/database/authoritative-configuration";
 import { verifyExternalIdentity } from "@/server/identity/supabase-identity";
 import { DatabaseRateLimiter } from "@/server/rate-limit";
 
@@ -387,6 +388,8 @@ export async function acceptEmployeeInvitation(request: Request, env: SerametEnv
     ]);
     if (result[0]?.meta?.changes !== 1)
       fail(409, "Invitation was revoked before activation completed.");
+    // Tills download PIN verifiers again only when the configuration revision moves.
+    await invalidateAuthoritativeConfiguration(db, record.tenant_id).catch(() => undefined);
   } catch (error) {
     await db
       .prepare(

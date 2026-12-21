@@ -17,6 +17,7 @@ import {
 import type { PrinterConfiguration } from "@/printing/printer-configuration";
 import { encodeEscPos, sendTcp, sendWindowsRaw } from "@/local-runtime/bridge-modules";
 import type { LocalCore } from "@/local-runtime/core";
+import { LocalCommandError } from "@/local-runtime/transaction-service";
 
 /**
  * Local printing (docs/hybrid/phase-3/PRINTING.md).
@@ -39,6 +40,14 @@ export type PrintTransport = (
 type PrinterRow = { id: string; name: string; printing: PrinterConfiguration };
 
 const stationRole = (station: string) => (station.toUpperCase() === "BAR" ? "BAR" : "KITCHEN");
+
+/**
+ * A kitchen print job's key carries its claim token (`local:<obligation>[:<round>]`), so the
+ * job can settle the claim it printed for. Jobs queued before rounds existed used
+ * `obligation:<id>` with the token `local:<id>`, which this mapping keeps.
+ */
+const kitchenDedupeKey = (claimToken: string) => `obligation:${claimToken.slice("local:".length)}`;
+const kitchenClaimToken = (dedupeKey: string) => `local:${dedupeKey.slice("obligation:".length)}`;
 
 function defaultTransport(spoolDirectory: string): PrintTransport {
   return async (bytes, printer, jobId) => {
@@ -170,29 +179,53 @@ export class LocalPrintService {
         )
         .map((row) => row.entity_id),
     );
+    const agent = this.printAgent();
+    const ownClaim = (item: KitchenPrintObligation) =>
+      item.status === "CLAIMED" &&
+      item.claimedBy === agent.id &&
+      (item.claimToken === `local:${item.id}` ||
+        Boolean(item.claimToken?.startsWith(`local:${item.id}:`)));
+    // PENDING tickets, and tickets this till claimed but whose print job was never queued
+    // because the process stopped between the claim and the enqueue (nothing was printed).
     const pending = (state.kitchenPrintObligations ?? []).filter(
       (item) =>
-        item.status === "PENDING" && item.branchId === installation.branch_id && owned.has(item.id),
+        (item.status === "PENDING" || ownClaim(item)) &&
+        item.branchId === installation.branch_id &&
+        owned.has(item.id),
     );
-    const agent = this.printAgent();
     let queued = 0;
     for (const obligation of pending) {
       const role = stationRole(obligation.station);
       const printer = this.printerFor(role, obligation.station);
       // No local printer for this station: leave the ticket for the existing browser path.
       if (!printer) continue;
-      const claimToken = `local:${obligation.id}`;
-      await this.core.transactions.execute({
-        actor: agent,
-        action: "claimKitchenPrintObligations",
-        payload: { obligationIds: [obligation.id], claimToken },
-        idempotencyKey: `print-claim:${obligation.id}`,
-      });
+      let claimToken: string;
+      if (obligation.status === "PENDING") {
+        // A manager's RETRY review puts a ticket back to PENDING with a new updatedAt, so each
+        // round gets its own claim and print job instead of replaying the first one.
+        const round = obligation.updatedAt.replace(/[^0-9]/g, "");
+        claimToken = `local:${obligation.id}:${round}`;
+        await this.core.transactions.execute({
+          actor: agent,
+          action: "claimKitchenPrintObligations",
+          payload: { obligationIds: [obligation.id], claimToken },
+          idempotencyKey: `print-claim:${obligation.id}:${round}`,
+        });
+      } else {
+        claimToken = obligation.claimToken!;
+        if (
+          this.core.database.get(
+            "SELECT 1 AS found FROM local_print_jobs WHERE dedupe_key=?",
+            kitchenDedupeKey(claimToken),
+          )
+        )
+          continue;
+      }
       if (
         this.enqueue({
           kind: role === "BAR" ? "BOT" : "KOT",
           sourceId: obligation.id,
-          dedupeKey: `obligation:${obligation.id}`,
+          dedupeKey: kitchenDedupeKey(claimToken),
           printerId: printer.id,
           document: this.kitchenDocument(obligation, state, printer.printing),
           createdBy: agent.id,
@@ -240,7 +273,7 @@ export class LocalPrintService {
       installation.tenant_id,
       input.receiptId,
     );
-    if (!row) throw new Error("RECEIPT_NOT_FOUND");
+    if (!row) throw new LocalCommandError(404, "RECEIPT_NOT_FOUND", "Receipt not found");
     const receipt = JSON.parse(row.payload_json) as ReceiptRecord;
     const printer = this.printerFor("RECEIPT") ?? this.printerFor("FRONT");
     const identity = this.core.database.get<{ trading_name: string }>(
@@ -261,7 +294,8 @@ export class LocalPrintService {
       input.receiptId,
     );
     const copy = Number(previous?.n ?? 0);
-    if (copy > 0 && !input.reprintReason?.trim()) throw new Error("REPRINT_REASON_REQUIRED");
+    if (copy > 0 && !input.reprintReason?.trim())
+      throw new LocalCommandError(400, "REPRINT_REASON_REQUIRED", "Give a reason for the reprint");
     const document = renderSalesReceipt(
       {
         business: { name: identity?.trading_name ?? "", branch: receipt.branch },
@@ -328,11 +362,12 @@ export class LocalPrintService {
         id: string;
         kind: string;
         source_id: string;
+        dedupe_key: string;
         printer_id: string;
         document_json: string;
         attempts: number;
       }>(
-        "SELECT id, kind, source_id, printer_id, document_json, attempts FROM local_print_jobs WHERE status='PENDING' AND next_attempt_at<=? ORDER BY created_at LIMIT 20",
+        "SELECT id, kind, source_id, dedupe_key, printer_id, document_json, attempts FROM local_print_jobs WHERE status='PENDING' AND next_attempt_at<=? ORDER BY created_at LIMIT 20",
         now.toISOString(),
       );
       for (const job of due) {
@@ -404,7 +439,7 @@ export class LocalPrintService {
   }
 
   private async settleKitchen(
-    job: { kind: string; source_id: string },
+    job: { id: string; kind: string; source_id: string; dedupe_key: string },
     outcome: "BRIDGE_ACCEPTED" | "UNCERTAIN",
     reason?: string,
   ) {
@@ -415,11 +450,13 @@ export class LocalPrintService {
         action: "settleKitchenPrintObligation",
         payload: {
           obligationId: job.source_id,
-          claimToken: `local:${job.source_id}`,
+          claimToken: kitchenClaimToken(job.dedupe_key),
           outcome,
           ...(reason ? { failureReason: reason } : {}),
         },
-        idempotencyKey: `print-settle:${job.source_id}`,
+        // One key per job and outcome: a retried job or a reviewed ticket's new job settles
+        // with its own key instead of replaying an earlier, different settlement.
+        idempotencyKey: `print-settle:${job.id}:${outcome}`,
       });
     } catch (error) {
       this.core.logger.warn("print.settle_failed", {
@@ -438,8 +475,30 @@ export class LocalPrintService {
     return Number(result.changes);
   }
 
-  /** A person confirms the printer and asks for an uncertain or failed job to be sent again. */
-  retry(jobId: string, actorId: string) {
+  /**
+   * A person confirms the printer and asks for an uncertain or failed job to be sent again. A
+   * kitchen ticket whose delivery was already recorded as uncertain can't be settled again by
+   * its old job: it is retried by reviewing the ticket, which queues a new job.
+   */
+  async retry(jobId: string, actorId: string) {
+    const job = this.core.database.get<{ kind: string; source_id: string; dedupe_key: string }>(
+      "SELECT kind, source_id, dedupe_key FROM local_print_jobs WHERE id=? AND status IN ('UNCERTAIN','FAILED')",
+      jobId,
+    );
+    if (job && (job.kind === "KOT" || job.kind === "BOT")) {
+      const installation = this.core.installation()!;
+      const state = await this.core.transactions.repository.loadState(installation.tenant_id);
+      const obligation = state.kitchenPrintObligations?.find((row) => row.id === job.source_id);
+      if (
+        obligation?.status !== "CLAIMED" ||
+        obligation.claimToken !== kitchenClaimToken(job.dedupe_key)
+      )
+        throw new LocalCommandError(
+          409,
+          "KITCHEN_REVIEW_REQUIRED",
+          "Review this kitchen ticket to print it again",
+        );
+    }
     const result = this.core.database.run(
       "UPDATE local_print_jobs SET status='PENDING', next_attempt_at=?, last_error=NULL, updated_at=? WHERE id=? AND status IN ('UNCERTAIN','FAILED')",
       new Date().toISOString(),

@@ -34,7 +34,9 @@ import {
   hubSendRefusal,
   isHubMode,
   locallyEligible,
+  type HubClient,
   type HubExecution,
+  type HubScope,
 } from "@/lib/hybrid-hub-client";
 import type { ExecutionMode } from "@/lib/hybrid-execution-router";
 import {
@@ -68,6 +70,58 @@ type PersistenceMode = "unknown" | "development" | "authoritative";
 // tab is open, and a sign-in scope only needs proving once (an auth rejection forgets it).
 let probedPersistenceMode: Exclude<PersistenceMode, "unknown"> | undefined;
 const validatedSessions = new Map<string, { deviceId?: string }>();
+
+/**
+ * Through the hub: follow its change notifications so sales on the branch's other tills, the
+ * kitchen and the bar show here, with a slow poll in case notifications stop, and check the
+ * branch's authority again regularly. Each refresh is window-wide, so the tab keeps one stream
+ * and one set of timers per hub scope however many pages use the engine.
+ */
+const hubFollowers = new Map<string, { users: number; stop: () => void }>();
+
+function startHubFollow(hub: HubClient, scope: HubScope) {
+  const controller = new AbortController();
+  let stopped = false;
+  const refresh = () => window.dispatchEvent(new Event("seramet:refresh"));
+  void (async () => {
+    while (!stopped) {
+      await hub.follow(scope, refresh, controller.signal).catch(() => undefined);
+      if (stopped) return;
+      await new Promise((resume) => window.setTimeout(resume, 3_000));
+      if (!stopped) refresh();
+    }
+  })();
+  const poll = window.setInterval(() => {
+    if (document.visibilityState !== "hidden") refresh();
+  }, 15_000);
+  // Authority can be suspended or handed back to the cloud: check again regularly.
+  const recheck = window.setInterval(
+    () => void hub.resolve(scope, { force: true }).catch(() => undefined),
+    30_000,
+  );
+  return () => {
+    stopped = true;
+    controller.abort();
+    window.clearInterval(poll);
+    window.clearInterval(recheck);
+  };
+}
+
+function followHub(hub: HubClient, scope: HubScope) {
+  const key = `${scope.tenantId}:${scope.branchId}:${scope.userId}`;
+  const entry = hubFollowers.get(key) ?? { users: 0, stop: startHubFollow(hub, scope) };
+  entry.users += 1;
+  hubFollowers.set(key, entry);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    entry.users -= 1;
+    if (entry.users > 0) return;
+    if (hubFollowers.get(key) === entry) hubFollowers.delete(key);
+    entry.stop();
+  };
+}
 
 export function useTransactionEngine() {
   const { activeTenantId, branch, branchId, role, currentUser, isAllBranches } = useAppContext();
@@ -576,33 +630,11 @@ export function useTransactionEngine() {
     if (previous !== null && previous !== executionModeNow) void syncFromBackend();
   }, [executionModeNow, syncFromBackend]);
 
-  // Through the hub: follow its change notifications so sales on the branch's other tills, the
-  // kitchen and the bar show here, with a slow poll in case notifications stop.
+  // Through the hub: one shared stream and timer set per hub scope (see followHub).
   useEffect(() => {
     if (!isHubMode(executionModeNow) || typeof window === "undefined") return;
-    const controller = new AbortController();
-    let stopped = false;
-    const refresh = () => window.dispatchEvent(new Event("seramet:refresh"));
-    void (async () => {
-      while (!stopped) {
-        await hub.follow(hubScope, refresh, controller.signal).catch(() => undefined);
-        if (stopped) return;
-        await new Promise((resume) => window.setTimeout(resume, 3_000));
-        if (!stopped) refresh();
-      }
-    })();
-    const poll = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") refresh();
-    }, 15_000);
-    // Authority can be suspended or handed back to the cloud: check again regularly.
-    const recheck = window.setInterval(() => void resolveExecution(true), 30_000);
-    return () => {
-      stopped = true;
-      controller.abort();
-      window.clearInterval(poll);
-      window.clearInterval(recheck);
-    };
-  }, [executionModeNow, hub, hubScope, resolveExecution]);
+    return followHub(hub, hubScope);
+  }, [executionModeNow, hub, hubScope]);
 
   useEffect(() => {
     const verified = () => {
@@ -979,6 +1011,9 @@ export function useTransactionEngine() {
             correlationId?: string;
             current?: { revision?: number; state?: TransactionState };
           };
+          // The branch's hub holds authority now: drop the cached cloud-only answer so the
+          // till's next send routes to the hub. This send is not retried.
+          if (failure.code === "HYBRID_WRITER_FENCED") void resolveExecution(true);
           if (response.status === 409 && failure.current?.state) {
             serverConflict = true;
             const currentRevision = failure.current.revision ?? revisionRef.current;
