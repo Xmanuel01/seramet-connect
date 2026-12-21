@@ -32,6 +32,7 @@ import {
   readDeviceCredential,
   readDomainEvents,
   registerSyncDevice,
+  requestedSyncCapabilities,
   resolveFailures,
   revokeSyncDevice,
   rotateSyncCredential,
@@ -46,54 +47,9 @@ import {
   snapshotManifest,
   snapshotVerification,
 } from "@/server/hybrid-snapshot-store";
-
 import { AUTHORITY_STAGE, authorityAllowed } from "@/hybrid/progressive-deployment";
 import { fleetAlerts, type BranchSignals } from "@/hybrid/operational-alerts";
-
-/** Per-branch figures for fleet alerts, limited to the manager's branches. Read-only. */
-async function branchAlertSignals(db: D1Database, actor: ServerActor): Promise<BranchSignals[]> {
-  const branches = await db
-    .prepare("SELECT id FROM branches WHERE tenant_id = ? AND active = 1")
-    .bind(actor.tenantId)
-    .all<{ id: string }>();
-  const visible = (branches.results ?? [])
-    .map((row) => row.id)
-    .filter((id) => actor.branchScope.type === "ALL" || actor.assignedBranchIds.includes(id));
-  const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
-  const signals: BranchSignals[] = [];
-  for (const branchId of visible) {
-    const row = await db
-      .prepare(
-        `SELECT
-           (SELECT mode FROM hybrid_branch_authority WHERE tenant_id = ? AND branch_id = ?) AS mode,
-           (SELECT COUNT(*) FROM hybrid_sync_conflicts WHERE tenant_id = ? AND branch_id = ? AND status = 'OPEN') AS open_conflicts,
-           (SELECT COUNT(*) FROM hybrid_sync_conflicts WHERE tenant_id = ? AND branch_id = ? AND status = 'OPEN' AND severity IN ('HIGH','CRITICAL')) AS critical_conflicts,
-           (SELECT COUNT(*) FROM hybrid_payment_references WHERE tenant_id = ? AND branch_id = ? AND status = 'UNVERIFIED' AND recorded_at < ?) AS stale_references`,
-      )
-      .bind(...[0, 1, 2, 3].flatMap(() => [actor.tenantId, branchId]), dayAgo)
-      .first<Record<string, unknown>>();
-    const day = await db
-      .prepare(
-        `SELECT business_date, status FROM hybrid_reconciliation_runs
-         WHERE tenant_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 1`,
-      )
-      .bind(actor.tenantId, branchId)
-      .first<{ business_date: string; status: string }>();
-    signals.push({
-      branchId,
-      authorityHeld: row?.["mode"] === "LOCAL",
-      openConflicts: Number(row?.["open_conflicts"] ?? 0),
-      criticalConflicts: Number(row?.["critical_conflicts"] ?? 0),
-      latestReconciliation: day ? { businessDate: day.business_date, status: day.status } : null,
-      staleUnverifiedReferences: Number(row?.["stale_references"] ?? 0),
-    });
-  }
-  return signals;
-}
 import { readBranchStage } from "@/server/hybrid-deployment-api";
-
-/** How far a verification's `asOf` may be from the cloud's clock (a protocol bound). */
-const verificationClockWindowMs = 15 * 60_000;
 import { recordRefsSchema, snapshotLimits } from "@/hybrid/snapshot-contract";
 import {
   commandBatchSchema,
@@ -134,9 +90,78 @@ import {
   issueRemoteCommand,
   listRemoteCommands,
 } from "@/server/hybrid-operations-store";
-import { requestedSyncCapabilities } from "@/server/hybrid-sync-store";
 import { HYBRID_POLICY_KEY } from "@/hybrid/rollout-contract";
 import { issueRemoteCommandSchema, type RemoteCommandKind } from "@/hybrid/remote-commands";
+
+/** How far a verification's `asOf` may be from the cloud's clock (a protocol bound). */
+const verificationClockWindowMs = 15 * 60_000;
+
+/** Per-branch figures for fleet alerts, limited to the manager's branches. Read-only. */
+async function branchAlertSignals(db: D1Database, actor: ServerActor): Promise<BranchSignals[]> {
+  const branches = await db
+    .prepare("SELECT id FROM branches WHERE tenant_id = ? AND active = 1")
+    .bind(actor.tenantId)
+    .all<{ id: string }>();
+  const visible = (branches.results ?? [])
+    .map((row) => row.id)
+    .filter((id) => actor.branchScope.type === "ALL" || actor.assignedBranchIds.includes(id));
+  if (visible.length === 0) return [];
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+  // One query per signal for the whole restaurant, not per branch; branches with no rows get
+  // the same zero or null the per-branch subqueries gave.
+  const [modes, conflicts, references, runs] = await Promise.all([
+    db
+      .prepare("SELECT branch_id, mode FROM hybrid_branch_authority WHERE tenant_id = ?")
+      .bind(actor.tenantId)
+      .all<{ branch_id: string; mode: string }>(),
+    db
+      .prepare(
+        `SELECT branch_id, COUNT(*) AS open_conflicts,
+                SUM(CASE WHEN severity IN ('HIGH','CRITICAL') THEN 1 ELSE 0 END) AS critical_conflicts
+         FROM hybrid_sync_conflicts WHERE tenant_id = ? AND status = 'OPEN'
+         GROUP BY branch_id`,
+      )
+      .bind(actor.tenantId)
+      .all<{ branch_id: string; open_conflicts: number; critical_conflicts: number | null }>(),
+    db
+      .prepare(
+        `SELECT branch_id, COUNT(*) AS stale_references FROM hybrid_payment_references
+         WHERE tenant_id = ? AND status = 'UNVERIFIED' AND recorded_at < ?
+         GROUP BY branch_id`,
+      )
+      .bind(actor.tenantId, dayAgo)
+      .all<{ branch_id: string; stale_references: number }>(),
+    db
+      .prepare(
+        `SELECT r.branch_id, r.business_date, r.status FROM hybrid_reconciliation_runs r
+         WHERE r.tenant_id = ? AND r.created_at = (
+           SELECT MAX(x.created_at) FROM hybrid_reconciliation_runs x
+           WHERE x.tenant_id = r.tenant_id AND x.branch_id = r.branch_id)`,
+      )
+      .bind(actor.tenantId)
+      .all<{ branch_id: string; business_date: string; status: string }>(),
+  ]);
+  const modeByBranch = new Map((modes.results ?? []).map((row) => [row.branch_id, row.mode]));
+  const conflictsByBranch = new Map((conflicts.results ?? []).map((row) => [row.branch_id, row]));
+  const referencesByBranch = new Map(
+    (references.results ?? []).map((row) => [row.branch_id, Number(row.stale_references)]),
+  );
+  const latestRun = new Map<string, { businessDate: string; status: string }>();
+  for (const run of runs.results ?? [])
+    if (!latestRun.has(run.branch_id))
+      latestRun.set(run.branch_id, { businessDate: run.business_date, status: run.status });
+  return visible.map((branchId) => {
+    const open = conflictsByBranch.get(branchId);
+    return {
+      branchId,
+      authorityHeld: modeByBranch.get(branchId) === "LOCAL",
+      openConflicts: Number(open?.open_conflicts ?? 0),
+      criticalConflicts: Number(open?.critical_conflicts ?? 0),
+      latestReconciliation: latestRun.get(branchId) ?? null,
+      staleUnverifiedReferences: referencesByBranch.get(branchId) ?? 0,
+    };
+  });
+}
 
 /**
  * Hybrid Phase 2 cloud synchronisation API v1 (docs/hybrid/phase-2/SYNC_API.md).
