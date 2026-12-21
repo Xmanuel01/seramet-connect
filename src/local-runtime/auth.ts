@@ -77,7 +77,10 @@ export class LocalAuthService {
       "SELECT failures, updated_at FROM local_login_throttle WHERE subject=?",
       subject,
     );
-    const failures = (row?.failures ?? 0) + 1;
+    // Failures older than the window no longer count, so ordinary typos spread over days do not
+    // add up to a branch-wide lockout.
+    const stale = !row || now - Date.parse(row.updated_at) > lockMs;
+    const failures = (stale ? 0 : row.failures) + 1;
     const locked = failures >= limit ? new Date(now + lockMs).toISOString() : null;
     this.database.run(
       `INSERT INTO local_login_throttle (subject, failures, locked_until, updated_at) VALUES (?,?,?,?)
@@ -107,6 +110,56 @@ export class LocalAuthService {
     const globalSubject = "installation";
     this.throttle(globalSubject, now);
     this.throttle(userSubject, now);
+    // PIN checks are asynchronous, so failures are recorded only after the await. Count attempts
+    // still in flight against the limits, or a burst of parallel requests would all pass the
+    // throttle before the first failure is written.
+    this.reserveAttempt(
+      userSubject,
+      this.config.auth.maximumFailures,
+      this.config.auth.lockoutMinutes * 60_000,
+      now,
+    );
+    try {
+      this.reserveAttempt(globalSubject, GLOBAL_FAILURE_LIMIT, GLOBAL_FAILURE_WINDOW_MS, now);
+    } catch (error) {
+      this.releaseAttempt(userSubject);
+      throw error;
+    }
+    try {
+      return await this.verifyAndOpenSession(input, now, installation, userSubject, globalSubject);
+    } finally {
+      this.releaseAttempt(userSubject);
+      this.releaseAttempt(globalSubject);
+    }
+  }
+
+  private readonly attemptsInFlight = new Map<string, number>();
+
+  private reserveAttempt(subject: string, limit: number, windowMs: number, now: number) {
+    const row = this.database.get<{ failures: number; updated_at: string }>(
+      "SELECT failures, updated_at FROM local_login_throttle WHERE subject=?",
+      subject,
+    );
+    const counted = row && now - Date.parse(row.updated_at) <= windowMs ? Number(row.failures) : 0;
+    const inFlight = this.attemptsInFlight.get(subject) ?? 0;
+    if (counted + inFlight >= limit)
+      throw new LocalAuthError(429, "SIGN_IN_BUSY", "Too many PIN attempts at once; try again");
+    this.attemptsInFlight.set(subject, inFlight + 1);
+  }
+
+  private releaseAttempt(subject: string) {
+    const left = (this.attemptsInFlight.get(subject) ?? 1) - 1;
+    if (left > 0) this.attemptsInFlight.set(subject, left);
+    else this.attemptsInFlight.delete(subject);
+  }
+
+  private async verifyAndOpenSession(
+    input: { userId: string; pin: string; terminalId?: string | null },
+    now: number,
+    installation: Installation,
+    userSubject: string,
+    globalSubject: string,
+  ) {
     const user = this.database.get<{
       id: string;
       name: string;
