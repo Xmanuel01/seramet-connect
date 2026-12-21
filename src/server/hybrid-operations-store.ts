@@ -221,8 +221,24 @@ export async function verifyPendingReferences(
   for (const row of pending.results ?? []) {
     const evidence = await evidenceFor(db, device.tenantId, row.reference_normalized);
     const exact = evidence.filter((entry) => entry.amountMinor === Number(row.amount_minor));
-    if (exact.length !== 1) continue;
-    const match = exact[0]!;
+    if (exact.length === 0) continue;
+    // Every row found carries this code. One row per source is the same provider transaction
+    // seen twice (a statement line and its callback); two rows from one source are two
+    // transactions, so the reference stays for a manager to decide.
+    if (new Set(exact.map((entry) => entry.source)).size !== exact.length) continue;
+    const match = exact.find((entry) => entry.source === "payments:transactions") ?? exact[0]!;
+    // Provider evidence settles one reference only: if any of these rows already verified
+    // another reference (for example under another payment method), leave this one for review.
+    const used = await db
+      .prepare(
+        `SELECT id FROM hybrid_payment_references
+         WHERE tenant_id = ? AND status = 'VERIFIED' AND id <> ?
+           AND (${exact.map(() => "(matched_source = ? AND matched_id = ?)").join(" OR ")})
+         LIMIT 1`,
+      )
+      .bind(device.tenantId, row.id, ...exact.flatMap((entry) => [entry.source, entry.id]))
+      .first<{ id: string }>();
+    if (used) continue;
     const changed = await db.batch([
       db
         .prepare(
