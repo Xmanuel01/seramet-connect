@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { remoteResultDetailSchema } from "@/hybrid/remote-commands";
 import { SYNC_PROTOCOL_VERSION } from "@/hybrid/sync-protocol";
 
 /**
@@ -217,6 +218,8 @@ export const inboxAckSchema = z
               .string()
               .regex(/^[A-Z0-9_]{2,64}$/)
               .optional(),
+            /** Phase 5: what a remote management command found or did (bounded, flat). */
+            detail: remoteResultDetailSchema.optional(),
           })
           .strict(),
       )

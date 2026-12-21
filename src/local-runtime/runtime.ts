@@ -3,8 +3,26 @@ import { existsSync } from "node:fs";
 import { createBackup } from "@/local-runtime/backup";
 import { BootstrapError, runBootstrap } from "@/local-runtime/bootstrap";
 import type { RuntimeConfig } from "@/local-runtime/config";
-import { createLocalCore, CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
-import { startLocalHttpServer, type LocalHttpServer } from "@/local-runtime/http-server";
+import {
+  createLocalCore,
+  CREDENTIAL_SECRET,
+  TERMINAL_PEPPER_SECRET,
+  type LocalCore,
+} from "@/local-runtime/core";
+import {
+  createLocalApi,
+  startLocalHttpServer,
+  type LanContext,
+  type LocalHttpServer,
+} from "@/local-runtime/http-server";
+import {
+  hubId as loadHubId,
+  loadOrCreateHubIdentity,
+  lanAddresses,
+  startHubLanServer,
+  type HubLanServer,
+} from "@/local-runtime/lan/hub";
+import { TerminalRegistry } from "@/local-runtime/lan/terminals";
 import { acquireInstanceLock, type InstanceLock } from "@/local-runtime/instance-lock";
 import type { RuntimeLogger } from "@/local-runtime/logger";
 import type { RuntimePaths } from "@/local-runtime/paths";
@@ -27,6 +45,8 @@ import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
 export type RunningRuntime = {
   core: LocalCore;
   http: LocalHttpServer;
+  /** Phase 5: the branch-network listener, when the hub has it switched on. */
+  lan: HubLanServer | null;
   print: LocalPrintService;
   sync: () => SyncClient | null;
   upload: () => UploadClient | null;
@@ -98,6 +118,8 @@ export async function startRuntime(input: {
     syncClient = new SyncClient(local, client);
     return syncClient;
   };
+  // Phase 5: the network side, once it is set up below (remote commands can reach it).
+  const lanRef: { context?: LanContext } = {};
   // Phase 4: outbound upload, cloud authority and inbox, and delegation of cloud-owned records.
   let uploadClient: UploadClient | null = null;
   const upload = () => {
@@ -107,6 +129,22 @@ export async function startRuntime(input: {
     uploadClient = new UploadClient(local, client, {
       batchSize: local.config.sync.uploadBatchSize,
     });
+    uploadClient.remoteHooks = {
+      syncNow: async () => {
+        await sync()?.syncOnce();
+      },
+      revokeTerminal: (request) => {
+        if (!lanRef.context) throw new Error("Branch network access is switched off on this hub");
+        return lanRef.context.registry.revoke(request);
+      },
+      terminalSummary: () => {
+        const terminals = lanRef.context?.registry.list() ?? [];
+        return {
+          active: terminals.filter((terminal) => !terminal.revokedAt).length,
+          revoked: terminals.filter((terminal) => terminal.revokedAt).length,
+        };
+      },
+    };
     // The change comes back as an event; pull it now rather than at the next poll.
     local.transactions.delegator = commandDelegator(client, () => void syncClient?.syncOnce());
     return uploadClient;
@@ -132,12 +170,45 @@ export async function startRuntime(input: {
     }
     return result;
   };
-  const http = await startLocalHttpServer({
+  // Phase 5: branch devices (docs/hybrid/phase-5/LAN_ARCHITECTURE.md).
+  let lanContext: LanContext | undefined;
+  let lanPort: number | null = null;
+  const identity = local.config.lan.enabled
+    ? loadOrCreateHubIdentity({
+        secrets: local.secrets,
+        config: local.config,
+        logger: local.logger,
+      })
+    : null;
+  const hubIdentifier = identity ? loadHubId(local.secrets) : null;
+  if (identity && hubIdentifier) {
+    lanContext = {
+      registry: new TerminalRegistry(
+        local.database,
+        local.secrets.getOrCreate(TERMINAL_PEPPER_SECRET),
+        {
+          pairingMinutes: local.config.lan.pairingMinutes,
+          maximumPairingFailures: local.config.lan.maximumPairingFailures,
+          lockoutMinutes: local.config.lan.lockoutMinutes,
+        },
+      ),
+      hub: () => ({
+        hubId: hubIdentifier,
+        fingerprint: identity.fingerprint,
+        port: lanPort,
+        addresses: local.config.lan.advertisedAddresses ?? lanAddresses(),
+      }),
+    };
+    lanRef.context = lanContext;
+    if (identity.created) recovery("LAN_IDENTITY_CREATED", { fingerprint: identity.fingerprint });
+  }
+  const apiContext = {
     core: local,
     print,
     sync,
     upload,
     bootstrap,
+    ...(lanContext ? { lan: lanContext } : {}),
     // Event-driven printing and upload after each commit; tests drive both explicitly.
     onCommitted: () => {
       if (input.background !== false) {
@@ -145,7 +216,26 @@ export async function startRuntime(input: {
         uploadClient?.kick();
       }
     },
-  });
+  };
+  const api = createLocalApi(apiContext);
+  const http = await startLocalHttpServer(apiContext, api);
+  let lan: HubLanServer | null = null;
+  if (identity && hubIdentifier) {
+    try {
+      lan = await startHubLanServer({
+        api,
+        config: local.config,
+        identity,
+        hubId: hubIdentifier,
+        logger: local.logger,
+      });
+      lanPort = lan.port;
+    } catch (error) {
+      // The till keeps working on its own screen even when the network port cannot open.
+      local.logger.error("lan.failed", { message: (error as Error).message });
+      recovery("LAN_START_FAILED", { message: (error as Error).message.slice(0, 200) });
+    }
+  }
 
   const timers: NodeJS.Timeout[] = [];
   if (input.background !== false) {
@@ -191,12 +281,14 @@ export async function startRuntime(input: {
       syncClient?.stop();
       uploadClient?.stop();
       print.stop();
+      await lan?.close();
       await http.close();
+      api.closeSubscribers();
       await local.queue.drain();
       local.close();
       lock!.release();
     })();
     return stopping;
   };
-  return { core: local, http, print, sync, upload, startupMs, stop };
+  return { core: local, http, lan, print, sync, upload, startupMs, stop };
 }

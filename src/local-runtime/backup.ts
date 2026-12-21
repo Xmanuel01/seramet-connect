@@ -100,6 +100,16 @@ export function inspectImage(path: string) {
   }
 }
 
+/**
+ * Removes an unencrypted temporary database image and the files SQLite may have left beside it
+ * (found on Windows in Phase 5: `-wal` and `-shm` remained in the backups folder, and a WAL can
+ * hold plain business data).
+ */
+function removeDatabaseFiles(path: string) {
+  for (const suffix of ["", "-wal", "-shm", "-journal"])
+    rmSync(`${path}${suffix}`, { force: true });
+}
+
 export async function createBackup(core: LocalCore, reason: string) {
   return core.queue.run(async () => {
     const id = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
@@ -153,7 +163,7 @@ export async function createBackup(core: LocalCore, reason: string) {
         outboundHighWater: image.outboundHighWater,
       };
     } finally {
-      rmSync(temporary, { force: true });
+      removeDatabaseFiles(temporary);
     }
   });
 }
@@ -182,7 +192,7 @@ export function verifyBackupFile(path: string, secrets: SecretStore, scratchDire
     );
     return inspectImage(plainPath);
   } finally {
-    rmSync(plainPath, { force: true });
+    removeDatabaseFiles(plainPath);
   }
 }
 
@@ -317,7 +327,7 @@ export function restoreBackup(input: {
       lostTransactions: Math.max(0, liveHighWater - image.outboundHighWater),
     };
   } finally {
-    rmSync(plainPath, { force: true });
+    removeDatabaseFiles(plainPath);
   }
 }
 

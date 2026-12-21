@@ -12,11 +12,18 @@ import { CloudRequestError } from "@/local-runtime/cloud-client";
 import { LOCAL_API_VERSION, LOCAL_RUNTIME_VERSION } from "@/local-runtime/config";
 import { CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
 import { diagnostics } from "@/local-runtime/diagnostics";
+import { assessReadiness } from "@/local-runtime/readiness";
 import type { LocalPrintService } from "@/local-runtime/print-service";
 import { QueueFullError } from "@/local-runtime/serial-queue";
 import type { SyncClient } from "@/local-runtime/sync-client";
 import type { UploadClient } from "@/local-runtime/upload-client";
 import { LocalCommandError } from "@/local-runtime/transaction-service";
+import {
+  TerminalError,
+  workflowOf,
+  type RegisteredTerminal,
+  type TerminalRegistry,
+} from "@/local-runtime/lan/terminals";
 
 /**
  * Local API v1 (docs/hybrid/phase-3/LOCAL_API.md).
@@ -42,8 +49,15 @@ export class HttpError extends Error {
   }
 }
 
+/** Phase 5: the hub's branch-network side (docs/hybrid/phase-5/LAN_ARCHITECTURE.md). */
+export type LanContext = {
+  registry: TerminalRegistry;
+  hub: () => { fingerprint: string; port: number | null; addresses: string[]; hubId: string };
+};
+
 type Context = {
   core: LocalCore;
+  lan?: LanContext;
   print?: LocalPrintService;
   sync?: () => SyncClient | null;
   upload?: () => UploadClient | null;
@@ -75,6 +89,14 @@ const json = (
   });
   response.end(text);
 };
+
+/** The registered branch device a LAN request came from (absent on the loopback API). */
+const requestTerminal = new WeakMap<IncomingMessage, RegisteredTerminal>();
+const terminalOf = (request: IncomingMessage) => requestTerminal.get(request) ?? null;
+
+function actorOf(core: LocalCore, request: IncomingMessage) {
+  return core.auth.authenticate(bearer(request), new Date(), terminalOf(request)?.id ?? null);
+}
 
 function bearer(request: IncomingMessage) {
   const header = request.headers["authorization"];
@@ -150,13 +172,14 @@ const routes: Record<string, Route> = {
     staff: core.auth.listStaff(),
   }),
 
-  "POST auth/pin": async (_request, _url, body, { core }) => {
+  "POST auth/pin": async (request, _url, body, { core }) => {
     const input = object(body);
     return {
       ok: true,
       ...(await core.auth.signInWithPin({
         userId: String(input["userId"] ?? ""),
         pin: String(input["pin"] ?? ""),
+        terminalId: terminalOf(request)?.id ?? null,
       })),
     };
   },
@@ -168,7 +191,7 @@ const routes: Record<string, Route> = {
   },
 
   "GET auth/session": async (request, _url, _body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     return {
       ok: true,
       user: {
@@ -182,7 +205,7 @@ const routes: Record<string, Route> = {
   },
 
   "GET menu": async (request, _url, _body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     if (
       !actor.permissions.includes(permissions.ordersCreate) &&
       !actor.permissions.includes(permissions.kitchenView)
@@ -204,7 +227,7 @@ const routes: Record<string, Route> = {
   },
 
   "GET transactions": async (request, url, _body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     const { state, revision } = await core.transactions.readState(actor);
     const known = url.searchParams.get("knownRevision");
     if (known !== null && /^\d+$/.test(known) && Number(known) === revision)
@@ -213,7 +236,7 @@ const routes: Record<string, Route> = {
   },
 
   "POST transactions/mutate": async (request, _url, body, context) => {
-    const actor = context.core.auth.authenticate(bearer(request));
+    const actor = actorOf(context.core, request);
     const input = object(body);
     const expected = input["expectedRevision"];
     const result = await context.core.transactions.execute({
@@ -232,7 +255,7 @@ const routes: Record<string, Route> = {
   },
 
   "POST payments/references": async (request, _url, body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     const input = object(body);
     return core.transactions.recordPaymentReference({
       actor,
@@ -244,7 +267,7 @@ const routes: Record<string, Route> = {
   },
 
   "GET inventory/availability": async (request, url, _body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     const { state } = await core.transactions.readState(actor);
     const productId = url.searchParams.get("productId");
     if (productId)
@@ -257,7 +280,7 @@ const routes: Record<string, Route> = {
   },
 
   "GET kitchen/tickets": async (request, _url, _body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     const { state, revision } = await core.transactions.readState(actor);
     return {
       ok: true,
@@ -282,7 +305,7 @@ const routes: Record<string, Route> = {
   },
 
   "GET printers": async (request, _url, _body, { core, print }) => {
-    core.auth.authenticate(bearer(request));
+    actorOf(core, request);
     return {
       ok: true,
       printers: (print?.printers() ?? []).map((printer) => ({
@@ -296,12 +319,12 @@ const routes: Record<string, Route> = {
   },
 
   "GET print/jobs": async (request, _url, _body, { core, print }) => {
-    core.auth.authenticate(bearer(request));
+    actorOf(core, request);
     return { ok: true, jobs: print?.list() ?? [] };
   },
 
   "POST print/receipt": async (request, _url, body, { core, print }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.invoicesManage);
     const input = object(body);
     if (!print)
@@ -318,7 +341,7 @@ const routes: Record<string, Route> = {
   },
 
   "POST print/retry": async (request, _url, body, { core, print }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     const input = object(body);
     const changed = print?.retry(String(input["jobId"] ?? ""), actor.id) ?? false;
@@ -327,7 +350,7 @@ const routes: Record<string, Route> = {
   },
 
   "GET sync/status": async (request, _url, _body, { core }) => {
-    core.auth.authenticate(bearer(request));
+    actorOf(core, request);
     const report = diagnostics(core);
     return {
       ok: true,
@@ -338,7 +361,7 @@ const routes: Record<string, Route> = {
   },
 
   "GET diagnostics": async (request, _url, _body, { core, sync, upload }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     const client = sync?.();
     const uploader = upload?.();
@@ -353,7 +376,7 @@ const routes: Record<string, Route> = {
 
   // Hybrid Phase 4: upload now (a manager's "synchronise" button) and day reconciliation.
   "POST sync/upload": async (request, _url, _body, { core, upload }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     const uploader = upload?.();
     if (!uploader)
@@ -362,7 +385,7 @@ const routes: Record<string, Route> = {
   },
 
   "POST reconciliation": async (request, _url, body, { core, upload }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     const businessDate = String(object(body)["businessDate"] ?? "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate))
@@ -374,8 +397,15 @@ const routes: Record<string, Route> = {
     return { ok: true, reconciliation: await uploader.reconcile(businessDate) };
   },
 
+  // Phase 5: whether this till's data is proven whole enough to take authority.
+  "GET readiness": async (request, _url, _body, { core }) => {
+    const actor = actorOf(core, request);
+    requirePermission(actor, permissions.settingsBranchManage);
+    return { ok: true, ...assessReadiness(core.database) };
+  },
+
   "POST authority/grant": async (request, _url, body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.deviceActivate);
     return {
       ok: true,
@@ -387,7 +417,7 @@ const routes: Record<string, Route> = {
   },
 
   "POST authority/suspend": async (request, _url, body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     return {
       ok: true,
@@ -398,14 +428,93 @@ const routes: Record<string, Route> = {
     };
   },
 
+  // Hybrid Phase 5: branch devices (docs/hybrid/phase-5/TERMINAL_REGISTRATION.md).
+  "POST lan/pair": async (request, _url, body, { lan }) => {
+    if (!lan) throw new HttpError(404, "NOT_FOUND", "Not found");
+    const redeemed = lan.registry.redeem({
+      code: String(object(body)["code"] ?? ""),
+      address: request.socket.remoteAddress ?? "unknown",
+    });
+    const hub = lan.hub();
+    return { ok: true, ...redeemed, hub: { hubId: hub.hubId, fingerprint: hub.fingerprint } };
+  },
+
+  "GET lan/self": async (request, _url, _body, { lan, core }) => {
+    const terminal = terminalOf(request);
+    if (!lan || !terminal) throw new HttpError(404, "NOT_FOUND", "Not found");
+    return {
+      ok: true,
+      terminal,
+      hub: { hubId: lan.hub().hubId, authority: core.authority.current().mode },
+    };
+  },
+
+  "GET lan/hub": async (request, _url, _body, { core, lan }) => {
+    const actor = actorOf(core, request);
+    requirePermission(actor, permissions.settingsBranchManage);
+    if (!lan) throw new HttpError(409, "LAN_DISABLED", "Branch network access is switched off");
+    const terminals = lan.registry.list();
+    return {
+      ok: true,
+      hub: lan.hub(),
+      terminals: {
+        active: terminals.filter((terminal) => !terminal.revokedAt).length,
+        revoked: terminals.filter((terminal) => terminal.revokedAt).length,
+      },
+    };
+  },
+
+  "GET lan/terminals": async (request, _url, _body, { core, lan }) => {
+    const actor = actorOf(core, request);
+    requirePermission(actor, permissions.settingsBranchManage);
+    if (!lan) throw new HttpError(409, "LAN_DISABLED", "Branch network access is switched off");
+    return { ok: true, terminals: lan.registry.list() };
+  },
+
+  "POST lan/pairing-codes": async (request, _url, body, { core, lan }) => {
+    const actor = actorOf(core, request);
+    requirePermission(actor, permissions.deviceActivate);
+    if (!lan) throw new HttpError(409, "LAN_DISABLED", "Branch network access is switched off");
+    const input = object(body);
+    const created = lan.registry.createPairingCode({
+      actorId: actor.id,
+      terminalType: String(input["terminalType"] ?? ""),
+      name: String(input["name"] ?? ""),
+      allowedWorkflows: input["allowedWorkflows"],
+    });
+    const hub = lan.hub();
+    return {
+      ok: true,
+      ...created,
+      // The device checks the hub's certificate against this before sending the code.
+      fingerprintCheck: hub.fingerprint.slice(0, 12),
+      hub: { addresses: hub.addresses, port: hub.port },
+    };
+  },
+
+  "POST lan/terminals/revoke": async (request, _url, body, { core, lan }) => {
+    const actor = actorOf(core, request);
+    requirePermission(actor, permissions.deviceActivate);
+    if (!lan) throw new HttpError(409, "LAN_DISABLED", "Branch network access is switched off");
+    const input = object(body);
+    return {
+      ok: true,
+      ...lan.registry.revoke({
+        terminalId: String(input["terminalId"] ?? ""),
+        actorId: actor.id,
+        reason: String(input["reason"] ?? ""),
+      }),
+    };
+  },
+
   "GET backups": async (request, _url, _body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     return { ok: true, backups: listBackups(core) };
   },
 
   "POST backups": async (request, _url, _body, { core }) => {
-    const actor = core.auth.authenticate(bearer(request));
+    const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
     return { ok: true, backup: await createBackup(core, `manual:${actor.id}`) };
   },
@@ -416,7 +525,8 @@ function errorBody(error: unknown): { status: number; body: Record<string, unkno
     error instanceof HttpError ||
     error instanceof LocalCommandError ||
     error instanceof LocalAuthError ||
-    error instanceof AuthorityError
+    error instanceof AuthorityError ||
+    error instanceof TerminalError
   )
     return {
       status: error.status,
@@ -493,12 +603,73 @@ export type LocalHttpServer = {
   notify: (event: Record<string, unknown>) => void;
 };
 
-export async function startLocalHttpServer(
+/**
+ * Routes a branch device may never call over the network: setting up the hub itself is done on
+ * the hub (loopback) only.
+ */
+const LOOPBACK_ONLY = new Set(["POST installation/enroll", "POST installation/bootstrap"]);
+/** Routes that only answer on the branch network. */
+const LAN_ONLY = new Set(["POST lan/pair", "GET lan/self"]);
+/** Manager routes: on the network only from a SUPERVISOR device (permissions still apply). */
+const SUPERVISOR_ROUTES = new Set([
+  "POST print/retry",
+  "GET diagnostics",
+  "POST sync/upload",
+  "POST reconciliation",
+  "POST authority/grant",
+  "POST authority/suspend",
+  "GET backups",
+  "POST backups",
+  "GET lan/terminals",
+  "POST lan/pairing-codes",
+  "POST lan/terminals/revoke",
+  "GET lan/hub",
+  "GET remote/commands",
+  "GET readiness",
+]);
+
+/**
+ * The device ceiling for a request over the branch network (docs/hybrid/phase-5/
+ * TERMINAL_REGISTRATION.md#ceilings). Returns nothing when allowed, throws otherwise.
+ */
+export function assertTerminalMayCall(
+  terminal: RegisteredTerminal,
+  routeName: string,
+  body: unknown,
+) {
+  if (LOOPBACK_ONLY.has(routeName))
+    throw new HttpError(403, "HUB_ONLY", "Do this on the branch hub itself");
+  if (SUPERVISOR_ROUTES.has(routeName) && terminal.terminalType !== "SUPERVISOR")
+    throw new HttpError(403, "DEVICE_NOT_ALLOWED", "Use a supervisor device for this");
+  const needs = (workflows: string[]) => {
+    if (!workflows.some((workflow) => terminal.allowedWorkflows.includes(workflow as never)))
+      throw new HttpError(403, "DEVICE_NOT_ALLOWED", "This device is not set up for this step");
+  };
+  if (routeName === "POST transactions/mutate") {
+    const action =
+      body && typeof body === "object"
+        ? String((body as Record<string, unknown>)["action"] ?? "")
+        : "";
+    const workflow = workflowOf(action);
+    // Unknown commands fall through to the transaction service, which refuses them itself.
+    if (workflow) needs([workflow]);
+  }
+  if (routeName === "POST payments/references") needs(["payment"]);
+  if (routeName === "POST print/receipt") needs(["billing", "payment"]);
+}
+
+export type RequestTransport = { kind: "loopback"; port: () => number } | { kind: "lan" };
+
+/**
+ * One request handler shared by the loopback API and the hub's branch-network API, so both run
+ * the same routes, validation and permissions. Commit notifications go to every subscriber on
+ * either side (a sale on one till reaches the kitchen screen on another at once).
+ */
+export function createLocalApi(
   context: Omit<Context, "subscribers" | "onCommitted"> & { onCommitted?: () => void },
 ) {
   const { core } = context;
   const subscribers = new Set<ServerResponse>();
-  let port = core.config.port;
   const allowed = new Set(core.config.allowedOrigins.map((origin) => origin.replace(/\/$/, "")));
   const notify = (event: Record<string, unknown>) => {
     const line = `data: ${JSON.stringify(event)}\n\n`;
@@ -512,38 +683,54 @@ export async function startLocalHttpServer(
       notify({ type: "committed", at: new Date().toISOString() });
     },
   };
-  const server = createServer(async (request, response): Promise<void> => {
+  const handle = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    transport: RequestTransport,
+  ): Promise<void> => {
     const started = performance.now();
     const origin =
       typeof request.headers.origin === "string" ? request.headers.origin.replace(/\/$/, "") : null;
-    const ownOrigins = new Set([
-      `http://127.0.0.1:${port}`,
-      `http://localhost:${port}`,
-      `http://[::1]:${port}`,
-    ]);
-    const originAllowed = origin === null || allowed.has(origin) || ownOrigins.has(origin);
+    const host = String(request.headers.host ?? "");
+    let originAllowed: boolean;
+    if (transport.kind === "loopback") {
+      const port = transport.port();
+      const ownOrigins = new Set([
+        `http://127.0.0.1:${port}`,
+        `http://localhost:${port}`,
+        `http://[::1]:${port}`,
+      ]);
+      originAllowed = origin === null || allowed.has(origin) || ownOrigins.has(origin);
+    } else {
+      // On the network a browser may only call the hub from a page the hub served itself.
+      originAllowed = origin === null || origin === `https://${host}`;
+    }
     const cors: Record<string, string> =
       origin && originAllowed
         ? { "access-control-allow-origin": origin, vary: "Origin" }
         : { vary: "Origin" };
     try {
-      const host = String(request.headers.host ?? "");
-      if (![`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host))
-        throw new HttpError(421, "HOST_NOT_ALLOWED", "Use the local address of this till");
+      if (transport.kind === "loopback") {
+        const port = transport.port();
+        if (![`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host))
+          throw new HttpError(421, "HOST_NOT_ALLOWED", "Use the local address of this till");
+      }
       if (!originAllowed)
         throw new HttpError(
           403,
           "ORIGIN_NOT_ALLOWED",
           "This page may not use the till's local service",
         );
-      const url = new URL(request.url ?? "/", `http://${host}`);
+      const url = new URL(request.url ?? "/", `http://${host || "hub"}`);
       if (request.method === "OPTIONS") {
         response.writeHead(204, {
           ...cors,
           "access-control-allow-methods": "GET, POST",
           "access-control-allow-headers":
-            "authorization, content-type, idempotency-key, x-seramet-branch-id",
-          "access-control-allow-private-network": "true",
+            "authorization, content-type, idempotency-key, x-seramet-branch-id, x-seramet-terminal",
+          ...(transport.kind === "loopback"
+            ? { "access-control-allow-private-network": "true" }
+            : {}),
           "access-control-max-age": "600",
         });
         response.end();
@@ -561,8 +748,33 @@ export async function startLocalHttpServer(
       if (request.method === "POST" && origin === null && request.headers["sec-fetch-site"])
         throw new HttpError(403, "ORIGIN_REQUIRED", "Browser writes must send their origin");
       const routeName = `${request.method} ${url.pathname.slice(PREFIX.length)}`;
+      if (transport.kind === "loopback" && LAN_ONLY.has(routeName))
+        throw new HttpError(404, "NOT_FOUND", "Not found");
+      let terminal: RegisteredTerminal | null = null;
+      if (transport.kind === "lan") {
+        if (!context.lan) throw new HttpError(404, "NOT_FOUND", "Not found");
+        const address = request.socket.remoteAddress ?? "unknown";
+        if (routeName === "GET health" && !request.headers["x-seramet-terminal"]) {
+          // Unregistered callers learn only that a hub answers here (used by discovery checks).
+          json(
+            response,
+            200,
+            { ok: true, service: "seramet-branch-hub", apiVersion: LOCAL_API_VERSION },
+            cors,
+          );
+          return;
+        }
+        if (routeName !== "POST lan/pair") {
+          const header = request.headers["x-seramet-terminal"];
+          terminal = context.lan.registry.authenticate(
+            typeof header === "string" ? header : null,
+            address,
+          );
+          requestTerminal.set(request, terminal);
+        }
+      }
       if (routeName === "GET events") {
-        core.auth.authenticate(bearer(request));
+        actorOf(core, request);
         response.writeHead(200, {
           ...cors,
           "content-type": "text/event-stream",
@@ -579,6 +791,7 @@ export async function startLocalHttpServer(
       const route = routes[routeName];
       if (!route) throw new HttpError(404, "NOT_FOUND", "Not found");
       const body = await readBody(request);
+      if (terminal) assertTerminalMayCall(terminal, routeName, body);
       const result = await route(request, url, body, full);
       json(response, 200, result, cors);
     } catch (error) {
@@ -589,7 +802,14 @@ export async function startLocalHttpServer(
           code: body["code"],
           message: (error as Error).message,
         });
-      json(response, status, body, cors);
+      json(
+        response,
+        status,
+        body,
+        error instanceof TerminalError && error.code === "TERMINAL_REVOKED"
+          ? { ...cors, "x-seramet-terminal-state": "REVOKED" }
+          : cors,
+      );
     } finally {
       const elapsed = performance.now() - started;
       if (elapsed > 1_000)
@@ -598,11 +818,38 @@ export async function startLocalHttpServer(
           ms: Math.round(elapsed),
         });
     }
-  });
+  };
+  return {
+    handle,
+    notify,
+    subscribers,
+    closeSubscribers: () => {
+      for (const subscriber of subscribers) subscriber.end();
+      subscribers.clear();
+    },
+  };
+}
+
+export type LocalApi = ReturnType<typeof createLocalApi>;
+
+export function hardenServer(server: Server) {
   server.requestTimeout = 30_000;
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;
   server.maxHeadersCount = 50;
+}
+
+export async function startLocalHttpServer(
+  context: Omit<Context, "subscribers" | "onCommitted"> & { onCommitted?: () => void },
+  shared?: LocalApi,
+) {
+  const { core } = context;
+  const api = shared ?? createLocalApi(context);
+  let port = core.config.port;
+  const server = createServer((request, response) =>
+    api.handle(request, response, { kind: "loopback", port: () => port }),
+  );
+  hardenServer(server);
   await new Promise<void>((resolveListen, reject) => {
     server.once("error", reject);
     server.listen(core.config.port, core.config.host, () => resolveListen());
@@ -612,11 +859,10 @@ export async function startLocalHttpServer(
   return {
     server,
     port,
-    notify,
+    notify: api.notify,
     close: () =>
       new Promise<void>((resolveClose) => {
-        for (const subscriber of subscribers) subscriber.end();
-        subscribers.clear();
+        if (!shared) api.closeSubscribers();
         server.close(() => resolveClose());
         server.closeIdleConnections();
       }),

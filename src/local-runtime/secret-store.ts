@@ -7,9 +7,13 @@ import { join } from "node:path";
 /**
  * Local secrets (installation credential, backup key, session pepper).
  *
- * Windows: each secret is sealed with DPAPI (`ProtectedData`, CurrentUser scope of the service
- * account) through the built-in PowerShell, so the file on disk is useless on another machine or
- * to another Windows account. Other platforms (development, CI) store the secret in an
+ * Windows: each secret is sealed with DPAPI (`ProtectedData`) through the built-in PowerShell, so
+ * the file on disk is useless on another machine. Phase 5 uses the LocalMachine scope: the
+ * service (LOCAL SERVICE) and an administrator's command line on the same PC (pairing codes,
+ * enrolment, key export) must read the same secrets, and with CurrentUser scope each could only
+ * read its own. Access between accounts is controlled by the data folder's ACL (LOCAL SERVICE,
+ * SYSTEM and Administrators only; set by the installer). Secrets sealed by the Phase 3 scripts
+ * with CurrentUser scope are still read. Other platforms (development, CI) store the secret in an
  * owner-only (0600) file and report `protection: "file-permissions"`. Neither protects against
  * an administrator or malware running as the service account (docs/hybrid/phase-3/SECURITY.md).
  */
@@ -42,11 +46,13 @@ function powershell(script: string, input: string) {
 const PROTECT =
   "Add-Type -AssemblyName System.Security; $in=[Console]::In.ReadToEnd().Trim(); " +
   "[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect(" +
-  "[Convert]::FromBase64String($in),$null,'CurrentUser'))";
+  "[Convert]::FromBase64String($in),$null,'LocalMachine'))";
+// LocalMachine first (Phase 5), then CurrentUser for secrets sealed by the Phase 3 scripts.
 const UNPROTECT =
-  "Add-Type -AssemblyName System.Security; $in=[Console]::In.ReadToEnd().Trim(); " +
-  "[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect(" +
-  "[Convert]::FromBase64String($in),$null,'CurrentUser'))";
+  "Add-Type -AssemblyName System.Security; $in=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); " +
+  "try { $out=[Security.Cryptography.ProtectedData]::Unprotect($in,$null,'LocalMachine') } " +
+  "catch { $out=[Security.Cryptography.ProtectedData]::Unprotect($in,$null,'CurrentUser') }; " +
+  "[Convert]::ToBase64String($out)";
 
 export function createSecretStore(
   directory: string,
@@ -57,6 +63,9 @@ export function createSecretStore(
     if (!SECRET_NAME.test(name)) throw new Error("Invalid secret name");
     return join(directory, `${name}.${protection === "dpapi" ? "dpapi" : "secret"}`);
   };
+  // DPAPI goes through PowerShell (hundreds of milliseconds); a secret already read in this
+  // process is kept in memory, keyed by the sealed file's content so a change on disk is seen.
+  const cache = new Map<string, { sealed: string; value: string }>();
   const store: SecretStore = {
     protection,
     get(name) {
@@ -64,12 +73,18 @@ export function createSecretStore(
       if (!existsSync(path)) return null;
       const stored = readFileSync(path, "utf8").trim();
       if (protection === "file-permissions") return stored;
-      return Buffer.from(powershell(UNPROTECT, stored), "base64").toString("utf8");
+      const cached = cache.get(name);
+      if (cached && cached.sealed === stored) return cached.value;
+      const value = Buffer.from(powershell(UNPROTECT, stored), "base64").toString("utf8");
+      cache.set(name, { sealed: stored, value });
+      return value;
     },
     set(name, value) {
       const path = file(name);
       if (protection === "file-permissions") return atomicWrite(path, value);
-      atomicWrite(path, powershell(PROTECT, Buffer.from(value, "utf8").toString("base64")));
+      const sealed = powershell(PROTECT, Buffer.from(value, "utf8").toString("base64"));
+      atomicWrite(path, sealed);
+      cache.set(name, { sealed, value });
     },
     getOrCreate(name) {
       const existing = store.get(name);

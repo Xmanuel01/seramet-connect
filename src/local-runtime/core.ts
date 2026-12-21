@@ -14,6 +14,7 @@ import { LocalTransactionService } from "@/local-runtime/transaction-service";
 export const CREDENTIAL_SECRET = "sync-credential";
 export const SESSION_PEPPER_SECRET = "session-pepper";
 export const BACKUP_KEY_SECRET = "backup-key";
+export const TERMINAL_PEPPER_SECRET = "terminal-pepper";
 
 /**
  * Wires the runtime's services around one database (docs/hybrid/phase-3/APPLICATION_ARCHITECTURE.md).

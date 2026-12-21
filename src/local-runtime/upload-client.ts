@@ -3,6 +3,8 @@ import { SYNC_PROTOCOL_VERSION, retryDelayMs } from "@/hybrid/sync-protocol";
 import { commandHashInput, ingestionLimits, type CommandResult } from "@/hybrid/ingestion-contract";
 import { summariseBranchDay } from "@/hybrid/reconciliation";
 import { sha256Hex } from "@/hybrid/domain-events";
+import { isRemoteCommandKind } from "@/hybrid/remote-commands";
+import { runRemoteCommand, type RemoteCommandHooks } from "@/local-runtime/remote-commands";
 import { CloudRequestError, type CloudClient } from "@/local-runtime/cloud-client";
 import type { LocalCore } from "@/local-runtime/core";
 import type { CommandDelegator } from "@/local-runtime/transaction-service";
@@ -57,6 +59,9 @@ export class UploadClient {
   private stopped = true;
   private running: Promise<UploadOutcome> | undefined;
   private rerun = false;
+
+  /** Phase 5: what remote management commands can reach on this hub (set by the runtime). */
+  remoteHooks: RemoteCommandHooks = {};
 
   constructor(
     private readonly core: LocalCore,
@@ -443,10 +448,44 @@ export class UploadClient {
         sequence: number;
         kind: string;
         payload: Record<string, unknown>;
+        expiresAt?: string;
       }>) ?? [];
     if (!items.length) return 0;
-    const acks: Array<{ id: string; result: "APPLIED" | "FAILED"; code?: string }> = [];
+    const acks: Array<{
+      id: string;
+      result: "APPLIED" | "FAILED";
+      code?: string;
+      detail?: Record<string, unknown>;
+    }> = [];
     for (const item of items) {
+      if (isRemoteCommandKind(item.kind)) {
+        // Phase 5: remote management. Outcome (and its re-sent acknowledgement) is kept locally.
+        const outcome = await runRemoteCommand(
+          this.core,
+          {
+            id: item.id,
+            kind: item.kind,
+            payload: item.payload,
+            ...(item.expiresAt ? { expiresAt: item.expiresAt } : {}),
+          },
+          this.remoteHooks,
+        );
+        this.db.run(
+          "INSERT OR IGNORE INTO local_inbox_applied (id, sequence, kind, result, applied_at) VALUES (?,?,?,?,?)",
+          item.id,
+          item.sequence,
+          item.kind,
+          outcome.result,
+          new Date().toISOString(),
+        );
+        acks.push({
+          id: item.id,
+          result: outcome.result,
+          code: outcome.code,
+          detail: outcome.detail,
+        });
+        continue;
+      }
       const seen = this.db.get<{ result: string }>(
         "SELECT result FROM local_inbox_applied WHERE id=?",
         item.id,

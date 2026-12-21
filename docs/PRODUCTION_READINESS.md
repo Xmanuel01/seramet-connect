@@ -245,6 +245,20 @@ Keep #353 unchanged and retarget this work to main after that release.
   a normal sale writes no event; Phase 2 resource query recorded before and after a pilot.
 
 
+## PRR-P5-LAN-INSTALLER — gate, open (2026-12-20, Phase 5 PR)
+
+- Hybrid Phase 5 adds additive migration **0049** (schema 49): wider `hybrid_device_inbox.kind`
+  (six remote command kinds), `result_detail_json`, `expires_at`, one index. SQLite rebuilds the
+  table; PostgreSQL alters the constraint in place (grants and RLS kept). Merges only after #365,
+  Phase 1, #366, #370 and #374; needs the owner's approval to apply like any migration.
+- Dormant on release: the branch-network listener is off unless an installation sets
+  `lan.enabled`; remote commands reach only enrolled installations (none in production); the
+  production guard still refuses local authority.
+- Release blockers for any restaurant use: KI-P5-WINDOWS-INSTALLER-UNVERIFIED,
+  KI-P5-INSTALLER-UNSIGNED, TD-370-UI-ROUTING, KI-P4-NO-MANAGER-UI.
+- Acceptance on release: `/branches/{id}/commands` returns 403 without `devices.activate`; inbox
+  rows from 0048 survive the rebuild; full suite passes (KI-P5-PASS9-CLOCK aside).
+
 ## PRR-P4-BIDIRECTIONAL-SYNC — gate, open (2026-12-19, Phase 4 PR)
 
 - Hybrid Phase 4 adds additive migration **0048** (schema 48): branch authority and epochs,

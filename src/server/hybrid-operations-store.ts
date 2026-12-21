@@ -9,6 +9,7 @@ import {
   type SyncDeviceContext,
 } from "@/server/hybrid-sync-store";
 import { branchAuthority, inboxStatement } from "@/server/hybrid-authority-store";
+import { remoteCommandLimits, type RemoteCommandKind } from "@/hybrid/remote-commands";
 
 /**
  * Hybrid Phase 4 operations around ingestion (docs/hybrid/phase-4/): offline payment reference
@@ -328,7 +329,7 @@ export async function decidePaymentReference(
 export async function readInbox(db: D1Database, device: SyncDeviceContext, limit: number) {
   const rows = await db
     .prepare(
-      `SELECT id, sequence, kind, payload_json, created_at FROM hybrid_device_inbox
+      `SELECT id, sequence, kind, payload_json, created_at, expires_at FROM hybrid_device_inbox
        WHERE tenant_id = ? AND device_id = ? AND status = 'PENDING'
        ORDER BY sequence LIMIT CAST(? AS INTEGER)`,
     )
@@ -339,6 +340,7 @@ export async function readInbox(db: D1Database, device: SyncDeviceContext, limit
       kind: string;
       payload_json: string;
       created_at: string;
+      expires_at: string | null;
     }>();
   return (rows.results ?? []).map((row) => ({
     id: row.id,
@@ -346,13 +348,19 @@ export async function readInbox(db: D1Database, device: SyncDeviceContext, limit
     kind: row.kind,
     payload: JSON.parse(row.payload_json) as Record<string, unknown>,
     createdAt: row.created_at,
+    ...(row.expires_at ? { expiresAt: row.expires_at } : {}),
   }));
 }
 
 export async function acknowledgeInbox(
   db: D1Database,
   device: SyncDeviceContext,
-  items: Array<{ id: string; result: "APPLIED" | "FAILED"; code?: string }>,
+  items: Array<{
+    id: string;
+    result: "APPLIED" | "FAILED";
+    code?: string;
+    detail?: Record<string, unknown>;
+  }>,
   now = new Date(),
 ) {
   const stamp = now.toISOString();
@@ -360,13 +368,117 @@ export async function acknowledgeInbox(
     items.map((item) =>
       db
         .prepare(
-          `UPDATE hybrid_device_inbox SET status = ?, applied_at = ?, result_code = ?
+          `UPDATE hybrid_device_inbox SET status = ?, applied_at = ?, result_code = ?,
+             result_detail_json = ?
            WHERE tenant_id = ? AND device_id = ? AND id = ? AND status = 'PENDING'`,
         )
-        .bind(item.result, stamp, item.code ?? null, device.tenantId, device.deviceId, item.id),
+        .bind(
+          item.result,
+          stamp,
+          item.code ?? null,
+          item.detail ? JSON.stringify(item.detail) : null,
+          device.tenantId,
+          device.deviceId,
+          item.id,
+        ),
     ),
   );
   return { acknowledged: items.length };
+}
+
+// ---------------------------------------------------------------- remote management (Phase 5)
+
+/**
+ * Queues a remote management command for one of the branch's hubs. The device must be an active
+ * installation of that branch in the manager's own restaurant; the inbox row is the durable
+ * record of who asked, why, when, and (after the hub answers) what happened.
+ */
+export async function issueRemoteCommand(
+  db: D1Database,
+  actor: ServerActor,
+  input: {
+    branchId: string;
+    deviceId: string;
+    kind: RemoteCommandKind;
+    reason: string;
+    ttlMinutes?: number;
+    terminalId?: string;
+  },
+  now = new Date(),
+) {
+  const device = await db
+    .prepare(`SELECT id, branch_id, status FROM sync_devices WHERE tenant_id = ? AND id = ?`)
+    .bind(actor.tenantId, input.deviceId)
+    .first<{ id: string; branch_id: string; status: string }>();
+  if (!device || device.branch_id !== input.branchId)
+    throw new SyncProtocolError(404, "DEVICE_NOT_IN_BRANCH", "No such installation in this branch");
+  if (device.status !== "ACTIVE")
+    throw new SyncProtocolError(409, "DEVICE_NOT_ACTIVE", "This installation is not active");
+  const id = crypto.randomUUID();
+  const stamp = now.toISOString();
+  const expiresAt = new Date(
+    now.getTime() + (input.ttlMinutes ?? remoteCommandLimits.defaultTtlMinutes) * 60_000,
+  ).toISOString();
+  await inboxStatement(db, {
+    tenantId: actor.tenantId,
+    deviceId: input.deviceId,
+    kind: input.kind,
+    payload: {
+      reason: input.reason,
+      requestedBy: actor.id,
+      ...(input.terminalId ? { terminalId: input.terminalId } : {}),
+    },
+    actorId: actor.id,
+    stamp,
+    id,
+    expiresAt,
+  }).run();
+  return { id, kind: input.kind, deviceId: input.deviceId, expiresAt, status: "PENDING" as const };
+}
+
+/** The branch's recent remote commands and their acknowledgements, newest first. */
+export async function listRemoteCommands(
+  db: D1Database,
+  tenantId: string,
+  branchId: string,
+  limit: number,
+) {
+  const rows = await db
+    .prepare(
+      `SELECT i.id, i.device_id, i.kind, i.status, i.created_by, i.created_at, i.applied_at,
+              i.result_code, i.result_detail_json, i.expires_at, i.payload_json
+       FROM hybrid_device_inbox i
+       JOIN sync_devices d ON d.tenant_id = i.tenant_id AND d.id = i.device_id
+       WHERE i.tenant_id = ? AND d.branch_id = ? AND i.kind LIKE 'REMOTE_%'
+       ORDER BY i.created_at DESC LIMIT CAST(? AS INTEGER)`,
+    )
+    .bind(tenantId, branchId, limit)
+    .all<{
+      id: string;
+      device_id: string;
+      kind: string;
+      status: string;
+      created_by: string;
+      created_at: string;
+      applied_at: string | null;
+      result_code: string | null;
+      result_detail_json: string | null;
+      expires_at: string | null;
+      payload_json: string;
+    }>();
+  return (rows.results ?? []).map((row) => ({
+    id: row.id,
+    deviceId: row.device_id,
+    kind: row.kind,
+    status: row.status,
+    reason: String((JSON.parse(row.payload_json) as Record<string, unknown>)["reason"] ?? ""),
+    requestedBy: row.created_by,
+    requestedAt: row.created_at,
+    expiresAt: row.expires_at,
+    acknowledgedAt: row.applied_at,
+    resultCode: row.result_code,
+    result: row.result_detail_json ? (JSON.parse(row.result_detail_json) as unknown) : null,
+  }));
 }
 
 // ---------------------------------------------------------------- reconciliation

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { restoreBackup, verifyBackupFile, createBackup } from "@/local-runtime/backup";
@@ -24,6 +24,22 @@ import { createSecretStore } from "@/local-runtime/secret-store";
  *   verify-backup FILE           decrypt and check a backup without touching the database
  *   restore FILE [--accept-loss] restore a backup (service must be stopped)
  *
+ * Phase 5, installer support:
+ *   uninstall-check                  exit 3 when this PC holds sales not yet uploaded
+ *   verify-install                   check the installed files against BUILD.json
+ *   export-backup-key --out F        the backup key sealed with SERAMET_KEY_PASSPHRASE (keep off the PC)
+ *   import-backup-key --in F [--replace]   put an exported key on a new PC before `restore`
+ *   check-update [--apply]           fetch and verify the signed update manifest; download a
+ *                                    newer installer; with --apply start it (Authenticode-checked)
+ *
+ * Phase 5, on the branch hub (role "hub"):
+ *   pairing-code --type T --name N   one-time code to register a branch device (prints the hub check)
+ *   terminals                        list registered devices
+ *   revoke-terminal ID --reason R    remove a device and end its sessions
+ * On a terminal (role "terminal"):
+ *   pair --code C --check X [--hub host:port]   register this device with the hub
+ *   unpair                                      forget the pairing on this device
+ *
  * Options: --config FILE (or SERAMET_RUNTIME_CONFIG). Exit codes: 0 ok, 1 failure, 2 usage.
  */
 function option(args: string[], name: string) {
@@ -32,10 +48,24 @@ function option(args: string[], name: string) {
 }
 
 function bundleDirectory() {
+  // Inside SerametRuntime.exe the migrations sit beside the executable.
+  if (isSingleExecutable()) return dirname(process.execPath);
   try {
     return dirname(fileURLToPath(import.meta.url));
   } catch {
     return process.cwd();
+  }
+}
+
+function isSingleExecutable() {
+  try {
+    // node:sea exists from Node 20; isSea() is true only inside a single executable application.
+    const sea = (
+      process as unknown as { getBuiltinModule?: (name: string) => unknown }
+    ).getBuiltinModule?.("node:sea") as { isSea?: () => boolean } | undefined;
+    return sea?.isSea?.() === true;
+  } catch {
+    return false;
   }
 }
 
@@ -55,6 +85,87 @@ export async function main(argv = process.argv.slice(2)) {
   const migrationsDirectory = config.migrationsDirectory ?? join(bundleDirectory(), "migrations");
   const secrets = createSecretStore(paths.secrets);
   const print = (value: unknown) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+
+  if (command === "verify-install") {
+    const { verifyInstallation } = await import("@/local-runtime/install-integrity");
+    const report = verifyInstallation(bundleDirectory());
+    if (!report.ok) process.exitCode = 4;
+    return print(report);
+  }
+
+  if (command === "export-backup-key" || command === "import-backup-key") {
+    const { exportBackupKey, importBackupKey } = await import("@/local-runtime/backup-key-escrow");
+    const passphrase = process.env["SERAMET_KEY_PASSPHRASE"] ?? "";
+    if (command === "export-backup-key") {
+      const out = option(argv, "--out");
+      if (!out) throw new Error("--out is required");
+      writeFileSync(out, exportBackupKey(secrets, passphrase), { mode: 0o600, flag: "wx" });
+      return print({ ok: true, file: out });
+    }
+    const file = option(argv, "--in");
+    if (!file) throw new Error("--in is required");
+    return print({
+      ok: true,
+      ...importBackupKey(secrets, readFileSync(file, "utf8"), passphrase, {
+        replace: argv.includes("--replace"),
+      }),
+    });
+  }
+
+  if (command === "check-update") {
+    const { checkForUpdate } = await import("@/local-runtime/update-check");
+    const result = await checkForUpdate({
+      config,
+      directory: join(paths.root, "updates"),
+      apply: argv.includes("--apply"),
+      fetch,
+    });
+    logger.info("update.checked", { ...result });
+    return print({ ok: true, ...result });
+  }
+
+  if (config.role === "terminal") {
+    const { HubConnection, startTerminalRelay } =
+      await import("@/local-runtime/lan/terminal-relay");
+    if (command === "run") {
+      const relay = await startTerminalRelay({ config, secrets, logger });
+      const shutdown = () => void relay.close().then(() => process.exit(0));
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
+      process.on("SIGBREAK", shutdown);
+      return;
+    }
+    const connection = new HubConnection(secrets, config, logger);
+    try {
+      switch (command) {
+        case "pair": {
+          const hub = option(argv, "--hub");
+          return print({
+            ok: true,
+            ...(await connection.pair({
+              pairingCode: option(argv, "--code") ?? "",
+              fingerprintCheck: option(argv, "--check") ?? "",
+              ...(hub ? { hubAddress: hub } : {}),
+            })),
+          });
+        }
+        case "unpair":
+          connection.unpair();
+          return print({ ok: true });
+        case "status":
+          return print({
+            version: LOCAL_RUNTIME_VERSION,
+            role: "terminal",
+            ...connection.status(),
+          });
+        default:
+          process.exitCode = 2;
+          return print({ ok: false, message: `${command} is not available on a terminal` });
+      }
+    } finally {
+      connection.close();
+    }
+  }
 
   if (command === "run") {
     const runtime = await startRuntime({ config, paths, logger, migrationsDirectory, secrets });
@@ -93,7 +204,18 @@ export async function main(argv = process.argv.slice(2)) {
     }
   }
 
-  const lock = acquireInstanceLock(paths.lock);
+  // Device management and read-only checks run beside the service (SQLite serialises the few
+  // writes); everything else takes the single-instance lock.
+  const besideService = [
+    "pairing-code",
+    "terminals",
+    "revoke-terminal",
+    "uninstall-check",
+    "status",
+    // A read of one consistent snapshot (WAL), safe while the service writes.
+    "integrity-check",
+  ];
+  const lock = besideService.includes(command) ? null : acquireInstanceLock(paths.lock);
   const core = createLocalCore({ config, paths, logger, migrationsDirectory, secrets });
   try {
     switch (command) {
@@ -121,17 +243,69 @@ export async function main(argv = process.argv.slice(2)) {
       }
       case "status":
         return print({ version: LOCAL_RUNTIME_VERSION, ...diagnostics(core) });
+      case "uninstall-check": {
+        // The installer runs this before it deletes data: a hub's unsent sales exist nowhere else.
+        const held = core.database.get<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM local_outbound_commands WHERE upload_status='HELD'",
+        );
+        const references = core.database.get<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM local_payment_references WHERE uploaded_at IS NULL",
+        );
+        const pending = Number(held?.n ?? 0) + Number(references?.n ?? 0);
+        if (pending > 0) process.exitCode = 3;
+        return print({ ok: pending === 0, notUploaded: pending });
+      }
       case "integrity-check":
         return print(checkDatabaseIntegrity(core.database, true));
       case "backup":
         return print(await createBackup(core, "manual:cli"));
+      case "pairing-code":
+      case "terminals":
+      case "revoke-terminal": {
+        // Run on the hub by someone with administrator rights on it (the data folder's ACL).
+        const { TerminalRegistry } = await import("@/local-runtime/lan/terminals");
+        const { hubId, loadOrCreateHubIdentity } = await import("@/local-runtime/lan/hub");
+        const { TERMINAL_PEPPER_SECRET } = await import("@/local-runtime/core");
+        if (!config.lan.enabled)
+          throw new Error("Turn on lan.enabled in the hub configuration first");
+        const registry = new TerminalRegistry(
+          core.database,
+          secrets.getOrCreate(TERMINAL_PEPPER_SECRET),
+          {
+            pairingMinutes: config.lan.pairingMinutes,
+            maximumPairingFailures: config.lan.maximumPairingFailures,
+            lockoutMinutes: config.lan.lockoutMinutes,
+          },
+        );
+        if (command === "terminals") return print({ ok: true, terminals: registry.list() });
+        if (command === "revoke-terminal")
+          return print({
+            ok: true,
+            ...registry.revoke({
+              terminalId: argv[1] ?? "",
+              actorId: "local-administrator",
+              reason: option(argv, "--reason") ?? "",
+            }),
+          });
+        const identity = loadOrCreateHubIdentity({ secrets, config, logger });
+        return print({
+          ok: true,
+          hubId: hubId(secrets),
+          fingerprintCheck: identity.fingerprint.slice(0, 12),
+          ...registry.createPairingCode({
+            actorId: "local-administrator",
+            terminalType: option(argv, "--type") ?? "",
+            name: option(argv, "--name") ?? "",
+          }),
+        });
+      }
       default:
         process.exitCode = 2;
         return print({ ok: false, message: `Unknown command ${command}` });
     }
   } finally {
     core.close();
-    lock.release();
+    lock?.release();
   }
 }
 

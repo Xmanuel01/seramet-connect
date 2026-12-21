@@ -49,6 +49,8 @@
     "local-runtime:build": "node scripts/build-local-runtime.mjs",
     "test:hybrid-local-runtime": "node scripts/build-local-runtime.mjs && vitest run src/local-runtime src/hybrid/snapshot-contract.test.ts",
     "test:hybrid-bidirectional": "vitest run src/hybrid/phase-4-contracts.test.ts src/local-runtime/local-runtime-bidirectional.integration.test.ts src/server/hybrid-sync-postgres.test.ts",
+    "test:hybrid-lan": "vitest run src/local-runtime/local-runtime-lan.integration.test.ts src/local-runtime/lan.unit.test.ts",
+    "installer:build": "node scripts/build-windows-installer.mjs",
     "bench:hybrid-local-runtime": "node scripts/build-local-runtime.mjs && SERAMET_RUNTIME_BENCHMARK=.seramet/local-runtime-benchmark.json vitest run src/local-runtime/local-runtime-benchmark.integration.test.ts"
   },
   "dependencies": {
