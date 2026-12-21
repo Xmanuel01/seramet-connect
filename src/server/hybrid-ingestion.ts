@@ -83,6 +83,9 @@ type Outcome =
   | { kind: "held"; type: ConflictType; detail: Record<string, unknown>; blocked: boolean }
   | { kind: "retry"; code: "CONCURRENT_CHANGE" | "STORAGE_UNAVAILABLE"; message: string };
 
+/** A command as uploaded, or as reloaded for a retry, when only its fencing token's hash is kept. */
+type HeldSubmission = LocalCommandSubmission & { fencingTokenHash?: string };
+
 const MAX_SEQUENCE = 2_147_483_647;
 
 /** The cloud's own view of the person, at the installation's branch (never the till's). */
@@ -430,7 +433,7 @@ export class IngestionService {
 
   /** Runs one command. Never writes for a held command; `finish` records the outcome. */
   async process(
-    command: LocalCommandSubmission,
+    command: HeldSubmission,
     options: { mode: "ingest" | "retry"; now: Date; overrideFence?: boolean },
   ): Promise<Outcome> {
     const hold = (
@@ -451,7 +454,7 @@ export class IngestionService {
       return hold("BUSINESS_RULE_REJECTED", { code: "NOT_ELIGIBLE_FOR_LOCAL_EXECUTION" });
     const authority = await commandAuthority(this.db, this.device, {
       epoch: command.authorityEpoch,
-      fencingToken: command.fencingToken,
+      fencingTokenHash: command.fencingTokenHash ?? (await sha256Hex(command.fencingToken)),
       uploadSequence: command.uploadSequence,
     });
     const fenced = !authority.ok;
@@ -725,9 +728,10 @@ export class IngestionService {
           outcome.blocked ? "BLOCKED" : "QUARANTINED",
           conflictId,
           JSON.stringify(command.payload ?? null),
+          // Only the fencing token's hash is kept, as for authority epochs (migration 0049).
           JSON.stringify({
             changes: command.changes,
-            fencingToken: command.fencingToken,
+            fencingTokenHash: await sha256Hex(command.fencingToken),
             namespaceEpoch: command.namespaceEpoch ?? 0,
           }),
           stamp,
@@ -804,7 +808,7 @@ export class IngestionService {
   }
 
   /** Reloads a held command for a retry, as it was uploaded. */
-  async heldCommand(uploadSequence: number): Promise<LocalCommandSubmission | null> {
+  async heldCommand(uploadSequence: number): Promise<HeldSubmission | null> {
     const row = await this.db
       .prepare(
         `SELECT upload_sequence, command_id, idempotency_key, action, actor_id, authority_epoch,
@@ -830,15 +834,22 @@ export class IngestionService {
       return null;
     const stored = JSON.parse(row.changes_json ?? "{}") as {
       changes?: FingerprintedChange[];
+      fencingTokenHash?: string;
+      /** Commands held before only the hash was kept. */
       fencingToken?: string;
       namespaceEpoch?: number;
     };
+    const fencingTokenHash =
+      stored.fencingTokenHash ??
+      (stored.fencingToken ? await sha256Hex(stored.fencingToken) : undefined);
     return {
       commandId: row.command_id,
       uploadSequence: Number(row.upload_sequence),
       idempotencyKey: row.idempotency_key,
       authorityEpoch: Number(row.authority_epoch),
-      fencingToken: stored.fencingToken ?? "00000000-0000-4000-8000-000000000000",
+      // The token itself is not kept; authority is checked against its hash.
+      fencingToken: "00000000-0000-4000-8000-000000000000",
+      ...(fencingTokenHash ? { fencingTokenHash } : {}),
       action: row.action,
       actorId: row.actor_id,
       payload: JSON.parse(row.payload_json),

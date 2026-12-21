@@ -519,13 +519,18 @@ export function authorityRevocationStatements(
 export async function commandAuthority(
   db: D1Database,
   device: SyncDeviceContext,
-  input: { epoch: number; fencingToken: string; uploadSequence: number },
+  input: { epoch: number; uploadSequence: number } & (
+    | { fencingToken: string }
+    /** A held command keeps only the token's hash (migration 0049), so a retry passes that. */
+    | { fencingTokenHash: string }
+  ),
 ): Promise<{ ok: true; epoch: EpochRow } | { ok: false; code: string }> {
   const row = await readEpoch(db, device.tenantId, device.branchId, input.epoch);
   if (!row) return { ok: false, code: "EPOCH_UNKNOWN" };
   if (row.device_id !== device.deviceId) return { ok: false, code: "EPOCH_OF_ANOTHER_DEVICE" };
-  if ((await sha256Hex(input.fencingToken)) !== row.fencing_token_hash)
-    return { ok: false, code: "FENCING_TOKEN_MISMATCH" };
+  const tokenHash =
+    "fencingTokenHash" in input ? input.fencingTokenHash : await sha256Hex(input.fencingToken);
+  if (tokenHash !== row.fencing_token_hash) return { ok: false, code: "FENCING_TOKEN_MISMATCH" };
   if (row.status === "ACTIVE") return { ok: true, epoch: row };
   if (
     row.accept_through_sequence !== null &&
