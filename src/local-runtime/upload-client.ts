@@ -324,26 +324,32 @@ export class UploadClient {
         if (Number(row.upload_sequence) !== Number(batch.at(-1)!.upload_sequence) + 1) break;
         batch.push(row);
       }
-      const remaining = this.pending().held - batch.length;
+      const commands = batch.map((row) => ({
+        commandId: row.command_id,
+        uploadSequence: Number(row.upload_sequence),
+        idempotencyKey: row.idempotency_key,
+        authorityEpoch: Number(row.authority_epoch),
+        fencingToken: row.fencing_token,
+        action: row.action,
+        actorId: row.actor_id,
+        payload: JSON.parse(row.payload_json) as unknown,
+        payloadHash: row.payload_hash,
+        // Phase 3 commands (before migration 2) have no replay clock: their commit time is it.
+        clockAt: row.clock_at ?? row.committed_at,
+        committedAt: row.committed_at,
+        changes: row.changes_json ? (JSON.parse(row.changes_json) as unknown[]) : [],
+        namespaceEpoch: Number(row.namespace_epoch ?? 0),
+      }));
+      // The cloud refuses a body over ingestionLimits.maxBodyBytes, and the same batch would be
+      // rebuilt every round, so one large batch would hold back every later sale. Keep the
+      // batch's leading commands that fit; the rest go in the next round. A single command is
+      // always sent so that a command too large on its own surfaces as an error, not a silent stall.
+      const sendable = fitWithinBodyLimit(commands);
+      const remaining = this.pending().held - sendable.length;
       const response = await this.client.request("POST", "commands", {
         protocolVersion: SYNC_PROTOCOL_VERSION,
         pendingAfterBatch: Math.max(0, remaining),
-        commands: batch.map((row) => ({
-          commandId: row.command_id,
-          uploadSequence: Number(row.upload_sequence),
-          idempotencyKey: row.idempotency_key,
-          authorityEpoch: Number(row.authority_epoch),
-          fencingToken: row.fencing_token,
-          action: row.action,
-          actorId: row.actor_id,
-          payload: JSON.parse(row.payload_json) as unknown,
-          payloadHash: row.payload_hash,
-          // Phase 3 commands (before migration 2) have no replay clock: their commit time is it.
-          clockAt: row.clock_at ?? row.committed_at,
-          committedAt: row.committed_at,
-          changes: row.changes_json ? (JSON.parse(row.changes_json) as unknown[]) : [],
-          namespaceEpoch: Number(row.namespace_epoch ?? 0),
-        })),
+        commands: sendable,
       });
       this.stats.batches += 1;
       const results = (response["results"] as CommandResult[]) ?? [];
@@ -598,8 +604,15 @@ export class UploadClient {
         reason: "Handover requested by the cloud",
       });
     } catch (error) {
-      // A forced revocation already ended the epoch in the cloud: nothing left to release.
-      if (!(error instanceof CloudRequestError) || error.kind === "NETWORK") throw error;
+      // Only a forced revocation (the cloud already ended this epoch) means there is nothing
+      // left to release. Any other failure (no network, 5xx, 429, upload still pending, a token
+      // mismatch) leaves the epoch active in the cloud, so the till keeps its authority and
+      // tries again on the next pass rather than leaving the branch with nobody able to sell.
+      if (!(error instanceof CloudRequestError) || error.code !== "AUTHORITY_CHANGED") {
+        if (error instanceof CloudRequestError)
+          this.core.logger.warn("authority.release_failed", { code: error.code, kind: error.kind });
+        throw error;
+      }
       this.core.logger.warn("authority.release_refused", { code: error.code });
     }
     await this.core.queue.run(async () => this.core.authority.completeHandover(authority.epoch));
@@ -718,4 +731,21 @@ export function commandDelegator(
       ...(typeof response["orderId"] === "string" ? { orderId: response["orderId"] } : {}),
     };
   };
+}
+
+/** Room left in the body for the envelope around the commands. */
+const BODY_ENVELOPE_BYTES = 4 * 1024;
+
+/** The leading commands whose request body stays within the cloud's limit (at least one). */
+export function fitWithinBodyLimit<T>(commands: T[]): T[] {
+  const budget = ingestionLimits.maxBodyBytes - BODY_ENVELOPE_BYTES;
+  let used = 0;
+  let count = 0;
+  for (const command of commands) {
+    const size = Buffer.byteLength(JSON.stringify(command), "utf8") + 1;
+    if (count > 0 && used + size > budget) break;
+    used += size;
+    count += 1;
+  }
+  return commands.slice(0, count);
 }

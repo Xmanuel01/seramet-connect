@@ -222,6 +222,18 @@ export const runtimeConfigSchema = z
 
 export type RuntimeConfig = z.infer<typeof runtimeConfigSchema>;
 
+/** Hosts of the live cloud. Only a production installation may sync with them. */
+export const PRODUCTION_CLOUD_HOSTS = ["pos.seramet.co.ke"];
+
+/** Refuses the live cloud to any installation that is not production (config, enrolment, sync). */
+export function assertCloudAllowed(environment: string, cloudBaseUrl: string) {
+  const host = new URL(cloudBaseUrl).hostname.toLowerCase();
+  if (environment !== "production" && PRODUCTION_CLOUD_HOSTS.includes(host))
+    throw new Error(
+      `A ${environment} installation cannot sync with the production cloud; set "environment": "production"`,
+    );
+}
+
 export function parseRuntimeConfig(value: unknown): RuntimeConfig {
   const parsed = runtimeConfigSchema.safeParse(value ?? {});
   if (!parsed.success)
@@ -247,6 +259,10 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
     if (url.protocol !== "https:" && !(loopback && parsed.data.environment !== "production"))
       throw new Error("The cloud base URL must use HTTPS");
+    // A non-production installation may grant itself local authority without a cloud lease
+    // (authority.ts), so it must never sync against the live cloud: the cloud would keep taking
+    // sales for the same branch and the two would diverge.
+    assertCloudAllowed(parsed.data.environment, parsed.data.cloudBaseUrl);
   }
   return parsed.data;
 }

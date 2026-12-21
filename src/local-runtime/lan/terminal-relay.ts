@@ -13,6 +13,7 @@ import { hardenServer } from "@/local-runtime/http-server";
 import type { RuntimeLogger } from "@/local-runtime/logger";
 import type { SecretStore } from "@/local-runtime/secret-store";
 import { discoverHubs } from "@/local-runtime/lan/discovery";
+import { PAIRING_CHECK_HEX } from "@/local-runtime/lan/certificate";
 import { PAIRING_CODE_PATTERN, TERMINAL_CREDENTIAL_PATTERN } from "@/local-runtime/lan/terminals";
 
 /**
@@ -150,8 +151,12 @@ export class HubConnection {
       .replace(/[^0-9a-f]/g, "");
     if (!PAIRING_CODE_PATTERN.test(code))
       throw new RelayError(400, "INVALID_PAIRING_CODE", "That pairing code is not valid");
-    if (check.length !== 12)
-      throw new RelayError(400, "INVALID_FINGERPRINT_CHECK", "Give the 12-character hub check");
+    if (check.length !== PAIRING_CHECK_HEX)
+      throw new RelayError(
+        400,
+        "INVALID_FINGERPRINT_CHECK",
+        `Give the ${PAIRING_CHECK_HEX}-character hub check`,
+      );
     if (this.pairing())
       throw new RelayError(409, "ALREADY_PAIRED", "This device is already paired with a hub");
     let address = input.hubAddress ?? this.config.terminal.hubAddress;
@@ -161,7 +166,7 @@ export class HubConnection {
           port: this.config.terminal.discoveryPort,
           waitMs: this.config.terminal.discoveryWaitMs,
         })
-      ).filter((answer) => answer.fingerprintCheck === check);
+      ).filter((answer) => check.startsWith(answer.fingerprintCheck));
       if (found.length !== 1)
         throw new RelayError(
           404,

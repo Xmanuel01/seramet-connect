@@ -10,7 +10,7 @@ import type { HybridCapability } from "@/hybrid/rollout-contract";
  * cloud-only until someone deliberately moves its branch forward. Stages advance one at a time,
  * each only when the cloud's own evidence passes the stage's gate; the stages that hand a
  * branch's sales to a hub also need a named owner approval. Any stage can always go back to
- * DEVELOPMENT (the switch-off), which removes authority from that branch at the next check.
+ * DEVELOPMENT (the switch-off); moving below PILOT asks a hub holding the branch to hand it back.
  *
  * Stage names follow the approved rollout sequence:
  *   1 DEVELOPMENT  2 ISOLATED_TESTING  3 SHADOW  4 PILOT  5 RECONCILIATION

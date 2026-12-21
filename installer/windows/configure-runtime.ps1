@@ -17,7 +17,9 @@ param(
   [Parameter(Mandatory = $true)][string]$AppDir,
   [ValidateSet("hub", "terminal")][string]$Role = "hub",
   [string]$HubAddress = "",
-  [string]$CloudBaseUrl = "https://pos.seramet.co.ke",
+  # Empty: the live cloud for a production installation, and no cloud at all otherwise. A test or
+  # certification installation may never sync with the live cloud (src/local-runtime/config.ts).
+  [string]$CloudBaseUrl = "",
   [ValidateSet("production", "certification", "test")][string]$Environment = "production",
   [switch]$EnableLan,
   [string]$TaskName = "Seramet Local Runtime"
@@ -56,13 +58,18 @@ Set-Acl -Path $dataDir -AclObject $acl
 
 $config = Join-Path $dataDir "runtime.config.json"
 if (-not (Test-Path $config)) {
+  $liveCloud = "https://pos.seramet.co.ke"
   $settings = [ordered]@{
     role = $Role
     environment = $Environment
     port = 47821
-    cloudBaseUrl = $CloudBaseUrl
-    allowedOrigins = @($CloudBaseUrl)
+    allowedOrigins = @($(if ($CloudBaseUrl) { $CloudBaseUrl } else { $liveCloud }))
     dataDirectory = $dataDir
+  }
+  if ($CloudBaseUrl) {
+    $settings.cloudBaseUrl = $CloudBaseUrl
+  } elseif ($Environment -eq "production") {
+    $settings.cloudBaseUrl = $liveCloud
   }
   if ($Role -eq "hub") {
     $settings.lan = [ordered]@{ enabled = [bool]$EnableLan; port = 47823; discovery = @{ enabled = $true; port = 47824 } }

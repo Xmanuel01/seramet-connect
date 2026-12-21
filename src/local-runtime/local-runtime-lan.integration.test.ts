@@ -222,7 +222,7 @@ describe("registering branch devices", () => {
 
     // A wrong hub check: the code is never sent, and stays usable.
     const wrongCheck = await onTerminal(relay, "terminal/pair", {
-      body: { pairingCode: code.code, fingerprintCheck: "000000000000" },
+      body: { pairingCode: code.code, fingerprintCheck: "0".repeat(32) },
     });
     expect(wrongCheck.status).toBe(409);
     expect(wrongCheck.body["code"]).toBe("HUB_IDENTITY_MISMATCH");
@@ -326,7 +326,9 @@ describe("registering branch devices", () => {
     });
     expect(answers).toHaveLength(1);
     const code = await pairingCode("BAR_DISPLAY", "Bar screen");
-    expect(answers[0]!.fingerprintCheck).toBe(code.fingerprintCheck);
+    expect(code.fingerprintCheck).toHaveLength(32);
+    expect(code.fingerprintCheck.startsWith(answers[0]!.fingerprintCheck)).toBe(true);
+    expect(answers[0]!.fingerprintCheck).toHaveLength(12);
     expect(answers[0]!.port).toBe(lanPort);
   });
 });

@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearPendingPosCommand,
+  forgetUnconfirmedHubCommand,
   pendingCommandTarget,
+  rememberUnconfirmedHubCommand,
+  UNCONFIRMED_HUB_COMMAND_TTL_MS,
+  unconfirmedHubCommandKey,
   setPendingPosCommandTarget,
   updatePendingPosCommandRevision,
   preparePosCommand,
@@ -97,5 +101,50 @@ describe("uncertain POS command recovery", () => {
     const [key, value] = [...records.entries()][0]!;
     records.set(key, JSON.stringify({ ...JSON.parse(value), target: "ELSEWHERE" }));
     expect(() => readPendingPosCommand(scope)).toThrow(/manager review/);
+  });
+});
+
+describe("unconfirmed hub commands", () => {
+  const key = "command:00000000-0000-4000-8000-000000000001";
+  const payment = { invoiceId: "inv-1", paymentMethodId: "cash", amountMinor: 50_000 };
+
+  it("gives an identical retry the key of the send that got no answer", async () => {
+    const records = fixture();
+    expect(await unconfirmedHubCommandKey("scope", "applyConfiguredPayment", payment)).toBeNull();
+    await rememberUnconfirmedHubCommand("scope", "applyConfiguredPayment", payment, key, 1_000);
+    expect(
+      await unconfirmedHubCommandKey("scope", "applyConfiguredPayment", { ...payment }, 2_000),
+    ).toBe(key);
+    // A different amount, action or till scope is a different command.
+    expect(
+      await unconfirmedHubCommandKey(
+        "scope",
+        "applyConfiguredPayment",
+        { ...payment, amountMinor: 1 },
+        2_000,
+      ),
+    ).toBeNull();
+    expect(
+      await unconfirmedHubCommandKey("other", "applyConfiguredPayment", payment, 2_000),
+    ).toBeNull();
+    // Only a digest of the command is kept, never the payment details.
+    expect([...records.values()].join()).not.toContain("inv-1");
+    await forgetUnconfirmedHubCommand("scope", "applyConfiguredPayment", payment);
+    expect(
+      await unconfirmedHubCommandKey("scope", "applyConfiguredPayment", payment, 2_000),
+    ).toBeNull();
+  });
+
+  it("lets the key go after the retry window", async () => {
+    fixture();
+    await rememberUnconfirmedHubCommand("scope", "payOutRefund", payment, key, 0);
+    expect(
+      await unconfirmedHubCommandKey(
+        "scope",
+        "payOutRefund",
+        payment,
+        UNCONFIRMED_HUB_COMMAND_TTL_MS + 1,
+      ),
+    ).toBeNull();
   });
 });
