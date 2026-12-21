@@ -1,5 +1,6 @@
 import { createSocket, type Socket } from "node:dgram";
 import { randomBytes } from "node:crypto";
+import { DISCOVERY_CHECK_HEX } from "@/local-runtime/lan/certificate";
 
 /**
  * Finding the hub on the branch network (docs/hybrid/phase-5/LAN_ARCHITECTURE.md#discovery).
@@ -48,7 +49,7 @@ export function startDiscoveryResponder(input: {
         nonce: match[1],
         hubId: hub.hubId,
         port: hub.port,
-        fingerprintCheck: hub.fingerprint.slice(0, 12),
+        fingerprintCheck: hub.fingerprint.slice(0, DISCOVERY_CHECK_HEX),
       }),
     );
     socket.send(reply, remote.port, remote.address);

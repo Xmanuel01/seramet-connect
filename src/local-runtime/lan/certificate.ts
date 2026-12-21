@@ -87,6 +87,18 @@ export type HubIdentity = {
   notAfter: string;
 };
 
+/**
+ * The part of the certificate fingerprint the manager reads out for pairing: 128 bits, so a
+ * look-alike certificate cannot be ground out. Discovery broadcasts only the first
+ * DISCOVERY_CHECK_HEX characters, which locate a hub but are never enough to pair with it.
+ */
+export const PAIRING_CHECK_HEX = 32;
+export const DISCOVERY_CHECK_HEX = 12;
+
+export function pairingCheckOf(fingerprint: string) {
+  return fingerprint.slice(0, PAIRING_CHECK_HEX);
+}
+
 export function fingerprintOf(certificatePem: string) {
   return createHash("sha256").update(new X509Certificate(certificatePem).raw).digest("hex");
 }
