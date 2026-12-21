@@ -80,7 +80,7 @@ Redirects, credentials in URLs and other hosts are rejected.
 | `SERAMET_WIKIMEDIA_CONTACT`               | POS website URL     | Identifiable API User-Agent contact                                          |
 | `SERAMET_PEXELS_HOURLY_LIMIT`             | 200                 | Shared-key hourly ceiling                                                    |
 | `SERAMET_PEXELS_MONTHLY_LIMIT`            | 20000               | Shared-key monthly ceiling                                                   |
-| `SERAMET_MENU_IMAGE_BUSINESS_DAILY_LIMIT` | 250                 | Per-business uncached searches/day                                           |
+| `SERAMET_MENU_IMAGE_BUSINESS_DAILY_LIMIT` | 250                 | Per-business external search requests per UTC day (including fallback)       |
 | `SERAMET_MENU_IMAGE_BULK_LIMIT`           | 200                 | Items per queue request; maximum 500                                         |
 | `SERAMET_MENU_IMAGE_STORAGE_MB`           | 100                 | Business image-storage allowance; maximum 1000                               |
 | `SERAMET_MENU_IMAGE_DICTIONARY`           | built-in dictionary | JSON phrase-to-query overrides                                               |
@@ -91,6 +91,23 @@ cooldown and automatic-source fallback. The key itself is never stored in usage
 records. No automatic paid upgrade exists. Existing hosting usage still consumes
 the account's existing allowance; this feature does not guarantee zero provider
 hosting charges if that allowance is already exhausted.
+
+### Bulk search recovery
+
+For a batch that already failed, select **Retry failed** once. This retains the
+latest failed query and provider per item within the current branch. Items awaiting
+review remain available. If the previous search has expired, use **Missing photos**
+instead. Neither action approves or replaces a photo.
+
+On PostgreSQL, the business and provider counters are reserved in one transaction.
+Cache hits, busy leases and rejected quota reservations do not spend the daily
+allowance. A request that reaches a provider and receives HTTP 429 still counts.
+The daily bucket resets at 00:00 UTC (03:00 in Nairobi), not at business close.
+Pending searches resume via the existing durable scheduler, with staggered retries
+after capacity returns. The displayed retry time is the earliest scheduled attempt,
+not a guarantee of delivery. Waiting is bounded to seven days from queueing.
+Failed and waiting searches do not count toward completed progress; a completed
+search may still have no match or require approval.
 
 The observed Openverse anonymous headers on 2026-11-28 advertised 100/minute and
 1000/day; Seramet deliberately defaults below those values. Honour current provider

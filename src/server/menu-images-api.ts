@@ -27,6 +27,7 @@ const command = z.discriminatedUnion("action", [
     branchId: z.string().max(160),
     provider: z.enum(["auto", "openverse", "pexels", "commons"]),
     query: z.string().trim().min(2).max(200).optional(),
+    retryFailed: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("approve"),
@@ -148,7 +149,13 @@ async function menuImagesApi(request: Request, env: SerametEnv) {
       return Response.json(await service.cancelPending(input.branchId));
     case "search":
       return Response.json(
-        await service.queue(input.ids, input.branchId, input.provider, input.query),
+        await service.queue(
+          input.ids,
+          input.branchId,
+          input.provider,
+          input.query,
+          input.retryFailed,
+        ),
         { status: 202 },
       );
     case "approve":
