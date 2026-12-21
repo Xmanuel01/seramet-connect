@@ -3,7 +3,7 @@ import { configureTransactionRecordIdNamespace } from "@/lib/transaction-engine"
 import { LocalAuthService } from "@/local-runtime/auth";
 import { AuthorityService } from "@/local-runtime/authority";
 import { CloudClient } from "@/local-runtime/cloud-client";
-import type { RuntimeConfig } from "@/local-runtime/config";
+import { assertCloudAllowed, type RuntimeConfig } from "@/local-runtime/config";
 import { openLocalDatabase } from "@/local-runtime/database";
 import type { RuntimeLogger } from "@/local-runtime/logger";
 import { ensureRuntimeDirectories, type RuntimePaths } from "@/local-runtime/paths";
@@ -67,6 +67,8 @@ export function createLocalCore(input: {
   const cloudClient = (baseUrl?: string) => {
     const url = baseUrl ?? installation()?.cloud_base_url ?? input.config.cloudBaseUrl;
     if (!url) return null;
+    // Also covers a cloud address given at enrolment (--cloud) or stored with the installation.
+    assertCloudAllowed(input.config.environment, url);
     return new CloudClient({
       baseUrl: url,
       credential: () => secrets.get(CREDENTIAL_SECRET),
