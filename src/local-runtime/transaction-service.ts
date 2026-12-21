@@ -13,6 +13,7 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { sha256Hex } from "@/hybrid/domain-events";
+import { ingestionLimits } from "@/hybrid/ingestion-contract";
 import { fingerprintedChanges, type FingerprintedChange } from "@/hybrid/business-fingerprint";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import type { D1Database } from "@/server/database/d1";
@@ -293,6 +294,14 @@ export class LocalTransactionService {
           },
           verifyTransition: async (before, after) => {
             changes = await fingerprintedChanges(before, after);
+            // The cloud refuses a command with more changes than this, so committing it here
+            // would leave a sale that can never upload and would block every sale after it.
+            if (changes.length > ingestionLimits.maxChangesPerCommand)
+              throw new ServerOperationError(
+                "VALIDATION_FAILED",
+                422,
+                "This change is too large to record on the till; split it or make it online",
+              );
           },
           actor: input.actor,
           action: input.action,
