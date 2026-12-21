@@ -306,12 +306,19 @@ const routes: Record<string, Route> = {
         new_revision: number;
         receipt: string | null;
       }>(
-        `SELECT action, new_revision,
-                CASE WHEN length(response_json) <= 4096 THEN response_json ELSE NULL END AS receipt
-         FROM mutation_commits WHERE tenant_id=? AND idempotency_key=? AND actor_id=?`,
+        `SELECT m.action, m.new_revision,
+                CASE WHEN length(m.response_json) <= 4096 THEN m.response_json ELSE NULL END AS receipt
+         FROM mutation_commits m
+         WHERE m.tenant_id=? AND m.idempotency_key=? AND m.actor_id=?
+           AND COALESCE(m.device_id,'')=?
+           AND EXISTS (SELECT 1 FROM audit_events a WHERE a.tenant_id=m.tenant_id
+             AND a.correlation_id=m.correlation_id AND a.entity_id=m.idempotency_key
+             AND a.branch_id=?)`,
         actor.tenantId,
         commandKey,
         actor.id,
+        actor.deviceId ?? "",
+        actor.branchId,
       );
       if (!row || !posDraftActions.has(row.action)) return { ok: true, outcome: "UNCONFIRMED" };
       let receipt: { orderId?: unknown; branchId?: unknown } = {};
