@@ -9,6 +9,7 @@ import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import type { CloudClient, CloudResponse } from "@/local-runtime/cloud-client";
 import type { LocalSqliteDatabase } from "@/local-runtime/database";
 import type { RuntimeLogger } from "@/local-runtime/logger";
+import type { PinVault } from "@/local-runtime/pin-vault";
 
 /**
  * Initial data bootstrap (docs/hybrid/phase-3/SYNC_CLIENT.md#bootstrap).
@@ -178,6 +179,8 @@ export async function runBootstrap(input: {
   client: Pick<CloudClient, "request">;
   cloudBaseUrl: string;
   logger: RuntimeLogger;
+  /** Seals staff PIN verifiers before they are written (src/local-runtime/pin-vault.ts). */
+  pinVault: PinVault;
   pageSize?: number;
 }): Promise<BootstrapResult> {
   const { database, client, logger } = input;
@@ -253,7 +256,9 @@ export async function runBootstrap(input: {
           cursor,
           limit: input.pageSize ?? 500,
         });
-        const rows = (page["rows"] as Row[]) ?? [];
+        const rows = ((page["rows"] as Row[]) ?? []).map((row) =>
+          input.pinVault.sealRow(table.name, row),
+        );
         const next = (page["nextCursor"] as string | null) ?? null;
         const hasMore = page["hasMore"] === true;
         database.write(() => {

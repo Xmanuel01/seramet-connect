@@ -277,6 +277,7 @@ export async function main(argv = process.argv.slice(2)) {
             client: patientCloud(readOnlyCloud(cloud)),
             cloudBaseUrl: baseUrl,
             logger,
+            pinVault: onboardingCore.pinVault,
             pageSize: config.sync.pageSize,
           });
         },
@@ -329,6 +330,7 @@ export async function main(argv = process.argv.slice(2)) {
             client: core.cloudClient(baseUrl)!,
             cloudBaseUrl: baseUrl,
             logger,
+            pinVault: core.pinVault,
           }),
         );
       }

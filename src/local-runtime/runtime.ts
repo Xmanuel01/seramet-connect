@@ -169,6 +169,7 @@ export async function startRuntime(input: {
         client: patientCloud(readOnlyCloud(client)),
         cloudBaseUrl: baseUrl!,
         logger: local.logger,
+        pinVault: local.pinVault,
         pageSize: local.config.sync.pageSize,
       }),
     );

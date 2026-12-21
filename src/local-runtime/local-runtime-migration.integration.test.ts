@@ -152,6 +152,7 @@ function download() {
     client: readOnlyCloud(core.cloudClient(CLOUD_URL)!),
     cloudBaseUrl: CLOUD_URL,
     logger: silentLogger,
+    pinVault: core.pinVault,
     pageSize: 40,
   });
 }

@@ -10,11 +10,11 @@ import { SyncClient } from "@/local-runtime/sync-client";
  */
 export async function bootstrapVerified(
   core: LocalCore,
-  input: Omit<Parameters<typeof runBootstrap>[0], "client"> & {
+  input: Omit<Parameters<typeof runBootstrap>[0], "client" | "pinVault"> & {
     client: NonNullable<ReturnType<LocalCore["cloudClient"]>>;
   },
 ) {
-  const result = await runBootstrap(input);
+  const result = await runBootstrap({ ...input, pinVault: core.pinVault });
   const sync = new SyncClient(core, input.client);
   const verification = await verifyMigration({
     database: core.database,
