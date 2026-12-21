@@ -1,5 +1,15 @@
 # Known issues and evidence
 
+## KI-393 — Money paths found in the 21 Dec review
+
+- 2026-12-21, base `47967d91`, [PR #393](https://github.com/Xmanuel01/seramet-connect/pull/393) (not merged, not released). Leads came from an external review; each was reproduced in code before fixing.
+- **KI-393-PAYMENT-MATCH-ORDER** (P1, fixed in candidate): `src/payments/reconciliation-engine.ts` used `Math.abs(bank.amountMinor)` for every bank match, so collections, rider deposits and app payouts could match a money-out row; `matchSettlementToBank` had no branch check. `src/routes/payment-control.tsx` settlement Match took the first row with that absolute amount, and bank import took the first bank account. Fix: only money-in rows count (`bankMoneyInMinor`), manual and settlement matches refuse debits and other-branch rows, and `src/payments/bank-match-selection.ts` makes the page choose the same row whatever the order, asking the user when several fit. Manual match now uses the session for the selected branch and day. Acceptance: `src/payments/money-path-fixes.test.ts`.
+- **KI-393-RIDER-BUSINESS-DAY** (P2, fixed in candidate): `src/payments/custody-ledger.ts` dated rider collection and remittance journals with the UTC calendar date, so a 03:30 Nairobi remittance before a 04:00 cutoff landed on the next business day. The delivery page date filter used a 0 cutoff. Both now use the branch timezone and cutoff. Acceptance: rider journal tests at 03:30 and 04:30 Nairobi.
+- **KI-393-EMAIL-MINOR-UNITS** (P2, fixed in candidate): `src/server/email/layout.ts` `formatMoney` divided every currency by 100, so UGX 1,000 showed as UGX 10. Now uses `minorDigits`.
+- **KI-393-STUCK-PAYMENT-PROMPT** (P1, fixed in candidate; first noted in the #381 review): if the provider call in `initiatePayment` threw, or the worker stopped mid-call, the saved intent stayed open with no provider reference. Every retry replayed it ("Check the previous payment request") and day close stayed blocked. The intent is now failed when the call throws, and a replay of such an intent older than 2 minutes closes it and asks the cashier to check the customer's phone before sending again. Acceptance: prompt tests at the end of `src/payments/pass-4-payments.test.ts`. Daraja is not connected in production today.
+- **KI-393-ANALYTICS-MINOR-UNITS** (P3, open): `src/intelligence/evidence-tools.ts` `money()`, `src/intelligence/grounding.ts` (MINOR metrics), `src/crm/crm-ui.tsx` `minorToMajor` and `src/local-runtime/print-service.ts` divide by 100 for every currency. Correct for KES. Not changed because the analytics and CRM stores were not checked for how they store zero-decimal currencies; changing one side could break grounding. Next: confirm the stored unit, then use `minorDigits` consistently. Acceptance: a UGX tenant's insight text and CRM totals match the POS.
+- **KI-393-GIFT-CARD-DATE** (P3, open): gift card and voucher issue journals (`src/payments/payment-orchestrator.ts`, `businessDate: stamp.slice(0, 10)`) use the UTC date because the issue has no branch. Next: decide which branch or tenant day an issue belongs to.
+
 ## KI-371 — Image Manager bulk quota exhaustion
 
 - 2026-12-19, P1, candidate pending production verification. Owner: platform and menu team, [#371](https://github.com/Xmanuel01/seramet-connect/issues/371), branch `fix/menu-photo-quota-recovery`.
@@ -93,7 +103,7 @@ Baseline `1f326aa`; tracking [#306](https://github.com/Xmanuel01/seramet-connect
 - **HC-306-approvals** (Medium, Open): The approvals page lists items with no approve or reject action, and its Inventory tile also counts procurement approvals.
 - **HC-306-settings-links** (Medium, Open): Setup tiles in `settings-navigation.ts` (Taxes redirect, Chart of accounts, Approval limits and routing, Payroll, WhatsApp, Complaint SLAs) lead to features that do not exist yet. Hide them or build the features.
 - **HC-306-period-close** (Medium, Open): Period close "Finalize" is always disabled and the fiscal calendar is not used.
-- **HC-306-bank-import** (Medium, Open): Bank statement import posts to the first bank account (`payment-control.tsx` ~L388) instead of letting the user choose.
+- **HC-306-bank-import** (Medium, Fixed in [PR #393](https://github.com/Xmanuel01/seramet-connect/pull/393), not released): Bank statement import posted to the first bank account in list order. With more than one active bank account the user now chooses; see KI-393-PAYMENT-MATCH-ORDER.
 - **HC-306-privacy-export** (Low, Open): Privacy export cannot be downloaded from the UI.
 - **HC-306-misc** (Low, Review): Enterprise Finance tab duplicates Overview; feedback NPS computed from a capped page; raw branch ids shown in some selects and a purchase-unit UUID on item detail.
 
