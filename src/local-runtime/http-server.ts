@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
@@ -11,7 +12,12 @@ import { BackupError, createBackup, listBackups } from "@/local-runtime/backup";
 import { BootstrapError } from "@/local-runtime/bootstrap";
 import { CloudRequestError } from "@/local-runtime/cloud-client";
 import { LOCAL_API_VERSION, LOCAL_RUNTIME_VERSION } from "@/local-runtime/config";
-import { CREDENTIAL_SECRET, type LocalCore } from "@/local-runtime/core";
+import {
+  CREDENTIAL_SECRET,
+  LOCAL_ADMIN_HEADER,
+  LOCAL_ADMIN_SECRET,
+  type LocalCore,
+} from "@/local-runtime/core";
 import { diagnostics } from "@/local-runtime/diagnostics";
 import { assessReadiness } from "@/local-runtime/readiness";
 import { latestMigrationVerification } from "@/local-runtime/migration";
@@ -142,6 +148,31 @@ function requirePermission(actor: { permissions: string[] }, permission: string)
     throw new HttpError(403, "PERMISSION_DENIED", `Permission ${permission} is required`);
 }
 
+/**
+ * Setup steps on a till that is already READY: a manager with device activation, or an
+ * administrator's command line holding the local admin token. Before READY no staff exist to
+ * sign in, and these routes only answer on loopback.
+ */
+function requireSetupManager(core: LocalCore, request: IncomingMessage) {
+  if (core.installation()?.state !== "READY") return;
+  const presented = request.headers[LOCAL_ADMIN_HEADER];
+  if (typeof presented === "string" && presented) {
+    let expected: string | null = null;
+    try {
+      expected = core.secrets.get(LOCAL_ADMIN_SECRET);
+    } catch {
+      expected = null;
+    }
+    if (
+      expected &&
+      presented.length === expected.length &&
+      timingSafeEqual(Buffer.from(presented), Buffer.from(expected))
+    )
+      return;
+  }
+  requirePermission(actorOf(core, request), permissions.deviceActivate);
+}
+
 const routes: Record<string, Route> = {
   "GET health": async (_request, _url, _body, { core }) => {
     const installation = core.installation();
@@ -179,8 +210,9 @@ const routes: Record<string, Route> = {
   }),
 
   // Phase 6 (docs/hybrid/phase-6/ONBOARDING.md): every remaining onboarding step, resumable.
-  "POST installation/onboard": async (_request, _url, _body, context) => {
+  "POST installation/onboard": async (request, _url, _body, context) => {
     if (!context.onboard) throw new HttpError(409, "NOT_AVAILABLE", "Onboarding is not available");
+    requireSetupManager(context.core, request);
     return { ok: true, onboarding: await context.onboard() };
   },
 
@@ -190,9 +222,10 @@ const routes: Record<string, Route> = {
     migration: latestMigrationVerification(core.database) ?? null,
   }),
 
-  "POST installation/verify-migration": async (_request, _url, _body, context) => {
+  "POST installation/verify-migration": async (request, _url, _body, context) => {
     if (!context.verifyMigration)
       throw new HttpError(409, "NOT_AVAILABLE", "Migration verification is not available");
+    requireSetupManager(context.core, request);
     return { ok: true, verification: await context.verifyMigration() };
   },
 
@@ -743,6 +776,12 @@ export function createLocalApi(
   context: Omit<Context, "subscribers" | "onCommitted"> & { onCommitted?: () => void },
 ) {
   const { core } = context;
+  // Created by the service so an administrator's command line can read it (requireSetupManager).
+  try {
+    core.secrets.getOrCreate(LOCAL_ADMIN_SECRET);
+  } catch (error) {
+    core.logger.warn("http.local_admin_token_unavailable", { message: (error as Error).message });
+  }
   const subscribers = new Set<ServerResponse>();
   const allowed = new Set(core.config.allowedOrigins.map((origin) => origin.replace(/\/$/, "")));
   const notify = (event: Record<string, unknown>) => {
