@@ -1,4 +1,5 @@
 import { hybridSyncRevocationStatements } from "@/server/hybrid-sync-store";
+import { invalidateAuthoritativeConfiguration } from "@/server/database/authoritative-configuration";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
@@ -699,6 +700,15 @@ export class PosIdentityService {
         reason: input.reason.trim(),
       }),
     ]);
+    await this.credentialsChanged(actor.tenantId);
+  }
+
+  /**
+   * Tills keep a copy of each PIN verifier and only download it again when the restaurant's
+   * configuration revision moves, so every PIN reset, change or lockout bumps it.
+   */
+  private async credentialsChanged(tenantId: string) {
+    await invalidateAuthoritativeConfiguration(this.db, tenantId).catch(() => undefined);
   }
 
   /**
@@ -1005,6 +1015,7 @@ export class PosIdentityService {
         )
         .bind(failures, lockedUntil, scope.tenantId, userId)
         .run();
+      if (lockedUntil) await this.credentialsChanged(scope.tenantId);
       await this.recordAttempt(
         scope,
         userId,
@@ -1273,6 +1284,7 @@ export class PosIdentityService {
           .bind(stamp, actor.tenantId, actor.id),
         audit(this.db, actor, "EMPLOYEE_PIN_CHANGED", "USER", actor.id, { temporary: false }),
       ]);
+      await this.credentialsChanged(actor.tenantId);
     } catch (error) {
       if (
         (error as { code?: string })?.code === "23505" ||
