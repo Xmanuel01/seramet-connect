@@ -230,18 +230,28 @@ export function catalogueEntry(entityType: string) {
   return domainEventCatalogue[entityType];
 }
 
+/** Logs a record that gets no event; the business commit itself still goes ahead. */
+function skipDomainEvent(entityType: string, reason: string) {
+  console.warn(`Hybrid domain event skipped for ${entityType.slice(0, 80)}: ${reason}`);
+}
+
 /**
  * Derives one event per changed record, in the order the repository writes them. Records
- * whose stored payload is unchanged produce nothing. An entity type that is neither in the
- * catalogue nor explicitly unpublished is refused: publishing nothing for it would silently
- * lose its event, so the commit fails closed instead (covered by the catalogue test).
+ * whose stored payload is unchanged produce nothing. This runs inside the business commit, so
+ * a record that cannot be described by a valid event (an entity type outside the catalogue,
+ * an over-long id, a field over its limit) is skipped and logged rather than failing every
+ * commit of the restaurant; the catalogue test keeps every persisted collection covered.
+ * Every event that is emitted still passes the event schema.
  */
 export async function deriveDomainEvents(changes: readonly RecordChange[]) {
   const events: PendingDomainEvent[] = [];
   for (const change of changes) {
     if (unpublishedEntityTypes.includes(change.entityType)) continue;
     const entry = catalogueEntry(change.entityType);
-    if (!entry) throw new Error(`No domain event contract for ${change.entityType}`);
+    if (!entry) {
+      skipDomainEvent(change.entityType, "no domain event contract");
+      continue;
+    }
     const { before, after } = change;
     if (!before && !after) continue;
     if (before && after && before.payloadJson === after.payloadJson) continue;
@@ -262,23 +272,31 @@ export async function deriveDomainEvents(changes: readonly RecordChange[]) {
       ...(businessDate ? { businessDate } : {}),
       ...(after ? { recordHash: await sha256Hex(after.payloadJson) } : {}),
     };
-    const payloadJson = JSON.stringify(domainEventPayloadSchema.parse(payload));
+    const parsedPayload = domainEventPayloadSchema.safeParse(payload);
+    if (!parsedPayload.success) {
+      skipDomainEvent(change.entityType, "payload outside the event contract");
+      continue;
+    }
+    const payloadJson = JSON.stringify(parsedPayload.data);
     const branchId = (after?.branchId ?? before?.branchId) || undefined;
-    events.push(
-      pendingDomainEventSchema.parse({
-        id: crypto.randomUUID(),
-        type: `${entry.aggregateType}.${kind}`,
-        schemaVersion: DOMAIN_EVENT_SCHEMA_VERSION,
-        aggregateType: entry.aggregateType,
-        aggregateId: change.entityId,
-        // Matches authoritative_records.version after the commit: inserts start at 1 and each
-        // update adds 1. A removal keeps the last version so consumers can order it.
-        aggregateVersion: !before ? 1 : after ? before.version + 1 : before.version,
-        ...(branchId ? { branchId } : {}),
-        payloadJson,
-        payloadHash: await sha256Hex(payloadJson),
-      }),
-    );
+    const event = pendingDomainEventSchema.safeParse({
+      id: crypto.randomUUID(),
+      type: `${entry.aggregateType}.${kind}`,
+      schemaVersion: DOMAIN_EVENT_SCHEMA_VERSION,
+      aggregateType: entry.aggregateType,
+      aggregateId: change.entityId,
+      // Matches authoritative_records.version after the commit: inserts start at 1 and each
+      // update adds 1. A removal keeps the last version so consumers can order it.
+      aggregateVersion: !before ? 1 : after ? before.version + 1 : before.version,
+      ...(branchId ? { branchId } : {}),
+      payloadJson,
+      payloadHash: await sha256Hex(payloadJson),
+    });
+    if (!event.success) {
+      skipDomainEvent(change.entityType, "identifiers outside the event contract");
+      continue;
+    }
+    events.push(event.data);
   }
   return events;
 }
