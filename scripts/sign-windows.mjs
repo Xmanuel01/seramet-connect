@@ -59,16 +59,15 @@ export function signFiles(paths) {
       "Seramet POS Runtime",
     ];
     let identity;
+    let thumbprint = null;
     if (process.env.SERAMET_SIGNING === "pfx") {
+      // signtool would need the PFX password on its command line (/p), where any process on the
+      // machine can read it. Import the certificate into the current user's store instead, with
+      // the password passed through the environment, and sign by thumbprint.
       const pfx = join(scratch, "signing.pfx");
       writeFileSync(pfx, Buffer.from(process.env.SERAMET_SIGN_PFX_BASE64, "base64"));
-      identity = [
-        "/f",
-        pfx,
-        ...(process.env.SERAMET_SIGN_PFX_PASSWORD
-          ? ["/p", process.env.SERAMET_SIGN_PFX_PASSWORD]
-          : []),
-      ];
+      thumbprint = importPfx(pfx);
+      identity = ["/sha1", thumbprint, "/s", "My"];
     } else {
       identity = [
         "/dlib",
@@ -83,7 +82,7 @@ export function signFiles(paths) {
           stdio: ["ignore", "inherit", "inherit"],
         });
       } catch (error) {
-        // execFileSync's error repeats the whole command line, which holds the PFX password.
+        // Keep the error short; the command line names the certificate and file only.
         throw new Error(`signtool could not sign ${path} (exit ${error.status ?? "unknown"})`);
       }
       execFileSync(tool, ["verify", "/pa", "/v", path], {
@@ -91,6 +90,43 @@ export function signFiles(paths) {
       });
     }
   } finally {
+    if (thumbprint) removeCertificate(thumbprint);
     rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function powershell(script, env = {}) {
+  return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "inherit"],
+  }).trim();
+}
+
+/** Imports the PFX into Cert:\CurrentUser\My and returns its thumbprint. */
+function importPfx(pfxPath) {
+  const thumbprint = powershell(
+    [
+      "$ErrorActionPreference = 'Stop'",
+      "$password = if ($env:SERAMET_SIGN_PFX_PASSWORD) { ConvertTo-SecureString -String $env:SERAMET_SIGN_PFX_PASSWORD -AsPlainText -Force } else { New-Object System.Security.SecureString }",
+      "$cert = Import-PfxCertificate -FilePath $env:SERAMET_SIGN_PFX_PATH -CertStoreLocation Cert:\\CurrentUser\\My -Password $password",
+      "($cert | Where-Object { $_.HasPrivateKey } | Select-Object -First 1).Thumbprint",
+    ].join("; "),
+    { SERAMET_SIGN_PFX_PATH: pfxPath },
+  );
+  if (!/^[0-9A-F]{40}$/i.test(thumbprint))
+    throw new Error("The signing certificate could not be imported into the certificate store");
+  return thumbprint;
+}
+
+/** Removes the imported certificate (and its private key) from the store again. */
+function removeCertificate(thumbprint) {
+  try {
+    powershell(
+      "Remove-Item -Path ('Cert:\\CurrentUser\\My\\' + $env:SERAMET_SIGN_THUMBPRINT) -DeleteKey -ErrorAction SilentlyContinue",
+      { SERAMET_SIGN_THUMBPRINT: thumbprint },
+    );
+  } catch {
+    // The runner is discarded after the job; a failed clean-up only leaves it until then.
   }
 }
