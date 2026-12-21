@@ -17,7 +17,22 @@ describe("mobile shortcuts", () => {
         ],
       },
     ]);
-    expect(items.map((item) => item.to)).toEqual(["/orders", "/pos", "/reports", "/inventory"]);
+    expect(items.map((item) => item.to)).toEqual(["/pos", "/orders", "/reports", "/kitchen"]);
+    expect(items.map((item) => item.label)).toEqual(["POS", "Orders", "Reports", "Kitchen"]);
+  });
+  it("puts Home first with a short tab label when the dashboard is granted", () => {
+    const items = mobileNavigationItems([
+      {
+        group: "",
+        items: [
+          { label: "Dashboard", to: "/" },
+          { label: "Orders", to: "/orders" },
+          { label: "POS", to: "/pos" },
+          { label: "Reports", to: "/reports" },
+        ],
+      },
+    ]);
+    expect(items.map((item) => item.label)).toEqual(["Home", "POS", "Orders", "Reports"]);
   });
   it("supports restricted staff without adding dashboard or other ungranted links", () => {
     expect(

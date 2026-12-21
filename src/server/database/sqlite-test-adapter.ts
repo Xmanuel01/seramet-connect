@@ -153,6 +153,9 @@ export const migrationFiles = [
   "0045_shared_menu_images.sql",
   "0046_staff_pin_sign_in_any_device.sql",
   "0047_user_staff_metrics.sql",
+  "0048_hybrid_cloud_event_foundation.sql",
+  "0049_hybrid_bidirectional_sync.sql",
+  "0050_hybrid_remote_management.sql",
 ] as const;
 
 export function applyPendingMigrations(database: SqliteD1TestDatabase) {

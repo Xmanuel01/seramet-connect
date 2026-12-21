@@ -1,10 +1,19 @@
 import { GuestOrderReview } from "@/components/app/GuestOrderReview";
+import { HubSignInDialog } from "@/components/app/HubSignInDialog";
 import { clearInteractiveSignIn, revokeAllBrowserSessions } from "@/lib/auth-client";
 import { emptyRecords } from "@/lib/empty-records";
 import { useAttendanceDelays } from "@/hooks/use-attendance-delays";
 import { useMarketplaceAttention } from "@/hooks/use-marketplace-attention";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Bell,
@@ -17,6 +26,7 @@ import {
   ClipboardList,
   HelpCircle,
   LockKeyhole,
+  LayoutGrid,
   Menu,
   Moon,
   Package,
@@ -44,7 +54,18 @@ import {
 } from "./nav";
 import { Logo } from "./Logo";
 import { mobileNavigationItems } from "./mobile-navigation";
-import { InstallSeramet } from "./InstallSeramet";
+import { MobileMoreSheet } from "./MobileMoreSheet";
+import { MobileSettingsSheet } from "./MobileSettingsSheet";
+import { MobileSidePanel } from "./MobileSidePanel";
+import {
+  navItemForPath,
+  navItemKey,
+  pushRecentKey,
+  resolveShortcutKeys,
+  shortcutStorageKey,
+  toggleKey,
+  useStoredKeys,
+} from "./mobile-shortcuts";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { usePanelWidth } from "@/hooks/use-panel-width";
 import { CommandPalette } from "./CommandPalette";
@@ -233,6 +254,9 @@ export function AppShell({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const [notifications, setNotifications] = useState(initialNotifications);
   const [mutedCategories, setMutedCategories] = useState<string[]>([]);
   const [workflowAction, setWorkflowAction] = useState<WorkflowAction | null>(null);
@@ -335,6 +359,46 @@ export function AppShell({
   const isActive = (item: NavItem, siblings: readonly NavItem[] = []) =>
     navItemIsActive(item, path, locationSearch, siblings);
   const navigate = useNavigate();
+  const signOut = () => {
+    clearInteractiveSignIn();
+    void revokeAllBrowserSessions()
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error ? error.message : "Could not confirm secure sign-out.";
+        window.alert(
+          message +
+            " This device may still have a valid server session. Retry signing out when connected.",
+        );
+      })
+      .finally(() => {
+        window.localStorage.removeItem("seramet.session.tenant-id");
+        window.localStorage.removeItem("seramet.session.user-id");
+        window.location.replace("/pos-login");
+      });
+  };
+
+  const [pinnedKeys, setPinnedKeys] = useStoredKeys(
+    shortcutStorageKey("pinned", activeTenantId, currentUser.id),
+  );
+  const [recentKeys, setRecentKeys] = useStoredKeys(
+    shortcutStorageKey("recent", activeTenantId, currentUser.id),
+  );
+  const recentItem = navItemForPath(path, visibleNavGroups);
+  const recentItemKey = recentItem ? navItemKey(recentItem) : "";
+  useEffect(() => {
+    if (recentItemKey) setRecentKeys((current) => pushRecentKey(current, recentItemKey));
+  }, [recentItemKey, setRecentKeys]);
+  const mobileTabItems = mobileNavigationItems(visibleNavGroups);
+  const pinnedItems = resolveShortcutKeys(pinnedKeys, visibleNavGroups);
+  const recentItems = resolveShortcutKeys(recentKeys, visibleNavGroups).filter(
+    (item) => !isActive(item),
+  );
+  const allVisibleItems = visibleNavGroups.flatMap((group) => group.items);
+  const posItem = allVisibleItems.find((item) => item.to === "/pos");
+  const setupItem = allVisibleItems.find((item) => item.to === "/setup");
+  const activeTabIndex = mobileMoreOpen
+    ? mobileTabItems.length
+    : mobileTabItems.findIndex((item) => isActive(item));
 
   useEffect(() => {
     const matching = visibleNavGroups
@@ -796,12 +860,34 @@ export function AppShell({
 
   return (
     <div
+      ref={shellRef}
+      data-side-panel={mobileNavOpen ? "open" : "closed"}
       className={cn(
         "flex min-h-screen w-full bg-background seramet-app-shell",
         !bare && "seramet-mobile-tabbed",
       )}
     >
       {paletteOpen && <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />}
+      {!bare && (
+        <MobileSidePanel
+          open={mobileNavOpen}
+          onOpenChange={setMobileNavOpen}
+          shellRef={shellRef}
+          companyName={companyName}
+          branch={branch}
+          primary={mobileTabItems}
+          pinned={pinnedItems}
+          recent={recentItems}
+          isActive={(item) => isActive(item)}
+          newOrderTo={posItem?.to}
+          onOpenModules={() => setMobileMoreOpen(true)}
+          onOpenSearch={() => setPaletteOpen(true)}
+          onOpenSettings={() => {
+            setMobileNavOpen(false);
+            setMobileSettingsOpen(true);
+          }}
+        />
+      )}
       <Sheet open={aiOpen} onOpenChange={setAiOpen}>
         <SheetContent className="w-full overflow-y-auto border-border bg-card p-0 sm:max-w-[420px]">
           <SheetHeader className="border-b border-border px-4 py-4 text-left">
@@ -864,18 +950,26 @@ export function AppShell({
         </button>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="seramet-mobile-header sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur sm:flex-nowrap md:gap-3 md:px-6">
+      <div className="seramet-side-content flex min-w-0 flex-1 flex-col">
+        <header
+          className={cn(
+            "seramet-mobile-header sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur sm:flex-nowrap md:gap-3 md:px-6",
+            !bare && "seramet-header-compact",
+          )}
+        >
           <div className="flex items-center gap-2 lg:hidden">
             <button
               onClick={() => setMobileNavOpen(true)}
-              className="grid h-9 w-9 place-items-center rounded-md hover:bg-secondary"
+              className="seramet-round-button"
               aria-label="Open navigation"
+              aria-expanded={mobileNavOpen}
               title="Open navigation"
             >
               <Menu className="h-[18px] w-[18px] text-muted-foreground" />
             </button>
-            <Logo compact />
+            <span className="seramet-header-logo">
+              <Logo compact />
+            </span>
           </div>
           {lockedContext && (
             <div className="flex min-w-0 items-center gap-2" title={lockedContext.companyName}>
@@ -892,7 +986,7 @@ export function AppShell({
             onClick={() => setPaletteOpen(true)}
             aria-label="Search orders, items, people"
             className={cn(
-              "flex h-9 w-9 min-w-0 flex-none items-center justify-center gap-2 rounded-md border border-border bg-secondary/60 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary md:px-2.5",
+              "seramet-header-search flex h-9 w-9 min-w-0 flex-none items-center justify-center gap-2 rounded-md border border-border bg-secondary/60 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary md:px-2.5",
               !bare && "xl:max-w-md xl:flex-1 xl:justify-start xl:px-3",
             )}
           >
@@ -923,7 +1017,7 @@ export function AppShell({
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       aria-label={`Change active branch. Current branch: ${branch}`}
-                      className="flex max-w-[164px] items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left hover:bg-secondary sm:max-w-none sm:px-2.5"
+                      className="seramet-branch-chip flex max-w-[164px] items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left hover:bg-secondary sm:max-w-none sm:px-2.5"
                     >
                       <span
                         className="grid h-7 w-7 shrink-0 place-items-center rounded text-[10px] font-bold text-white"
@@ -934,7 +1028,7 @@ export function AppShell({
                           : (activeBranchRecord?.code.slice(0, 3) ?? "BR")}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[11px] leading-tight text-muted-foreground">
+                        <div className="seramet-branch-meta text-[11px] leading-tight text-muted-foreground">
                           {companyName}
                         </div>
                         <div className="truncate text-[13px] font-semibold leading-tight">
@@ -985,7 +1079,7 @@ export function AppShell({
                   </DropdownMenu>
                 ) : (
                   <div
-                    className="flex max-w-[164px] items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left sm:max-w-none sm:px-2.5"
+                    className="seramet-branch-chip flex max-w-[164px] items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left sm:max-w-none sm:px-2.5"
                     title="This branch is assigned by an administrator"
                   >
                     <span
@@ -995,7 +1089,7 @@ export function AppShell({
                       {activeBranchRecord?.code.slice(0, 3) ?? "BR"}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-[11px] leading-tight text-muted-foreground">
+                      <div className="seramet-branch-meta text-[11px] leading-tight text-muted-foreground">
                         {companyName} · {activeBranchRecord?.code ?? "Branch"}
                       </div>
                       <div className="truncate text-[13px] font-semibold leading-tight">
@@ -1051,7 +1145,7 @@ export function AppShell({
             </button>
             <button
               onClick={toggleTheme}
-              className="grid h-9 w-9 place-items-center rounded-md hover:bg-secondary"
+              className="seramet-header-theme grid h-9 w-9 place-items-center rounded-md hover:bg-secondary"
               title="Toggle dark mode"
             >
               {theme === "dark" ? (
@@ -1062,23 +1156,7 @@ export function AppShell({
             </button>
             <button
               type="button"
-              onClick={() => {
-                clearInteractiveSignIn();
-                void revokeAllBrowserSessions()
-                  .catch((error: unknown) => {
-                    const message =
-                      error instanceof Error ? error.message : "Could not confirm secure sign-out.";
-                    window.alert(
-                      message +
-                        " This device may still have a valid server session. Retry signing out when connected.",
-                    );
-                  })
-                  .finally(() => {
-                    window.localStorage.removeItem("seramet.session.tenant-id");
-                    window.localStorage.removeItem("seramet.session.user-id");
-                    window.location.replace("/pos-login");
-                  });
-              }}
+              onClick={signOut}
               className="grid h-9 w-9 place-items-center rounded-md hover:bg-secondary"
               title="Sign out"
               aria-label="Sign out"
@@ -1227,23 +1305,6 @@ export function AppShell({
             </div>
           </div>
         </header>
-        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent
-            side="left"
-            className="seramet-mobile-drawer flex w-[min(88vw,360px)] flex-col border-border bg-card p-0"
-          >
-            <SheetHeader className="border-b border-border px-4 py-4 text-left">
-              <SheetTitle>
-                <Logo />
-              </SheetTitle>
-              <SheetDescription>
-                {role} - {branch}
-              </SheetDescription>
-            </SheetHeader>
-            {navContent(false, () => setMobileNavOpen(false))}
-            <InstallSeramet className="seramet-mobile-install border-t border-border p-4" />
-          </SheetContent>
-        </Sheet>
 
         <Dialog open={!!workflowAction} onOpenChange={(open) => !open && setWorkflowAction(null)}>
           <DialogContent className="max-w-[480px] border-border bg-card">
@@ -1261,6 +1322,7 @@ export function AppShell({
         </Dialog>
 
         <GuestOrderReview />
+        <HubSignInDialog />
         {bare ? (
           <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>
         ) : (
@@ -1289,8 +1351,22 @@ export function AppShell({
           </main>
         )}
         {!bare && (
-          <nav className="seramet-mobile-tabs lg:hidden" aria-label="Mobile shortcuts">
-            {mobileNavigationItems(visibleNavGroups).map((item) => {
+          <nav
+            className="seramet-mobile-tabs lg:hidden"
+            aria-label="Mobile shortcuts"
+            style={
+              {
+                "--tab-count": mobileTabItems.length + 1,
+                "--tab-index": Math.max(0, activeTabIndex),
+              } as CSSProperties
+            }
+          >
+            <span
+              className="seramet-mobile-tab-indicator"
+              data-visible={activeTabIndex >= 0}
+              aria-hidden="true"
+            />
+            {mobileTabItems.map((item) => {
               const Icon = item.icon;
               const active = isActive(item);
               return (
@@ -1300,22 +1376,51 @@ export function AppShell({
                   aria-current={active ? "page" : undefined}
                   className={cn("seramet-mobile-tab", active && "seramet-mobile-tab-active")}
                 >
-                  {Icon && <Icon className="h-5 w-5" aria-hidden="true" />}
+                  <span className="seramet-mobile-tab-icon" aria-hidden="true">
+                    {Icon && <Icon className="h-[22px] w-[22px]" strokeWidth={1.9} />}
+                  </span>
                   <span>{item.label}</span>
                 </Link>
               );
             })}
             <button
               type="button"
-              className="seramet-mobile-tab"
+              className={cn("seramet-mobile-tab", mobileMoreOpen && "seramet-mobile-tab-active")}
               aria-label="All navigation"
-              aria-expanded={mobileNavOpen}
-              onClick={() => setMobileNavOpen(true)}
+              aria-expanded={mobileMoreOpen}
+              onClick={() => setMobileMoreOpen(true)}
             >
-              <Menu className="h-5 w-5" aria-hidden="true" />
+              <span className="seramet-mobile-tab-icon" aria-hidden="true">
+                <LayoutGrid className="h-[22px] w-[22px]" strokeWidth={1.9} />
+              </span>
               <span>More</span>
             </button>
           </nav>
+        )}
+        {!bare && (
+          <MobileMoreSheet
+            open={mobileMoreOpen}
+            onOpenChange={setMobileMoreOpen}
+            groups={visibleNavGroups}
+            isActive={isActive}
+            subtitle={`${role} · ${branch}`}
+            pinnedKeys={pinnedKeys}
+            onTogglePin={(item) => setPinnedKeys((current) => toggleKey(current, navItemKey(item)))}
+          />
+        )}
+        {!bare && (
+          <MobileSettingsSheet
+            open={mobileSettingsOpen}
+            onOpenChange={setMobileSettingsOpen}
+            userName={operatorName}
+            role={lockedContext?.role ?? role}
+            companyName={companyName}
+            branch={branch}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            setupTo={setupItem?.to}
+            onSignOut={signOut}
+          />
         )}
       </div>
     </div>

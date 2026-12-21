@@ -1,3 +1,4 @@
+import { isReservedHybridFlag } from "@/hybrid/rollout-contract";
 import type { ServerActor, SerametEnv } from "@/lib/seramet-auth";
 import { effectiveMenuImage } from "@/menu-images/image-state";
 import { knownUnitScale, knownUnitScaleSql } from "@/inventory/standard-units";
@@ -533,8 +534,12 @@ export class OnboardingService {
         printing_required: number | null;
         kds_required: number | null;
       }>();
+    // The setup screen offers the add-branch form from the same rule the server enforces, so a
+    // restaurant is never told to "finish setup" that it has already finished.
+    const creationBlocker = await this.branchCreationBlocker();
     return {
       brands: brands.results ?? [],
+      branchCreation: { allowed: creationBlocker === null, reason: creationBlocker },
       branches: (branches.results ?? [])
         .filter((branch) => this.canReadBranch(branch.id))
         .map((branch) => ({
@@ -853,9 +858,52 @@ export class OnboardingService {
     return this.recalculateReadiness(undefined, true);
   }
 
+  /**
+   * Why this actor can't add a branch to the business now, or null when they can. A branch is
+   * always added to the actor's own business (tenant), never as a new business.
+   */
+  private async branchCreationBlocker(): Promise<string | null> {
+    if (!this.actor.permissions.includes(permissions.settingsBranchManage)) {
+      return "You don't have permission to add branches";
+    }
+    if (!this.hasTenantWideBranchAuthority()) {
+      return "Adding a branch needs access to every branch of the business";
+    }
+    const unresolvedBootstrap = await this.db
+      .prepare(
+        `SELECT id FROM branches WHERE tenant_id=? AND is_bootstrap=1
+         AND lifecycle_state IN ('DRAFT','CONFIGURING') LIMIT 1`,
+      )
+      .bind(this.actor.tenantId)
+      .first<{ id: string }>();
+    if (unresolvedBootstrap) {
+      const wizard = await this.db
+        .prepare("SELECT status FROM onboarding_wizard_progress WHERE tenant_id=?")
+        .bind(this.actor.tenantId)
+        .first<{ status: string }>();
+      if (wizard?.status !== "COMPLETED") {
+        return "Complete the first branch's guided onboarding before adding another branch";
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Adding a branch is a business-wide change. An actor who may switch to the all-branches
+   * scope has that authority whether or not the request was sent in that scope, so the owner
+   * isn't refused just because the branch selector shows their only branch.
+   */
+  private hasTenantWideBranchAuthority() {
+    return (
+      this.actor.branchScope.type === "ALL" ||
+      (this.actor.permissions.includes(permissions.tenantScopeAllBranches) &&
+        this.actor.permissions.includes(permissions.branchSwitch))
+    );
+  }
+
   async createBranch(input: BranchSetupInput) {
     this.require(permissions.settingsBranchManage);
-    if (this.actor.branchScope.type !== "ALL") {
+    if (!this.hasTenantWideBranchAuthority()) {
       throw denied("Creating a branch requires all-branch tenant scope");
     }
     const requestHash = await sha256Text(stableJson(input));
@@ -880,29 +928,9 @@ export class OnboardingService {
         duplicate: boolean;
       };
     }
-    const unresolvedBootstrap = await this.db
-      .prepare(
-        `SELECT id FROM branches WHERE tenant_id=? AND is_bootstrap=1
-         AND lifecycle_state IN ('DRAFT','CONFIGURING') LIMIT 1`,
-      )
-      .bind(this.actor.tenantId)
-      .first<{ id: string }>();
-    if (unresolvedBootstrap) {
-      const wizard = await this.db
-        .prepare("SELECT status FROM onboarding_wizard_progress WHERE tenant_id=?")
-        .bind(this.actor.tenantId)
-        .first<{ status: string }>();
-      if (wizard?.status !== "COMPLETED") {
-        throw invalidTransition(
-          "Complete the first branch's guided onboarding before adding another branch",
-        );
-      }
-    }
-    const brand = await this.db
-      .prepare("SELECT id FROM brands WHERE tenant_id=? AND id=? AND active=1")
-      .bind(this.actor.tenantId, input.brandId)
-      .first();
-    if (!brand) throw validation("Brand does not exist in this tenant");
+    const blocker = await this.branchCreationBlocker();
+    if (blocker) throw invalidTransition(blocker);
+    const brandId = await this.branchBrandId(input.brandId);
     const likelyDuplicate = await this.db
       .prepare(
         `SELECT id,name FROM branches WHERE tenant_id=? AND lifecycle_state<>'CLOSED'
@@ -927,7 +955,7 @@ export class OnboardingService {
         `SELECT id,legal_entity_id FROM enterprise_nodes
          WHERE tenant_id=? AND node_type='BRAND' AND brand_id=? AND status='ACTIVE' LIMIT 1`,
       )
-      .bind(this.actor.tenantId, input.brandId)
+      .bind(this.actor.tenantId, brandId)
       .first<{ id: string; legal_entity_id: string | null }>();
     if (!hierarchyParent) throw validation("Brand hierarchy node is missing");
     const nodeId = crypto.randomUUID();
@@ -948,7 +976,7 @@ export class OnboardingService {
         .bind(
           this.actor.tenantId,
           branchId,
-          input.brandId,
+          brandId,
           input.code.toUpperCase(),
           clean(input.name),
           input.timezone,
@@ -999,7 +1027,7 @@ export class OnboardingService {
           `BRANCH-${input.code.toUpperCase()}`,
           clean(input.name),
           hierarchyParent.id,
-          input.brandId,
+          brandId,
           branchId,
           stamp,
           input.timezone,
@@ -1031,6 +1059,15 @@ export class OnboardingService {
            ON CONFLICT DO NOTHING`,
         )
         .bind(branchId, this.actor.tenantId),
+      // The person adding the branch can open it from the branch selector straight away, even
+      // when they aren't the account owner.
+      this.db
+        .prepare(
+          `INSERT INTO user_branches (tenant_id,user_id,branch_id)
+           SELECT tenant_id,id,? FROM users WHERE tenant_id=? AND id=?
+           ON CONFLICT DO NOTHING`,
+        )
+        .bind(branchId, this.actor.tenantId, this.actor.id),
     ];
     if (warehouseId && input.createWarehouse) {
       statements.push(
@@ -1104,6 +1141,29 @@ export class OnboardingService {
         return JSON.parse(raced.response_json) as typeof result;
       throw error;
     }
+  }
+
+  /**
+   * The brand a new branch belongs to. A restaurant with one brand doesn't have to pick it: the
+   * branch joins that brand, so a new location never turns into a separate business.
+   */
+  private async branchBrandId(requested: string | undefined) {
+    if (requested) {
+      const brand = await this.db
+        .prepare("SELECT id FROM brands WHERE tenant_id=? AND id=? AND active=1")
+        .bind(this.actor.tenantId, requested)
+        .first<{ id: string }>();
+      if (!brand) throw validation("Brand does not exist in this tenant");
+      return brand.id;
+    }
+    const active = await this.db
+      .prepare("SELECT id FROM brands WHERE tenant_id=? AND active=1 ORDER BY id LIMIT 2")
+      .bind(this.actor.tenantId)
+      .all<{ id: string }>();
+    const rows = active.results ?? [];
+    if (rows.length === 1) return rows[0]!.id;
+    if (!rows.length) throw validation("Add a brand before adding a branch");
+    throw validation("Choose which brand the new branch belongs to");
   }
 
   async previewDuplicateBranches() {
@@ -4645,6 +4705,8 @@ export class OnboardingService {
     configuration?: Record<string, unknown>;
   }) {
     this.require(permissions.setupEntitlementsManage);
+    if (isReservedHybridFlag(input.key))
+      throw denied("Hybrid rollout flags require platform rollout authorization");
     await this.db.batch([
       this.db
         .prepare(

@@ -83,6 +83,56 @@ test("POS photos load without credit links or an info button", async ({ page }) 
   await page.screenshot({ path: ".seramet/pos-photo-credits.png" });
 });
 
+test("bulk progress excludes failures and retries only the failed searches", async ({ page }) => {
+  await signIn(page, () => fixture.managerAccessToken);
+  const items = Array.from({ length: 336 }, (_, index) => ({
+    id: String(index),
+    name: "Item " + index,
+    category: "Meals",
+    branches: [],
+    imageUrl: null,
+  }));
+  const retried: string[] = [];
+  const reset = new Date(Date.now() + 3600000).toISOString();
+  await page.route("**/api/seramet/menu-images?*", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      expect(body.retryFailed).toBe(true);
+      retried.push(...body.ids);
+      return route.fulfill({ status: 202, json: { ids: body.ids } });
+    }
+    const searches = items.map(({ id }, index) => ({
+      id,
+      item_id: id,
+      query: "Meals",
+      candidates: [],
+      status: index < 10 ? "REVIEW" : retried.includes(id) ? "QUEUED" : "FAILED",
+      error: index < 10 ? null : "Daily photo search limit reached",
+      retry_at: retried.includes(id) ? reset : null,
+    }));
+    return route.fulfill({
+      json: {
+        items,
+        searches,
+        enabled: true,
+        providers: { openverse: true, commons: true },
+        storageBytes: 0,
+        bulkLimit: 200,
+      },
+    });
+  });
+  await page.goto("/menu-images");
+  await expect(page.getByText("Completed: 10/336")).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "10");
+  await expect(page.getByRole("button", { name: "Generate Images (326)" })).toBeEnabled();
+  await page.getByRole("button", { name: "Retry failed" }).click();
+  await expect(page.getByText("Waiting: 326")).toBeVisible();
+  expect(retried).toEqual(items.slice(10).map((item) => item.id));
+  await expect(page.getByText(/Next automatic retry/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry failed" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Generate Images (0)" })).toBeDisabled();
+});
+
 test("manager retrieves real keyless photographs, approves them and sees them on the POS", async ({
   page,
 }) => {

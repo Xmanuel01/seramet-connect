@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBrandStatusBar } from "@/lib/status-bar";
 import { createFileRoute } from "@tanstack/react-router";
 import { Delete, RefreshCcw, Wifi, WifiOff } from "lucide-react";
 import { InstallSeramet } from "@/components/app/InstallSeramet";
@@ -23,6 +24,7 @@ function PosLoginPage() {
   const [startupPending, setStartupPending] = useState(true);
   const [startupSettled, setStartupSettled] = useState(false);
   const startupRequest = useRef<AbortController | null>(null);
+  useBrandStatusBar();
   const [identifier, setIdentifier] = useState("");
   const [pin, setPin] = useState("");
   const [mustChangePin, setMustChangePin] = useState(false);
@@ -289,10 +291,12 @@ function PosLoginPage() {
     );
 
   return (
-    <main className="seramet-auth-mobile min-h-screen bg-background px-4 py-6 text-foreground sm:py-10">
+    <main className="seramet-auth-mobile seramet-pin-screen min-h-screen bg-background px-4 py-6 text-foreground sm:py-10">
       <div className="mx-auto flex min-h-[calc(100vh-3rem)] w-full max-w-5xl flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-4">
-          <Logo />
+        <header className="seramet-pin-header flex flex-wrap items-center justify-between gap-4">
+          <span className="seramet-pin-header-logo">
+            <Logo />
+          </span>
           <div
             className={`flex items-center gap-2 text-xs font-semibold ${connectionVerified ? "text-success" : "text-muted-foreground"}`}
           >
@@ -306,108 +310,115 @@ function PosLoginPage() {
                   : "Connection unavailable"}
           </div>
         </header>
-        <div className="grid flex-1 place-items-center py-8">
-          <section className="grid w-full max-w-3xl overflow-hidden rounded-lg border border-border bg-card shadow-card md:grid-cols-[1fr_1.12fr]">
-            <div className="border-b border-border bg-surface p-6 md:border-r md:border-b-0 md:p-8">
-              <div className="flex items-center gap-3" aria-label="Seramet">
-                <Logo compact />
-                <span className="text-xl font-bold text-foreground">SERAMET</span>
-              </div>
-              <h1 className="mt-7 text-3xl font-bold">Employee sign in</h1>
-              {!deviceReady && (
-                <div
-                  role="status"
-                  className="mt-4 border-l-2 border-border pl-3 text-sm leading-6 text-muted-foreground"
-                >
-                  <p>
-                    {startupPending
-                      ? "Connecting to Seramet..."
-                      : anyDevice
-                        ? ANY_DEVICE_NOTE
-                        : message ||
-                          (startup
-                            ? deviceMessage(startup.state)
-                            : "Sign in is temporarily unavailable.")}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={startupPending || busy}
-                    onClick={() => void load()}
-                    className="mt-2 inline-flex min-h-9 items-center gap-2 font-semibold text-primary disabled:opacity-50"
+        <div className="seramet-pin-body grid flex-1 place-items-center py-8">
+          <section className="seramet-pin-card grid w-full max-w-3xl overflow-hidden rounded-lg border border-border bg-card shadow-card md:grid-cols-[1fr_1.12fr]">
+            <div className="seramet-pin-identity border-b border-border bg-surface p-6 md:border-r md:border-b-0 md:p-8">
+              <div className="seramet-pin-hero">
+                <div className="seramet-pin-brand flex items-center gap-3" aria-label="Seramet">
+                  <span className="seramet-pin-logo">
+                    <Logo compact />
+                  </span>
+                  <span className="text-xl font-bold text-foreground">SERAMET</span>
+                </div>
+                <h1 className="seramet-pin-title mt-7 text-3xl font-bold">Employee sign in</h1>
+                {!deviceReady && (
+                  <div
+                    role="status"
+                    className="mt-4 border-l-2 border-border pl-3 text-sm leading-6 text-muted-foreground"
                   >
-                    <RefreshCcw
-                      className={`h-4 w-4 ${startupPending ? "motion-safe:animate-spin" : ""}`}
-                      aria-hidden="true"
-                    />
-                    {startupPending ? "Connecting" : "Try again"}
-                  </button>
-                </div>
-              )}
-              <p className="mt-4 leading-6">
-                <strong className="block text-base text-foreground">{branchName}</strong>
-                {showTenantName ? (
-                  <span className="block text-sm text-muted-foreground">{tenantName}</span>
-                ) : null}
-              </p>
-              <label className="mt-7 block text-sm font-semibold">
-                Email or employee code
-                <input
-                  ref={identifierRef}
-                  value={identifier}
-                  disabled={entryDisabled}
-                  onChange={(event) => {
-                    const nextIdentifier = event.target.value;
-                    setPin((current) =>
-                      pinAfterIdentityChange(identifier, nextIdentifier, current),
-                    );
-                    setIdentifier(nextIdentifier);
-                  }}
-                  autoComplete="username"
-                  maxLength={254}
-                  className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                />
-              </label>
-              {deviceReady && startup?.employees?.length ? (
-                <div
-                  className="mt-4 flex flex-wrap gap-2"
-                  aria-label="Employees available on this device"
-                >
-                  {startup.employees.map((employee) => (
+                    <p>
+                      {startupPending
+                        ? "Connecting to Seramet..."
+                        : anyDevice
+                          ? ANY_DEVICE_NOTE
+                          : message ||
+                            (startup
+                              ? deviceMessage(startup.state)
+                              : "Sign in is temporarily unavailable.")}
+                    </p>
                     <button
-                      key={employee.employeeCode}
                       type="button"
-                      disabled={entryDisabled}
-                      className="rounded-md border border-border bg-card px-3 py-2 text-left text-xs font-semibold hover:border-primary"
-                      onClick={() => {
-                        setPin((current) =>
-                          pinAfterIdentityChange(identifier, employee.employeeCode, current),
-                        );
-                        setIdentifier(employee.employeeCode);
-                      }}
+                      disabled={startupPending || busy}
+                      onClick={() => void load()}
+                      className="mt-2 inline-flex min-h-9 items-center gap-2 font-semibold text-primary disabled:opacity-50"
                     >
-                      {employee.displayName}
+                      <RefreshCcw
+                        className={`h-4 w-4 ${startupPending ? "motion-safe:animate-spin" : ""}`}
+                        aria-hidden="true"
+                      />
+                      {startupPending ? "Connecting" : "Try again"}
                     </button>
-                  ))}
-                </div>
-              ) : null}
-              <a
-                ref={administratorLinkRef}
-                href="/login?account=1"
-                className="mt-6 inline-block text-sm font-semibold text-primary"
-              >
-                Use administrator account
-              </a>
+                  </div>
+                )}
+                <p className="mt-4 leading-6">
+                  <strong className="block text-base text-foreground">{branchName}</strong>
+                  {showTenantName ? (
+                    <span className="block text-sm text-muted-foreground">{tenantName}</span>
+                  ) : null}
+                </p>
+              </div>
+              <div className="seramet-pin-form">
+                <label className="mt-7 block text-sm font-semibold">
+                  Email or employee code
+                  <input
+                    ref={identifierRef}
+                    value={identifier}
+                    disabled={entryDisabled}
+                    onChange={(event) => {
+                      const nextIdentifier = event.target.value;
+                      setPin((current) =>
+                        pinAfterIdentityChange(identifier, nextIdentifier, current),
+                      );
+                      setIdentifier(nextIdentifier);
+                    }}
+                    autoComplete="username"
+                    maxLength={254}
+                    className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  />
+                </label>
+                {deviceReady && startup?.employees?.length ? (
+                  <div
+                    className="seramet-pin-people mt-4 flex flex-wrap gap-2"
+                    aria-label="Employees available on this device"
+                  >
+                    {startup.employees.map((employee) => (
+                      <button
+                        key={employee.employeeCode}
+                        type="button"
+                        disabled={entryDisabled}
+                        aria-pressed={identifier === employee.employeeCode}
+                        className="seramet-pin-person rounded-md border border-border bg-card px-3 py-2 text-left text-xs font-semibold hover:border-primary"
+                        onClick={() => {
+                          setPin((current) =>
+                            pinAfterIdentityChange(identifier, employee.employeeCode, current),
+                          );
+                          setIdentifier(employee.employeeCode);
+                        }}
+                      >
+                        {employee.displayName}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <a
+                  ref={administratorLinkRef}
+                  href="/login?account=1"
+                  className="seramet-pin-admin mt-6 inline-block text-sm font-semibold text-primary"
+                >
+                  Use administrator account
+                </a>
+              </div>
             </div>
-            <div className="p-6 sm:p-8">
-              <div className="flex justify-center gap-3" aria-label="PIN entry">
+            <div className="seramet-pin-pad p-6 sm:p-8">
+              <div className="seramet-pin-dots flex justify-center gap-3" aria-label="PIN entry">
                 {maskedPin.map((filled, index) => (
                   <span
                     key={index}
-                    className={`h-3 w-3 rounded-full border border-primary ${filled ? "bg-primary" : "bg-transparent"}`}
+                    className={`seramet-pin-dot h-3 w-3 rounded-full border border-primary ${filled ? "bg-primary" : "bg-transparent"}`}
                   />
                 ))}
               </div>
-              <div className="mx-auto mt-7 grid w-full max-w-[286px] grid-cols-3 gap-3">
+              <div className="seramet-pin-keys mx-auto mt-7 grid w-full max-w-[286px] grid-cols-3 gap-3">
                 {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => (
                   <Key
                     key={digit}
@@ -443,11 +454,11 @@ function PosLoginPage() {
                 type="button"
                 onClick={() => void submit()}
                 disabled={entryDisabled || !pinComplete}
-                className="mt-5 h-11 w-full rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="seramet-pin-submit mt-5 h-11 w-full rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {busy ? "Signing in..." : "Sign in"}
               </button>
-              <p className="mt-4 text-center text-xs text-muted-foreground">
+              <p className="seramet-pin-forgot mt-4 text-center text-xs text-muted-foreground">
                 Forgot PIN? Ask your manager.
               </p>
             </div>
@@ -478,12 +489,31 @@ function Key({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className={`aspect-square min-h-16 rounded-full border text-lg font-bold outline-none transition focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 active:scale-95 motion-reduce:active:scale-100 disabled:opacity-40 ${secondary ? "border-transparent bg-transparent text-xs text-muted-foreground" : "border-border bg-secondary text-foreground hover:border-primary hover:bg-accent"}`}
+      className={`seramet-pin-key aspect-square min-h-16 rounded-full border text-lg font-bold outline-none transition focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 active:scale-95 motion-reduce:active:scale-100 disabled:opacity-40 ${secondary ? "border-transparent bg-transparent text-xs text-muted-foreground" : "border-border bg-secondary text-foreground hover:border-primary hover:bg-accent"}`}
     >
-      <span className="grid place-items-center">{icon ?? label}</span>
+      <span className="grid place-items-center">
+        {icon ?? label}
+        {keyLetters[label] ? (
+          <span className="seramet-pin-letters" aria-hidden="true">
+            {keyLetters[label]}
+          </span>
+        ) : null}
+      </span>
     </button>
   );
 }
+
+// Phone keypad letters, shown under the digits as on a phone's own passcode screen.
+const keyLetters: Readonly<Record<string, string>> = {
+  "2": "ABC",
+  "3": "DEF",
+  "4": "GHI",
+  "5": "JKL",
+  "6": "MNO",
+  "7": "PQRS",
+  "8": "TUV",
+  "9": "WXYZ",
+};
 
 function ScreenMessage({
   title,

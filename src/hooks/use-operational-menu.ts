@@ -13,6 +13,8 @@ import {
   writeSavedOperationalMenu,
 } from "./operational-menu-cache";
 import { useAppContext } from "@/lib/app-context";
+import { hubClient } from "@/hooks/use-hub-execution";
+import { HubRequestError, isHubMode } from "@/lib/hybrid-hub-client";
 import { permissions } from "@/platform/permissions";
 
 /** How often an open POS re-reads the menu in the background, and on returning to the tab. */
@@ -146,21 +148,46 @@ export function useOperationalMenu(input: {
       const startedAtEpoch = getSavedMenuEpoch();
       void menuCache
         .load(key, async () => {
-          const response = await fetch(
-            `/api/seramet/menu/catalog?branchId=${encodeURIComponent(input.branchId)}`,
-            { headers, cache: "no-store" },
-          );
-          const body = (await response.json().catch(() => ({}))) as {
+          type CatalogBody = {
             items?: CatalogRow[];
             pricingRules?: OperationalPricingRule[];
             message?: string;
             error?: string;
           };
-          if (!response.ok)
-            throw Object.assign(
-              new Error(body.message ?? body.error ?? `Menu request failed (${response.status})`),
-              { httpStatus: response.status },
+          // While the branch sells through its hub, the menu comes from the hub (same catalogue
+          // function, same shape), so the prices rung up are the ones the hub will charge.
+          const scope = {
+            tenantId: input.tenantId,
+            branchId: input.branchId,
+            userId: input.userId,
+          };
+          const hub = hubClient();
+          const routed = await hub.resolve(scope).catch(() => null);
+          let body: CatalogBody;
+          if (routed && isHubMode(routed.mode)) {
+            try {
+              body = await hub.request<CatalogBody>(scope, "GET", "menu", undefined, {
+                timeoutMs: 12_000,
+              });
+            } catch (error) {
+              // Only a refusal by the hub withdraws the saved menu; no hub session or no answer
+              // keeps it on screen.
+              throw error instanceof HubRequestError
+                ? Object.assign(new Error(error.message), { httpStatus: error.httpStatus })
+                : error;
+            }
+          } else {
+            const response = await fetch(
+              `/api/seramet/menu/catalog?branchId=${encodeURIComponent(input.branchId)}`,
+              { headers, cache: "no-store" },
             );
+            body = (await response.json().catch(() => ({}))) as CatalogBody;
+            if (!response.ok)
+              throw Object.assign(
+                new Error(body.message ?? body.error ?? `Menu request failed (${response.status})`),
+                { httpStatus: response.status },
+              );
+          }
           const items = (body.items ?? []).map<Product>((row) => ({
             id: row.id,
             itemCode: row.code,

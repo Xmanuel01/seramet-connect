@@ -9,6 +9,25 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 describe("disposable import queue fidelity", () => {
+  it("does not deliver a staggered photo search before its scheduled time", async () => {
+    vi.useFakeTimers();
+    const env: SerametEnv = {};
+    installE2EImportBindings(env);
+    vi.mocked(handleWorkerQueue).mockImplementation(async (batch) => batch.messages[0]!.ack());
+    await env.SERAMET_WORK_QUEUE!.send(
+      {
+        kind: "worker-job",
+        tenantId: "disposable",
+        jobId: "photo",
+        correlationId: "photo",
+      },
+      { delaySeconds: 2 },
+    );
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(handleWorkerQueue).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(handleWorkerQueue).toHaveBeenCalledTimes(1);
+  });
   it("honors a worker retry instead of abandoning the publication job", async () => {
     vi.useFakeTimers();
     const env: SerametEnv = {};

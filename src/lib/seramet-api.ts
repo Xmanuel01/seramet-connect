@@ -48,15 +48,17 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
+import { branchRestrictedSnapshot, filterStateForActor } from "@/lib/transaction-read-filter";
 import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
 import {
   getConfigurationRepository,
   PlatformConfigurationError,
 } from "@/platform/repositories/configuration-repository";
 import {
+  assertMutationScope,
+  branchesForAction,
   explicitPosBranch,
   posDraftActions,
-  branchReference,
 } from "@/lib/transaction-branch-scope";
 import { structuredServerLog } from "@/server/logging";
 import { ProviderService } from "@/integrations/provider-service";
@@ -70,6 +72,7 @@ import {
   resolveLegacyWebhookSecret,
 } from "@/integrations/payments/legacy-routes";
 import { createIntegrationRuntime } from "@/integrations/runtime/create-runtime";
+import { hybridClosingBlockers } from "@/server/hybrid-operations-store";
 import { IntegrationError } from "@/integrations/runtime/integration-errors";
 import { assertDatabaseAvailable } from "@/server/database/d1";
 import {
@@ -86,6 +89,9 @@ import { ServerOperationError, publicError } from "@/server/errors";
 import { OrderChannelValidationError } from "@/orders/order-channel-service";
 import { handleOperationsApi } from "@/server/operations-api";
 import { handleOfflineSyncApi } from "@/server/offline-sync-api";
+import { handleHybridDeploymentApi } from "@/server/hybrid-deployment-api";
+import { handleHybridRolloutApi } from "@/server/hybrid-rollout-api";
+import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
 import { requireFullAuthentication } from "@/server/pos-auth-service";
 import { validActionKey } from "@/integrations/marketplace/manual-actions";
@@ -118,7 +124,7 @@ import { handleSupabaseAuthApi } from "@/server/supabase-auth-api";
 import { handleIdentityDeviceApi } from "@/server/identity-device-api";
 import { handleObjectStorageApi } from "@/server/object-storage-api";
 import { handleMenuImagesApi } from "@/server/menu-images-api";
-import { effectiveMenuImage } from "@/menu-images/image-state";
+import { readOperationalMenuCatalog } from "@/server/menu-catalog-read";
 import { handleRealtimeApi } from "@/server/realtime-api";
 import { findOverdueDurableWork } from "@/server/worker-health";
 import { handlePrintingApi } from "@/server/printing-api";
@@ -370,6 +376,12 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
     if (documentsResponse) return documentsResponse;
     const tableManagementResponse = await handleTableManagementApi(request, env);
     if (tableManagementResponse) return tableManagementResponse;
+    const hybridDeploymentResponse = await handleHybridDeploymentApi(request, env);
+    if (hybridDeploymentResponse) return hybridDeploymentResponse;
+    const hybridRolloutResponse = await handleHybridRolloutApi(request, env);
+    if (hybridRolloutResponse) return hybridRolloutResponse;
+    const hybridSyncResponse = await handleHybridSyncApi(request, env);
+    if (hybridSyncResponse) return hybridSyncResponse;
     const onboardingResponse = await handleOnboardingApi(request, env);
     if (onboardingResponse) return onboardingResponse;
     const intelligenceResponse = await handleIntelligenceApi(request, env);
@@ -1392,72 +1404,15 @@ async function getOperationalMenuCatalog(request: Request, env: SerametEnv) {
   const branchId = url.searchParams.get("branchId")?.trim() || actor.branchId;
   authorizeBranchRead(actor, actor.tenantId, branchId);
   const canSell = actor.permissions.includes(permissions.ordersCreate);
-  // The tax and service rules load alongside the items rather than after them.
-  const now = new Date().toISOString();
-  const rulesQuery = canSell
-    ? env.SERAMET_DB.prepare(
-        `SELECT id,code,rule_type,rate_bps,calculation_mode
-     FROM tax_service_rules
-     WHERE tenant_id=? AND active=1 AND (branch_id=? OR branch_id IS NULL)
-       AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)
-     ORDER BY CASE WHEN branch_id=? THEN 0 ELSE 1 END,id`,
-      )
-        .bind(actor.tenantId, branchId, now, now, branchId)
-        .all()
-    : undefined;
-  // Awaited below; this only keeps a failure from going unobserved if the items query fails.
-  void rulesQuery?.catch(() => undefined);
-  const rows = await env.SERAMET_DB.prepare(
-    `SELECT m.id,m.code,m.sku,m.barcode,m.name,m.category_code,m.description,m.selling_price_minor,
-            m.currency,m.tax_rule_id,m.service_charge_applicable,bs.station_id,
-            s.code AS station_code,m.sellable,
-            COALESCE(bs.selling_price_minor,m.selling_price_minor) AS effective_price_minor,
-            bs.available AS available,m.payload_json
-     FROM menu_catalog_items m
-     JOIN menu_item_branch_settings bs ON bs.tenant_id=m.tenant_id
-       AND bs.menu_item_id=m.id AND bs.branch_id=?
-     LEFT JOIN stations s ON s.tenant_id=m.tenant_id AND s.id=COALESCE(bs.station_id,m.station_id)
-       AND s.branch_id=?
-     WHERE m.tenant_id=? AND m.active=1 AND m.sellable=1 AND bs.available=1
-     ORDER BY m.category_code,m.name LIMIT 5000`,
-  )
-    .bind(branchId, branchId, actor.tenantId)
-    .all<Record<string, unknown>>();
-  // Expose only display/pricing fields, never the full import payload.
-  const items = (rows.results ?? []).map(({ payload_json, ...row }) => ({
-    ...row,
-    ...menuDisplayFields(payload_json, branchId),
-  }));
-  if (!canSell || !rulesQuery) {
-    return json({
-      ok: true,
+  return json({
+    ok: true,
+    branchId,
+    ...(await readOperationalMenuCatalog(env.SERAMET_DB, {
+      tenantId: actor.tenantId,
       branchId,
-      items: items.map((row) => ({ ...row, effective_price_minor: 0, online_price_minor: null })),
-      pricingRules: [],
-    });
-  }
-  const rules = await rulesQuery;
-  return json({ ok: true, branchId, items, pricingRules: rules.results ?? [] });
-}
-
-function menuDisplayFields(payloadJson: unknown, branchId?: string) {
-  const empty = { image_url: null, online_price_minor: null };
-  if (typeof payloadJson !== "string") return empty;
-  try {
-    const payload = JSON.parse(payloadJson) as Record<string, unknown> | null;
-    const assignment = effectiveMenuImage(payload ?? {}, branchId);
-    const image = assignment.imageUrl;
-    const online = payload?.["onlinePriceMinor"];
-    return {
-      image_url: typeof image === "string" ? image : null,
-      image_credit: assignment.imageCredit,
-      thumbnail_url: assignment.thumbnailUrl,
-      online_price_minor:
-        typeof online === "number" && Number.isSafeInteger(online) && online >= 0 ? online : null,
-    };
-  } catch {
-    return empty;
-  }
+      canSell,
+    })),
+  });
 }
 
 async function getTransactions(request: Request, env: SerametEnv, repo: TransactionRepository) {
@@ -1615,6 +1570,44 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   );
   if (branches.length === 0) authorizeSerametMutation(actor, body.action);
 
+  // Hybrid Phase 4: the online system may not finalise a branch's day while a till of that branch
+  // still holds transactions, or anything it uploaded waits for review or reconciliation
+  // (docs/hybrid/phase-4/DAILY_CLOSING_AND_PERIODS.md). No installation: nothing changes.
+  // closeDay and recordPeriodClose close the day through the same closeBusinessDay step.
+  const closingPayload = (body.payload ?? {}) as Record<string, unknown>;
+  const closingDate =
+    body.action === "closeBusinessDay" || body.action === "recordPeriodClose"
+      ? String(closingPayload["businessDate"] ?? "")
+      : body.action === "closeDay"
+        ? current.paymentOperations?.dayCloses.find(
+            (day) =>
+              day.id ===
+                (closingPayload["input"] as { dayCloseId?: unknown } | undefined)?.dayCloseId &&
+              day.branchId === actor.branchId &&
+              day.tenantId === actor.tenantId,
+          )?.businessDate
+        : undefined;
+  // An unknown day close is refused by the mutation itself ("Day close was not found").
+  if (closingDate !== undefined && repo.authoritative && env.SERAMET_DB) {
+    const businessDate = closingDate;
+    const blockers = await hybridClosingBlockers(
+      env.SERAMET_DB,
+      actor.tenantId,
+      actor.branchId,
+      businessDate,
+    );
+    if (blockers.length)
+      return json(
+        {
+          ok: false,
+          code: "HYBRID_SYNC_PENDING",
+          message:
+            "This branch's till has not finished synchronising this day. Upload and reconcile it before closing.",
+          blockers,
+        },
+        409,
+      );
+  }
   const requestHash = await hashJson({ action: body.action, payload: body.payload });
   const correlationId = request.headers.get("x-correlation-id") ?? crypto.randomUUID();
   let result: TransactionMutationResult;
@@ -1941,164 +1934,6 @@ function normalizedWebhookResult(value: unknown) {
   };
 }
 
-function branchesForAction(state: TransactionState, action: string, payload: unknown) {
-  const input = payload as Record<string, unknown> | undefined;
-  const branches = new Set<string>();
-  if (!input) return [];
-  const draft = input["draft"] as { branchId?: string; branch?: string } | undefined;
-  const nestedInput = input["input"] as
-    | {
-        branchId?: string;
-        branch?: string;
-        invoiceId?: string;
-        orderId?: string;
-        receiptId?: string;
-      }
-    | undefined;
-  addBranch(branches, branchReference(draft));
-  addBranch(branches, branchReference(nestedInput));
-  if (nestedInput?.receiptId)
-    addBranch(
-      branches,
-      branchReference(state.receipts.find((receipt) => receipt.id === nestedInput.receiptId)),
-    );
-  const invoiceId = String(input["invoiceId"] ?? "");
-  const orderId = String(input["orderId"] ?? "");
-  const billId = String(input["billId"] ?? "");
-  const refundId = String(input["refundId"] ?? "");
-  const drawerId = String(input["drawerId"] ?? "");
-  const externalTransactionId = String(input["externalTransactionId"] ?? "");
-  const paymentId = String(input["paymentId"] ?? "");
-  const purchaseOrderId = String(input["purchaseOrderId"] ?? "");
-  const wastageId = String(input["wastageId"] ?? "");
-  const breakageId = String(input["breakageId"] ?? "");
-  const employeeId = String(input["employeeId"] ?? "");
-  const obligationId = String(input["obligationId"] ?? "");
-  if (obligationId) {
-    addBranch(
-      branches,
-      branchReference(state.kitchenPrintObligations?.find((item) => item.id === obligationId)),
-    );
-  }
-  addBranch(branches, branchReference({ branchId: input["branchId"], branch: input["branch"] }));
-  if (invoiceId)
-    addBranch(branches, branchReference(state.bills.find((item) => item.id === invoiceId)));
-  if (billId) addBranch(branches, branchReference(state.bills.find((item) => item.id === billId)));
-  if (orderId)
-    addBranch(branches, branchReference(state.orders.find((item) => item.id === orderId)));
-  if (refundId) {
-    const refund = state.refunds.find((item) => item.id === refundId);
-    addBranch(branches, branchReference(refund));
-    addBranch(
-      branches,
-      branchReference(state.receipts.find((item) => item.id === refund?.receiptId)),
-    );
-  }
-  if (drawerId)
-    addBranch(branches, branchReference(state.cashDrawers.find((item) => item.id === drawerId)));
-  if (externalTransactionId)
-    addBranch(
-      branches,
-      branchReference(state.externalTransactions.find((item) => item.id === externalTransactionId)),
-    );
-  if (paymentId)
-    addBranch(branches, branchReference(state.payments.find((item) => item.id === paymentId)));
-  if (purchaseOrderId)
-    addBranch(
-      branches,
-      branchReference(state.purchaseOrders.find((item) => item.id === purchaseOrderId)),
-    );
-  if (wastageId)
-    addBranch(
-      branches,
-      branchReference(state.wastageRecords.find((item) => item.id === wastageId)),
-    );
-  if (breakageId)
-    addBranch(
-      branches,
-      branchReference(state.breakageRecords.find((item) => item.id === breakageId)),
-    );
-  if (employeeId)
-    addBranch(branches, branchReference(state.employees.find((item) => item.id === employeeId)));
-  if (nestedInput?.invoiceId)
-    addBranch(
-      branches,
-      branchReference(state.bills.find((item) => item.id === nestedInput.invoiceId)),
-    );
-  if (nestedInput?.orderId)
-    addBranch(
-      branches,
-      branchReference(state.orders.find((item) => item.id === nestedInput.orderId)),
-    );
-  (input["billIds"] as string[] | undefined)?.forEach((id) =>
-    addBranch(branches, branchReference(state.bills.find((item) => item.id === id))),
-  );
-  if (action === "replaceState") return [];
-  const tenantId = state.tenantId;
-  if (!tenantId) throw new SerametHttpError(409, "Transaction state has no tenant scope");
-  return [...branches].map(
-    (branchReference) => getConfigurationRepository().resolveBranch(tenantId, branchReference).id,
-  );
-}
-
-function addBranch(branches: Set<string>, branch?: string) {
-  if (branch) branches.add(branch);
-}
-
-// Compare actual branch-scoped records, not the whole tenant snapshot or global counters.
-function assertMutationScope(
-  current: TransactionState,
-  next: TransactionState,
-  actor: ServerActor,
-) {
-  if (current.tenantId !== actor.tenantId || next.tenantId !== actor.tenantId)
-    throw new SerametHttpError(403, "Cross-tenant mutation denied");
-  const allowed = new Set(
-    actor.branchScope.type === "ALL" &&
-      actor.permissions.includes(permissions.tenantScopeAllBranches)
-      ? actor.assignedBranchIds
-      : [actor.branchId],
-  );
-  const names = new Set(
-    actor.assignedBranches.filter((branch) => allowed.has(branch.id)).map((branch) => branch.name),
-  );
-  const outside = (state: TransactionState) => {
-    const collections = [
-      ...Object.entries(state),
-      ...Object.entries(state.paymentOperations ?? {}).map(([key, value]) => [
-        `payments:${key}`,
-        value,
-      ]),
-    ];
-    return collections
-      .flatMap(([key, rows]) =>
-        Array.isArray(rows)
-          ? rows
-              .filter((row) => {
-                if (!row || typeof row !== "object") return false;
-                const scoped = row as { tenantId?: unknown; branchId?: unknown; branch?: unknown };
-                if (scoped.tenantId && scoped.tenantId !== actor.tenantId) return true;
-                if (typeof scoped.branchId === "string" && scoped.branchId)
-                  return !allowed.has(scoped.branchId);
-                return (
-                  typeof scoped.branch === "string" &&
-                  Boolean(scoped.branch) &&
-                  !allowed.has(scoped.branch) &&
-                  !names.has(scoped.branch)
-                );
-              })
-              .map((row) => JSON.stringify([key, row]))
-          : [],
-      )
-      .sort();
-  };
-  if (JSON.stringify(outside(current)) !== JSON.stringify(outside(next)))
-    throw new SerametHttpError(
-      403,
-      "This command would change records outside the authorized branch scope",
-    );
-}
-
 function assertBranchSafeSnapshotReplace(
   current: TransactionState,
   next: TransactionState,
@@ -2230,103 +2065,11 @@ function mergeSnapshotForActor(
   };
 }
 
-function branchRestrictedSnapshot(
-  state: TransactionState,
-  actor: ServerActor,
-  includeBranch: boolean,
-): TransactionState {
-  const keep = <T extends { tenantId?: string; branchId?: string }>(rows: T[]) =>
-    rows.filter((row) =>
-      includeBranch
-        ? row.tenantId === actor.tenantId &&
-          (row.branchId === actor.branchId || row.branchId === undefined)
-        : row.tenantId !== actor.tenantId ||
-          (row.branchId !== actor.branchId && row.branchId !== undefined),
-    );
-  return {
-    ...state,
-    orders: keep(state.orders),
-    bills: keep(state.bills),
-    paymentIntents: keep(state.paymentIntents),
-    payments: keep(state.payments),
-    receipts: keep(state.receipts),
-    externalTransactions: keep(state.externalTransactions),
-    reconciliationMatches: state.reconciliationMatches,
-    journalEntries: keep(state.journalEntries),
-    cashDrawers: keep(state.cashDrawers),
-    refunds: keep(state.refunds),
-    marketplaceReceivables: keep(state.marketplaceReceivables),
-    marketplaceCharges: keep(state.marketplaceCharges),
-    productionAmendments: keep(state.productionAmendments),
-    kitchenPrintObligations: keep(state.kitchenPrintObligations ?? []),
-    auditEvents: keep(state.auditEvents),
-    inventory: keep(state.inventory),
-    recipes: state.recipes,
-    stockMovements: keep(state.stockMovements),
-    purchaseOrders: keep(state.purchaseOrders),
-    wastageRecords: keep(state.wastageRecords),
-    breakageRecords: keep(state.breakageRecords),
-    employees: keep(state.employees),
-    attendanceRecords: keep(state.attendanceRecords),
-    paymentOperations: filterPaymentOperations(state.paymentOperations, actor, includeBranch),
-  };
-}
-
 function paymentOperationRows(operations?: PaymentOperationsState) {
   if (!operations) return [];
   return Object.values(operations).flatMap((value) =>
     Array.isArray(value) ? (value as Array<{ tenantId?: string; branchId?: string }>) : [],
   );
-}
-
-function filterPaymentOperations(
-  operations: PaymentOperationsState | undefined,
-  actor: ServerActor,
-  includeBranch: boolean,
-) {
-  if (!operations) return emptyPaymentOperationsState();
-  const keep = <T extends { tenantId: string; branchId?: string }>(rows: T[]) =>
-    rows.filter((row) =>
-      includeBranch
-        ? row.tenantId === actor.tenantId &&
-          (row.branchId === actor.branchId || row.branchId === undefined)
-        : row.tenantId !== actor.tenantId ||
-          (row.branchId !== actor.branchId && row.branchId !== undefined),
-    );
-  const settlementBatches = keep(operations.settlementBatches);
-  const settlementIds = new Set(settlementBatches.map((batch) => batch.id));
-  return {
-    ...operations,
-    accounts: keep(operations.accounts),
-    intents: keep(operations.intents),
-    transactions: keep(operations.transactions),
-    allocations: keep(operations.allocations),
-    collections: keep(operations.collections),
-    drawerSessions: keep(operations.drawerSessions),
-    cashMovements: keep(operations.cashMovements),
-    bankTransactions: keep(operations.bankTransactions),
-    settlementBatches,
-    settlementLines: operations.settlementLines.filter(
-      (line) => line.tenantId === actor.tenantId && settlementIds.has(line.settlementBatchId),
-    ),
-    reconciliationSessions: keep(operations.reconciliationSessions),
-    matches: keep(operations.matches),
-    exceptions: keep(operations.exceptions),
-    refunds: keep(operations.refunds),
-    disputes: keep(operations.disputes),
-    journals: keep(operations.journals),
-    dayCloses: keep(operations.dayCloses),
-    closingPolicies: keep(operations.closingPolicies ?? []),
-    storedValueAccounts: operations.storedValueAccounts.filter(
-      (account) => account.tenantId === actor.tenantId,
-    ),
-    customerAccounts: operations.customerAccounts.filter(
-      (account) => account.tenantId === actor.tenantId,
-    ),
-    customerAccountEntries: keep(operations.customerAccountEntries),
-    auditEvents: keep(operations.auditEvents),
-    fraudFlags: keep(operations.fraudFlags),
-  };
 }
 
 function mergePaymentOperations(
@@ -2378,79 +2121,6 @@ function mergePaymentOperations(
     customerAccountEntries: merge(current.customerAccountEntries, next.customerAccountEntries),
     auditEvents: merge(current.auditEvents, next.auditEvents),
     fraudFlags: merge(current.fraudFlags, next.fraudFlags),
-  };
-}
-
-export function filterStateForActor(state: TransactionState, actor: ServerActor): TransactionState {
-  if (state.tenantId !== actor.tenantId) {
-    throw new SerametHttpError(403, "Cross-tenant read denied");
-  }
-  const scoped =
-    actor.branchScope.type === "ALL" &&
-    actor.permissions.includes(permissions.tenantScopeAllBranches)
-      ? state
-      : branchRestrictedSnapshot(state, actor, true);
-  if (
-    (actor.salesTerminal === false ||
-      (!actor.permissions.includes(permissions.ordersView) &&
-        actor.permissions.includes(permissions.kitchenView))) &&
-    !actor.permissions.includes(permissions.reconciliationView)
-  ) {
-    const canSeeOrders = actor.permissions.includes(permissions.ordersView);
-    const stationCodes = getConfigurationRepository()
-      .snapshot()
-      .stations.filter(
-        (station) =>
-          station.tenantId === actor.tenantId &&
-          station.branchId === actor.branchId &&
-          actor.kitchenStationIds?.includes(station.id),
-      )
-      .flatMap((station) => [station.id, station.code]);
-    const orders = scoped.orders
-      .filter(
-        (order) =>
-          canSeeOrders ||
-          (actor.permissions.includes(permissions.kitchenView) &&
-            order.lines.some((line) => stationCodes.includes(line.productionStation ?? ""))),
-      )
-      .map((order) => ({
-        id: order.id,
-        tenantId: order.tenantId,
-        branchId: order.branchId,
-        branch: order.branch,
-        table: order.table,
-        customer: canSeeOrders ? order.customer : "Guest",
-        channel: order.channel,
-        cashier: order.cashier,
-        waiter: order.waiter,
-        kitchenNote: order.kitchenNote,
-        status: order.status,
-        paymentStatus: order.paymentStatus,
-        createdAt: order.createdAt,
-        updatedAt: order.updatedAt,
-        businessDate: order.businessDate,
-        lines: order.lines
-          .filter((line) => canSeeOrders || stationCodes.includes(line.productionStation ?? ""))
-          .map((line) => ({ ...line, unitPrice: canSeeOrders ? line.unitPrice : 0 })),
-        subtotal: canSeeOrders ? order.subtotal : 0,
-        tax: canSeeOrders ? order.tax : 0,
-        total: canSeeOrders ? order.total : 0,
-      }));
-    return { ...createEmptyTransactionState(actor.tenantId), orders };
-  }
-  const readable = closingStateForReader(
-    scoped,
-    actor.permissions.includes(permissions.reconciliationView),
-  );
-  // Pay is for payroll and finance; others (a supervisor closing the day) see names only.
-  if (
-    actor.permissions.includes(permissions.payrollManage) ||
-    actor.permissions.includes(permissions.financeView)
-  )
-    return readable;
-  return {
-    ...readable,
-    employees: readable.employees.map((employee) => ({ ...employee, netMonthlyPay: 0 })),
   };
 }
 
@@ -2605,3 +2275,5 @@ async function assertCurrentSchema(database: NonNullable<SerametEnv["SERAMET_DB"
     );
   }
 }
+
+export { filterStateForActor };

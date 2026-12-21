@@ -240,6 +240,95 @@ Keep #353 unchanged and retarget this work to main after that release.
 - Run 50297047404: disposable branch snapshot failed with SQLite lock. Added a bounded
   busy timeout to the read-only test connection; require a fresh two-terminal pass.
 
+## PRR-366-MIGRATION-0047 — gate, open (2026-12-19, PR #366)
+
+- Hybrid Phase 2 adds additive migration 0047 (`domain_events`, `sync_devices`,
+  `sync_event_failures`, two columns on `tenant_state_read_models`) and `CURRENT_SCHEMA_VERSION` 47. Nothing is merged, deployed or applied.
+- Release order: PRR-359-SCHEMA (0046) first; then Phase 1 (`hybrid/01-foundation`) with #365;
+  then retarget #366, rerun exact-candidate checks, owner approval, `npm run migrate:postgres`,
+  Worker deploy immediately after (exact schema gate). Verification queries and rollback:
+  [Phase 2 deployment](hybrid/phase-2/DEPLOYMENT_AND_ROLLBACK.md).
+- Dormant on release: event capture is off for every restaurant until a `cloud-sync` rollout rule
+  and an enrolled installation exist; a commit with capture off runs exactly the same statements.
+- Acceptance: schema 47, zero capturing restaurants, zero events and installations after release;
+  a normal sale writes no event; Phase 2 resource query recorded before and after a pilot.
+
+## PRR-P5-LAN-INSTALLER — gate, open (2026-12-20, Phase 5 PR)
+
+- Hybrid Phase 5 adds additive migration **0049** (schema 49): wider `hybrid_device_inbox.kind`
+  (six remote command kinds), `result_detail_json`, `expires_at`, one index. SQLite rebuilds the
+  table; PostgreSQL alters the constraint in place (grants and RLS kept). Merges only after #365,
+  Phase 1, #366, #370 and #374; needs the owner's approval to apply like any migration.
+- Dormant on release: the branch-network listener is off unless an installation sets
+  `lan.enabled`; remote commands reach only enrolled installations (none in production); the
+  production guard still refuses local authority.
+- Release blockers for any restaurant use: KI-P5-WINDOWS-INSTALLER-UNVERIFIED,
+  KI-P5-INSTALLER-UNSIGNED, TD-370-UI-ROUTING, KI-P4-NO-MANAGER-UI.
+- Acceptance on release: `/branches/{id}/commands` returns 403 without `devices.activate`; inbox
+  rows from 0048 survive the rebuild; full suite passes (KI-P5-PASS9-CLOCK aside).
+
+## PRR-P4-BIDIRECTIONAL-SYNC — gate, open (2026-12-19, Phase 4 PR)
+
+- Hybrid Phase 4 adds additive migration **0048** (schema 48): branch authority and epochs,
+  ingestion records, held records, conflicts, payment references, device inbox, reconciliation
+  runs, four columns on `sync_devices`. Merges only after #365, Phase 1, #366 and #370.
+- Dormant on release: ingestion routes answer 403 unless `HYBRID_INGEST_ENABLED="true"` and the
+  tenant policy grants `cloud-ingest`; the writer guard and closing check apply only to
+  restaurants with hybrid capture (none in production); tills refuse cloud epochs while
+  configured as production.
+- Not a pilot gate: Windows certification, POS wiring, manager screens and staging Postgres
+  certification of ingestion must close first ([Phase 5 requirements](hybrid/phase-4/PHASE_5_REQUIREMENTS.md)).
+- Acceptance on release: ingestion routes return 403 `INGESTION_DISABLED`; `closeBusinessDay` and
+  cloud sales unchanged for every existing branch (full suite passes on the branch).
+- Production read-only baseline 2026-12-19: schema 46, database 127 MB, no hybrid tables.
+
+## PRR-370-LOCAL-RUNTIME — gate, open (2026-12-19, PR #370)
+
+- Hybrid Phase 3 adds the local runtime (`src/local-runtime/`), four read-only device-authenticated
+  snapshot routes and pure moves in `seramet-api.ts`. **No migration**; schema stays 47. Merges only
+  after #365, Phase 1 and #366.
+- Dormant on release: snapshot routes answer only enrolled installations (none exist); local
+  transaction authority is refused for any installation configured as production.
+- Not a pilot gate yet: TD-370-UI-ROUTING, TD-370-WINDOWS-CERT and Phase 4 ingestion must close
+  first ([Phase 4 requirements](hybrid/phase-3/PHASE_4_REQUIREMENTS.md)).
+- Acceptance on release: the four routes return 401 without a device credential; no change in
+  commit statements for restaurants without installations (Phase 2 test still passes).
+
+## Hybrid foundation — #356 (2026-12-18)
+
+- **PRR-356-schema** — resolved 2026-12-19 for this branch: the base `a74be4c4` expected schema
+  43 while production reported 45. #359 (`ea2630b8`) reconciled main to `CURRENT_SCHEMA_VERSION`
+  46, and main was merged into `hybrid/01-foundation` (all 239 Vitest files / 2,351 tests,
+  typecheck pass locally). Phase 1 adds no migration. Production promotion still follows
+  PRR-359-SCHEMA (pending 0046 and owner approval); nothing here changes that gate.
+- **PRR-356-resource** — open measurement follow-up: two read-only SQL samples collected;
+  representative 24-hour Cloudflare/Hyperdrive/Workers telemetry and per-order cost comparisons
+  must be collected before resource savings are claimed.
+- **PRR-356-certification** — dormant feature branch only; existing exact-candidate CI,
+  real PostgreSQL, browser/pilot and explicit promotion approval required prior to deployment.
+  Production has zero hybrid flags at baseline. No active local capability is implemented in P1.
+  See [Phase 1 handoff](hybrid/PHASE_1_FOUNDATION.md).
+- **PRR-356-browser** — blocked locally: 34 focused browser cases could not launch Chromium
+  (system binary missing; Playwright download denied). Run existing browser workflow on the
+  exact candidate before promotion. Local full Vitest 2,249 pass; focused hybrid 12 pass,
+  real-auth HTTP 4 pass, offline 15 pass, concurrency 22 pass, typecheck/build/bundle audit
+  pass; full lint zero errors and 19 existing warnings.
+
+## PRR-P6-HYBRID-RELEASE — gate, open (2026-12-20, Phase 6 release PR)
+
+- The release PR consolidates hybrid Phases 1–6 into `main` as dormant code: every branch is at
+  deployment stage DEVELOPMENT, authority-bearing capabilities and cloud authority leases are
+  refused below PILOT, and PILOT needs the owner's named approval
+  ([progressive deployment](hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md)).
+- Production is at schema 47 (read-only check 2026-12-20 17:2x UTC: `0047_user_staff_metrics` was
+  applied at 09:07 UTC). The hybrid migrations are renumbered to follow it: Phase 2 0047 → **0048**,
+  Phase 4 0048 → **0049**, Phase 5 0049 → **0050** (`CURRENT_SCHEMA_VERSION` 50). Entries above
+  that name 0047–0049 for the hybrid migrations mean these files. They need an owner-dispatched
+  release after a Postgres staging run (TD-P6-STAGING).
+- Pilot blockers: KI-P6-HUB-NOT-ON-POS (code done 2026-12-20; real browser and till check open,
+  KI-P6-POS-HUB-BROWSER), KI-P5-WINDOWS-INSTALLER-UNVERIFIED (on-site till drill).
+- Verdict: [not ready for production activation](hybrid/phase-6/READINESS_VERDICT.md).
+
 ### PR-367 — Mobile delivery verification
 
 Status: open; [#367](https://github.com/Xmanuel01/seramet-connect/issues/367), 2026-12-19, baseline `ea2630b8bc9c4cf584fc305a75c8703d3c9196e7`. The PR #368 head `6cf4c17a983e14c95479dc421562e0dd28289a94` was reconstructed for application source, scripts, tests, migrations, and public/printing assets via Git blob hashes. The expanded mobile acceptance suite seeded the disposable database and started the local app, but Playwright could not launch Chromium because `/usr/lib/chromium/chromium` is missing in this executor. Full CI and real-device acceptance remain required; see [mobile coverage](mobile-experience.md). Do not merge or deploy until the exact candidate passes existing protection gates and representative mobile/desktop, POS, invitation and printing checks. APK signing, website artifact publishing and physical device installation have not been certified; no APK download link is exposed. Owner: mobile workstream; evidence required: exact head CI, screenshots/device install and invitation checks, signed artifact checksum, rollback instructions.

@@ -48,6 +48,43 @@ gate hourly recalculations on change events where the owner approves
 slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after deploy
 (PRR-312-hyperdrive-budget).
 
+## Hybrid programme — #356 (2026-12-18)
+
+See [six-phase architecture and gated migration plan](hybrid/PHASE_1_FOUNDATION.md).
+Phase 2 (owner directive 2026-12-19) is the cloud event and synchronisation foundation in
+PR #366 ([Phase 2 docs](hybrid/phase-2/README.md)); the Windows companion and later phases move
+one step later. Follow-ups: [Phase 3 requirements](hybrid/phase-2/PHASE_3_REQUIREMENTS.md),
+TD-366-EVENT-COVERAGE, TD-366-SYNC-BUDGET.
+Phase 3 (owner directive 2026-12-19, PR #370, [Phase 3 docs](hybrid/phase-3/README.md)): local
+runtime, embedded SQLite and offline transaction engine reusing the cloud commit path; outbound
+queue held. Next: [Phase 4 requirements](hybrid/phase-3/PHASE_4_REQUIREMENTS.md) (ingestion,
+conflicts, cloud lease, reconciliation, POS wiring, Windows certification).
+Phase 1 is isolated on `hybrid/01-foundation`; no on-device transaction authority or production
+deployment is part of this change. Following phases are separate release candidates with
+explicit compatibility, shadow parity, crash recovery and financial reconciliation gates.
+Phase 4 (owner directive 2026-12-19, branch `feature/hybrid-phase-4-bidirectional-sync`,
+[Phase 4 docs](hybrid/phase-4/README.md)): cloud-issued authority epochs with an in-commit writer
+guard, ingestion that replays till commands through the same rules and compares business
+fingerprints, conflict review, payment-reference verification, day reconciliation and closing
+blockers. Next: [Phase 5 requirements](hybrid/phase-4/PHASE_5_REQUIREMENTS.md) (Windows
+certification, POS wiring, manager screens, staging Postgres, eTIMS, installer).
+Phase 5 (owner directive 2026-12-19 21:40Z, branch `feature/hybrid-phase-5-lan-installer`,
+[Phase 5 docs](hybrid/phase-5/README.md)): one hub per branch serving tills, supervisor PCs,
+kitchen and bar screens and dispatch over pinned TLS with pairing codes, device ceilings and
+device-bound sessions; remote management commands through the device inbox (migration 0049);
+readiness gate before authority; backup key escrow; Windows installer (NSIS, Node single
+executable), signing and signed-update infrastructure; Windows CI smoke test. Follow-ups, in order:
+signing certificate and update key (owner), Windows till drills, POS wiring, manager screens,
+phone devices (TD-P5-PHONE-DEVICES), staging measurements
+([Phase 6 readiness](hybrid/phase-5/PHASE_6_READINESS.md)).
+
+## Hybrid Phase 6 follow-ups (2026-12-20)
+
+In order: POS screens on the hub (KI-P6-HUB-NOT-ON-POS: code done 2026-12-20, real-browser and
+till check open, KI-P6-POS-HUB-BROWSER; offline page done, offline start for any cashier KI-P6-OFFLINE-START-ONE-PERSON); hub credential screen
+(TD-P6-CREDENTIAL-SCREEN); on-site Westlands till drill; Postgres staging run and cost
+measurement (TD-P6-STAGING); rider drill (KI-P6-RIDER-ON-HUB); manager screens; alert delivery;
+code signing when funded (KI-P5-INSTALLER-UNSIGNED); hub database encryption.
 
 ### ROADMAP-367 — Mobile application delivery and page certification
 
@@ -57,3 +94,11 @@ slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after depl
 - Acceptance: 320–430px viewport and tablet coverage, representative role tests, unchanged desktop/printing/financial behaviours, physical iOS and Android install and launch, invitation tokens consumed only by existing authorised flow, signed APK verified before publication. Do not alter the six-phase hybrid programme.
 
 - Android follow-up: dedicated app shell, packaging and owner-controlled signing workflow prepared. Certified mobile parent `130ba8128fdcf4f181ce920a38bbb32102f9f61c` passed all 7 workflows; four narrow regressions passed the dedicated job (108/108 addresses). Configure protected signing identity and certify the exact APK before publishing; see [Android release runbook](android-release.md).
+
+### ROADMAP-367-REDESIGN — Native-style phone UI (owner-approved design)
+
+- Date: 2026-12-20. Owner: mobile experience workstream, [#367](https://github.com/Xmanuel01/seramet-connect/issues/367). Baseline: `7b9d3d1e`. Approved mockup (owner, 2026-12-20): Home, POS, Orders, More, Settings, employee PIN sign-in (phone passcode style) and owner sign-in, in the Seramet teal/deep-green theme; desktop and tablet unchanged.
+- Step 1 (branch `feat/mobile-shell-signin`): v2 design approved by the owner 2026-12-20 (chat-app style). Floating pill tab bar Home, POS, Orders, Reports, More (permission-filtered, unchanged authority) with a sliding active pill; side panel replacing the phone drawer (page slides right and blurs; opens by menu button or left-edge swipe, closes by tap beside it, swipe left or Escape) listing main pages, Pinned and Recent pages and New order/Search/Settings; More is a bottom sheet of module cards with page search and per-page pins; Settings is a bottom sheet with working items only (profile, restaurant, Restaurant settings link, light/dark, reload, install, sign out). Sheets close by dragging the grab handle down. Pinned/recent pages are stored per tenant and user on the device only and resolved against the person's current navigation, so lost access removes them. Employee PIN screen: deep-green top with SERAMET, white sheet with field, people, dots and keypad. Reduced-motion turns slides into instant changes. New theme token `--brand-deep`. No server, permission or authentication behaviour changed.
+- Deferred from the approved mockup (not shown in the app until built): Android back button/gesture closing the panel or top sheet before navigating; pinning a page to the tab bar itself; order details as a half-height sheet; settings for fingerprint/Face ID, change PIN, auto-lock, signed-in devices, text size, sounds and vibration, start page, keep screen on at POS, offline and sync status; record-level Recent items (e.g. a specific order) — Recent currently lists pages.
+- Step 2 (open): phone layouts for Home dashboard cards, POS photo grid with floating order bar, Orders card list and grouped Settings. Acceptance: mobile-all-pages suite at 320/390/430px, representative cashier and owner flows on a real iPhone and Android phone.
+- Step 3 (open), ROADMAP-367-BIOMETRIC: owner approved fingerprint/Face ID unlock after a first PIN sign-in on a device. Requires a server-verified WebAuthn platform-credential design bound to employee, tenant and device, revocation with PIN reset/device revoke, lockout parity with PIN, audit events and a security review before release. Not started; no biometric control is shown until it works.
