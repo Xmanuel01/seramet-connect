@@ -34,6 +34,7 @@ export const createPaymentMethodInputSchema = z
   .object({
     displayName,
     code,
+    mpesaPromptConnectionId: z.string().trim().min(1).max(160).optional(),
     category: z.enum([
       "CASH",
       "DIGITAL_WALLET",
@@ -222,9 +223,37 @@ export async function createPaymentMethod(
   db: D1Database,
   actor: ServerActor,
   input: z.infer<typeof createPaymentMethodInputSchema>,
+  environment?: string,
 ) {
   requirePermission(actor, permissions.settingsPaymentManage);
   const parsed = createPaymentMethodInputSchema.parse(input);
+  const connectionId = parsed.mpesaPromptConnectionId;
+  if (connectionId) {
+    requirePermission(actor, permissions.settingsIntegrationManage);
+    if (parsed.category !== "DIGITAL_WALLET")
+      throw new SerametHttpError(400, "STK Push requires a digital wallet method");
+    const connection = await db
+      .prepare(
+        `SELECT branch_id,environment FROM provider_connections WHERE tenant_id=? AND id=?
+       AND provider_id='provider-daraja' AND secret_reference IS NOT NULL AND status IN ('CONFIGURED','ACTIVE','SANDBOX')`,
+      )
+      .bind(actor.tenantId, connectionId)
+      .first<{ branch_id: string; environment: string }>();
+    if (
+      !connection ||
+      connection.branch_id !== actor.branchId ||
+      !actor.assignedBranchIds.includes(actor.branchId)
+    )
+      throw new SerametHttpError(403, "Choose a configured M-Pesa connection for this branch");
+    if (connection.environment !== (environment === "production" ? "PRODUCTION" : "SANDBOX"))
+      throw new SerametHttpError(
+        400,
+        "M-Pesa connection environment does not match this deployment",
+      );
+  }
+  const sameLink = (method: PaymentMethodDefinition) =>
+    method.providerConnectionId === connectionId &&
+    (!connectionId || method.metadata["providerOperation"] === "PAYMENT_PROMPT");
   const methodCode = parsed.code.toUpperCase();
   const existing = await findPayload<PaymentMethodDefinition>(
     db,
@@ -236,6 +265,7 @@ export async function createPaymentMethod(
   if (existing) {
     if (
       existing.enabled &&
+      sameLink(existing) &&
       existing.displayName === parsed.displayName &&
       existing.category === parsed.category
     ) {
@@ -252,24 +282,26 @@ export async function createPaymentMethod(
     category: parsed.category,
     enabled: true,
     sortOrder,
-    requiresReference: parsed.category !== "CASH",
-    requiresCustomer: parsed.category === "CREDIT",
-    supportsRefund: true,
+    requiresReference: !connectionId && parsed.category !== "CASH",
+    requiresCustomer: Boolean(connectionId) || parsed.category === "CREDIT",
+    supportsRefund: !connectionId,
     supportsSplit: true,
-    metadata: {},
+    ...(connectionId ? { providerConnectionId: connectionId } : {}),
+    metadata: connectionId ? { providerOperation: "PAYMENT_PROMPT" } : {},
   };
   try {
     await db.batch([
       db
         .prepare(
           `INSERT INTO payment_methods
-            (tenant_id,id,code,category,active,payload_json) VALUES (?,?,?,?,1,?)`,
+            (tenant_id,id,code,category,active,provider_connection_id,payload_json) VALUES (?,?,?,?,1,?,?)`,
         )
         .bind(
           actor.tenantId,
           paymentMethod.id,
           paymentMethod.code,
           paymentMethod.category,
+          connectionId ?? null,
           JSON.stringify(paymentMethod),
         ),
       await auditStatement(db, actor, {
@@ -291,6 +323,7 @@ export async function createPaymentMethod(
     if (!winner) throw error;
     if (
       !winner.enabled ||
+      !sameLink(winner) ||
       winner.displayName !== parsed.displayName ||
       winner.category !== parsed.category
     ) {

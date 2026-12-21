@@ -2,7 +2,7 @@ import type { SerametEnv, ServerActor } from "@/lib/seramet-auth";
 import { authorizeBranchRead } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
 import type { D1Database } from "@/server/database/d1";
-import { ServerOperationError } from "@/server/errors";
+import { DatabaseSerializationError, ServerOperationError } from "@/server/errors";
 import { TenantObjectStorage } from "@/server/object-storage";
 import { DatabaseRateLimiter } from "@/server/rate-limit";
 import { invalidateAuthoritativeConfiguration } from "@/server/database/authoritative-configuration";
@@ -45,6 +45,7 @@ type SearchRow = {
   provider: ProviderFilter;
   status: string;
   candidates_json: string;
+  created_at: string;
   expires_at: string;
   created_by: string;
 };
@@ -191,7 +192,10 @@ export class MenuImageService {
     }));
     const searches = await this.db
       .prepare(
-        `SELECT id,item_id,branch_id,query,status,candidates_json,error,created_at FROM menu_image_searches WHERE tenant_id=? AND branch_id=? AND expires_at>? ORDER BY created_at DESC LIMIT 1000`,
+        `SELECT s.id,s.item_id,s.branch_id,s.query,s.status,s.candidates_json,s.error,s.created_at,
+          CASE WHEN s.status='QUEUED' AND s.error IS NOT NULL THEN j.scheduled_at END AS retry_at
+         FROM menu_image_searches s LEFT JOIN worker_jobs j ON j.tenant_id=s.tenant_id AND j.id=s.id
+         WHERE s.tenant_id=? AND s.branch_id=? AND s.expires_at>? ORDER BY s.created_at DESC LIMIT 1000`,
       )
       .bind(this.actor.tenantId, branchId, stamp())
       .all<Omit<ImageSearch, "candidates"> & { candidates_json: string }>();
@@ -256,7 +260,13 @@ export class MenuImageService {
       bulkLimit: limit(this.env.SERAMET_MENU_IMAGE_BULK_LIMIT, 200, 500),
     };
   }
-  async queue(ids: string[], branchId: string, provider: ProviderFilter, query?: string) {
+  async queue(
+    ids: string[],
+    branchId: string,
+    provider: ProviderFilter,
+    query?: string,
+    retryFailed = false,
+  ) {
     this.require(permissions.menuImagesSearch);
     this.scope(branchId);
     if (ids.length > 1) this.require(permissions.menuImagesBulk);
@@ -298,17 +308,25 @@ export class MenuImageService {
         .run();
       const existing = await this.db
         .prepare(
-          `SELECT id FROM menu_image_searches WHERE tenant_id=? AND item_id=? AND branch_id=? AND status IN ('QUEUED','SEARCHING')`,
+          `SELECT id,query,provider,status FROM menu_image_searches WHERE tenant_id=? AND item_id=? AND branch_id=? AND expires_at>? ORDER BY created_at DESC LIMIT 1`,
         )
-        .bind(this.actor.tenantId, item.id, branchId)
-        .first<{ id: string }>();
-      if (existing) {
+        .bind(this.actor.tenantId, item.id, branchId, stamp())
+        .first<Pick<SearchRow, "id" | "query" | "provider" | "status">>();
+      if (retryFailed && existing?.status !== "FAILED") continue;
+      if (existing && ["QUEUED", "SEARCHING"].includes(existing.status)) {
         accepted.push(existing.id);
         continue;
       }
       const id = crypto.randomUUID(),
         time = stamp();
-      const searchQuery = query?.trim() || buildPhotoQuery(culinaryItem(item), dictionary);
+      const searchQuery =
+        retryFailed && existing
+          ? existing.query
+          : query?.trim() || buildPhotoQuery(culinaryItem(item), dictionary);
+      const selectedProvider = retryFailed && existing ? existing.provider : provider;
+      // Space out new work instead of making every item race for the same provider lease.
+      const delaySeconds = accepted.length * 2;
+      const scheduled = after(delaySeconds * 1000);
       await this.db.batch([
         this.db
           .prepare(
@@ -320,7 +338,7 @@ export class MenuImageService {
             item.id,
             branchId,
             searchQuery,
-            provider,
+            selectedProvider,
             this.actor.id,
             time,
             time,
@@ -337,20 +355,20 @@ export class MenuImageService {
             json({ searchId: id }),
             `menu-image:${id}`,
             id,
-            time,
+            scheduled,
             time,
             time,
           ),
         this.audit("MENU_IMAGE_SEARCH_QUEUED", item.id, branchId, {
           searchId: id,
           query: searchQuery,
-          provider,
+          provider: selectedProvider,
         }),
       ]);
       // A failed send leaves a durable PENDING worker for the existing scheduler to recover.
       await this.env.SERAMET_WORK_QUEUE.send(
         { kind: "worker-job", tenantId: this.actor.tenantId, jobId: id, correlationId: id },
-        { contentType: "json" },
+        { contentType: "json", delaySeconds },
       ).catch(() => undefined);
       accepted.push(id);
     }
@@ -872,9 +890,25 @@ async function leaseResource(env: SerametEnv, key: string, duration: number) {
       .bind(stamp(), key, token)
       .run();
 }
-async function reserveProvider(env: SerametEnv, provider: PhotoProvider) {
-  const db = env.SERAMET_DB!;
+async function reserveProvider(env: SerametEnv, provider: PhotoProvider, tenantId?: string) {
   const key = await providerIdentity(env, provider);
+  const db = env.SERAMET_DB!;
+  const reserve = async (connection: D1Database) => {
+    await reservePhotoRequest(connection, env, provider, key, tenantId);
+  };
+  // Roll back every window together if any limit rejects the request.
+  if (db.transaction) await db.transaction(reserve);
+  else await reserve(db);
+  return key;
+}
+class DailyPhotoLimit extends PhotoProviderError {}
+async function reservePhotoRequest(
+  db: D1Database,
+  env: SerametEnv,
+  provider: PhotoProvider,
+  key: string,
+  tenantId?: string,
+) {
   const time = stamp();
   const state = await db
     .prepare(
@@ -883,7 +917,11 @@ async function reserveProvider(env: SerametEnv, provider: PhotoProvider) {
     .bind(key)
     .first<{ blocked_until: string | null }>();
   if (state?.blocked_until && state.blocked_until > time)
-    throw new PhotoProviderError("Provider is cooling down", 429);
+    throw new PhotoProviderError(
+      "Provider is cooling down",
+      429,
+      secondsUntil(Date.parse(state.blocked_until)),
+    );
   const periods =
     provider === "pexels"
       ? [
@@ -902,14 +940,41 @@ async function reserveProvider(env: SerametEnv, provider: PhotoProvider) {
   for (const { period, cap } of periods) {
     const row = await db
       .prepare(
-        `INSERT INTO menu_image_provider_usage(provider_key,period,request_count) VALUES(?,?,1) ON CONFLICT(provider_key,period) DO UPDATE SET request_count=menu_image_provider_usage.request_count+1 RETURNING request_count`,
+        `INSERT INTO menu_image_provider_usage(provider_key,period,request_count) VALUES(?,?,1) ON CONFLICT(provider_key,period) DO UPDATE SET request_count=menu_image_provider_usage.request_count+1 WHERE menu_image_provider_usage.request_count<? RETURNING request_count`,
       )
-      .bind(key, period)
+      .bind(key, period, cap)
       .first<{ request_count: number }>();
-    if (!row || row.request_count > cap)
-      throw new PhotoProviderError("Shared free photo quota reached", 429);
+    if (!row) {
+      const now = new Date(time);
+      const reset =
+        period.length === 7
+          ? Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
+          : period.length === 10
+            ? now.setUTCHours(24, 0, 0, 0)
+            : period.length === 13
+              ? now.setUTCMinutes(60, 0, 0)
+              : now.setUTCSeconds(60, 0);
+      throw new PhotoProviderError("Shared photo limit reached", 429, secondsUntil(reset));
+    }
   }
-  return key;
+  if (!tenantId) return;
+  try {
+    await new DatabaseRateLimiter(db).consume(`menu-image:${tenantId}`, {
+      bucket: "daily-photos",
+      limit: limit(env.SERAMET_MENU_IMAGE_BUSINESS_DAILY_LIMIT, 250, 5000),
+      windowSeconds: 86400,
+    });
+  } catch (error) {
+    if (!(error instanceof ServerOperationError) || error.status !== 429) throw error;
+    throw new DailyPhotoLimit(
+      "Daily photo search limit reached",
+      429,
+      secondsUntil(new Date(time).setUTCHours(24, 0, 0, 0)),
+    );
+  }
+}
+function secondsUntil(reset: number) {
+  return Math.max(1, Math.ceil((reset - Date.now()) / 1000));
 }
 export async function runMenuImageSearch(
   env: SerametEnv,
@@ -937,12 +1002,17 @@ export async function runMenuImageSearch(
       .run();
     return;
   }
-  await db
+  const claim = await db
     .prepare(
-      "UPDATE menu_image_searches SET status='SEARCHING',updated_at=? WHERE tenant_id=? AND id=? AND status IN ('QUEUED','FAILED','SEARCHING')",
+      `UPDATE menu_image_searches SET status='SEARCHING',error=NULL,updated_at=? WHERE tenant_id=? AND id=?
+       AND status IN ('QUEUED','FAILED','SEARCHING') AND NOT EXISTS (
+        SELECT 1 FROM menu_image_searches newer WHERE newer.tenant_id=menu_image_searches.tenant_id
+        AND newer.branch_id=menu_image_searches.branch_id AND newer.item_id=menu_image_searches.item_id
+        AND newer.created_at>menu_image_searches.created_at)`,
     )
     .bind(stamp(), tenantId, searchId)
     .run();
+  if (!claim.meta?.changes) return;
   const item = await db
     .prepare(
       "SELECT name,category_code,description,payload_json FROM menu_catalog_items WHERE tenant_id=? AND id=? AND active=1",
@@ -955,6 +1025,8 @@ export async function runMenuImageSearch(
   let error = "No suitable photographs found";
   let retryable = false;
   let providerFailed = false;
+  let dailyLimitReached = false;
+  let wait: { seconds: number; reason: string } | undefined;
   try {
     photos = (await searchLibrary(db, culinaryItem(item), search.query)).filter(
       (photo) => search.provider === "auto" || photo.provider === search.provider,
@@ -978,7 +1050,16 @@ export async function runMenuImageSearch(
         error = "Pexels API key is not configured";
         continue;
       }
-      const key = `${provider}:${await hash(search.query.toLowerCase().trim())}`;
+      // Openverse can exclude the dish when the expanded query also requires
+      // regional and ingredient terms. Keep those terms for ranking instead.
+      const providerQuery =
+        provider === "openverse" &&
+        search.provider === "auto" &&
+        search.query === buildPhotoQuery(culinaryItem(item)) &&
+        item.name.trim()
+          ? item.name.trim().slice(0, 200)
+          : search.query;
+      const key = `${provider}:${await hash(providerQuery.toLowerCase().trim())}`;
       const cached = await db
         .prepare(
           "SELECT candidates_json FROM menu_image_cache WHERE tenant_id=? AND cache_key=? AND expires_at>?",
@@ -992,6 +1073,8 @@ export async function runMenuImageSearch(
         ]);
         succeeded = true;
       } else {
+        // The daily limit applies to every provider, but cached alternatives remain usable.
+        if (dailyLimitReached) continue;
         let providerKey = "";
         let release: (() => Promise<unknown>) | undefined;
         try {
@@ -1011,13 +1094,8 @@ export async function runMenuImageSearch(
             if (photos.length >= 3) break;
             continue;
           }
-          await new DatabaseRateLimiter(db).consume(`menu-image:${tenantId}`, {
-            bucket: "daily-photos",
-            limit: limit(env.SERAMET_MENU_IMAGE_BUSINESS_DAILY_LIMIT, 250, 5000),
-            windowSeconds: 86400,
-          });
-          providerKey = await reserveProvider(env, provider);
-          const result = await searchPhotoProvider(provider, search.query, {
+          providerKey = await reserveProvider(env, provider, tenantId);
+          const result = await searchPhotoProvider(provider, providerQuery, {
             apiKey: env.PEXELS_API_KEY,
             accessToken: env.OPENVERSE_ACCESS_TOKEN,
             fetcher,
@@ -1041,6 +1119,19 @@ export async function runMenuImageSearch(
           providerFailed = true;
           retryable ||= !(cause instanceof PhotoProviderError) || cause.status >= 500;
           error = cause instanceof Error ? cause.message : "Photo search failed";
+          const delay =
+            cause instanceof PhotoProviderError && [429, 503].includes(cause.status)
+              ? cause.retryAfterSeconds
+              : cause instanceof DatabaseSerializationError
+                ? 15
+                : 0;
+          dailyLimitReached = cause instanceof DailyPhotoLimit;
+          if (delay && (dailyLimitReached || !wait || delay < wait.seconds)) {
+            wait = {
+              seconds: delay,
+              reason: cause instanceof DatabaseSerializationError ? "Photo search is busy" : error,
+            };
+          }
           if (
             providerKey &&
             cause instanceof PhotoProviderError &&
@@ -1063,6 +1154,34 @@ export async function runMenuImageSearch(
         }
       }
       if (photos.length >= 3) break;
+    }
+    if (!photos.length && wait) {
+      // Scatter wake-ups after a shared reset. Waiting for capacity is not a failed attempt.
+      const spread = Math.min(900, Math.max(60, wait.seconds));
+      const retryAt = Date.now() + (wait.seconds + Math.floor(Math.random() * spread)) * 1000;
+      const deadline = Date.parse(search.created_at) + 7 * 86400000;
+      if (retryAt < deadline) {
+        const scheduled = new Date(retryAt).toISOString();
+        const expires = new Date(retryAt + 86400000).toISOString();
+        await db.batch([
+          db
+            .prepare(
+              `UPDATE menu_image_searches SET status='QUEUED',error=?,updated_at=?,expires_at=?
+              WHERE tenant_id=? AND id=? AND status='SEARCHING'`,
+            )
+            .bind(wait.reason, stamp(), expires, tenantId, searchId),
+          db
+            .prepare(
+              `UPDATE worker_jobs SET attempt_count=CASE WHEN status='RUNNING' AND attempt_count>0 THEN attempt_count-1 ELSE attempt_count END,
+              status='RETRY_PENDING',scheduled_at=?,lease_owner=NULL,lease_expires_at=NULL,updated_at=?
+              WHERE tenant_id=? AND id=? AND job_type='MENU_IMAGE_SEARCH' AND status IN ('RUNNING','PENDING','RETRY_PENDING')`,
+            )
+            .bind(scheduled, stamp(), tenantId, searchId),
+        ]);
+        return { deferredUntil: scheduled };
+      }
+      retryable = false;
+      error = "Photo search paused too long; retry later or upload a photo";
     }
     await db
       .prepare(
@@ -1105,10 +1224,11 @@ export async function runMenuImageSearch(
       throw new Error("Photo providers temporarily unavailable; queued retry");
     await db
       .prepare(
-        "UPDATE menu_image_searches SET candidates_json='[]' WHERE tenant_id=? AND expires_at<? AND status NOT IN ('QUEUED','SEARCHING')",
+        "UPDATE menu_image_searches SET candidates_json='[]' WHERE tenant_id=? AND expires_at<? AND candidates_json<>'[]' AND status NOT IN ('QUEUED','SEARCHING')",
       )
       .bind(tenantId, stamp())
       .run();
+    return;
   } catch (cause) {
     await db
       .prepare(

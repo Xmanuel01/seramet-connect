@@ -36,6 +36,12 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
   );
   await page.goto("/payment-control");
   await expect(page.getByRole("heading", { name: "Payments", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "M-Pesa", exact: true }).click();
+  await expect(page.getByText("Payment details", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("No unmatched till or Paybill receipts for this branch."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "All", exact: true }).click();
   const opened = await page.evaluate(
     async ({ tenantId, userId, branchId }) => {
       const current = await (await fetch("/api/seramet/transactions")).json();

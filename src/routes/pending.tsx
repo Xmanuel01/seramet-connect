@@ -22,7 +22,11 @@ import { billingDocumentToPrintOrder } from "@/lib/print-order-adapter";
 import { useAppContext } from "@/lib/app-context";
 import { formatFilterDate } from "@/lib/date-filters";
 import { type BillingRecord } from "@/lib/transaction-engine";
-import { SettlementService, settlementReferenceLabel } from "@/payments/settlement-service";
+import {
+  SettlementService,
+  settlementReferenceLabel,
+  providerAttemptKey,
+} from "@/payments/settlement-service";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { recordBusinessDate } from "@/lib/pos-workflow";
 
@@ -79,7 +83,7 @@ function PendingInvoices() {
   }, [scope]);
   const server = useDocumentList("invoices", periodDate, { status: "all" });
   const settlementService = new SettlementService();
-  const settlementMethods = settlementService.listMethods(activeTenantId);
+  const settlementMethods = settlementService.listMethods(activeTenantId, branchId);
   const selectedSettlementMethod = settlementMethods.find(
     (method) => method.id === settlementMethod,
   );
@@ -268,11 +272,18 @@ function PendingInvoices() {
             ...(settlementCustomerPhone.trim()
               ? { customerPhone: settlementCustomerPhone.trim() }
               : {}),
-            idempotencyKey: `invoice:${settleInvoice.id}:${selectedSettlementMethod.id}:${amount}`,
+            idempotencyKey: providerAttemptKey(
+              state,
+              settleInvoice,
+              selectedSettlementMethod.id,
+              amount,
+            ),
           }),
         },
       );
       if (!response.ok) {
+        await syncFromBackend();
+        if (scopeRef.current !== scope) return;
         const body = (await response.json().catch(() => ({}))) as { message?: string };
         setWarning(body.message ?? "Payment request could not be sent.");
         return;

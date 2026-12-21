@@ -1,0 +1,96 @@
+name: Windows runtime installer
+# Hybrid Phase 5 (docs/hybrid/phase-5/WINDOWS_INSTALLER.md). Builds SerametSetup.exe on Windows,
+# then installs, repairs, uninstalls and reinstalls it on the disposable runner. Pull requests
+# build UNSIGNED installers (no signing secrets are exposed to pull requests). A signed build runs
+# only by hand from main, in the protected "windows-signing" environment, once Seramet's
+# code-signing certificate is stored there. Nothing here publishes a release.
+on:
+  pull_request:
+    paths:
+      - "src/local-runtime/**"
+      - "installer/windows/**"
+      - "local-print-bridge/**"
+      - "migrations/**"
+      - "scripts/build-windows-installer.mjs"
+      - "scripts/sign-windows.mjs"
+      - "scripts/smoke-windows-installer.mjs"
+      - ".github/workflows/windows-installer.yml"
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: "Sign with the certificate in the windows-signing environment"
+        type: boolean
+        default: false
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    if: github.event_name == 'pull_request' || !inputs.sign
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - name: Make sure NSIS is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Build the installer (unsigned)
+        run: node scripts/build-windows-installer.mjs
+      - name: Install, repair, uninstall and reinstall on this runner
+        run: node scripts/smoke-windows-installer.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seramet-runtime-installer-unsigned
+          path: |
+            .seramet/windows-installer/*.exe
+            .seramet/windows-installer/*.sha256
+            .seramet/windows-installer/BUILD.json
+          retention-days: 14
+  signed:
+    if: github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    environment: windows-signing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - name: Make sure NSIS is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Build and sign the installer
+        env:
+          SERAMET_SIGNING: ${{ vars.SERAMET_SIGNING }}
+          SERAMET_SIGN_PFX_BASE64: ${{ secrets.SERAMET_SIGN_PFX_BASE64 }}
+          SERAMET_SIGN_PFX_PASSWORD: ${{ secrets.SERAMET_SIGN_PFX_PASSWORD }}
+        run: node scripts/build-windows-installer.mjs
+      - name: Refuse an unsigned result
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem .seramet/windows-installer -Filter "SerametSetup-*.exe" | Select-Object -First 1
+          if ($installer.Name -like "*UNSIGNED*") { throw "No signing certificate was available; nothing signed." }
+          $signature = Get-AuthenticodeSignature $installer.FullName
+          if ($signature.Status -ne "Valid") { throw "Signature status: $($signature.Status)" }
+      - run: node scripts/smoke-windows-installer.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seramet-runtime-installer-signed
+          path: |
+            .seramet/windows-installer/*.exe
+            .seramet/windows-installer/*.sha256
+            .seramet/windows-installer/BUILD.json
+          retention-days: 30

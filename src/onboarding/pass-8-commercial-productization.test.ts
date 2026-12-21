@@ -2116,6 +2116,13 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
     ).rejects.toThrow("not found");
   });
 
+  it("rejects reserved hybrid rollout flags through the ordinary tenant setup service", async () => {
+    await expect(
+      service.setFeatureFlag({ key: "hybrid.rollout.v1", enabled: true }),
+    ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    expect(await rowCount(db, "feature_flags")).toBe(0);
+  });
+
   it("persists feature flags, entitlements and non-destructive subscription lifecycle events", async () => {
     await service.setFeatureFlag({ key: "payments.provider", enabled: true });
     await service.setEntitlement({

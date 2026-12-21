@@ -36,6 +36,8 @@ import {
   type JourneyStepState,
 } from "@/onboarding/setup-journey";
 import { useSetupCentre } from "@/onboarding/use-setup-centre";
+import { branchCreationView } from "@/onboarding/branch-creation";
+import { useAppContext } from "@/lib/app-context";
 import { UberEatsConnect } from "@/components/app/UberEatsConnect";
 import { GlovoConnect } from "@/components/app/GlovoConnect";
 import { MpesaConnect, MpesaNotificationsButton } from "@/components/app/MpesaConnect";
@@ -93,6 +95,7 @@ function SetupCentre() {
   const navigate = useNavigate();
   const search = Route.useSearch();
   const centre = useSetupCentre();
+  const { refreshAccess } = useAppContext();
   const [section, setSection] = useState<SetupSection>(search.section ?? "BUSINESS_PROFILE");
   const [notice, setNotice] = useState<{
     kind: "success" | "error" | "info";
@@ -257,16 +260,20 @@ function SetupCentre() {
     event.preventDefault();
     void run(() => centre.command("/api/seramet/setup/brands", brand), "Brand added.");
   };
+  const branchCreation = branchCreationView(centre.structure);
   const createBranch = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
       await centre.command("/api/seramet/setup/branches", {
         idempotencyKey: branchCreateKey,
-        brandId: branch.brandId,
+        // With one brand the server adds the branch to it; only a choice among several is sent.
+        ...(branchCreation.brandChoices.length && branch.brandId
+          ? { brandId: branch.brandId }
+          : {}),
         code: branch.code,
         name: branch.name,
-        timezone: branch.timezone,
-        businessDayCutoffMinutes: Number(branch.cutoff),
+        timezone: branch.timezone || branchCreation.defaults.timezone,
+        businessDayCutoffMinutes: Number(branch.cutoff || branchCreation.defaults.cutoff),
         negativeStockPolicy: branch.negativeStockPolicy,
         paymentsRequired: true,
         inventoryEnabled: true,
@@ -278,7 +285,20 @@ function SetupCentre() {
           : {}),
       });
       setBranchCreateKey(crypto.randomUUID());
-    }, "Branch added.");
+      setBranch({
+        brandId: "",
+        code: "",
+        name: "",
+        timezone: "",
+        cutoff: "",
+        negativeStockPolicy: "",
+        warehouseCode: "",
+        warehouseName: "",
+      });
+      // Reload this person's branches so the new one is in the branch selector right away. The
+      // branch is saved either way; a failed reload only delays it to the next page load.
+      await refreshAccess().catch(() => undefined);
+    }, "Branch added. Pick it from the branch selector to set it up.");
   };
   const uploadImport = async (file: File) => {
     if (!importKind) return;
@@ -741,59 +761,38 @@ function SetupCentre() {
           {section === "BRANCHES" && (
             <div className="grid gap-4 lg:grid-cols-2">
               <Panel>
-                <PanelHead title="Brands" sub={`${centre.structure.brands.length}`} />
-                <form onSubmit={createBrand} className="grid gap-3 p-4">
-                  <Field
-                    label="Brand code"
-                    value={brand.code}
-                    onChange={(value) => setBrand({ ...brand, code: value })}
-                  />
-                  <Field
-                    label="Brand name"
-                    value={brand.name}
-                    onChange={(value) => setBrand({ ...brand, name: value })}
-                  />
-                  <Btn type="submit" variant="primary" disabled={busy}>
-                    Create brand
-                  </Btn>
-                </form>
-              </Panel>
-              <Panel>
                 <PanelHead
-                  title={
-                    centre.structure.branches.some(
-                      (item) => item.isBootstrap && item.lifecycleState !== "ACTIVE",
-                    )
-                      ? "First branch setup"
-                      : "New branch"
-                  }
+                  title="Add a branch"
+                  sub={`${centre.structure.branches.length} in ${centre.profile?.tradingName || "this business"}`}
                 />
-                {centre.structure.branches.some(
-                  (item) => item.isBootstrap && item.lifecycleState !== "ACTIVE",
-                ) ? (
-                  <div className="p-4 text-sm text-muted-foreground">
-                    Finish setting up your first branch before adding another.
-                  </div>
+                {!branchCreation.canAdd ? (
+                  <div className="p-4 text-sm text-muted-foreground">{branchCreation.reason}</div>
                 ) : (
                   <form onSubmit={createBranch} className="grid gap-3 p-4 md:grid-cols-2">
-                    <label className={cn(labelClass, "md:col-span-2")}>
-                      Brand
-                      <select
-                        required
-                        value={branch.brandId}
-                        onChange={(event) => setBranch({ ...branch, brandId: event.target.value })}
-                        className={inputClass}
-                      >
-                        <option value="">Select brand</option>
-                        {centre.structure.brands
-                          .filter((item) => item.active)
-                          .map((item) => (
+                    <p className="md:col-span-2 text-[12px] text-muted-foreground">
+                      A branch is another location of this restaurant. It shares your menu, staff
+                      list and reports, and shows in the branch selector.
+                    </p>
+                    {branchCreation.brandChoices.length > 0 && (
+                      <label className={cn(labelClass, "md:col-span-2")}>
+                        Brand
+                        <select
+                          required
+                          value={branch.brandId}
+                          onChange={(event) =>
+                            setBranch({ ...branch, brandId: event.target.value })
+                          }
+                          className={inputClass}
+                        >
+                          <option value="">Select brand</option>
+                          {branchCreation.brandChoices.map((item) => (
                             <option value={item.id} key={item.id}>
                               {item.name}
                             </option>
                           ))}
-                      </select>
-                    </label>
+                        </select>
+                      </label>
+                    )}
                     <Field
                       label="Branch code"
                       value={branch.code}
@@ -806,13 +805,13 @@ function SetupCentre() {
                     />
                     <Field
                       label="Timezone"
-                      value={branch.timezone}
+                      value={branch.timezone || branchCreation.defaults.timezone}
                       onChange={(value) => setBranch({ ...branch, timezone: value })}
                     />
                     <Field
                       label="Business-day cutoff (minutes)"
                       type="number"
-                      value={branch.cutoff}
+                      value={branch.cutoff || branchCreation.defaults.cutoff}
                       onChange={(value) => setBranch({ ...branch, cutoff: value })}
                       min="0"
                       max="1439"
@@ -845,11 +844,45 @@ function SetupCentre() {
                     />
                     <div className="md:col-span-2">
                       <Btn type="submit" variant="primary" disabled={busy}>
-                        Create branch
+                        Add branch
                       </Btn>
                     </div>
                   </form>
                 )}
+              </Panel>
+              <Panel>
+                <PanelHead title="Brands" sub={`${centre.structure.brands.length}`} />
+                <ul className="grid gap-1 px-4 pt-4 text-sm">
+                  {centre.structure.brands.map((item) => (
+                    <li key={item.id} className="font-semibold">
+                      {item.name}
+                    </li>
+                  ))}
+                </ul>
+                <details className="m-4 rounded-md border border-border px-3 py-2">
+                  <summary className="cursor-pointer text-[12px] font-semibold text-muted-foreground">
+                    Add another brand
+                  </summary>
+                  <p className="mt-2 text-[12px] text-muted-foreground">
+                    A brand is a different restaurant name trading under this business. To open
+                    another location of the same restaurant, add a branch instead.
+                  </p>
+                  <form onSubmit={createBrand} className="mt-3 grid gap-3">
+                    <Field
+                      label="Brand code"
+                      value={brand.code}
+                      onChange={(value) => setBrand({ ...brand, code: value })}
+                    />
+                    <Field
+                      label="Brand name"
+                      value={brand.name}
+                      onChange={(value) => setBrand({ ...brand, name: value })}
+                    />
+                    <Btn type="submit" variant="primary" disabled={busy}>
+                      Create brand
+                    </Btn>
+                  </form>
+                </details>
               </Panel>
             </div>
           )}

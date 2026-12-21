@@ -13,6 +13,12 @@ export type MpesaDaySummary = {
   count: number;
   channels: Array<{ channel: MpesaChannel; count: number; amountMinor: number }>;
   onBillsMinor: number;
+  pendingPrompts?: Array<{
+    intentId: string;
+    invoiceId?: string;
+    amountMinor: number;
+    awaitingReceipt: boolean;
+  }>;
   // Every M-Pesa payment for the branch not yet on a bill, up to this date (carried over).
   stillToMatch: Array<{
     transactionId: string;
@@ -48,7 +54,7 @@ export function mpesaMethodIds(tenantId: string) {
   );
   return new Set(
     configuration
-      .listPaymentMethods(tenantId, true)
+      .listPaymentMethods(tenantId, false)
       .filter(
         (method) =>
           (method.providerConnectionId && darajaConnections.has(method.providerConnectionId)) ||
@@ -84,16 +90,28 @@ export function mpesaDaySummary(
   const configuration = getConfigurationRepository();
   const operationOf = new Map(
     configuration
-      .listPaymentMethods(scope.tenantId, true)
+      .listPaymentMethods(scope.tenantId, false)
       .map((method) => [method.id, method.metadata["providerOperation"]]),
   );
   const dateOf = (timestamp: string) =>
     businessDateForTimestamp(timestamp, scope.timeZone, scope.businessDayCutoffMinutes);
   const operations = state.paymentOperations;
+  const reconciledPrompts = new Set(
+    (operations?.intents ?? [])
+      .filter(
+        (row) =>
+          row.tenantId === scope.tenantId &&
+          row.branchId === scope.branchId &&
+          row.status === "CONFIRMED",
+      )
+      .map((row) => row.metadata["matchedReceiptId"])
+      .filter(Boolean),
+  );
   const received = (operations?.transactions ?? []).filter(
     (payment) =>
       payment.tenantId === scope.tenantId &&
       payment.branchId === scope.branchId &&
+      payment.currency === scope.currency &&
       payment.direction === "COLLECTION" &&
       ["CONFIRMED", "MANUALLY_CONFIRMED"].includes(payment.status) &&
       methods.has(payment.paymentMethodId) &&
@@ -102,7 +120,13 @@ export function mpesaDaySummary(
   const channels = (["PROMPT", "QR", "DIRECT", "CODE"] as const)
     .map((channel) => {
       const rows = received.filter(
-        (payment) => channelOf(payment, operationOf.get(payment.paymentMethodId)) === channel,
+        (payment) =>
+          (reconciledPrompts.has(payment.id)
+            ? "PROMPT"
+            : channelOf(
+                payment,
+                payment.metadata["operation"] ?? operationOf.get(payment.paymentMethodId),
+              )) === channel,
       );
       return {
         channel,
@@ -114,7 +138,10 @@ export function mpesaDaySummary(
   const stillToMatch = unallocatedDirectPayments(state, scope.tenantId)
     .filter(
       (payment) =>
-        payment.branchId === scope.branchId && dateOf(payment.occurredAt) <= scope.businessDate,
+        payment.branchId === scope.branchId &&
+        payment.currency === scope.currency &&
+        methods.has(payment.paymentMethodId) &&
+        dateOf(payment.occurredAt) <= scope.businessDate,
     )
     .map((payment) => {
       const payerName = payment.metadata["payerName"];
@@ -126,14 +153,30 @@ export function mpesaDaySummary(
         ...(typeof payerName === "string" ? { payerName } : {}),
       };
     });
-  const failedPrompts = (operations?.intents ?? [])
+  const prompts = (operations?.intents ?? []).filter(
+    (intent) =>
+      intent.tenantId === scope.tenantId &&
+      intent.branchId === scope.branchId &&
+      intent.currency === scope.currency &&
+      methods.has(intent.paymentMethodId) &&
+      (intent.metadata["operation"] ?? operationOf.get(intent.paymentMethodId)) ===
+        "PAYMENT_PROMPT",
+  );
+  const pendingPrompts = prompts
     .filter(
       (intent) =>
-        intent.tenantId === scope.tenantId &&
-        intent.branchId === scope.branchId &&
-        intent.status === "FAILED" &&
-        methods.has(intent.paymentMethodId) &&
-        dateOf(intent.updatedAt) === scope.businessDate,
+        ["CREATED", "PENDING", "AWAITING_CUSTOMER", "PROCESSING"].includes(intent.status) &&
+        dateOf(intent.createdAt) <= scope.businessDate,
+    )
+    .map((intent) => ({
+      intentId: intent.id,
+      ...(intent.invoiceIds[0] ? { invoiceId: intent.invoiceIds[0] } : {}),
+      amountMinor: intent.amountRequestedMinor,
+      awaitingReceipt: intent.metadata["providerReportsPaid"] === true,
+    }));
+  const failedPrompts = prompts
+    .filter(
+      (intent) => intent.status === "FAILED" && dateOf(intent.updatedAt) === scope.businessDate,
     )
     .map((intent) => {
       const reason = intent.metadata["failureReason"];
@@ -144,7 +187,8 @@ export function mpesaDaySummary(
         reason: typeof reason === "string" ? reason : "Not completed",
       };
     });
-  if (!received.length && !stillToMatch.length && !failedPrompts.length) return undefined;
+  if (!received.length && !stillToMatch.length && !failedPrompts.length && !pendingPrompts.length)
+    return undefined;
   const receivedMinor = sumMinor(received.map((payment) => payment.amountMinor));
   return {
     currency: scope.currency,
@@ -157,5 +201,6 @@ export function mpesaDaySummary(
     stillToMatch,
     stillToMatchMinor: sumMinor(stillToMatch.map((payment) => payment.unallocatedMinor)),
     failedPrompts,
+    pendingPrompts,
   };
 }

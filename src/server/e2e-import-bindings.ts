@@ -52,7 +52,7 @@ const objectStore: ObjectStoreBinding = {
 const scannerSecret = "seramet-e2e-scanner-evidence-secret-at-least-32-bytes";
 
 const queue = {
-  async send(message: SerametWorkerMessage) {
+  async send(message: SerametWorkerMessage, options?: { delaySeconds?: number }) {
     const env = activeEnvironment;
     if (!env) throw new Error("E2E worker environment is unavailable");
     const deliver = (attempts: number, delaySeconds: number) =>
@@ -84,7 +84,7 @@ const queue = {
         },
         Math.max(5, delaySeconds * 1000),
       );
-    deliver(1, 0);
+    deliver(1, options?.delaySeconds ?? 0);
   },
 };
 

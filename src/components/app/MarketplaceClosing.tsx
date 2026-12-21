@@ -102,7 +102,8 @@ export function MarketplaceClosing({
           {summary.map((row) => (
             <tr key={row.connectionId + row.currency}>
               <TD>
-                {connections.find((item) => item.id === row.connectionId)?.displayName ??
+                {row.displayName ??
+                  connections.find((item) => item.id === row.connectionId)?.displayName ??
                   row.providerId}
               </TD>
               <TD>{row.received}</TD>

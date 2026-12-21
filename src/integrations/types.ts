@@ -199,6 +199,7 @@ export type ProviderOperationResult<T = unknown> =
     };
 
 export type ProviderExecutionContext = {
+  tenantCurrency?: string;
   connection: IntegrationConnection;
   credentials: ProviderCredentials;
   correlationId: string;

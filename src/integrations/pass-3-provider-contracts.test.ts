@@ -424,6 +424,49 @@ describe("Pass 3 Uber Eats official contract", () => {
     });
   });
 
+  it("sends Eats POS decisions with the selected store contract, without retrying on delivery endpoints", async () => {
+    const mock = adapterRuntime((url) =>
+      url.hostname === "sandbox-login.uber.com"
+        ? json({ access_token: "token", expires_in: 7200 })
+        : new Response(null, { status: 204 }),
+    );
+    const adapter = createUberEatsAdapter(mock.runtime);
+    const store = connection("provider-delivery-uber-eats", {
+      externalStoreId: "uber-store-1",
+      uberOrderApi: "EATS_POS",
+    });
+    const execution = context(store, { clientId: "client", clientSecret: "secret" });
+    const ready = "2026-12-20T12:30:00Z";
+    expect(
+      await adapter.acceptOrder!("one", store, execution, { estimatedReadyAt: ready }),
+    ).toMatchObject({ ok: true });
+    expect(await adapter.rejectOrder!("two", "ITEM_UNAVAILABLE", store, execution)).toMatchObject({
+      ok: true,
+    });
+    expect(await adapter.cancelOrder!("one", "Kitchen closed", execution)).toMatchObject({
+      ok: true,
+    });
+    expect(
+      mock.calls.slice(1).map((call) => [new URL(call.url).pathname, JSON.parse(call.body)]),
+    ).toEqual([
+      [
+        "/v1/eats/orders/one/accept_pos_order",
+        expect.objectContaining({ pickup_time: Date.parse(ready) / 1000 }),
+      ],
+      [
+        "/v1/eats/orders/two/deny_pos_order",
+        { reason: expect.objectContaining({ code: "ITEM_AVAILABILITY" }) },
+      ],
+      ["/v1/eats/orders/one/cancel", { reason: "OTHER", details: "Kitchen closed" }],
+    ]);
+    expect(
+      await adapter.normalizeIncomingOrder!(
+        uberOrderFixture,
+        connection("provider-delivery-uber-eats", { externalStoreId: "another-store" }),
+      ),
+    ).toMatchObject({ ok: false });
+  });
+
   it("uses documented OAuth scopes, order lifecycle, recovery, and store paths", async () => {
     const mock = adapterRuntime((url) => {
       if (url.hostname === "sandbox-login.uber.com")
@@ -551,6 +594,36 @@ describe("Pass 3 Uber Eats official contract", () => {
 });
 
 describe("Pass 3 Glovo Partner API contract", () => {
+  it("uses tenant currency, distinguishes restaurant cash delivery and refuses unknown payment or store", async () => {
+    const adapter = createGlovoAdapter();
+    const store = connection("provider-delivery-glovo", { externalStoreId: "glovo-vendor-1" });
+    const order = {
+      ...glovoOrderFixture,
+      currency: undefined,
+      transport_type: "VENDOR_DELIVERY",
+      payment: { ...glovoOrderFixture.payment, type: "CASH" },
+    };
+    const execution = { ...context(store, {}), tenantCurrency: "UGX" };
+    expect(await adapter.normalizeIncomingOrder!(order, store, execution)).toMatchObject({
+      ok: true,
+      value: {
+        currency: "UGX",
+        delivery: { type: "RESTAURANT", providerManaged: false },
+        payment: { externallyPaid: false, cashAmountDue: 2850, collector: "RIDER" },
+      },
+    });
+    expect(
+      await adapter.normalizeIncomingOrder!({ ...order, payment: {} }, store, execution),
+    ).toMatchObject({ ok: false });
+    expect(
+      await adapter.normalizeIncomingOrder!(
+        { ...order, client: { store_id: "wrong" } },
+        store,
+        execution,
+      ),
+    ).toMatchObject({ ok: false });
+    expect(await adapter.normalizeIncomingOrder!(order, store)).toMatchObject({ ok: false });
+  });
   it("requires the configured static webhook header and normalizes documented order fields", async () => {
     const adapter = createGlovoAdapter();
     const connectionValue = connection("provider-delivery-glovo", {

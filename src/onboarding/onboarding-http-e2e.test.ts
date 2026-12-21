@@ -100,6 +100,32 @@ describe.sequential("guided onboarding over the HTTP API", () => {
     expect(forbidden.status).toBe(403);
   });
 
+  it("serves dormant hybrid status through real HTTP authentication and denies tenant rollout administration", async () => {
+    const owner = await signIn("http-hybrid");
+    db.sqlite
+      .prepare(
+        "UPDATE branches SET lifecycle_state='ACTIVE',is_bootstrap=0 WHERE tenant_id=? AND id=?",
+      )
+      .run(owner.provisioned.tenantId, owner.provisioned.branchId);
+    const anonymous = await handleSerametApiRequest(
+      new Request("http://localhost/api/seramet/hybrid/status"),
+      env,
+    );
+    expect(anonymous.status).toBe(401);
+    const status = await owner.call("GET", "/api/seramet/hybrid/status");
+    expect(status.status, JSON.stringify(status.body)).toBe(200);
+    expect(status.body).toMatchObject({ mode: "cloud", revision: 0 });
+    const denied = await owner.call(
+      "PUT",
+      "/api/seramet/platform/hybrid/rollout?tenantId=" + owner.provisioned.tenantId,
+      { expectedRevision: 0, enabled: true, rules: [], reason: "Unauthorized rollout" },
+    );
+    expect(denied.status).toBe(403);
+    expect(
+      await db.prepare("SELECT COUNT(*) n FROM feature_flags WHERE key LIKE 'hybrid.%'").first("n"),
+    ).toBe(0);
+  });
+
   const location = {
     countryCode: "KE",
     administrativeLevel1: "",

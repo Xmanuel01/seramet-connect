@@ -33,12 +33,19 @@ async function load(db: D1Database, actor: ServerActor, connectionId: string) {
     throw new SerametHttpError(400, "A marketplace connection is required");
   const payload = z.record(z.string(), z.unknown()).parse(JSON.parse(row.payload_json));
   const configuration = z.record(z.string(), z.unknown()).parse(payload["configuration"] ?? {});
-  return { row, payload, configuration };
+  return { row, payload, configuration, provider };
 }
 
-function policyOf(configuration: Record<string, unknown>) {
+function policyOf(configuration: Record<string, unknown>, providerId: string, canReject: boolean) {
   const parsed = parseMarketplaceConnectionConfig(configuration);
   return marketplacePolicySchema.parse({
+    unmappedItemPolicy:
+      !canReject && parsed.unmappedItemPolicy === "AUTO_REJECT"
+        ? "MANAGER_REVIEW"
+        : parsed.unmappedItemPolicy,
+    ...(providerId === "provider-delivery-uber-eats"
+      ? { uberOrderApi: configuration["uberOrderApi"] ?? "DELIVERY" }
+      : {}),
     defaultPrepMinutes: parsed.defaultPrepMinutes,
     maximumPrepMinutes: parsed.maximumPrepMinutes,
     slaWarningMinutes: parsed.slaWarningMinutes,
@@ -58,20 +65,36 @@ export async function readMarketplacePolicy(
   actor: ServerActor,
   connectionId: string,
 ) {
-  const { row, configuration } = await load(db, actor, connectionId);
-  return { policy: policyOf(configuration), revision: await revision(row.payload_json) };
+  const { row, configuration, provider } = await load(db, actor, connectionId);
+  const canReject = provider.capabilities.includes("REJECT_ORDER");
+  return {
+    policy: policyOf(configuration, row.provider_id, canReject),
+    canReject,
+    revision: await revision(row.payload_json),
+  };
 }
 
 export async function saveMarketplacePolicy(db: D1Database, actor: ServerActor, input: unknown) {
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success)
     throw new SerametHttpError(400, parsed.error.issues[0]?.message ?? "Invalid policy");
-  const { connectionId, policy, reason } = parsed.data;
-  const { row, payload, configuration } = await load(db, actor, connectionId);
-  const before = policyOf(configuration);
+  const { connectionId, reason } = parsed.data;
+  const { row, payload, configuration, provider } = await load(db, actor, connectionId);
+  const canReject = provider.capabilities.includes("REJECT_ORDER");
+  const before = policyOf(configuration, row.provider_id, canReject);
+  const policy = marketplacePolicySchema.parse({ ...before, ...parsed.data.policy });
+  if (policy.uberOrderApi && !before.uberOrderApi)
+    throw new SerametHttpError(400, "Only Uber Eats stores have an Uber order API");
+  if (!canReject && policy.unmappedItemPolicy === "AUTO_REJECT")
+    throw new SerametHttpError(400, "This provider cannot reject unmapped orders automatically");
+  if (
+    policy.unmappedItemPolicy === "USE_EXTERNAL_DESCRIPTION" &&
+    before.unmappedItemPolicy !== "USE_EXTERNAL_DESCRIPTION"
+  )
+    throw new SerametHttpError(400, "Choose manager review or map the menu before acceptance");
   // An identical retry is a no-op, including its audit record.
   if (JSON.stringify(before) === JSON.stringify(policy))
-    return { policy, revision: await revision(row.payload_json) };
+    return { policy, canReject, revision: await revision(row.payload_json) };
   if (parsed.data.revision !== (await revision(row.payload_json)))
     throw new SerametHttpError(409, "Store settings changed. Reload before saving.");
   const stamp = new Date().toISOString();
@@ -114,5 +137,5 @@ export async function saveMarketplacePolicy(db: D1Database, actor: ServerActor, 
   ]);
   if (results[0]?.meta?.changes !== 1)
     throw new SerametHttpError(409, "Store settings changed. Reload before saving.");
-  return { policy, revision: await revision(next) };
+  return { policy, canReject, revision: await revision(next) };
 }

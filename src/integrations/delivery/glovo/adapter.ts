@@ -90,6 +90,14 @@ export function createGlovoAdapter(
     );
     if (!currentResult.ok) return currentResult;
     const current = recordValue(currentResult.value);
+    const currentId = stringAt(current, "order_id") ?? stringAt(current, "external_order_id");
+    const vendor = stringAt(current, "client", "store_id") ?? stringAt(current, "store_id");
+    if (currentId !== externalOrderId || !vendor || vendor !== storeId(context.connection))
+      return failure("VALIDATION", "Glovo returned a different order or vendor");
+    if (["CANCELLED", "CANCELED"].includes(String(current["status"]).toUpperCase()))
+      return failure("VALIDATION", "Glovo has cancelled this order");
+    if (!Array.isArray(current["items"]) || !current["items"].length)
+      return failure("VALIDATION", "Glovo returned no items for this order");
     const transportType = String(current["transport_type"] ?? "").toUpperCase();
     if (status === "READY_FOR_PICKUP" && transportType !== "LOGISTICS_DELIVERY")
       return failure(
@@ -147,9 +155,12 @@ export function createGlovoAdapter(
       const externalOrderId =
         stringAt(payload, "order_id") ?? stringAt(payload, "external_order_id");
       const status = String(payload["status"] ?? "").toUpperCase();
+      const vendor = stringAt(payload, "client", "store_id") ?? stringAt(payload, "store_id");
+      if (vendor && storeId(request.connection) && vendor !== storeId(request.connection))
+        return failure("VALIDATION", "Glovo event belongs to another vendor");
       if (!externalOrderId || !status)
         return failure("VALIDATION", "Glovo webhook has no order ID or documented status");
-      const eventType = glovoEventType(status, payload);
+      const eventType = glovoEventType(status);
       return {
         ok: true,
         value: {
@@ -171,7 +182,8 @@ export function createGlovoAdapter(
     },
     getOrder: (externalOrderId, context) =>
       execute(context, (token) => readOrder(externalOrderId, context, token)),
-    normalizeIncomingOrder: async (payload, connection) => normalizeGlovoOrder(payload, connection),
+    normalizeIncomingOrder: async (payload, connection, context) =>
+      normalizeGlovoOrder(payload, connection, context?.tenantCurrency),
     acceptOrder: (externalOrderId, _connection, context, input) =>
       context
         ? updateOrder(
@@ -343,15 +355,33 @@ async function requestGlovo<T>(
 function normalizeGlovoOrder(
   payload: unknown,
   connection: IntegrationConnection,
+  tenantCurrency?: string,
 ): Promise<ProviderOperationResult<NormalizedExternalOrder>> {
   const order = recordValue(payload);
   const id = stringAt(order, "order_id") ?? stringAt(order, "external_order_id");
   const externalStoreId =
     stringAt(order, "client", "store_id") ?? stringAt(order, "store_id") ?? storeId(connection);
   const rows = Array.isArray(order["items"]) ? order["items"] : undefined;
-  if (!id || !externalStoreId || !rows)
+  if (
+    !id ||
+    !externalStoreId ||
+    !rows?.length ||
+    (storeId(connection) && storeId(connection) !== externalStoreId)
+  )
     return Promise.resolve(failure("VALIDATION", "Glovo order details are incomplete"));
   const payment = recordValue(order["payment"]);
+  const currency = (stringAt(order, "currency") ?? tenantCurrency)?.toUpperCase();
+  if (!currency || !/^[A-Z]{3}$/.test(currency))
+    return Promise.resolve(failure("VALIDATION", "Glovo order has no configured currency"));
+  const paymentType = stringAt(payment, "type")?.toUpperCase();
+  const pickup = String(order["order_type"] ?? "")
+    .toUpperCase()
+    .includes("PICKUP");
+  const merchantDelivery =
+    !pickup && String(order["transport_type"]).toUpperCase() === "VENDOR_DELIVERY";
+  const paid = paymentType === "PAID";
+  if (!paid && !(paymentType === "CASH" && (pickup || merchantDelivery)))
+    return Promise.resolve(failure("VALIDATION", "Glovo payment collection needs verification"));
   const items = rows.map((value, index) => {
     const item = recordValue(value);
     const pricing = recordValue(item["pricing"]);
@@ -399,7 +429,7 @@ function normalizeGlovoOrder(
   const serviceFee = glovoCustomerFees(payment);
   const total =
     moneyValue(payment["order_total"]) || subtotal - promotions + taxes + deliveryFee + serviceFee;
-  const charges = glovoCharges(order, connection, id);
+  const charges = glovoCharges(order, connection, id, currency);
   const status = String(order["status"] ?? "RECEIVED").toUpperCase();
   // A Glovo pre-order says when the customer was promised it (promised_for); the kitchen works
   // back from that, less the channel's rider trip. scheduled_for is read for older payloads.
@@ -430,19 +460,15 @@ function normalizeGlovoOrder(
         stringAt(order, "created_at") ??
         new Date().toISOString(),
       ...(preorder && scheduledFor ? { scheduledFor } : {}),
-      currency: stringAt(order, "currency") ?? "KES",
+      currency,
       customer: {
         ...(externalCustomerId ? { externalCustomerId } : {}),
         ...(customerName ? { name: customerName } : {}),
         ...(customerPhone ? { phone: customerPhone } : {}),
       },
       delivery: {
-        type: String(order["order_type"] ?? "DELIVERY")
-          .toUpperCase()
-          .includes("PICKUP")
-          ? "PICKUP"
-          : "PROVIDER",
-        providerManaged: true,
+        type: pickup ? "PICKUP" : merchantDelivery ? "RESTAURANT" : "PROVIDER",
+        providerManaged: !pickup && !merchantDelivery,
         ...(deliveryAddress ? { address: deliveryAddress } : {}),
       },
       items,
@@ -455,8 +481,19 @@ function normalizeGlovoOrder(
         total,
       },
       payment: {
-        externallyPaid: String(payment["type"] ?? "PAID").toUpperCase() === "PAID",
-        amountPaid: total,
+        externallyPaid: paid,
+        ...(paid
+          ? {
+              amountPaid: total,
+              platformCollectedAmount: total,
+              collectionMode: "PLATFORM_PREPAID" as const,
+              collector: "MARKETPLACE" as const,
+            }
+          : {
+              cashAmountDue: total,
+              collectionMode: "CASH_DUE" as const,
+              collector: merchantDelivery ? ("RIDER" as const) : ("RESTAURANT" as const),
+            }),
       },
       ...(charges.length ? { charges } : {}),
       providerStatus: status,
@@ -473,9 +510,9 @@ function glovoCharges(
   order: Record<string, unknown>,
   connection: IntegrationConnection,
   id: string,
+  currency: string,
 ) {
   const payment = recordValue(order["payment"]);
-  const currency = stringAt(order, "currency") ?? "KES";
   const charges: NonNullable<NormalizedExternalOrder["charges"]> = [];
   const discounts = Array.isArray(payment["discounts"]) ? payment["discounts"] : [];
   discounts.forEach((value, index) => {
@@ -518,10 +555,10 @@ function verifyGlovoWebhook(request: ProviderWebhookRequest) {
   return Boolean(received && constantTimeEqual(received, expected));
 }
 
-function glovoEventType(status: string, payload: Record<string, unknown>) {
+function glovoEventType(status: string) {
   if (status === "RECEIVED") return "ORDER_CREATED" as const;
   if (status === "CANCELLED" || status === "CANCELED") return "ORDER_CANCELLED" as const;
-  if (status === "UPDATE_CART" || Array.isArray(payload["items"])) return "ORDER_UPDATED" as const;
+  if (status === "UPDATE_CART") return "ORDER_UPDATED" as const;
   return "UNKNOWN" as const;
 }
 function glovoOutboundStatus(status: string) {

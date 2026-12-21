@@ -58,6 +58,7 @@ export const uberEatsDefinition: ProviderDefinition = {
     "ORDER_MODIFICATIONS",
   ],
   configurationSchema: {
+    uberOrderApi: { type: "string" },
     externalStoreId: { type: "string" },
     orderChannelId: { type: "string" },
     acceptancePolicy: { type: "string" },
@@ -138,6 +139,9 @@ export function createUberEatsAdapter(
           "Uber webhook is missing its immutable event or resource identifier",
         );
       const eventType = uberEventType(parsed.event_type);
+      const store = stringConfig(request.connection, "externalStoreId");
+      if (store && parsed.meta?.user_id && store !== parsed.meta.user_id)
+        return failure("VALIDATION", "Uber event belongs to another store");
       return {
         ok: true,
         value: {
@@ -199,15 +203,24 @@ export function createUberEatsAdapter(
               runtime,
               context,
               "accept-order",
-              `/v1/delivery/order/${encodeURIComponent(externalOrderId)}/accept`,
+              uberDecisionPath(context, externalOrderId, "accept"),
               accessToken,
               "POST",
-              {
-                ...(input?.estimatedReadyAt
-                  ? { ready_for_pickup_time: input.estimatedReadyAt }
-                  : {}),
-                ...(input?.acceptedBy ? { accepted_by: input.acceptedBy } : {}),
-              },
+              usesPosOrders(context)
+                ? {
+                    reason: input?.acceptedBy
+                      ? `Accepted by ${input.acceptedBy}`
+                      : "Accepted by restaurant",
+                    ...(input?.estimatedReadyAt
+                      ? { pickup_time: Math.floor(Date.parse(input.estimatedReadyAt) / 1000) }
+                      : {}),
+                  }
+                : {
+                    ...(input?.estimatedReadyAt
+                      ? { ready_for_pickup_time: input.estimatedReadyAt }
+                      : {}),
+                    ...(input?.acceptedBy ? { accepted_by: input.acceptedBy } : {}),
+                  },
             ),
           )
         : Promise.resolve(failure("NOT_CONFIGURED", "Uber execution context is required")),
@@ -218,10 +231,17 @@ export function createUberEatsAdapter(
               runtime,
               context,
               "deny-order",
-              `/v1/delivery/order/${encodeURIComponent(externalOrderId)}/deny`,
+              uberDecisionPath(context, externalOrderId, "deny"),
               accessToken,
               "POST",
-              { deny_reason: uberRejectionReason(reason) },
+              usesPosOrders(context)
+                ? {
+                    reason: {
+                      code: posDenyCodes[reason],
+                      explanation: uberRejectionReason(reason).info,
+                    },
+                  }
+                : { deny_reason: uberRejectionReason(reason) },
             ),
           )
         : Promise.resolve(failure("NOT_CONFIGURED", "Uber execution context is required")),
@@ -231,16 +251,18 @@ export function createUberEatsAdapter(
           runtime,
           context,
           "cancel-order",
-          `/v1/delivery/order/${encodeURIComponent(externalOrderId)}/cancel`,
+          uberDecisionPath(context, externalOrderId, "cancel"),
           accessToken,
           "POST",
-          {
-            cancellation_reason: {
-              type: "OTHER",
-              info: reason,
-              client_error_code: "SERAMET_RESTAURANT_CANCELLED",
-            },
-          },
+          usesPosOrders(context)
+            ? { reason: "OTHER", details: reason }
+            : {
+                cancellation_reason: {
+                  type: "OTHER",
+                  info: reason,
+                  client_error_code: "SERAMET_RESTAURANT_CANCELLED",
+                },
+              },
         ),
       ),
     markOrderReady: (externalOrderId, context) =>
@@ -360,6 +382,33 @@ export function createUberEatsAdapter(
   };
 }
 
+// Never replay a decision against another API family on timeout.
+function usesPosOrders(context: ProviderExecutionContext) {
+  return context.connection.configuration["uberOrderApi"] === "EATS_POS";
+}
+
+function uberDecisionPath(
+  context: ProviderExecutionContext,
+  orderId: string,
+  action: "accept" | "deny" | "cancel",
+) {
+  const id = encodeURIComponent(orderId);
+  return usesPosOrders(context)
+    ? `/v1/eats/orders/${id}/${action === "cancel" ? action : action + "_pos_order"}`
+    : `/v1/delivery/order/${id}/${action}`;
+}
+
+const posDenyCodes: Record<Parameters<typeof uberRejectionReason>[0], string> = {
+  ITEM_UNAVAILABLE: "ITEM_AVAILABILITY",
+  STORE_CLOSED: "STORE_CLOSED",
+  ITEM_MAPPING_ERROR: "MISSING_ITEM",
+  PRICE_MISMATCH: "PRICING",
+  INVALID_ORDER: "MISSING_INFO",
+  CAPACITY: "CAPACITY",
+  TECHNICAL_FAILURE: "POS_NOT_READY",
+  OTHER: "OTHER",
+};
+
 async function uberToken(runtime: MarketplaceAdapterRuntime, context: ProviderExecutionContext) {
   return runtime.tokens.getValidToken(context.connection.id, async () => {
     const clientId = context.credentials["clientId"];
@@ -445,6 +494,9 @@ function normalizeUberOrder(
   const cart = arrayAt(order, "cart", "items") ?? arrayAt(order, "items");
   if (!id || !storeId || !cart)
     return Promise.resolve(failure("VALIDATION", "Uber order details are incomplete"));
+  const configured = stringConfig(connection, "externalStoreId");
+  if (configured && configured !== storeId)
+    return Promise.resolve(failure("VALIDATION", "Uber order belongs to another store"));
   // Uber sends every amount in the smallest unit of the order's ISO 4217 currency, so the currency
   // decides how amounts are read. An order without one is refused rather than guessed.
   const currency = stringAt(order, "payment", "charges", "total", "currency_code")?.toUpperCase();

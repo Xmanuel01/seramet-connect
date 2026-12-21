@@ -118,7 +118,8 @@ export type BranchSetupInput = {
   idempotencyKey: string;
   confirmPossibleDuplicate?: boolean;
   id?: string;
-  brandId: string;
+  /** Leave out when the business has one brand: the branch joins it. */
+  brandId?: string;
   code: string;
   name: string;
   timezone: string;
