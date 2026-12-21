@@ -136,10 +136,13 @@ async function execute(
       };
     }
     case "REMOTE_SUSPEND_LOCAL_SELLING": {
-      const state = core.authority.suspend({
-        actorId: `remote:${context.requestedBy}`,
-        reason: context.reason || "Suspended by a manager remotely",
-      });
+      // Through the serial queue, like every other write: never between a sale's steps.
+      const state = await core.queue.run(async () =>
+        core.authority.suspend({
+          actorId: `remote:${context.requestedBy}`,
+          reason: context.reason || "Suspended by a manager remotely",
+        }),
+      );
       return {
         result: "APPLIED",
         code: "LOCAL_SELLING_SUSPENDED",

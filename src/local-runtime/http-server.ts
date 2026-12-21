@@ -520,12 +520,12 @@ const routes: Record<string, Route> = {
   "POST authority/suspend": async (request, _url, body, { core }) => {
     const actor = actorOf(core, request);
     requirePermission(actor, permissions.settingsBranchManage);
+    const reason = String(object(body)["reason"] ?? "");
     return {
       ok: true,
-      authority: core.authority.suspend({
-        actorId: actor.id,
-        reason: String(object(body)["reason"] ?? ""),
-      }),
+      authority: await core.queue.run(async () =>
+        core.authority.suspend({ actorId: actor.id, reason }),
+      ),
     };
   },
 
