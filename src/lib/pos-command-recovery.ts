@@ -137,3 +137,71 @@ export async function preparePosCommand(
   }
   return { pending, payload: copy, resumed: false };
 }
+
+// Commands other than the order drafts above carry no recovery marker, so each send used a new
+// idempotency key. When a send to the branch hub gets no answer, the hub may still have recorded
+// it (a payment, a refund, a drawer movement); a retry with a new key would record it twice. The
+// key of such a send is kept for a while, under a digest of the action and payload only, and an
+// identical retry reuses it, so the hub records the command at most once.
+const unconfirmedPrefix = "seramet.pos.unconfirmed-hub-command.v1:";
+export const UNCONFIRMED_HUB_COMMAND_TTL_MS = 30 * 60_000;
+
+type UnconfirmedHubCommand = { key: string; at: number };
+
+async function unconfirmedStorageKey(scope: string, action: string, payload: unknown) {
+  return `${unconfirmedPrefix}${encodeURIComponent(scope)}:${await digest(action, payload)}`;
+}
+
+/** The key of an identical earlier send whose outcome was never confirmed, if still recent. */
+export async function unconfirmedHubCommandKey(
+  scope: string,
+  action: string,
+  payload: unknown,
+  now = Date.now(),
+): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const storage = await unconfirmedStorageKey(scope, action, payload);
+  try {
+    const raw = window.sessionStorage.getItem(storage);
+    if (!raw) return null;
+    const entry = JSON.parse(raw) as UnconfirmedHubCommand;
+    if (
+      !entry ||
+      typeof entry.key !== "string" ||
+      !/^command:[a-f0-9-]{36}$/i.test(entry.key) ||
+      !Number.isFinite(entry.at) ||
+      now - entry.at > UNCONFIRMED_HUB_COMMAND_TTL_MS
+    ) {
+      window.sessionStorage.removeItem(storage);
+      return null;
+    }
+    return entry.key;
+  } catch {
+    return null;
+  }
+}
+
+export async function rememberUnconfirmedHubCommand(
+  scope: string,
+  action: string,
+  payload: unknown,
+  key: string,
+  now = Date.now(),
+) {
+  if (typeof window === "undefined") return;
+  const storage = await unconfirmedStorageKey(scope, action, payload);
+  try {
+    window.sessionStorage.setItem(storage, JSON.stringify({ key, at: now }));
+  } catch {
+    /* Without storage the retry falls back to a new key, as before. */
+  }
+}
+
+export async function forgetUnconfirmedHubCommand(scope: string, action: string, payload: unknown) {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(await unconfirmedStorageKey(scope, action, payload));
+  } catch {
+    /* Nothing to forget. */
+  }
+}
