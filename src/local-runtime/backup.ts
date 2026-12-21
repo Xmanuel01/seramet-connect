@@ -110,8 +110,46 @@ function removeDatabaseFiles(path: string) {
     rmSync(`${path}${suffix}`, { force: true });
 }
 
+/** The unencrypted image createBackup works on; the name marks it as a leftover to delete. */
+const TEMPORARY_IMAGE = /\.tmp\.sqlite(-wal|-shm|-journal)?$/;
+const PLAIN_SCRATCH = /^(restore|verify)-[0-9a-f-]+\.sqlite(-wal|-shm|-journal)?$/;
+
+/**
+ * Deletes plain database copies a backup, restore or verification left behind when the process
+ * stopped in the middle (their `finally` never ran), and unfinished backup files. With
+ * `scratchOlderThanMs`, restore and verification copies are deleted too once they are that old,
+ * so one still in use by a command line elsewhere is left alone.
+ */
+export function removeBackupLeftovers(
+  directory: string,
+  options: { scratchOlderThanMs?: number } = {},
+) {
+  if (!existsSync(directory)) return 0;
+  let removed = 0;
+  for (const name of readdirSync(directory)) {
+    const path = join(directory, name);
+    let remove =
+      TEMPORARY_IMAGE.test(name) ||
+      (name.startsWith("seramet-local-") && name.endsWith(".partial"));
+    if (!remove && options.scratchOlderThanMs !== undefined && PLAIN_SCRATCH.test(name)) {
+      try {
+        remove = Date.now() - statSync(path).mtimeMs > options.scratchOlderThanMs;
+      } catch {
+        remove = false;
+      }
+    }
+    if (!remove) continue;
+    rmSync(path, { force: true });
+    removed += 1;
+  }
+  return removed;
+}
+
 export async function createBackup(core: LocalCore, reason: string) {
   return core.queue.run(async () => {
+    // Backups are taken one at a time (this queue, and one process holds the instance lock), so
+    // any temporary image already here is a leftover of a backup that never finished.
+    removeBackupLeftovers(core.paths.backups);
     const id = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
     const temporary = join(core.paths.backups, `${id}.tmp.sqlite`);
     try {

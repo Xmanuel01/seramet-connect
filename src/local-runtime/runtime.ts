@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { createBackup } from "@/local-runtime/backup";
+import { createBackup, removeBackupLeftovers } from "@/local-runtime/backup";
 import { BootstrapError, runBootstrap } from "@/local-runtime/bootstrap";
 import type { RuntimeConfig } from "@/local-runtime/config";
 import {
@@ -92,6 +92,9 @@ export async function startRuntime(input: {
     throw error;
   }
   const local = core;
+  // Plain database copies a backup or restore left when the process stopped mid-way.
+  const leftovers = removeBackupLeftovers(input.paths.backups, { scratchOlderThanMs: 3_600_000 });
+  if (leftovers) local.logger.warn("backup.leftovers_removed", { count: leftovers });
   const recovery = (kind: string, detail: Record<string, unknown>) =>
     local.database.run(
       "INSERT INTO local_recovery_log (id, recorded_at, kind, detail_json) VALUES (?,?,?,?)",
