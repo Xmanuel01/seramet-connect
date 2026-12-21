@@ -137,6 +137,11 @@ describe("local command policy", () => {
       { entityType: "state:bills", entityId: "BILL-1" },
       { entityType: "state:bills", entityId: "BILL-2" },
     ]);
+    expect(referencedRecords({ receiptId: "RCT-1", obligationIds: ["KOT-1", "KOT-2"] })).toEqual([
+      { entityType: "state:receipts", entityId: "RCT-1" },
+      { entityType: "state:kitchenPrintObligations", entityId: "KOT-1" },
+      { entityType: "state:kitchenPrintObligations", entityId: "KOT-2" },
+    ]);
     expect(referencedRecords(null)).toEqual([]);
     expect(
       tenderOf(localCommandPolicies["settleInvoice"]!, { input: { paymentMethodId: "cash" } }),
