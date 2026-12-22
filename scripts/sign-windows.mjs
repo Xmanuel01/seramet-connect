@@ -46,6 +46,8 @@ export function signFiles(paths) {
   if (!signingConfigured()) throw new Error("No signing certificate is configured.");
   const tool = signtool();
   const scratch = mkdtempSync(join(tmpdir(), "seramet-sign-"));
+  // Declared here so the finally block can remove the imported certificate.
+  let thumbprint = null;
   try {
     const common = [
       "sign",
@@ -59,7 +61,6 @@ export function signFiles(paths) {
       "Seramet POS Runtime",
     ];
     let identity;
-    let thumbprint = null;
     if (process.env.SERAMET_SIGNING === "pfx") {
       // signtool would need the PFX password on its command line (/p), where any process on the
       // machine can read it. Import the certificate into the current user's store instead, with
