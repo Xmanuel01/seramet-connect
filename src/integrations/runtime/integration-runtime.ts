@@ -230,15 +230,31 @@ export class IntegrationRuntime {
       }
       return { intent: created.intent, replayed: true };
     }
-    const result = await operation(
-      {
-        intent: created.intent,
-        customerPhone: input.customerPhone,
-        customer: input.customer,
-      },
-      connection,
-      context,
-    );
+    let result: Awaited<ReturnType<typeof operation>>;
+    try {
+      result = await operation(
+        {
+          intent: created.intent,
+          customerPhone: input.customerPhone,
+          customer: input.customer,
+        },
+        connection,
+        context,
+      );
+    } catch (error) {
+      // The intent is already saved. Leaving it open would block every retry on this bill.
+      await this.dependencies.transactions.saveState(
+        orchestrator.failIntent(created.state, {
+          tenantId: input.tenantId,
+          intentId: created.intent.id,
+          actor: input.actor,
+          reason: "Provider request did not complete",
+        }),
+        systemActor(input.tenantId, input.branchId, invoice.branch),
+        `Failed ${method.displayName} payment`,
+      );
+      throw error;
+    }
     const next = result.ok
       ? orchestrator.markIntentInitiated(created.state, {
           tenantId: input.tenantId,

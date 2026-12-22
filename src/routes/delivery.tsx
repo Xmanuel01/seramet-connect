@@ -1,3 +1,4 @@
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { DeliveryRiders } from "@/components/app/DeliveryRiders";
@@ -179,6 +180,10 @@ function DeliveryWorkspace() {
   const [toDate, setToDate] = useState("");
   const zoneFor = (order: TransactionOrder) =>
     branchRecords.find((item) => item.id === order.branchId)?.timezone ?? timeZone;
+  // The date filter uses the branch's business day, like the POS and day close: an order at
+  // 3:30 AM before a 4:00 AM cutoff belongs to the previous day.
+  const cutoffFor = (order: TransactionOrder) =>
+    branchCutoffMinutes(branchRecords.find((item) => item.id === order.branchId));
   const setTab = (item: DeliveryTab, focus = "") => {
     setFocusedOrder(focus);
     setRiderFilter(null);
@@ -289,7 +294,11 @@ function DeliveryWorkspace() {
         !riderFilter || (row.rider === riderFilter.name && row.branch === riderFilter.branch),
     )
     .filter((row) => {
-      const date = businessDateForTimestamp(row.orderRecord.createdAt, zoneFor(row.orderRecord), 0);
+      const date = businessDateForTimestamp(
+        row.orderRecord.createdAt,
+        zoneFor(row.orderRecord),
+        cutoffFor(row.orderRecord),
+      );
       return (!fromDate || date >= fromDate) && (!toDate || date <= toDate);
     })
     .filter(
