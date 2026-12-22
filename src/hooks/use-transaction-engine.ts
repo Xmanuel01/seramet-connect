@@ -1251,6 +1251,7 @@ export function useTransactionEngine() {
         throw new UserFacingError(
           "On this till a supervisor approves from Payment Control, signed in as themselves.",
         );
+      const requestScope = scopeKey;
       const send = (expectedRevision: number) =>
         authenticatedFetch("/api/seramet/transactions/mutate", {
           method: "POST",
@@ -1292,6 +1293,11 @@ export function useTransactionEngine() {
                 : (body.message ?? "The approval didn't save. Try again."),
         );
       }
+      // The till moved to another branch or business meanwhile: never install this scope's state there.
+      if (scopeRef.current !== requestScope)
+        throw new UserFacingError(
+          "The decision was saved, but this till has switched branch since.",
+        );
       setState(body.state);
       if (typeof body.revision === "number") {
         setRevision(body.revision);
@@ -1299,7 +1305,7 @@ export function useTransactionEngine() {
       }
       return body.state;
     },
-    [executionModeNow, headers],
+    [executionModeNow, headers, scopeKey],
   );
 
   return {

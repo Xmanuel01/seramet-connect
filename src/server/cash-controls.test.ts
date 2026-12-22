@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ServerActor } from "@/lib/seramet-auth";
-import type { TransactionState } from "@/lib/transaction-engine";
+import {
+  configureTransactionRecordIdNamespace,
+  type TransactionState,
+} from "@/lib/transaction-engine";
 import { filterStateForActor } from "@/lib/transaction-read-filter";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { setConfigurationRepositoryForTests } from "@/platform/repositories/configuration-repository";
@@ -250,6 +253,18 @@ describe("pay-outs a supervisor approves", () => {
     await expect(
       run(supervisor, "decideDrawerPayout", { requestId: request!.id, decision: "APPROVE" }),
     ).rejects.toThrow(/already been decided/);
+  });
+
+  it("names a hub's pay-out request in its installation namespace, so cloud replay matches", async () => {
+    // A hub only sees its branch's requests; cloud replay sees the tenant's. A namespaced id
+    // depends only on the installation's own requests, so both derive the same one.
+    configureTransactionRecordIdNamespace("HUBA");
+    try {
+      stateNow = await payOut(20_000);
+    } finally {
+      configureTransactionRecordIdNamespace(undefined);
+    }
+    expect(stateNow.paymentOperations!.cashRequests![0]!.id).toBe("PAYOUT-HUBA-00001");
   });
 
   it("lets small pay-outs and safe drops through under the limit, and holds larger ones", async () => {

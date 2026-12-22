@@ -1,4 +1,8 @@
-import { normalizeTransactionState, type TransactionState } from "@/lib/transaction-engine";
+import {
+  nextTransactionRecordId,
+  normalizeTransactionState,
+  type TransactionState,
+} from "@/lib/transaction-engine";
 import { cashControls, closingPolicy } from "@/payments/daily-closing";
 import type { DrawerCashMovementRequest } from "@/payments/cash-drawer-selection";
 import { formatMinor } from "@/payments/money";
@@ -85,7 +89,9 @@ export function requestPayout(
     );
   const stamp = new Date().toISOString();
   requests.unshift({
-    id: nextRequestId(requests),
+    // Installation-namespaced on a local hub (PAYOUT-<NS>-00001), so cloud replay of the same
+    // command derives the same id from the tenant-wide history.
+    id: nextTransactionRecordId("PAYOUT", requests),
     tenantId: actor.tenantId,
     branchId: actor.branchId,
     drawerSessionId: movement.drawer.id,
@@ -194,12 +200,4 @@ function pendingRequest(state: TransactionState, actor: Actor, requestId: unknow
 
 function findRequest(state: TransactionState, id: string) {
   return state.paymentOperations!.cashRequests!.find((row) => row.id === id)!;
-}
-
-function nextRequestId(requests: readonly CashPayoutRequest[]) {
-  const highest = requests.reduce((max, row) => {
-    const value = Number(/^PAYOUT-(\d+)$/.exec(row.id)?.[1] ?? 0);
-    return Math.max(max, value);
-  }, 0);
-  return `PAYOUT-${String(highest + 1).padStart(6, "0")}`;
 }

@@ -187,10 +187,10 @@ export function TillCash({
           currency={currency}
           money={money}
           blocked={pending.length > 0}
-          onCount={async (countedMinor, varianceReason) => {
+          onCount={async (countedByCurrency, varianceReason) => {
             const { state: next } = await mutate("closeCashierShift", {
               drawerSessionId: drawer.id,
-              countedByCurrency: { [drawer.baseCurrency]: countedMinor },
+              countedByCurrency,
               ...(varianceReason ? { varianceReason } : {}),
             });
             // The shift is over: do not ask straight away for the next one's float.
@@ -199,7 +199,7 @@ export function TillCash({
             setClosedShift(
               next.paymentOperations?.drawerSessions.find((row) => row.id === drawer.id) ?? {
                 ...drawer,
-                countedCashMinor: countedMinor,
+                countedCashMinor: countedByCurrency[drawer.baseCurrency] ?? 0,
               },
             );
           }}
@@ -628,20 +628,29 @@ function EndShiftDialog({
   currency: string;
   money: (minor: number) => string;
   blocked: boolean;
-  onCount: (countedMinor: number, varianceReason?: string) => Promise<void>;
+  onCount: (countedByCurrency: Record<string, number>, varianceReason?: string) => Promise<void>;
 }) {
-  const [counted, setCounted] = useState("");
+  // The drawer is closed with one count per currency it holds (foreign cash adds a currency).
+  const currencies = Object.keys(drawer.currencyBalances ?? {}).sort();
+  const drawerCurrencies = currencies.length ? currencies : [drawer.baseCurrency || currency];
+  const [counted, setCounted] = useState<Record<string, string>>({});
   const [reason, setReason] = useState("");
   const [askReason, setAskReason] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const countedMinor = amountMinor(counted, currency, true);
+  const countedByCurrency = Object.fromEntries(
+    drawerCurrencies.map((code) => [code, amountMinor(counted[code] ?? "", code, true)]),
+  );
+  const complete = Object.values(countedByCurrency).every((value) => value !== null);
   const submit = async () => {
-    if (countedMinor === null || busy) return;
+    if (!complete || busy) return;
     setBusy(true);
     setError("");
     try {
-      await onCount(countedMinor, askReason ? reason.trim() : undefined);
+      await onCount(
+        countedByCurrency as Record<string, number>,
+        askReason ? reason.trim() : undefined,
+      );
     } catch (cause) {
       const message = reportError(cause, "The shift didn't close. Try again.");
       // The count differs from what the drawer should hold: recount, or say why.
@@ -654,7 +663,7 @@ function EndShiftDialog({
     }
   };
   const close = () => {
-    setCounted("");
+    setCounted({});
     setReason("");
     setAskReason(false);
     setError("");
@@ -668,7 +677,9 @@ function EndShiftDialog({
           <DialogDescription>
             {blind
               ? "Count all the cash in your drawer and enter the total."
-              : `Expected in the drawer: ${money(drawer.expectedCashMinor)}. Count it and enter the total.`}
+              : drawerCurrencies.length > 1
+                ? "Count the cash in each currency and enter the totals."
+                : `Expected in the drawer: ${money(drawer.expectedCashMinor)}. Count it and enter the total.`}
           </DialogDescription>
         </DialogHeader>
         <>
@@ -677,7 +688,14 @@ function EndShiftDialog({
               A pay-out is still waiting for a supervisor. Approve, reject or cancel it first.
             </p>
           )}
-          <AmountField label="Cash counted" value={counted} onChange={setCounted} />
+          {drawerCurrencies.map((code) => (
+            <AmountField
+              key={code}
+              label={drawerCurrencies.length > 1 ? `Cash counted (${code})` : "Cash counted"}
+              value={counted[code] ?? ""}
+              onChange={(value) => setCounted((current) => ({ ...current, [code]: value }))}
+            />
+          ))}
           {askReason && (
             <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
               Why does it differ?
@@ -702,9 +720,7 @@ function EndShiftDialog({
             <Btn
               variant="primary"
               onClick={submit}
-              disabled={
-                blocked || countedMinor === null || busy || (askReason && reason.trim().length < 3)
-              }
+              disabled={blocked || !complete || busy || (askReason && reason.trim().length < 3)}
             >
               {busy ? "Closing…" : "Close shift"}
             </Btn>
