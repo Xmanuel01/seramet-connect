@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { expectFitsViewport } from "./layout-helpers";
 
 const startupUrl = "**/api/seramet/public/device/startup";

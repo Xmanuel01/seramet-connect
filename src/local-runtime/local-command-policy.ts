@@ -53,6 +53,8 @@ export const localCommandPolicies: Readonly<Record<string, LocalCommandPolicy>> 
   // Cash drawer.
   openPaymentDrawer: { workflow: "drawer" },
   recordDrawerCashMovement: { workflow: "drawer", sensitive: true },
+  decideDrawerPayout: { workflow: "drawer", sensitive: true },
+  cancelDrawerPayout: { workflow: "drawer" },
   closeCashierShift: { workflow: "drawer", sensitive: true },
   // Refunds of local cash sales.
   requestRefund: { workflow: "refund", tender: "refund" },
@@ -82,6 +84,7 @@ export const referenceFields: ReadonlyArray<{ path: string[]; entityType: string
   { path: ["wastageId"], entityType: "state:wastageRecords" },
   { path: ["breakageId"], entityType: "state:breakageRecords" },
   { path: ["drawerSessionId"], entityType: "payments:drawerSessions" },
+  { path: ["requestId"], entityType: "payments:cashRequests" },
   { path: ["input", "invoiceId"], entityType: "state:bills" },
   { path: ["input", "orderId"], entityType: "state:orders" },
   { path: ["input", "receiptId"], entityType: "state:receipts" },

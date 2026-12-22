@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 const fixture = JSON.parse(readFileSync(".seramet/e2e-fixture.json", "utf8"));
 test.use({ channel: process.env.SERAMET_E2E_BROWSER_CHANNEL });

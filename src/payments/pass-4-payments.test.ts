@@ -1382,7 +1382,7 @@ class TestTransactionRepository implements TransactionRepository {
   }
 }
 
-function paymentRuntimeFixture() {
+function paymentRuntimeFixture(provider = createTestPaymentProvider()) {
   const platform = createDefaultDemoPlatformState();
   platform.providers.push(testPaymentProviderDefinition);
   platform.connections.push(testConnection());
@@ -1411,7 +1411,7 @@ function paymentRuntimeFixture() {
     {},
     {
       configuration,
-      registry: new ProviderRegistry().register(createTestPaymentProvider()),
+      registry: new ProviderRegistry().register(provider),
       repository: createIntegrationRepository(),
       transactions,
       credentials: new StaticCredentialResolver({
@@ -1552,3 +1552,63 @@ function legacyIntent() {
     updatedAt: new Date().toISOString(),
   };
 }
+
+describe("a payment prompt whose provider call never finished", () => {
+  const promptInput = (idempotencyKey: string) => ({
+    tenantId,
+    branchId,
+    invoiceId: "INV-T-1",
+    paymentMethodId: "payment-test-runtime",
+    amountMinor: kes(2_000),
+    currency,
+    actor,
+    idempotencyKey,
+    operation: "PAYMENT_PROMPT" as const,
+    customerPhone: "254700000001",
+  });
+  const savedIntent = (state: TransactionState, id: string) =>
+    state.paymentOperations!.intents.find((row) => row.id === id)!;
+
+  it("closes the request when the provider call throws, so a retry can go out", async () => {
+    const base = createTestPaymentProvider();
+    let calls = 0;
+    const fixture = paymentRuntimeFixture({
+      ...base,
+      createPaymentPrompt: async (...args) => {
+        calls += 1;
+        if (calls === 1) throw new Error("Network dropped");
+        return base.createPaymentPrompt!(...args);
+      },
+    });
+    const first = fixture.runtime.initiatePayment(promptInput("prompt-1"));
+    await expect(first).rejects.toThrow("Network dropped");
+    const failed = fixture.transactions.state.paymentOperations!.intents[0]!;
+    expect(failed.status).toBe("FAILED");
+    // The till asks for a fresh key once the last attempt failed.
+    const retryKey = `prompt-1:after:${failed.id}`;
+    const retried = await fixture.runtime.initiatePayment(promptInput(retryKey));
+    expect(retried.intent?.status).toBe("AWAITING_CUSTOMER");
+  });
+
+  it("keeps a request with an unknown outcome open, however old", async () => {
+    const fixture = paymentRuntimeFixture();
+    const created = orchestrator.createIntent(fixture.transactions.state, {
+      tenantId,
+      branchId,
+      invoiceIds: ["INV-T-1"],
+      paymentMethodId: "payment-test-runtime",
+      amountRequestedMinor: kes(2_000),
+      currency,
+      createdBy: actor,
+      idempotencyKey: "prompt-in-flight",
+      metadata: { operation: "PAYMENT_PROMPT" },
+    });
+    // Saved before the provider call, then the worker stopped: the prompt may have gone out.
+    const unknown = savedIntent(created.state, created.intent.id);
+    unknown.createdAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    fixture.transactions.state = created.state;
+    const replay = fixture.runtime.initiatePayment(promptInput("prompt-in-flight"));
+    await expect(replay).rejects.toThrow(/Check the previous payment request/);
+    expect(savedIntent(fixture.transactions.state, created.intent.id).status).toBe("PENDING");
+  });
+});

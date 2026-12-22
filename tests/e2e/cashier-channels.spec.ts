@@ -1,6 +1,6 @@
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { expect, test, type Browser, type BrowserContext } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext } from "./fixtures";
 import { fixture } from "./pos-stability-helpers";
 import { expectFitsViewport } from "./layout-helpers";
 import { invoiceDisplayName } from "../../src/lib/invoice-split";

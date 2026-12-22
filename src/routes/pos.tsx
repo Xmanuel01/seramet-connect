@@ -75,6 +75,7 @@ import { SerametPrintService, type OrderForPrint } from "@/lib/seramet-print-ser
 import { bridgeConfigReady } from "@/lib/print-bridge-client-config";
 import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { AddTableDialog } from "@/components/app/AddTableDialog";
+import { TillCash } from "@/components/app/TillCash";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -401,6 +402,7 @@ function POS() {
   const {
     state: transactionState,
     mutate: mutateBackendTransaction,
+    decidePayoutWithSupervisorPin,
     revision: transactionRevision,
     backendStatus,
     pendingSyncCount,
@@ -1670,6 +1672,17 @@ function POS() {
                 Printing off
               </Link>
             )}
+            <TillCash
+              state={transactionState}
+              tenantId={activeTenantId}
+              branchId={branchId}
+              currency={tenant.defaultCurrency}
+              currentUser={currentUser}
+              hasPermission={hasPermission}
+              mutate={(action, payload) => mutateBackendTransaction(action, payload)}
+              decidePayoutWithSupervisorPin={decidePayoutWithSupervisorPin}
+              ready={backendStatus === "synced"}
+            />
             <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
               <Clock className="h-3.5 w-3.5" />
               <PosClock locale={tenant.locale || activeLocale()} timeZone={clockTimeZone} />

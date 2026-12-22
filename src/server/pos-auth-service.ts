@@ -1098,6 +1098,137 @@ export class PosIdentityService {
     };
   }
 
+  /**
+   * A supervisor approving something on another person's till with their own code and PIN:
+   * the same PIN check, lockout and attempt log as signing in, but no session is started.
+   * Returns the approver as an actor of the till's branch, or throws as sign-in does.
+   */
+  async verifyApprover(
+    till: Pick<ServerActor, "tenantId" | "branchId" | "deviceId">,
+    identifier: string,
+    pin: string,
+    networkHash?: string,
+  ): Promise<ServerActor> {
+    const policy = await this.policy(till.tenantId);
+    const scope = { tenantId: till.tenantId, deviceId: till.deviceId ?? null };
+    const normalizedIdentifier = identifier.trim().toLowerCase();
+    const employee = await this.db
+      .prepare(
+        `SELECT u.id,u.name,u.active,u.employment_status,u.effective_from,u.effective_until,
+                c.algorithm,c.algorithm_version,c.iterations,c.salt_base64,c.hash_base64,
+                c.failed_attempts,c.locked_until,c.must_change,b.name AS branch_name
+         FROM users u JOIN user_branches ub
+           ON ub.tenant_id=u.tenant_id AND ub.user_id=u.id AND ub.branch_id=?
+         JOIN branches b ON b.tenant_id=u.tenant_id AND b.id=ub.branch_id
+         LEFT JOIN employee_pin_credentials c ON c.tenant_id=u.tenant_id AND c.user_id=u.id
+         WHERE u.tenant_id=? AND (u.normalized_email=? OR LOWER(u.employee_code)=?) LIMIT 1`,
+      )
+      .bind(till.branchId, till.tenantId, normalizedIdentifier, normalizedIdentifier)
+      .first<Record<string, unknown>>();
+    const valid =
+      employee &&
+      employee["active"] === 1 &&
+      employee["employment_status"] === "ACTIVE" &&
+      !employee["must_change"] &&
+      (!employee["effective_from"] ||
+        Date.parse(String(employee["effective_from"])) <= Date.now()) &&
+      (!employee["effective_until"] ||
+        Date.parse(String(employee["effective_until"])) > Date.now());
+    if (!valid || !employee?.["hash_base64"]) {
+      await derivePin(pin, zeroSalt());
+      await this.recordAttempt(scope, undefined, "FAILURE", "APPROVER_INVALID", networkHash);
+      throw operation("AUTHENTICATION_REQUIRED", 401, "Supervisor code or PIN is incorrect");
+    }
+    const userId = String(employee["id"]);
+    if (employee["locked_until"] && Date.parse(String(employee["locked_until"])) > Date.now()) {
+      await this.recordAttempt(scope, userId, "LOCKED", "TEMPORARY_LOCKOUT", networkHash);
+      throw operation(
+        "AUTHENTICATION_REQUIRED",
+        429,
+        "This supervisor's PIN is temporarily locked",
+      );
+    }
+    const correct = await verifyPin(pin, {
+      algorithm: String(employee["algorithm"]),
+      algorithm_version: Number(employee["algorithm_version"]),
+      iterations: Number(employee["iterations"]),
+      salt_base64: String(employee["salt_base64"]),
+      hash_base64: String(employee["hash_base64"]),
+    });
+    if (!correct) {
+      const failures = Number(employee["failed_attempts"] ?? 0) + 1;
+      const lockedUntil =
+        failures >= policy.maximumFailures
+          ? new Date(Date.now() + policy.lockoutMinutes * 60_000).toISOString()
+          : null;
+      await this.db
+        .prepare(
+          `UPDATE employee_pin_credentials SET failed_attempts=?,locked_until=?
+           WHERE tenant_id=? AND user_id=?`,
+        )
+        .bind(failures, lockedUntil, till.tenantId, userId)
+        .run();
+      if (lockedUntil) await this.credentialsChanged(till.tenantId);
+      await this.recordAttempt(
+        scope,
+        userId,
+        lockedUntil ? "LOCKED" : "FAILURE",
+        "APPROVER_INVALID",
+        networkHash,
+      );
+      throw operation(
+        "AUTHENTICATION_REQUIRED",
+        lockedUntil ? 429 : 401,
+        "Supervisor code or PIN is incorrect",
+      );
+    }
+    const [roles, granted] = await Promise.all([
+      this.db
+        .prepare(
+          `SELECT r.id,r.name FROM user_roles ur JOIN roles r
+             ON r.tenant_id=ur.tenant_id AND r.id=ur.role_id
+           WHERE ur.tenant_id=? AND ur.user_id=? AND r.active=1`,
+        )
+        .bind(till.tenantId, userId)
+        .all<{ id: string; name: string }>(),
+      this.db
+        .prepare(
+          `SELECT DISTINCT rp.permission_code FROM user_roles ur JOIN role_permissions rp
+             ON rp.tenant_id=ur.tenant_id AND rp.role_id=ur.role_id
+           JOIN roles r ON r.tenant_id=ur.tenant_id AND r.id=ur.role_id AND r.active=1
+           WHERE ur.tenant_id=? AND ur.user_id=?`,
+        )
+        .bind(till.tenantId, userId)
+        .all<{ permission_code: string }>(),
+    ]);
+    await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE employee_pin_credentials SET failed_attempts=0,locked_until=NULL
+           WHERE tenant_id=? AND user_id=?`,
+        )
+        .bind(till.tenantId, userId),
+      this.attemptStatement(scope, userId, "SUCCESS", "APPROVER_VERIFIED", networkHash),
+    ]);
+    const branchName = String(employee["branch_name"]);
+    return {
+      id: userId,
+      name: String(employee["name"]),
+      tenantId: till.tenantId,
+      ...(till.deviceId ? { deviceId: till.deviceId } : {}),
+      roleIds: (roles.results ?? []).map((role) => role.id),
+      permissions: (granted.results ?? []).map((row) => row.permission_code),
+      assignedBranchIds: [till.branchId],
+      assignedBranches: [{ id: till.branchId, name: branchName, isPrimary: true }],
+      primaryBranchId: till.branchId,
+      branchScope: { type: "BRANCH", branchId: till.branchId },
+      branchId: till.branchId,
+      branch: branchName,
+      role: roles.results?.[0]?.name ?? "Employee",
+      authLevel: "POS_PIN",
+    };
+  }
+
   async authenticatePosSession(token: string): Promise<ServerActor> {
     const tokenHash = await sha256(token);
     const session = await this.db

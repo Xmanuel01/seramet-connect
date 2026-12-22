@@ -2693,6 +2693,9 @@ export const TransactionEngine = {
     });
     order.status = "SERVED";
     order.updatedAt = stamp;
+    // Same as serving the last station: a delivery-app order is handed over once it is served.
+    if (order.externalSource && !order.externalSource.completedAt)
+      order.externalSource.completedAt = stamp;
     postOrderInventoryConsumption(next, order, user);
     audit(next, {
       actor: user,

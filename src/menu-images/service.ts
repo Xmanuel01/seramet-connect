@@ -1050,10 +1050,10 @@ export async function runMenuImageSearch(
         error = "Pexels API key is not configured";
         continue;
       }
-      // Openverse can exclude the dish when the expanded query also requires
-      // regional and ingredient terms. Keep those terms for ranking instead.
+      // Both indexes can exclude a dish when every regional/ingredient term
+      // must match. Keep those for ranking and preserve edited provider queries.
       const providerQuery =
-        provider === "openverse" &&
+        (provider === "openverse" || provider === "commons") &&
         search.provider === "auto" &&
         search.query === buildPhotoQuery(culinaryItem(item)) &&
         item.name.trim()

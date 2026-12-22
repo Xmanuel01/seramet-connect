@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { randomUUID, randomInt, createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "./fixtures";
 
 test("temporary PIN sign-in stays in credential setup until replacement is acknowledged", async ({
   page,

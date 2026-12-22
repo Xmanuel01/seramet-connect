@@ -294,7 +294,12 @@ export const dataOwnershipMatrix: readonly OwnershipEntry[] = [
   {
     id: "cash-movements",
     module: "Payments",
-    storage: ["state:cashDrawers", "payments:drawerSessions", "payments:cashMovements"],
+    storage: [
+      "state:cashDrawers",
+      "payments:drawerSessions",
+      "payments:cashMovements",
+      "payments:cashRequests",
+    ],
     ownership: "SHARED_EXPLICIT_OWNER",
     writer: "The device whose drawer it is",
     readers: "Cashier, supervisor, finance",
