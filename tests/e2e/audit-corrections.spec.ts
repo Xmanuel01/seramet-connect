@@ -325,7 +325,7 @@ test("delivery links stay client-side and never-built registers lead to the real
     ["/audit-trail", /\/enterprise$/],
     ["/leave", /\/people$/],
     ["/recruitment", /\/people$/],
-    ["/returns", /\/payment-control\?tab=refunds$/],
+    ["/returns", /\/refunds$/],
   ] as const) {
     await page.goto(path);
     await expect(page).toHaveURL(target);
