@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "./fixtures";
 import { createLocalDevelopmentDatabase } from "../../src/server/database/local-development-database";
 import type { ImportPreview } from "../../src/onboarding/types";
 

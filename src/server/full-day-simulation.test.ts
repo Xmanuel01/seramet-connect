@@ -733,14 +733,21 @@ for (const engine of engines) {
 
         // Cash leaves the drawer during the day.
         if (hour === 10) {
+          // The cashier asks; the supervisor approves before the cash leaves the drawer.
           await run(cashier, "recordDrawerCashMovement", {
             drawerSessionId: drawerFor(cashier).id,
             type: "PAID_OUT",
             amountMinor: 120_000,
             reason: "Charcoal and gas",
           });
+          const request = state.paymentOperations!.cashRequests![0]!;
+          expect(request.status).toBe("PENDING");
+          await run(supervisor, "decideDrawerPayout", {
+            requestId: request.id,
+            decision: "APPROVE",
+          });
           ledger.drawers[cashier.id]!.outMinor += 120_000;
-          events.push("10:xx paid out KES 1,200 for charcoal and gas");
+          events.push("10:xx KES 1,200 paid out for charcoal and gas, approved by the supervisor");
         }
         if (hour === 13 || hour === 20) {
           const drawer = ledger.drawers[cashier.id]!;

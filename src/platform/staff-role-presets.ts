@@ -56,6 +56,8 @@ export const staffRolePresets: Record<string, { label: string; permissions: Perm
       p.paymentsCollect,
       p.cashOpen,
       p.cashClose,
+      // Safe drops, and pay-outs that a supervisor approves (closing settings, cash controls).
+      p.cashAdjust,
     ],
   },
   supervisor: {
@@ -80,6 +82,7 @@ export const staffRolePresets: Record<string, { label: string; permissions: Perm
       p.paymentsCollect,
       p.cashOpen,
       p.cashClose,
+      p.cashAdjust,
       p.reconciliationView,
       p.reconciliationManage,
       p.paymentsReconcile,

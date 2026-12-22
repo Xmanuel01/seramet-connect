@@ -41,6 +41,8 @@ const allowed = new Set([
   "tests/e2e/pos-startup.spec.ts",
   "tests/e2e/channel-rider-delivery.spec.ts",
   "tests/e2e/marketplace-policy.spec.ts",
+  // Opens and closes a drawer on the first branch; kept last so earlier journeys start clean.
+  "tests/e2e/till-cash.spec.ts",
 ]);
 if (
   focused.some(

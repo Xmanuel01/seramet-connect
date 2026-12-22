@@ -59,9 +59,80 @@ export type ClosingPolicy = {
   recipientUserIds: string[];
   /** Local time (minutes after midnight) the daily summary goes out; defaults to the day's end. */
   summarySendMinutes?: number;
+  /** How cash is handled at the branch's tills. Read through `cashControls()`. */
+  cashControls?: Partial<CashControls>;
   updatedBy: string;
   updatedAt: string;
 };
+/**
+ * Branch cash handling, set in closing settings. Nothing here has a business default amount.
+ * Defaults are the safe ones: no standard float check, every pay-out by someone who is not a
+ * supervisor needs a supervisor, and blind count on.
+ */
+export type CashControls = {
+  /**
+   * The float every drawer opens with (imprest float). A count that differs needs a reason;
+   * cash above it at the end of the shift goes to the safe.
+   */
+  standardFloatMinor?: number;
+  /**
+   * Paid out and petty cash above this amount, by someone who is not a supervisor, need a
+   * supervisor's approval before the cash leaves the drawer. Unset (or 0): every one does.
+   */
+  payoutApprovalLimitMinor?: number;
+  /** Cashiers count their drawer without seeing the expected cash (on unless switched off). */
+  blindCount: boolean;
+};
+
+export function cashControls(policy: Pick<ClosingPolicy, "cashControls">): CashControls {
+  const set = policy.cashControls ?? {};
+  return {
+    ...(set.standardFloatMinor !== undefined ? { standardFloatMinor: set.standardFloatMinor } : {}),
+    ...(set.payoutApprovalLimitMinor !== undefined
+      ? { payoutApprovalLimitMinor: set.payoutApprovalLimitMinor }
+      : {}),
+    blindCount: set.blindCount ?? true,
+  };
+}
+
+/** A settings change: a number sets an amount, null clears it, undefined keeps it. */
+export type CashControlsInput = {
+  standardFloatMinor?: number | null;
+  payoutApprovalLimitMinor?: number | null;
+  blindCount?: boolean;
+};
+
+function mergeCashControls(
+  prior: Partial<CashControls> | undefined,
+  input: CashControlsInput | undefined,
+): Partial<CashControls> | undefined {
+  if (!input) return prior;
+  const next: Partial<CashControls> = { ...(prior ?? {}) };
+  for (const key of ["standardFloatMinor", "payoutApprovalLimitMinor"] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (value === null) {
+      delete next[key];
+      continue;
+    }
+    assertMinorAmount(value, key === "standardFloatMinor" ? "Standard float" : "Approval limit");
+    if (value < 0)
+      throw new DailyClosingError(
+        key === "standardFloatMinor"
+          ? "The standard float cannot be negative"
+          : "The pay-out approval limit cannot be negative",
+        400,
+      );
+    next[key] = value;
+  }
+  if (input.blindCount !== undefined) {
+    if (typeof input.blindCount !== "boolean")
+      throw new DailyClosingError("Blind count must be on or off", 400);
+    next.blindCount = input.blindCount;
+  }
+  return next;
+}
+
 export type DrawerCount = {
   drawerSessionId: string;
   countedByCurrency: Record<string, number>;
@@ -118,10 +189,39 @@ export function closingStateForReader(
   canReadReports: boolean,
 ): TransactionState {
   if (canReadReports || !state.paymentOperations) return state;
+  // Blind count: someone who may not read reconciliations does not see what an open drawer
+  // should hold, so their count is their own. Closed drawers keep their recorded figures.
+  const blind = new Set(
+    (state.paymentOperations.closingPolicies ?? [])
+      .filter((policy) => cashControls(policy).blindCount)
+      .map((policy) => `${policy.tenantId}:${policy.branchId}`),
+  );
+  const hidden = (drawer: CashDrawerSession) =>
+    drawer.status === "OPEN" &&
+    // A branch without saved settings uses the default: blind count on.
+    (blind.has(`${drawer.tenantId}:${drawer.branchId}`) ||
+      !(state.paymentOperations!.closingPolicies ?? []).some(
+        (policy) => policy.tenantId === drawer.tenantId && policy.branchId === drawer.branchId,
+      ));
   return {
     ...state,
     paymentOperations: {
       ...state.paymentOperations,
+      drawerSessions: state.paymentOperations.drawerSessions.map((drawer) =>
+        hidden(drawer)
+          ? {
+              ...drawer,
+              expectedCashMinor: 0,
+              expectedHidden: true as const,
+              currencyBalances: Object.fromEntries(
+                Object.entries(drawer.currencyBalances).map(([currency, balance]) => [
+                  currency,
+                  { openingFloatMinor: balance.openingFloatMinor, expectedCashMinor: 0 },
+                ]),
+              ),
+            }
+          : drawer,
+      ),
       dayCloses: state.paymentOperations.dayCloses.map((day) => ({
         ...day,
         snapshot: undefined,
@@ -156,6 +256,7 @@ export function configureClosing(
     materialVarianceMinor: number;
     recipientUserIds: string[];
     summarySendMinutes?: number;
+    cashControls?: CashControlsInput;
   },
 ) {
   if (state.tenantId !== actor.tenantId)
@@ -195,7 +296,8 @@ export function configureClosing(
       );
     }
   }
-  // Settings that don't send a send time keep the one already chosen.
+  // Settings that don't send a send time or cash controls keep the ones already chosen.
+  const controls = mergeCashControls(prior.cashControls, input.cashControls);
   const sendMinutes = input.summarySendMinutes ?? prior.summarySendMinutes;
   if (sendMinutes !== undefined) {
     const cutoff = context(actor.tenantId, input.branchId).businessDayCutoffMinutes;
@@ -212,6 +314,7 @@ export function configureClosing(
       materialVarianceMinor: input.materialVarianceMinor,
       recipientUserIds: ids,
       ...(sendMinutes !== undefined ? { summarySendMinutes: sendMinutes } : {}),
+      ...(controls ? { cashControls: controls } : {}),
       updatedBy: actor.id,
       updatedAt: new Date().toISOString(),
     },
@@ -265,6 +368,13 @@ function finalizeDrawer(
   );
   if (!drawer || drawer.status !== "OPEN")
     throw new DailyClosingError("Open drawer was not found in the active branch");
+  const waiting = (state.paymentOperations?.cashRequests ?? []).filter(
+    (request) => request.drawerSessionId === drawer.id && request.status === "PENDING",
+  ).length;
+  if (waiting)
+    throw new DailyClosingError(
+      `${waiting} pay-out request${waiting === 1 ? " is" : "s are"} waiting for a supervisor on this drawer. Approve or reject ${waiting === 1 ? "it" : "them"} first.`,
+    );
   const currencies = Object.keys(drawer.currencyBalances).sort();
   if (currencies.join() !== Object.keys(count.countedByCurrency).sort().join())
     throw new DailyClosingError("Count every drawer currency exactly once");

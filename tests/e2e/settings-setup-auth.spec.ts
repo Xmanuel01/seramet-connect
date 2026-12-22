@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test, type BrowserContext, type Page, type Response } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type Response } from "./fixtures";
 import { createDefaultDemoPlatformState } from "../../src/platform/demo/default-demo-data";
 import { buildModuleAccessProfile } from "../../src/platform/module-access-registry";
 import type { OnboardingWizardState } from "../../src/onboarding/location-currency-types";

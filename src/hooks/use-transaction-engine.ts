@@ -1234,6 +1234,74 @@ export function useTransactionEngine() {
     }
   };
 
+  /**
+   * A supervisor approves or rejects a cashier's pay-out on this till with their own code and
+   * PIN. Cloud tills only: through a branch hub the supervisor approves from Payment Control
+   * on their own sign-in (docs/KNOWN_ISSUES.md KI-401-HUB-SUPERVISOR-PIN).
+   */
+  const decidePayoutWithSupervisorPin = useCallback(
+    async (input: {
+      requestId: string;
+      decision: "APPROVE" | "REJECT";
+      reason?: string;
+      identifier: string;
+      pin: string;
+    }) => {
+      if (executionModeNow !== "CLOUD_ONLY")
+        throw new UserFacingError(
+          "On this till a supervisor approves from Payment Control, signed in as themselves.",
+        );
+      const send = (expectedRevision: number) =>
+        authenticatedFetch("/api/seramet/transactions/mutate", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            action: "decideDrawerPayout",
+            payload: {
+              requestId: input.requestId,
+              decision: input.decision,
+              ...(input.reason ? { reason: input.reason } : {}),
+            },
+            idempotencyKey: `command:${crypto.randomUUID()}`,
+            expectedRevision,
+            approver: { identifier: input.identifier, pin: input.pin },
+          }),
+          signal: AbortSignal.timeout(20_000),
+        });
+      let response = await send(revisionRef.current);
+      type Answer = {
+        state?: TransactionState;
+        revision?: number;
+        message?: string;
+        current?: { revision?: number };
+      };
+      let body = (await response.json().catch(() => ({}))) as Answer;
+      // Another till changed something meanwhile: the request is checked again on the new revision.
+      if (response.status === 409 && typeof body.current?.revision === "number") {
+        response = await send(body.current.revision);
+        body = (await response.json().catch(() => ({}))) as Answer;
+      }
+      if (!response.ok || !body.state) {
+        throw new UserFacingError(
+          response.status === 401
+            ? "Supervisor code or PIN is incorrect."
+            : response.status === 429
+              ? "Too many tries. Wait a few minutes, or approve from Payment Control."
+              : response.status === 403
+                ? "That person can't approve pay-outs."
+                : (body.message ?? "The approval didn't save. Try again."),
+        );
+      }
+      setState(body.state);
+      if (typeof body.revision === "number") {
+        setRevision(body.revision);
+        revisionRef.current = body.revision;
+      }
+      return body.state;
+    },
+    [executionModeNow, headers],
+  );
+
   return {
     state,
     revision,
@@ -1243,6 +1311,7 @@ export function useTransactionEngine() {
     acknowledgePendingPosCommand,
     apply,
     mutate,
+    decidePayoutWithSupervisorPin,
     reset,
     executionMode: executionModeNow,
     hubRole: execution?.role ?? null,

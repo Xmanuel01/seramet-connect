@@ -55,6 +55,13 @@ slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after depl
 - **ROADMAP-398-SERVER-PRICING:** server-side pricing and VAT (TD-011 update), then drop the client `financialOverride` from the simulation so it proves the server's own figures.
 - **ROADMAP-398-NONCASH-REFUND:** after the owner decision on KI-398-NONCASH-REFUND-BLOCKED, add an M-Pesa refund to the simulation.
 
+## Till cash controls follow-ups (#401, 2026-12-22)
+
+- **ROADMAP-401-HUB-PIN:** supervisor code-and-PIN approval on hub-routed tills (KI-401-HUB-SUPERVISOR-PIN).
+- **ROADMAP-401-DROP-PROMPT:** optional branch maximum cash in a drawer. Above it the till prompts a safe drop. Not built: it needs an owner-set amount, which is business policy.
+- **ROADMAP-401-CARRY-FORWARD:** the float is a fixed branch amount (imprest), as the owner chose. Carrying last night's closing cash forward as the next float is not built.
+- **ROADMAP-401-PIN-E2E:** a browser journey for the PIN approval. It needs two signed-in staff in the e2e seed. The API path is covered by `src/server/cash-payout-approval-api.test.ts`.
+
 ## Hybrid programme — #356 (2026-12-18)
 
 See [six-phase architecture and gated migration plan](hybrid/PHASE_1_FOUNDATION.md).

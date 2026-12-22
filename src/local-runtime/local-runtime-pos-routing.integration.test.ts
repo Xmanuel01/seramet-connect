@@ -258,6 +258,8 @@ describe("POS through the branch hub", () => {
 
     // Bills and cash payments; M-Pesa is refused as a business rule, not a lost connection.
     let state = (await client.request<Result>(scope, "GET", "transactions")).state;
+    // What the drawer should hold, kept here: the cashier's own view hides it (blind count).
+    let cashMinor = 500_000;
     for (const [index, orderId] of orders.entries()) {
       const order = state.orders.find((row) => row.id === orderId)!;
       const billed = await run("requestBillWithDraft", {
@@ -287,6 +289,7 @@ describe("POS through the branch hub", () => {
         },
       });
       expect(paid.state.bills.find((row) => row.id === bill.id)!.paymentStatus).toBe("PAID");
+      cashMinor += Math.round(bill.total * 100);
       state = paid.state;
     }
     expect(state.receipts.filter((row) => orders.includes(row.orderId))).toHaveLength(
@@ -304,13 +307,14 @@ describe("POS through the branch hub", () => {
     const drawer = state.paymentOperations!.drawerSessions.find(
       (row) => row.status === "OPEN" && row.employeeId === "user-amina",
     )!;
+    expect(drawer).toMatchObject({ expectedHidden: true, expectedCashMinor: 0 });
     const supervisor = { ...scope, userId: "user-peter" };
     await client.signIn(supervisor, "7391");
     const closed = await client.request<Result>(supervisor, "POST", "transactions/mutate", {
       action: "closeCashierShift",
       payload: {
         drawerSessionId: drawer.id,
-        countedByCurrency: { KES: drawer.currencyBalances.KES!.expectedCashMinor },
+        countedByCurrency: { KES: cashMinor },
       },
       idempotencyKey: `command:${randomUUID()}`,
     });

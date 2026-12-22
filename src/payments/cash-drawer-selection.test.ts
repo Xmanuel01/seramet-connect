@@ -87,18 +87,34 @@ describe("cash in and out of a drawer", () => {
       amountMinor: 8000,
       reason: "Midday safe drop",
     });
+    // A cashier's pay-out and petty cash wait for a supervisor (no approval limit set).
+    const approve = (current: TransactionState) =>
+      applyServerMutation(
+        current,
+        "decideDrawerPayout",
+        {
+          requestId: current.paymentOperations!.cashRequests!.find(
+            (row) => row.status === "PENDING",
+          )!.id,
+          decision: "APPROVE",
+        },
+        supervisor,
+      );
     state = move(state, cashierA, {
       drawerSessionId,
       type: "PAID_OUT",
       amountMinor: 3000,
       reason: "Supplier delivery - charcoal",
     });
+    expect(drawerOf(state, cashierA.id).expectedCashMinor).toBe(7000);
+    state = approve(state);
     state = move(state, cashierA, {
       drawerSessionId,
       type: "PETTY_CASH",
       amountMinor: 1000,
       reason: "Cleaning supplies",
     });
+    state = approve(state);
     // 10,000 float + 5,000 in - 8,000 drop - 3,000 paid out - 1,000 petty cash.
     expect(drawerOf(state, cashierA.id).expectedCashMinor).toBe(3000);
     const recorded = state.paymentOperations!.cashMovements.filter(
@@ -114,6 +130,10 @@ describe("cash in and out of a drawer", () => {
       "Cashier A",
     );
     expect(recorded.find((movement) => movement.type === "PAID_IN")?.approvedBy).toBeUndefined();
+    expect(recorded.find((movement) => movement.type === "PAID_OUT")).toMatchObject({
+      actor: "Cashier A",
+      approvedBy: "Supervisor",
+    });
   });
 
   it("requires a reason, a positive amount, an allowed type and enough cash", () => {

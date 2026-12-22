@@ -64,6 +64,21 @@ with bold off must be switched on per printer by an administrator.
   - Multi-branch days.
   - Non-cash refunds, which are blocked: KI-398-NONCASH-REFUND-BLOCKED.
 
+## PRR-401-TILL-CASH-CONTROLS, 2026-12-22, built and tested, deployment open
+
+- **Owner and issue:** Xmanuel01, [#401](https://github.com/Xmanuel01/seramet-connect/issues/401), in PR [#399](https://github.com/Xmanuel01/seramet-connect/pull/399).
+- **Behaviour change on deploy:** a branch with no pay-out limit set holds every cash paid out and petty cash recorded by someone who is not a supervisor, until a supervisor approves it. Safe drops and cash in are unaffected. Owners can set a limit in Period Close > Branch closing settings > Cash at the tills. Tell branch managers before deployment.
+- **Blind count:** on by default. Cashiers stop seeing an open drawer's expected cash in the till, Payment Control and the closing panel. Supervisors and anyone with reconciliation view still see it.
+- **Start of shift:** a till user who can open a drawer, at a branch with no open drawer for them, is asked to count the float when the till opens. "Not now" lasts for the browser session.
+- **No schema change:** pay-out requests are stored as `payments:cashRequests` authoritative records. Rollback is redeploying the previous Worker version. Requests left `PENDING` are ignored by the old version, but they also stop that drawer's close on the new one, so approve, reject or cancel them before a rollback.
+- **Gate:** exact-candidate CI, then owner promotion under the existing release controls. No synthetic transactions on production.
+- **Post-deploy acceptance:**
+  1. The owner adds "Cash adjust" to existing Cashier and Supervisor roles (KI-401-CASHIER-NO-CASH-ADJUST).
+  2. A cashier starts a shift with the float count.
+  3. They make a real safe drop, then a pay-out approved by a supervisor's PIN.
+  4. They end the shift blind. The supervisor sees the expected cash and the difference.
+- **Not certified:** supervisor PIN on hub-routed tills (KI-401-HUB-SUPERVISOR-PIN), printed receipts for pay-outs.
+
 ## Earlier checkpoints
 
 Authoritative coordination: [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Existing [deployment guide](PRODUCTION_DEPLOYMENT_GUIDE.md), [architecture](PRODUCTION_ARCHITECTURE.md) and [readiness audit](PRODUCTION_READINESS_AUDIT.md) remain historical/reference documents; their schema-16 claims are not current verification.
