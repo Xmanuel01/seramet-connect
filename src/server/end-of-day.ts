@@ -172,7 +172,12 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     const method = methodKey(tx.paymentMethodId);
     if (tx.direction === "REFUND" && !mirroredRefunds.has(tx.id))
       flow(stamp, tx.id, method, tx.amountMinor, "Return");
-    if (tx.direction === "COLLECTION" && methods.get(tx.paymentMethodId)?.category !== "CREDIT")
+    // Gift card, voucher and loyalty redemptions settle a bill from stored value: no money comes in.
+    if (
+      tx.direction === "COLLECTION" &&
+      !tx.metadata["customerValueType"] &&
+      receivesMoney(methods.get(tx.paymentMethodId)?.category)
+    )
       flow(stamp, tx.id, method, tx.amountMinor, "Received");
   }
   for (const allocation of ops?.allocations ?? []) {
@@ -203,7 +208,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     if (
       within(p.timestamp, p.businessDate) &&
       !transactionFor(p) &&
-      methods.get(p.method)?.category !== "CREDIT"
+      receivesMoney(methods.get(p.method)?.category)
     )
       flow(p.timestamp, p.id, methodKey(p.method), amount(p.amount), "Received");
   }
@@ -480,4 +485,9 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       ],
     },
   };
+}
+
+/** Account credit and stored-value redemptions settle bills without money coming in. */
+function receivesMoney(category: string | undefined) {
+  return category !== "CREDIT" && category !== "VOUCHER" && category !== "LOYALTY";
 }

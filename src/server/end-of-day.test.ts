@@ -218,3 +218,33 @@ it("counts a single provider payment allocated across two invoices once, even wi
   ]);
   expect(summary[3].rows).toEqual([["Transfer (WIRE)", 1, { minor: 50000 }]]);
 });
+
+it("keeps gift card and loyalty redemptions out of money received", () => {
+  const state = createEmptyTransactionState("one");
+  const method = {
+    id: "points",
+    code: "PTS",
+    displayName: "Loyalty points",
+    tenantId: "one",
+    category: "LOYALTY" as const,
+    enabled: true,
+  };
+  state.bills.push({ ...bill, status: "PAID", paymentStatus: "PAID", paid: 100 });
+  state.paymentOperations!.transactions.push({
+    id: "redeem",
+    tenantId: "one",
+    branchId: "west",
+    paymentMethodId: "points",
+    direction: "COLLECTION",
+    amountMinor: 10000,
+    unallocatedAmountMinor: 0,
+    currency: "KES",
+    status: "CONFIRMED",
+    occurredAt: stamp,
+    createdAt: stamp,
+    createdBy: "operator",
+    metadata: { customerValueType: "LOYALTY", customerValueId: "card" },
+  });
+  const summary = endOfDay(state, { ...scope, methods: [method] }).sections.Summary;
+  expect(summary[3].totals).toEqual([["Total", 0, { minor: 0 }]]);
+});
