@@ -378,7 +378,7 @@ function assertSameOrigin(request: Request, env: SerametEnv) {
     throw new ServerOperationError("PERMISSION_DENIED", 403, "Cross-origin request denied");
 }
 
-async function hashNetworkSignal(request: Request) {
+export async function hashNetworkSignal(request: Request) {
   const value =
     request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for") ?? "unknown";
   return digest(value.split(",")[0]!.trim());

@@ -44,6 +44,7 @@ export class DatabaseRateLimiter {
 export const sensitiveRateLimits = {
   paymentInitiation: { bucket: "payment-initiation", limit: 30, windowSeconds: 60 },
   refund: { bucket: "refund", limit: 10, windowSeconds: 60 },
+  approverPin: { bucket: "approver-pin", limit: 10, windowSeconds: 15 * 60 },
   configuration: { bucket: "configuration", limit: 20, windowSeconds: 60 },
   fileImport: { bucket: "file-import", limit: 5, windowSeconds: 300 },
   webhook: { bucket: "webhook", limit: 240, windowSeconds: 60 },

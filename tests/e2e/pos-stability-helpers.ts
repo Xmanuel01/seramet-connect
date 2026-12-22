@@ -1,5 +1,5 @@
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "./fixtures";
 export const fixture = JSON.parse(readFileSync(".seramet/e2e-fixture.json", "utf8"));
 export async function openCashier(context: BrowserContext, page: Page) {
   await context.route("**/api/seramet/**", (route) =>
