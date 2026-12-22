@@ -41,9 +41,9 @@ const allowed = new Set([
   "tests/e2e/pos-startup.spec.ts",
   "tests/e2e/channel-rider-delivery.spec.ts",
   "tests/e2e/marketplace-policy.spec.ts",
-  // Opens and closes a drawer on the first branch; kept last so earlier journeys start clean.
-  "tests/e2e/till-cash.spec.ts",
 ]);
+// Needs a branch with no open drawer (the start-of-shift prompt), so it runs on a fresh seed.
+const tillCash = "tests/e2e/till-cash.spec.ts";
 if (
   focused.some(
     (suite) =>
@@ -54,6 +54,7 @@ if (
       suite !== guestReview &&
       !activatedStaff.includes(suite) &&
       suite !== operational &&
+      suite !== tillCash &&
       suite !== "tests/e2e/pos-session-soak.spec.ts",
   )
 )
@@ -82,6 +83,8 @@ else {
   // Activation changes branch-wide routing. Keep missing-route baseline tests isolated.
   run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
   run(["exec", "playwright", "test", ...activatedStaff], env);
+  run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
+  run(["exec", "playwright", "test", tillCash], env);
 }
 
 function run(args, environment) {
