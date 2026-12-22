@@ -13,6 +13,14 @@
 - **Owner action:** existing businesses, Ngong included, need "Cash adjust" added to their Cashier and Supervisor roles in Settings > Roles. Not done: it changes live permissions and needs the owner's go-ahead.
 - **Acceptance:** `src/server/cash-controls.test.ts` "gives the standard cashier role cash adjust so safe drops can be recorded". After deployment, a Ngong cashier records a safe drop from the till's Cash button.
 
+### KI-401-PHONE-DIALOG-OFFSCREEN
+
+- **Status:** high, fixed in PR #399, not deployed. Reported by the owner on 2026-12-22 with an iPhone screenshot of Menu > Add item.
+- **Cause:** the phone bottom-sheet rule (`src/styles.css`, `.seramet-dialog-content` in the 767px media block) cancels the desktop centring with `translate: none` next to `transform: none`. The production minifier (Tailwind's `optimize`, lightningcss) drops `translate: none` in that combination. The built `styles-*.css` on `36a701b0` has no translate reset, so `translate-x-[-50%] translate-y-[-50%]` stays applied. Development builds keep the line, so it never showed locally.
+- **Impact:** every dialog on a phone opened half off the left edge and raised by half its height. Seen on Add menu item; it affects all dialogs, including the new till cash dialogs.
+- **Fix:** the rule also resets Tailwind's `--tw-translate-x`/`--tw-translate-y` to 0, which the minifier keeps.
+- **Acceptance:** `src/styles.mobile-dialog.test.ts` runs the real Tailwind compile and minify and fails on the old rule. A production build renders the dialog full width on the bottom edge at 390px. After deployment: Menu > Add item on an iPhone opens as a full-width bottom sheet.
+
 ### KI-401-HUB-SUPERVISOR-PIN
 
 - **Status:** medium, open (limitation of the #401 work).
