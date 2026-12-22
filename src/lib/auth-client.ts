@@ -139,6 +139,8 @@ const interactiveSignInKey = "seramet.session.interactive-sign-in";
 
 export function markInteractiveSignIn() {
   window.sessionStorage.setItem(interactiveSignInKey, "1");
+  // A cloud sign-in in this tab replaces an earlier hub PIN check.
+  window.sessionStorage.removeItem(hubPinSignInKey);
 }
 
 export function hasInteractiveSignIn() {
@@ -157,6 +159,72 @@ export function markHubPinSignIn() {
 
 export function hasHubPinSignIn() {
   return typeof window !== "undefined" && window.sessionStorage.getItem(hubPinSignInKey) === "1";
+}
+
+/** The hub PIN session of this tab is over; the tab is back to having no sign-in of its own. */
+export function clearHubPinSignIn() {
+  if (typeof window !== "undefined") window.sessionStorage?.removeItem(hubPinSignInKey);
+}
+
+/**
+ * This tab's only sign-in is a hub PIN check. The browser may still hold a cloud session cookie
+ * from whoever last signed in to the cloud on this till, possibly someone else, so the tab must
+ * not use it: the person at the till signs in to the cloud themselves.
+ */
+export function hasHubPinSignInOnly() {
+  return hasHubPinSignIn() && !hasInteractiveSignIn();
+}
+
+/** A cloud request refused in the browser because the tab holds only a hub PIN sign-in. */
+export class CloudSignInRequiredError extends TypeError {
+  constructor() {
+    // A TypeError, like a fetch that could not reach the server: screens treat it as no cloud.
+    super("Signed in on the branch hub only. Sign in to Seramet to use the cloud.");
+    this.name = "CloudSignInRequiredError";
+  }
+}
+
+/** A request to this site's cloud API that acts as the signed-in person (not a public route). */
+export function isCloudApiRequest(input: RequestInfo | URL, origin: string) {
+  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  let url: URL;
+  try {
+    url = new URL(raw, origin);
+  } catch {
+    return false;
+  }
+  return (
+    url.origin === origin &&
+    url.pathname.startsWith("/api/seramet/") &&
+    !url.pathname.startsWith("/api/seramet/public/")
+  );
+}
+
+type FetchHost = {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  location: { origin: string };
+};
+
+/**
+ * While the tab holds only a hub PIN sign-in, refuse every request to the cloud API, so the
+ * browser's cloud cookie never acts in the tab (many screens call `fetch` directly). Public
+ * routes stay open, so sign-in and sign-out still work. The hub itself is another origin and is
+ * not affected. Tabs without a hub PIN sign-in are untouched. Returns the uninstaller.
+ */
+export function installHubPinCloudGuard(host?: FetchHost) {
+  const target: FetchHost | undefined =
+    host ?? (typeof window === "undefined" ? undefined : window);
+  if (!target) return () => undefined;
+  const original = target.fetch;
+  const guarded: FetchHost["fetch"] = (input, init) => {
+    if (hasHubPinSignInOnly() && isCloudApiRequest(input, target.location.origin))
+      return Promise.reject(new CloudSignInRequiredError());
+    return original.call(target, input, init);
+  };
+  target.fetch = guarded;
+  return () => {
+    if (target.fetch === guarded) target.fetch = original;
+  };
 }
 
 export function clearInteractiveSignIn() {

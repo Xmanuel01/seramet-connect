@@ -137,11 +137,13 @@ export class AuthorityService {
   }
 
   /**
-   * Phase 4: takes the epoch the cloud issued for this installation (docs/hybrid/phase-4/
-   * TRANSACTION_AUTHORITY_MODEL.md). The cloud's epoch replaces any local one; a lower or equal
-   * epoch than one already used here is refused, so an old grant can never be replayed.
+   * Phase 4: stores the epoch the cloud issued for this installation (docs/hybrid/phase-4/
+   * TRANSACTION_AUTHORITY_MODEL.md), durably and before confirming it, but without selling: the
+   * cloud keeps the branch until the confirmation hands it over, so the installation stays SHADOW
+   * with the token until `activateCloudEpoch`. The cloud's epoch replaces any local one; a lower or
+   * equal epoch than one already used here is refused, so an old grant can never be replayed.
    */
-  adoptCloudEpoch(input: { epoch: number; fencingToken: string; grantedAt: string }) {
+  receiveCloudEpoch(input: { epoch: number; fencingToken: string; grantedAt: string }) {
     if (this.config.environment === "production")
       throw new AuthorityError(
         403,
@@ -172,7 +174,7 @@ export class AuthorityService {
       this.database.run(
         `INSERT INTO local_authority (id, mode, epoch, fencing_token, granted_by, granted_at, reason,
            updated_at, source, cloud_confirmed, handover_requested)
-         VALUES (1,'LOCAL_AUTHORITY',?,?,'cloud',?,?,?,'CLOUD',0,0)
+         VALUES (1,'SHADOW',?,?,'cloud',?,?,?,'CLOUD',0,0)
          ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, epoch=excluded.epoch,
            fencing_token=excluded.fencing_token, granted_by=excluded.granted_by,
            granted_at=excluded.granted_at, reason=excluded.reason, updated_at=excluded.updated_at,
@@ -180,15 +182,15 @@ export class AuthorityService {
         input.epoch,
         input.fencingToken,
         input.grantedAt,
-        "Granted by the cloud",
+        "Granted by the cloud, awaiting confirmation",
         stamp,
       );
       this.database.run(
         "INSERT INTO local_authority_history (epoch, mode, actor_id, reason, recorded_at) VALUES (?,?,?,?,?)",
         input.epoch,
-        "LOCAL_AUTHORITY",
+        "SHADOW",
         "cloud",
-        "Cloud lease adopted",
+        "Cloud lease received",
         stamp,
       );
       return this.current();
@@ -200,6 +202,43 @@ export class AuthorityService {
       "UPDATE local_authority SET cloud_confirmed=1 WHERE id=1 AND epoch=? AND source='CLOUD'",
       epoch,
     );
+  }
+
+  /**
+   * Starts selling under a received cloud epoch, once the cloud has handed the branch over (its
+   * confirmation succeeded, or its view shows the branch LOCAL at this epoch). Only a received
+   * epoch (SHADOW with its token, no handover asked) moves; anything else is left as it is.
+   */
+  activateCloudEpoch(epoch: number) {
+    const state = this.current();
+    if (
+      state.source !== "CLOUD" ||
+      state.epoch !== epoch ||
+      state.mode !== "SHADOW" ||
+      !state.fencingToken ||
+      state.handoverRequested
+    )
+      return state;
+    const stamp = new Date().toISOString();
+    return this.database.write(() => {
+      this.database.run(
+        `UPDATE local_authority SET mode='LOCAL_AUTHORITY', cloud_confirmed=1,
+           reason='Granted by the cloud', updated_at=?
+         WHERE id=1 AND epoch=? AND source='CLOUD' AND mode='SHADOW' AND handover_requested=0
+           AND fencing_token IS NOT NULL`,
+        stamp,
+        epoch,
+      );
+      this.database.run(
+        "INSERT INTO local_authority_history (epoch, mode, actor_id, reason, recorded_at) VALUES (?,?,?,?,?)",
+        epoch,
+        "LOCAL_AUTHORITY",
+        "cloud",
+        "Cloud lease confirmed",
+        stamp,
+      );
+      return this.current();
+    });
   }
 
   /**

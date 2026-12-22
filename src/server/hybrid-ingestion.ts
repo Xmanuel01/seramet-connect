@@ -14,9 +14,12 @@ import { sha256Hex } from "@/hybrid/domain-events";
 import {
   compareFingerprints,
   fingerprintedChanges,
+  repricedOrderLines,
   type FingerprintDifference,
   type FingerprintedChange,
+  type RepricedLine,
 } from "@/hybrid/business-fingerprint";
+import { parseMajorAmount } from "@/payments/money";
 import {
   classifyConflict,
   conflictTypeForReplayError,
@@ -53,8 +56,11 @@ import { branchAuthority, commandAuthority, inboxStatement } from "@/server/hybr
  *  5. Dependencies: a command naming a record held for review waits with it (BLOCKED).
  *  6. People: the cloud rebuilds the actor from its own staff, branch assignment and roles.
  *  7. Replay: the shared business rules run in the cloud under the till's clock, identifier
- *     stream and record namespace, with the cloud's own prices and configuration. The till's
- *     amounts are never imported.
+ *     stream and record namespace, with the cloud's own configuration. An order line keeps the
+ *     unit price the till charged (carried in the command, as for any sale); totals, payments,
+ *     stock and everything else are recomputed by the cloud's rules, never imported. A till price
+ *     that differs from the cloud's current catalogue price (a menu price changed during the
+ *     outage) is accepted and noted in the audit log (HYBRID_OFFLINE_PRICE_DIFFERENCE).
  *  8. Divergence: the business fingerprints of what the replay changed must equal what the till
  *     recorded, or nothing is written and the command is held for review.
  *  9. Commit: business records, events, the ingestion record, record ownership and the upload
@@ -228,6 +234,88 @@ function primaryDomain(command: Pick<LocalCommandSubmission, "action" | "changes
   );
   if (financial) return domainOfEntity(financial.entityType);
   return domainOfWorkflow(localCommandPolicies[command.action]?.workflow);
+}
+
+/** A replayed line whose till price differs from the cloud's current catalogue price. */
+export type PriceDifference = {
+  orderId: string;
+  lineId: string;
+  productId: string;
+  item: string;
+  tillPriceMinor: number;
+  cloudPriceMinor: number;
+  currency: string;
+};
+
+function onlinePriceMinor(payloadJson: unknown) {
+  if (typeof payloadJson !== "string") return undefined;
+  try {
+    const online = (JSON.parse(payloadJson) as Record<string, unknown> | null)?.[
+      "onlinePriceMinor"
+    ];
+    return typeof online === "number" && Number.isSafeInteger(online) && online >= 0
+      ? online
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The lines a till charged at a price that is neither the branch's current catalogue price nor
+ * the item's online price, typically because the menu price changed in the cloud during the
+ * outage. Only noted: the sale stands at the till's price. Items not in the catalogue are not
+ * compared.
+ */
+export async function catalogueDifferences(
+  db: D1Database,
+  device: Pick<SyncDeviceContext, "tenantId" | "branchId">,
+  lines: readonly RepricedLine[],
+): Promise<PriceDifference[]> {
+  if (!lines.length) return [];
+  const rows = await db
+    .prepare(
+      `SELECT m.id, m.currency, COALESCE(bs.selling_price_minor, m.selling_price_minor) AS price_minor,
+              m.payload_json
+       FROM menu_catalog_items m
+       LEFT JOIN menu_item_branch_settings bs ON bs.tenant_id = m.tenant_id
+         AND bs.menu_item_id = m.id AND bs.branch_id = ?
+       WHERE m.tenant_id = ? AND m.id IN (SELECT value FROM json_each(CAST(? AS TEXT)))`,
+    )
+    .bind(
+      device.branchId,
+      device.tenantId,
+      JSON.stringify([...new Set(lines.map((line) => line.productId))]),
+    )
+    .all<{ id: string; currency: string; price_minor: number | null; payload_json: unknown }>();
+  const byId = new Map((rows.results ?? []).map((row) => [row.id, row]));
+  const differences: PriceDifference[] = [];
+  for (const line of lines) {
+    const item = byId.get(line.productId);
+    if (!item || item.price_minor === null) continue;
+    let tillPriceMinor: number;
+    try {
+      tillPriceMinor = parseMajorAmount(line.unitPrice, item.currency);
+    } catch {
+      continue;
+    }
+    const cloudPriceMinor = Number(item.price_minor);
+    if (
+      tillPriceMinor === cloudPriceMinor ||
+      tillPriceMinor === onlinePriceMinor(item.payload_json)
+    )
+      continue;
+    differences.push({
+      orderId: line.orderId,
+      lineId: line.lineId,
+      productId: line.productId,
+      item: line.name.slice(0, 120),
+      tillPriceMinor,
+      cloudPriceMinor,
+      currency: item.currency,
+    });
+  }
+  return differences;
 }
 
 export class IngestionService {
@@ -486,6 +574,7 @@ export class IngestionService {
       command.namespaceEpoch ?? 0,
     );
     let cloudChanges: FingerprintedChange[] = [];
+    let priceDifferences: PriceDifference[] = [];
     try {
       const result = await this.repository.commitMutation({
         actor,
@@ -504,6 +593,14 @@ export class IngestionService {
           cloudChanges = await fingerprintedChanges(before, after);
           const differences = compareFingerprints(command.changes, cloudChanges);
           if (differences.length) throw new DivergenceError(differences);
+          // The replay kept the till's line prices (they are part of what was compared above);
+          // note any that the cloud's catalogue no longer agrees with.
+          // A note never blocks the sale: if the catalogue cannot be read, nothing is noted.
+          priceDifferences = await catalogueDifferences(
+            this.db,
+            this.device,
+            repricedOrderLines(before, after),
+          ).catch(() => []);
         },
         // A fenced command a reviewer chose to accept is written as the online system would
         // write it, so it is refused if another installation holds the branch now.
@@ -519,8 +616,22 @@ export class IngestionService {
             }),
         additionalStatements: async (db, commit) =>
           options.mode === "ingest"
-            ? this.acceptStatements(db, command, commit.newRevision, commit.stamp, cloudChanges)
-            : this.retryStatements(db, command, commit.newRevision, commit.stamp, cloudChanges),
+            ? this.acceptStatements(
+                db,
+                command,
+                commit.newRevision,
+                commit.stamp,
+                cloudChanges,
+                priceDifferences,
+              )
+            : this.retryStatements(
+                db,
+                command,
+                commit.newRevision,
+                commit.stamp,
+                cloudChanges,
+                priceDifferences,
+              ),
       });
       return { kind: "accepted", revision: result.revision, duplicate: result.duplicate };
     } catch (error) {
@@ -567,6 +678,7 @@ export class IngestionService {
     revision: number,
     stamp: string,
     changes: FingerprintedChange[],
+    priceDifferences: PriceDifference[],
   ) {
     const statements: D1PreparedStatement[] = [
       db
@@ -594,6 +706,7 @@ export class IngestionService {
           stamp,
         ),
       ...this.ownershipStatements(db, command, changes),
+      ...this.priceDifferenceStatements(db, command, priceDifferences, stamp),
       this.advance(command.uploadSequence, stamp),
     ];
     return Promise.resolve(statements);
@@ -605,6 +718,7 @@ export class IngestionService {
     revision: number,
     stamp: string,
     changes: FingerprintedChange[],
+    priceDifferences: PriceDifference[],
   ) {
     return Promise.resolve([
       db
@@ -620,7 +734,37 @@ export class IngestionService {
         )
         .bind(this.device.tenantId, this.device.deviceId, command.uploadSequence),
       ...this.ownershipStatements(db, command, changes),
+      ...this.priceDifferenceStatements(db, command, priceDifferences, stamp),
     ]);
+  }
+
+  /** One audit record per command that sold lines at a price the catalogue no longer has. */
+  private priceDifferenceStatements(
+    db: D1Database,
+    command: LocalCommandSubmission,
+    differences: PriceDifference[],
+    stamp: string,
+  ) {
+    if (!differences.length) return [];
+    return [
+      auditStatement(db, {
+        tenantId: this.device.tenantId,
+        branchId: this.device.branchId,
+        actorId: `sync-device:${this.device.deviceId}`,
+        deviceId: this.device.hardwareDeviceId,
+        action: "HYBRID_OFFLINE_PRICE_DIFFERENCE",
+        entityId: command.commandId,
+        reason: "Sold on the till at a price that differs from the cloud's current menu price",
+        metadata: {
+          uploadSequence: command.uploadSequence,
+          authorityEpoch: command.authorityEpoch,
+          action: command.action,
+          lines: differences.slice(0, 50),
+          lineCount: differences.length,
+        },
+        stamp,
+      }),
+    ];
   }
 
   private ownershipStatements(

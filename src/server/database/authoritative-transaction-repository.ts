@@ -4365,7 +4365,8 @@ type TransactionGuard = import("@/lib/seramet-repository").TransactionGuard;
  * Who a commit is for, as far as hybrid branch authority is concerned (Phase 4).
  * - interactive: staff using the online system (and the browser offline queue);
  * - system: the cloud's own integrations and workers (provider webhooks, scheduled jobs);
- * - hybrid-holder: an installation's command replayed or delegated under its authority epoch.
+ * - hybrid-holder: an installation's command replayed or delegated under its authority epoch,
+ *   which must be confirmed (the branch LOCAL at it) or closed with the command within its bound.
  */
 export type HybridWriter =
   | { kind: "interactive" }
@@ -4464,7 +4465,10 @@ function hybridWriterGuard(
       AND EXISTS (SELECT 1 FROM hybrid_authority_epochs he
         WHERE he.tenant_id = ? AND he.branch_id = ? AND he.epoch = CAST(? AS INTEGER)
           AND he.device_id = ?
-          AND (he.status = 'ACTIVE' OR he.accept_through_sequence >= CAST(? AS INTEGER)))`,
+          AND ((he.status = 'ACTIVE' AND EXISTS (SELECT 1 FROM hybrid_branch_authority hb
+                  WHERE hb.tenant_id = he.tenant_id AND hb.branch_id = he.branch_id
+                    AND hb.mode = 'LOCAL' AND hb.device_id = he.device_id AND hb.epoch = he.epoch))
+            OR he.accept_through_sequence >= CAST(? AS INTEGER)))`,
     bindings: [
       tenantId,
       branches,
