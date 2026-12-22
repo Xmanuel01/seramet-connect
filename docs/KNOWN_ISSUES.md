@@ -392,6 +392,21 @@ Read-only counts on the linked deployment: three configured and three disabled U
 This is historical evidence, not a new test. No events were replayed. No production Uber app secret names were observed in the Worker secret list; sandbox names are present, not proof of valid credentials.
 The store policy now permits manager review and explicit selection of the Eats POS decision endpoints. Existing connections retain their API until deliberately changed. Confirm approved scopes, webhook key and version, map an isolated store's menu, then verify fresh accept/deny/cancel and closing per [PRR-380](PRODUCTION_READINESS.md#prr-380-provider-acceptance). No live activation.
 
+#### KI-289-pending-allocation | 2026-12-21 | medium, open
+
+Owner: payments engineering, [#289](https://github.com/Xmanuel01/seramet-connect/issues/289).
+On `47967d91`, using the mixed-shift fixture in `src/finance/full-day-simulation.test.ts`,
+replace the second order's settlement with `applyConfiguredPayment` using the M-Pesa method,
+invoice ID, exact amount in minor units and a unique manual reference, without provider evidence.
+The migrated SQLite repository aborts with `PAYMENT_NOT_CONFIRMED`. The wallet path
+(`src/lib/seramet-repository.ts:1121`) creates an UNVERIFIED transaction with allocations
+(`src/payments/payment-orchestrator.ts:1794`), which migration 0032 correctly prohibits.
+This blocks persistence of that pending operation; it is not evidence of a lost live sale.
+The regular invoice screen uses `settleInvoice` for cashier-confirmed references, which passed.
+Pending references are not confirmed payments. Check offline and provider callers on disposable
+PostgreSQL before changing this contract. Accept only explicit rejection before persistence or
+durable pending evidence with zero allocation until verified, then exactly one allocation on replay.
+
 #### KI-380-payments-and-delivery
 
 2026-12-20, high, candidate in review; external acceptance blocked. Owner: Xmanuel01, [#380](https://github.com/Xmanuel01/seramet-connect/issues/380), [#289](https://github.com/Xmanuel01/seramet-connect/issues/289). Base `2b24ae6c`: `src/server/settings-configuration-service.ts:221` did not persist provider linkage on new methods. `src/integrations/payments/daraja/adapter.ts:328` substituted checkout IDs for receipts; `src/integrations/runtime/integration-runtime.ts:733,2913` queried across branches and could leave a prompt open if a till notification came first. Risk: wrong payment evidence or blocked close. The branch adds authorized setup, scoped queries, validation, reciprocal receipt matching and closing evidence. No Daraja or Glovo connections were present in the aggregate read. Neither can be signed off without approved test credentials, webhook delivery and independent reconciliation. See PRR-380 for acceptance steps. The transaction reader here is Daraja C2B/STK, not phone SMS access. No automatic retry of uncertain financial actions.

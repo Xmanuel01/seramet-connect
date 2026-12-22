@@ -143,6 +143,14 @@ Branch `feature/hybrid-phase-3-local-runtime`. Details:
   80 MiB). Bound the heap or the working set. Acceptance: below 150 MB after a busy shift.
 - **TD-370-WORKING-SET** — open, medium. Every command loads the branch working state (same as
   cloud); commit p95 grows from about 22 to 60 ms over 300 open orders. Acceptance: flat latency.
+  Update 2026-12-21, [#289](https://github.com/Xmanuel01/seramet-connect/issues/289),
+  owner: transaction engineering, base `47967d91`. Two local runs with 300 **settled**
+  orders also slowed; without concurrent type checking, first vs last 25 averaged
+  39 vs 690 ms per whole order (not per request). Risk: slower late-shift checkouts.
+  Profile `src/server/database/authoritative-transaction-repository.ts:463` including
+  stable revision reads and persistence on disposable PostgreSQL; the SQLite timings
+  alone do not establish a production cause. Preserve the same ledger and retry checks.
+  See [shift evidence and reproduction](PRODUCTION_READINESS.md#prr-289-mixed-shift).
 - **TD-370-ENGINE-MONEY** — open, medium (cloud-wide). The engine computes money as numbers in major
   units with rounding helpers. Move to integer minor units with parity tests.
 - **TD-370-DOCUMENT-NUMBERS** — open / owner decision, medium. Customer-facing numbers are the

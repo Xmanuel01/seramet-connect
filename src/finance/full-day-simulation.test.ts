@@ -262,6 +262,243 @@ function tradeOn(date: string) {
   businessDate = date;
 }
 
+// Opt in to a larger disposable shift without slowing down normal CI.
+const enduranceSize = Number(process.env.SERAMET_ENDURANCE_ORDERS ?? 0);
+it.runIf(process.env.SERAMET_ENDURANCE_ORDERS !== undefined)(
+  "reconciles a mixed-payment shift from order through close",
+  async () => {
+    expect(Number.isSafeInteger(enduranceSize) && enduranceSize > 0 && enduranceSize <= 1000).toBe(
+      true,
+    );
+    for (const [id, category, displayName] of [
+      ["mpesa", "DIGITAL_WALLET", "M-Pesa"],
+      ["card", "CARD", "Card"],
+      ["bank", "BANK_TRANSFER", "Bank transfer"],
+    ] as const) {
+      const method = {
+        id,
+        tenantId,
+        code: id.toUpperCase(),
+        category,
+        displayName,
+        enabled: true,
+        requiresReference: true,
+        supportsSplit: true,
+        settlementAccountId: "clearing",
+        clearingAccountId: "clearing",
+        receivableAccountId: "receivable",
+        metadata: {},
+      };
+      await db
+        .prepare(
+          "INSERT INTO payment_methods (tenant_id,id,code,category,active,payload_json) VALUES (?,?,?,?,1,?)",
+        )
+        .bind(tenantId, id, method.code, category, JSON.stringify(method))
+        .run();
+    }
+    await hydrateSeededTenantsForTests(db, {});
+    const start = performance.now();
+    const float = 500_000;
+    const drawerSessionId = await openDrawer(float);
+    const mix = [
+      "cash",
+      "mpesa",
+      "card",
+      "cash",
+      "mpesa",
+      "bank",
+      "mpesa",
+      "cash",
+      "mpesa",
+      "split",
+    ] as const;
+    const expected = { cash: 0, mpesa: 0, card: 0, bank: 0 };
+    const counts = { ...expected };
+    const times: number[] = [];
+    const stageMs = { kitchen: [] as number[], invoice: [] as number[], payment: [] as number[] };
+    const expectedBills = new Map<string, number>();
+    let replays = 0;
+    let total = 0;
+    for (let i = 0; i < enduranceSize; i++) {
+      const t = performance.now();
+      const customer = "Guest " + i;
+      const quantity = 1 + (i % 3);
+      const unitPrice = 250 + ((i * 7) % 17) * 50;
+      const amount = quantity * unitPrice * 100;
+      total += amount;
+      const draft = {
+        tenantId,
+        branchId,
+        branch: branchId,
+        businessDate,
+        customer,
+        channel: i % 2 ? "TAKEAWAY" : "DINE_IN",
+        cashier: actor.id,
+        lines: [
+          {
+            id: "line-" + i,
+            productId: "meal-" + unitPrice,
+            name: "Meal " + unitPrice,
+            category: "Mains",
+            quantity,
+            unitPrice,
+            productionStation: "MAIN KITCHEN",
+          },
+        ],
+      };
+      const kitchen = await run("upsertAndSendKitchen", { draft });
+      const sent = performance.now();
+      stageMs.kitchen.push(sent - t);
+      const orderId = kitchen.state.orders.find((o) => o.customer === customer)!.id;
+      const invoiced = await run("prepareInvoiceForPayment", { orderId });
+      stageMs.invoice.push(performance.now() - sent);
+      const bill = invoiced.state.bills.find((b) => b.orderIds.includes(orderId))!;
+      expect(Math.round(bill.total * 100)).toBe(amount);
+      expectedBills.set(bill.id, amount);
+      const method = mix[i % mix.length]!;
+      const legs: [keyof typeof expected, number][] =
+        method === "split"
+          ? [
+              ["cash", amount / 2],
+              ["mpesa", amount / 2],
+            ]
+          : [[method, amount]];
+      for (const [paymentMethodId, amountMinor] of legs) {
+        expected[paymentMethodId] += amountMinor;
+        counts[paymentMethodId]++;
+        const payload = {
+          input: {
+            tenantId,
+            invoiceId: bill.id,
+            paymentMethodId,
+            amount: amountMinor / 100 + (method === "cash" ? 50 : 0),
+            cashier: actor.name,
+            reference: "TEST" + String(i).padStart(6, "0") + paymentMethodId,
+          },
+        };
+        const paymentStart = performance.now();
+        const paid = await run("settleInvoice", payload).catch((error) => {
+          console.error("Checkout failed at", i + 1, paymentMethodId);
+          throw error;
+        });
+        expect(paid.duplicate).toBe(false);
+        stageMs.payment.push(performance.now() - paymentStart);
+        if (i % 11 === 0) {
+          const duplicate = await repo.commitMutation({
+            actor,
+            action: "settleInvoice",
+            payload,
+            idempotencyKey: "day-command-" + command,
+            requestHash: "day-hash-" + command,
+            correlationId: "retry-" + command,
+          });
+          expect(duplicate.duplicate).toBe(true);
+          replays++;
+        }
+      }
+      times.push(performance.now() - t);
+      if ((i + 1) % 25 === 0)
+        console.log("Completed", i + 1, "orders in", Math.round(performance.now() - start), "ms");
+    }
+    const closeStart = performance.now();
+    await run("closeBusinessDay", {
+      businessDate,
+      confirmed: true,
+      drawerCounts: [{ drawerSessionId, countedByCurrency: { KES: float + expected.cash } }],
+    });
+    const closeMs = performance.now() - closeStart;
+    const state = await new D1AuthoritativeTransactionRepository(db).loadState(tenantId);
+    const ops = state.paymentOperations!;
+    const close = ops.dayCloses[0]!;
+    const snapshot = close.snapshot!;
+    const actual = { cash: 0, mpesa: 0, card: 0, bank: 0 };
+    const recordedCounts = { ...actual };
+    for (const tx of ops.transactions) {
+      const key = tx.paymentMethodId as keyof typeof actual;
+      actual[key] += tx.amountMinor;
+      recordedCounts[key]++;
+    }
+    console.log(
+      JSON.stringify({
+        elapsedMs: performance.now() - start,
+        closeMs,
+        stageP95Ms: Object.fromEntries(
+          Object.entries(stageMs).map(([name, samples]) => [
+            name,
+            samples.sort((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1],
+          ]),
+        ),
+        total,
+        actual,
+        recordedCounts,
+        replays,
+        orders: state.orders.length,
+        invoices: state.bills.length,
+        receipts: state.receipts.length,
+        transactions: ops.transactions.length,
+        drawer: ops.drawerSessions[0]?.currencyBalances.KES,
+        close: close.status,
+        invoiced: snapshot.invoicedMinor,
+        first25Ms: times.slice(0, 25).reduce((a, b) => a + b, 0),
+        last25Ms: times.slice(-25).reduce((a, b) => a + b, 0),
+      }),
+    );
+    expect(actual).toEqual(expected);
+    expect(recordedCounts).toEqual(counts);
+    expect(ops.transactions).toHaveLength(Object.values(counts).reduce((a, b) => a + b, 0));
+    expect(ops.allocations).toHaveLength(ops.transactions.length);
+    expect(state.orders).toHaveLength(enduranceSize);
+    expect(state.receipts).toHaveLength(enduranceSize);
+    expect(ops.drawerSessions[0]!.currencyBalances.KES!.varianceMinor).toBe(0);
+    expect(expectedBills.size).toBe(enduranceSize);
+    const posted = await db
+      .prepare(
+        `
+      SELECT i.id, i.total_minor, i.paid_minor, SUM(a.amount_minor) AS allocated
+      FROM invoices i
+      JOIN payment_allocations a ON a.tenant_id=i.tenant_id AND a.invoice_id=i.id
+      JOIN payment_transactions p ON p.tenant_id=a.tenant_id AND p.id=a.payment_transaction_id
+      WHERE i.tenant_id=? AND i.branch_id=? AND i.business_date=?
+        AND p.status IN ('CONFIRMED','MANUALLY_CONFIRMED')
+      GROUP BY i.id, i.total_minor, i.paid_minor
+    `,
+      )
+      .bind(tenantId, branchId, businessDate)
+      .all<{ id: string; total_minor: number; paid_minor: number; allocated: number }>();
+    if (!posted.results) throw new Error("Invoice verification returned no result set");
+    expect(posted.results).toHaveLength(enduranceSize);
+    for (const row of posted.results) {
+      const due = expectedBills.get(row.id);
+      expect([row.total_minor, row.paid_minor, row.allocated]).toEqual([due, due, due]);
+    }
+    const receiptCounts = await db
+      .prepare(
+        "SELECT COUNT(*) AS issued, COUNT(DISTINCT invoice_id) AS bills, COUNT(DISTINCT receipt_number) AS numbers FROM receipts WHERE tenant_id=? AND branch_id=?",
+      )
+      .bind(tenantId, branchId)
+      .first();
+    expect(receiptCounts).toMatchObject({
+      issued: enduranceSize,
+      bills: enduranceSize,
+      numbers: enduranceSize,
+    });
+    expect(state.bills).toHaveLength(enduranceSize);
+    expect(new Set(state.receipts.map((r) => r.invoiceId)).size).toBe(enduranceSize);
+    expect(state.bills.every((b) => b.paymentStatus === "PAID")).toBe(true);
+    expect(close.status).toBe("CLOSED");
+    expect(snapshot.invoicedMinor).toBe(total);
+    expect(snapshot.dailyReport!.outstandingInvoices).toHaveLength(0);
+    expect(ops.drawerSessions[0]!.currencyBalances.KES!.expectedCashMinor).toBe(
+      float + expected.cash,
+    );
+    expect(await accountMinor("receivable")).toBe(0);
+    expect(await accountMinor("revenue")).toBe(-total);
+    expect(await accountMinor("drawer-cash")).toBe(expected.cash);
+    expect(await accountMinor("clearing")).toBe(total - expected.cash);
+  },
+  3600000,
+);
+
 describe("a full trading day", () => {
   afterEach(() => vi.useRealTimers());
 
