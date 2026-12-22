@@ -353,6 +353,12 @@ function PaymentControlWorkspace() {
   };
 
   const openDrawers = drawers.filter((drawer) => drawer.status === "OPEN");
+  const pendingPayouts = (state.paymentOperations?.cashRequests ?? []).filter(
+    (request) =>
+      request.status === "PENDING" &&
+      request.branchId === branchId &&
+      openDrawers.some((drawer) => drawer.id === request.drawerSessionId),
+  );
   const cashMoveDrawer =
     openDrawers.find((drawer) => drawer.id === cashMoveDrawerId) ??
     openDrawers.find((drawer) => drawer.employeeId === currentUser.id) ??
@@ -381,8 +387,19 @@ function PaymentControlWorkspace() {
       amountMinor: cashMoveAmountMinor,
       reason: cashMoveReason.trim(),
     })
-      .then(() => {
-        setNotice(`${cashMoveLabels[cashMoveType]} recorded.`);
+      .then(({ state: next }) => {
+        const held = (next.paymentOperations?.cashRequests ?? []).some(
+          (request) =>
+            request.status === "PENDING" &&
+            request.drawerSessionId === cashMoveDrawer.id &&
+            request.requestedById === currentUser.id &&
+            request.amountMinor === cashMoveAmountMinor,
+        );
+        setNotice(
+          held
+            ? "Waiting for a supervisor to approve. Don't hand over the cash yet."
+            : `${cashMoveLabels[cashMoveType]} recorded.`,
+        );
         setCashMoveAmount("");
         setCashMoveReason("");
       })
@@ -858,7 +875,7 @@ function PaymentControlWorkspace() {
                 value={manualReason}
                 onChange={(event) => setManualReason(event.target.value)}
                 className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
-                placeholder="Reason for approving a difference"
+                placeholder="Reason for approving a difference or rejecting a pay-out"
               />
               <Btn
                 variant="primary"
@@ -920,6 +937,59 @@ function PaymentControlWorkspace() {
               )}
             </div>
             <div className="grid gap-3">
+              {pendingPayouts.length > 0 && (
+                <div className="grid gap-2 rounded-lg border border-warning/40 bg-warning-soft p-3">
+                  <div className="text-[13px] font-semibold">Waiting for approval</div>
+                  {pendingPayouts.map((request) => (
+                    <div
+                      key={request.id}
+                      className="grid gap-2 md:grid-cols-[minmax(0,1fr)_auto] md:items-center"
+                    >
+                      <div className="text-[12px]">
+                        <span className="font-semibold">
+                          {request.type === "PETTY_CASH" ? "Petty cash" : "Pay out"}{" "}
+                          {formatMinor(request.amountMinor, request.currency)}
+                        </span>{" "}
+                        · {request.reason} · asked by {request.requestedBy}
+                      </div>
+                      <div className="flex gap-2">
+                        <Btn
+                          variant="primary"
+                          onClick={() =>
+                            runMutation("Pay-out approved.", "decideDrawerPayout", {
+                              requestId: request.id,
+                              decision: "APPROVE",
+                            })
+                          }
+                          disabled={
+                            !hasPermission(permissions.reconciliationApprove) ||
+                            request.requestedById === currentUser.id
+                          }
+                        >
+                          Approve
+                        </Btn>
+                        <Btn
+                          variant="danger"
+                          onClick={() =>
+                            runMutation("Pay-out rejected.", "decideDrawerPayout", {
+                              requestId: request.id,
+                              decision: "REJECT",
+                              reason: manualReason.trim(),
+                            })
+                          }
+                          disabled={
+                            !hasPermission(permissions.reconciliationApprove) ||
+                            manualReason.trim().length < 3
+                          }
+                          title="Write the reason in the reason box first"
+                        >
+                          Reject
+                        </Btn>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {drawers.map((drawer) => (
                 <div key={drawer.id} className="rounded-lg border border-border p-3">
                   <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-center">
@@ -961,7 +1031,9 @@ function PaymentControlWorkspace() {
                         <div className="flex items-center justify-between gap-2 text-[12px]">
                           <span className="font-semibold">{currencyCode}</span>
                           <span className="num font-semibold">
-                            Expected {formatMinor(balance.expectedCashMinor, currencyCode)}
+                            {drawer.expectedHidden
+                              ? "Expected: counted blind"
+                              : `Expected ${formatMinor(balance.expectedCashMinor, currencyCode)}`}
                           </span>
                         </div>
                         {drawer.status === "OPEN" ? (

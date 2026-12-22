@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 import { openCashier, recordTrace } from "./pos-stability-helpers";
 
 test("15 real minutes online have no unexpected navigation, remount or idle replay", async ({

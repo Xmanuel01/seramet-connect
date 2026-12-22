@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 import { openCashier, recordTrace } from "./pos-stability-helpers";
 
 test("transient authentication/focus storms retain POS mount, inputs and deep link", async ({

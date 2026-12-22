@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 import { randomUUID } from "node:crypto";
 import { fixture, openCashier } from "./pos-stability-helpers";
 import type { TransactionState } from "../../src/lib/transaction-engine";

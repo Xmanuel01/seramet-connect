@@ -286,6 +286,8 @@ export const mutationPermission: Record<string, PermissionCode> = {
   openPaymentDrawer: permissions.cashOpen,
   closePaymentDrawer: permissions.cashClose,
   recordDrawerCashMovement: permissions.cashAdjust,
+  decideDrawerPayout: permissions.reconciliationApprove,
+  cancelDrawerPayout: permissions.cashAdjust,
   approveDrawerVariance: permissions.cashAdjust,
   importBankTransactions: permissions.reconciliationManage,
   importSettlementBatches: permissions.settlementsImport,
