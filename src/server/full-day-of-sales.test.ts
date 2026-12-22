@@ -11,6 +11,9 @@ import {
 } from "@/server/database/sqlite-test-adapter";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import { businessDateForTimestamp } from "@/lib/business-date";
+import { tradingHours } from "@/finance/end-of-day";
+import { endOfDay } from "./end-of-day";
+import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
 // A whole trading day at one branch, through the same server commands the till, kitchen
 // screen, Invoices, Payments and Period Close send: open the drawer, take dine-in, takeaway
@@ -24,6 +27,22 @@ let businessDate = "";
 let command = 0;
 const tenantId = `day-${randomUUID()}`;
 const branchId = "day-branch";
+
+function summary(state: TransactionState, title: string) {
+  const report = endOfDay(state, {
+    tenantId,
+    branchId,
+    branch: branchId,
+    businessDate,
+    ...tradingHours(businessDate, 240),
+    cutoff: 240,
+    currency: "KES",
+    timeZone: "Africa/Nairobi",
+    methods: getConfigurationRepository().listPaymentMethods(tenantId, false),
+    users: new Map([[cashier.id, cashier.name]]),
+  });
+  return report.sections.Summary.find((section) => section.title === title)!;
+}
 
 const base = {
   tenantId,
@@ -336,6 +355,30 @@ describe("a full day of sales", () => {
     expect(day.snapshot!.invoicedMinor).toBe(sold);
     expect(day.snapshot!.settledMinor).toBe(sold);
     expect(day.snapshot!.collectedMinor).toBe(sold);
+    const persisted = await repo.loadState(tenantId);
+    expect(summary(persisted, "Sales summary").rows[0]).toEqual([
+      "Total sales (gross)",
+      { minor: sold },
+    ]);
+    expect(summary(persisted, "Sales per category").totals?.[0]).toEqual([
+      "Total",
+      12,
+      { minor: sold },
+    ]);
+    const sales = summary(persisted, "Sales per payment method");
+    expect(sales.columns).toEqual(["Payment method", "Transactions", "Amount"]);
+    expect(sales.rows).toEqual([
+      ["Cash", 2, { minor: minor(cashTaken) }],
+      ["M-Pesa", 2, { minor: minor(dineInBill.total + 1000) }],
+      ["Card", 1, { minor: minor(deliveryBill.total) }],
+    ]);
+    expect(sales.totals?.[0]).toEqual(["Total sales", 5, { minor: sold }]);
+    expect(summary(persisted, "Payments received (money in)").totals).toEqual([
+      ["Total", 5, { minor: sold }],
+    ]);
+    expect(summary(persisted, "Payments made (money out)").totals).toEqual([
+      ["Total", 1, { minor: 50000 }],
+    ]);
     expect(day.snapshot!.cashVarianceMinor).toBe(0);
     const tenders = Object.fromEntries(
       day.snapshot!.tenders.map((row) => [row.method, row.amountMinor]),
@@ -429,6 +472,10 @@ describe("the end of the day when things go wrong", () => {
     )!;
     expect(day.status).toBe("CLOSED");
     expect(day.snapshot).toMatchObject({ refundsMinor: 80_000, cashVarianceMinor: 0 });
+    expect(summary(state, "Sales summary").rows[2]).toEqual(["Total net sales", { minor: 80000 }]);
+    expect(summary(state, "Payments made (money out)").totals).toEqual([
+      ["Total", 1, { minor: 80000 }],
+    ]);
   });
 
   it("lets a supervisor close a day where two cashiers each took cash", async () => {
@@ -518,6 +565,11 @@ describe("voids, split bills, merged bills and late-night sales", () => {
     // One guest paying does not mark the whole table's order paid.
     expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PARTIALLY_PAID");
     state = await settle(second!.id, "mpesa", second!.total, "QHT4K2LM9Z");
+    expect(summary(state, "Sales per category").totals?.[0]).toEqual([
+      "Total",
+      3,
+      { minor: minor(invoice.total) },
+    ]);
     expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
 
     const day = await closeDay();

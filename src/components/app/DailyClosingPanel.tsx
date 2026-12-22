@@ -1,4 +1,5 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
+import { EndOfDayReport } from "@/components/app/EndOfDayReport";
 import { useEffect, useRef, useState } from "react";
 import { Download, RefreshCcw, ShieldCheck } from "lucide-react";
 import { Btn, Status } from "@/components/app/ui";
@@ -85,6 +86,7 @@ export function DailyClosingPanel({
   const cutoff = branchCutoffMinutes(branch);
   const [currentDate, setCurrentDate] = useState("");
   const [contextRefresh, setContextRefresh] = useState(0);
+  const [showReport, setShowReport] = useState(false);
   const policy = closingPolicy(state, activeTenantId, branchId);
   const [localDate, setDate] = useState("");
   const date = selectedBusinessDate ?? localDate;
@@ -442,6 +444,15 @@ export function DailyClosingPanel({
             className="rounded-md border p-2"
           />
         </label>
+        {hasPermission(permissions.reconciliationView) && (
+          <Btn
+            aria-expanded={showReport}
+            disabled={!date || !currentDate}
+            onClick={() => setShowReport((value) => !value)}
+          >
+            End of day report
+          </Btn>
+        )}
         <Btn
           variant="primary"
           disabled={unavailable || closed || !hasPermission(permissions.reconciliationApprove)}
@@ -478,6 +489,14 @@ export function DailyClosingPanel({
           </div>
         ))}
       </div>
+      {showReport && date && currentDate && hasPermission(permissions.reconciliationView) && (
+        <EndOfDayReport
+          key={[activeTenantId, branchId, date, zone, cutoff, contextRefresh, closed].join(":")}
+          date={date}
+          cutoff={cutoff}
+          zone={zone}
+        />
+      )}
       {mpesa && <MpesaDaySummaryView summary={mpesa} />}
       {policy.mode === "SUPERVISOR_DAILY_CLOSE" && openDrawerCount > 1 && (
         <p className="text-sm text-muted-foreground">

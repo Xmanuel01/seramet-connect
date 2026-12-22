@@ -15,10 +15,37 @@ const auth = "https://127.0.0.1:54329";
 const run = Date.now().toString(36);
 const owner = {
   name: "Amina Otieno",
-  email: `owner-${run}@journey.example.test`,
+  email: process.env.SERAMET_JOURNEY_OWNER_EMAIL || `owner-${run}@journey.example.test`,
   password: `Journey-${run}-Pass!9`,
   restaurant: `Journey Grill ${run}`,
 };
+// Vite can fail to serve the client entry on a cold secondary context. Retry
+// only that initial GET, before entering credentials or submitting anything.
+async function loginScreen(page: Page, path: string) {
+  const errors: string[] = [];
+  const onError = (error: Error) => errors.push(error.message);
+  page.on("pageerror", onError);
+  try {
+    await page.goto(path);
+    const ready =
+      path === "/pos-login"
+        ? page.getByLabel("Email or employee code")
+        : page.getByRole("button", { name: "Sign in", exact: true });
+    try {
+      await expect(ready).toBeEnabled({ timeout: 10000 });
+    } catch (error) {
+      if (
+        !errors.some((message) => message.includes("Failed to fetch dynamically imported module"))
+      )
+        throw error;
+      console.warn("Retrying cold login screen after client entry load failure");
+      await page.reload();
+      await expect(ready).toBeEnabled();
+    }
+  } finally {
+    page.off("pageerror", onError);
+  }
+}
 let step = 0;
 async function shot(page: Page, name: string) {
   step += 1;
@@ -75,7 +102,7 @@ const pinReplaced: Record<keyof typeof staff, boolean> = {
 /** Staff code + PIN on the POS keypad; replaces a temporary PIN on first sign-in. */
 async function staffSignIn(page: Page, who: keyof typeof staff) {
   const signIn = async (pin: string) => {
-    await page.goto("/pos-login");
+    await loginScreen(page, "/pos-login");
     await page.getByLabel("Email or employee code").fill(codes[who]);
     for (const digit of pin) await page.getByRole("button", { name: digit, exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -103,7 +130,7 @@ async function staffSignIn(page: Page, who: keyof typeof staff) {
 }
 
 async function ownerSignIn(page: Page) {
-  await page.goto("/login?account=1");
+  await loginScreen(page, "/login?account=1");
   await page.getByLabel("Email", { exact: true }).fill(owner.email);
   await page.getByLabel("Password", { exact: true }).fill(owner.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -112,7 +139,8 @@ async function ownerSignIn(page: Page) {
 
 async function setupDevices(page: Page) {
   await page.goto("/seramet-setup");
-  await page.getByRole("button", { name: /^Printers & devices/ }).click();
+  await page.getByRole("button", { name: /Kitchen and printing$/ }).click();
+  await page.getByRole("tab", { name: "Printers and devices", exact: true }).click();
   await expect(page.getByRole("button", { name: "Register device", exact: true })).toBeVisible();
 }
 
@@ -191,6 +219,7 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     const kitchenMode = page.getByRole("combobox", { name: /How do orders reach the kitchen/ });
     await expect(kitchenMode).toHaveValue("KDS_ONLY");
     await kitchenMode.selectOption({ label: "Kitchen screens" });
+    await page.getByRole("checkbox", { name: "Enable Bar screen" }).check();
     await shot(page, "onboarding-stations");
     await next(page, "Your first menu items");
     for (const item of menu) {
@@ -278,6 +307,17 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
   const kitchen = await (
     await browser.newContext({ viewport: { width: 1280, height: 900 } })
   ).newPage();
+  kitchen.on("pageerror", (error) =>
+    console.warn("Kitchen client error:", error.name, error.message.split("http")[0]),
+  );
+  kitchen.on("requestfailed", (request) => {
+    if (request.resourceType() === "script")
+      console.warn(
+        "Kitchen script load failed:",
+        new URL(request.url()).pathname,
+        request.failure()?.errorText,
+      );
+  });
 
   await test.step("4. Kitchen tablet is activated and the chef signs in", async () => {
     await ownerSignIn(kitchen);
@@ -351,8 +391,29 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     await shot(kitchen, "kitchen-screen-only");
   });
 
-  await test.step("6b. Owner adds a kitchen printer and connects the print bridge", async () => {
+  await test.step("Owner serves the drink on the enabled Bar screen", async () => {
     await ownerSignIn(page);
+    await page.goto("/bar");
+    const drink = page
+      .getByRole("row")
+      .filter({ hasText: orders.takeaway! })
+      .filter({ hasText: "Passion Juice" });
+    await expect(drink).toBeVisible();
+    await shot(page, "bar-order");
+    for (const action of ["Start", "Mark ready", "Mark served"]) {
+      await drink.getByRole("button", { name: action, exact: true }).click();
+    }
+    await expect(drink).toHaveCount(0);
+    await expect
+      .poll(
+        async () =>
+          (await state(page)).orders
+            .find((o) => o.id === orders.takeaway)
+            ?.lines.find((l) => l.productionStation === "BAR")?.productionStatus,
+      )
+      .toBe("SERVED");
+  });
+  await test.step("6b. Owner adds a kitchen printer and connects the print bridge", async () => {
     await page.goto("/seramet-printers");
     await page.getByRole("button", { name: "Add printer", exact: true }).click();
     await page.getByLabel("Name", { exact: true }).fill("Kitchen printer");
@@ -464,20 +525,27 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     // Kitchen tickets also printed on the kitchen printer (Kitchen screens and printers).
     const tickets = Buffer.concat(printed).toString("latin1");
     // Only orders placed after the printer was added print; the first went to screens only.
-    expect(tickets).toContain(orders.dineIn!);
-    expect(tickets).toContain(orders.delivery!);
-    expect(tickets).not.toContain(orders.takeaway!);
+    const printedNumbers = Array.from(tickets.matchAll(/ORDER #(\d+)\b/g), (match) => match[1]);
+    const ticketNumber = (id: string) => id.replace(/^ORD-/, "");
+    expect(printedNumbers.sort()).toEqual(
+      [orders.dineIn!, orders.delivery!].map(ticketNumber).sort(),
+    );
+    expect(printedNumbers).not.toContain(ticketNumber(orders.takeaway!));
   });
 
   const settle = async (orderId: string, method: string, reference?: string) => {
     await page.goto("/pos");
     await page.getByRole("button", { name: /^Orders/ }).click();
+    await page.getByRole("button", { name: /^All orders \(/ }).click();
     await page.getByRole("button", { name: new RegExp(`^${orderId}`) }).click();
     await page.getByRole("button", { name: /^Bill / }).click();
     await page
       .getByRole("dialog", { name: `Bill ${orderId}`, exact: true })
       .getByRole("button", { name: "Don't print bill", exact: true })
       .click();
+    await expect
+      .poll(async () => (await state(page)).bills.some((row) => row.orderIds.includes(orderId)))
+      .toBe(true);
     await page.goto("/invoices");
     const bill = (await state(page)).bills.find((row) => row.orderIds.includes(orderId))!;
     await page
@@ -487,14 +555,19 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
       .click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: method, exact: true }).click();
-    await page.getByLabel("Amount", { exact: true }).fill(bill.total.toFixed(2));
+    await expect(dialog.getByLabel("Amount", { exact: true })).toHaveValue(String(bill.total));
+    if (method === "Cash")
+      await dialog.getByLabel("Cash received", { exact: true }).fill(bill.total.toFixed(2));
     if (reference)
       await dialog
         .getByLabel(/reference|code|transaction|approval/i)
         .first()
         .fill(reference);
     await dialog.getByRole("button", { name: "Settle invoice", exact: true }).click();
-    await expect(page.getByText("Settlement recorded", { exact: true })).toBeVisible();
+    const recorded = page.getByRole("dialog", { name: "Settlement recorded" });
+    await expect(recorded).toBeVisible();
+    await recorded.getByRole("button", { name: "Do not print", exact: true }).click();
+    expect((await state(page)).bills.find((row) => row.id === bill.id)?.paymentStatus).toBe("PAID");
     return bill.total;
   };
 
@@ -509,7 +582,13 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
   await test.step("9. Supervisor counts the drawer and closes the business day", async () => {
     await staffSignIn(page, "supervisor");
     await page.goto("/payment-control");
+    const managementReads: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/seramet/management/control-centre")
+        managementReads.push(request.method());
+    });
     await page.getByRole("button", { name: "Daily closing", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).first().click();
     const drawer = (await state(page)).paymentOperations!.drawerSessions.find(
       (row) => row.status === "OPEN",
     )!;
@@ -528,6 +607,26 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     const total = Math.round((takings.cash! + takings.mpesa! + takings.card!) * 100);
     expect(day.snapshot!.invoicedMinor).toBe(total);
     expect(day.snapshot!.settledMinor).toBe(total);
+    expect(day.snapshot!.collectedMinor).toBe(total);
+    expect(day.snapshot!.cashVarianceMinor).toBe(0);
+    await page.getByRole("button", { name: "End of day report" }).click();
+    const trading = page.getByRole("region", { name: "End of day report" });
+    await expect(trading.getByRole("table", { name: "Sales summary" })).toBeVisible();
+    expect(managementReads).toEqual([]);
+    const tenders = trading.getByRole("table", { name: "Sales per payment method" });
+    await expect(tenders.getByRole("columnheader", { name: "Transactions" })).toBeVisible();
+    for (const method of ["Cash", "M-Pesa", "Card"]) {
+      await expect(
+        tenders.getByRole("row").filter({ hasText: method }).locator("td").nth(1),
+      ).toHaveText("1");
+    }
+    const excel = page.waitForEvent("download");
+    await trading.getByRole("button", { name: "Export Excel" }).click();
+    await (await excel).saveAs(resolve(evidence, "trading.xlsx"));
+    await shot(page, "trading-report");
+    await trading.getByRole("tab", { name: "Shifts" }).click();
+    await expect(trading.getByRole("table", { name: "Cashier shifts" })).toBeVisible();
+    await shot(page, "cashier-shifts");
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download PDF", exact: true }).click();
     await (await download).saveAs(resolve(evidence, "closing-report.pdf"));

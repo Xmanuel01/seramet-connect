@@ -16,11 +16,19 @@ import { permissions } from "@/platform/permissions";
  * Close (lock) a month once every trading day in it is closed and its books balance, or reopen
  * a closed month with a reason. The server decides whether the month can close.
  */
-export function MonthClosePanel({ month }: { month: string }) {
+export function MonthClosePanel({
+  month,
+  refreshVersion = 0,
+}: {
+  month: string;
+  refreshVersion?: number;
+}) {
   const { activeTenantId, branchId, currentUser, hasPermission } = useAppContext();
   const scope = { tenantId: activeTenantId, branchId, userId: currentUser.id };
   const key = `${activeTenantId}:${branchId}:${month}`;
   const keyRef = useRef(key);
+  const version = useRef(0);
+  const submitting = useRef(false);
   keyRef.current = key;
   const [review, setReview] = useState<{ key: string; value: MonthCloseReview } | null>(null);
   const [error, setError] = useState("");
@@ -31,6 +39,8 @@ export function MonthClosePanel({ month }: { month: string }) {
   const canReopen = hasPermission(permissions.financeManage);
 
   const load = useCallback(async () => {
+    if (submitting.current) return;
+    const read = ++version.current;
     const requested = key;
     setError("");
     try {
@@ -38,9 +48,10 @@ export function MonthClosePanel({ month }: { month: string }) {
         `/api/seramet/finance/month-close?branchId=${encodeURIComponent(branchId)}&month=${month}`,
         scope,
       );
-      if (keyRef.current === requested) setReview({ key: requested, value: body.review });
+      if (keyRef.current === requested && version.current === read)
+        setReview({ key: requested, value: body.review });
     } catch (cause) {
-      if (keyRef.current === requested)
+      if (keyRef.current === requested && version.current === read)
         setError(cause instanceof Error ? cause.message : "Couldn't load the month close.");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -48,11 +59,13 @@ export function MonthClosePanel({ month }: { month: string }) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshVersion]);
 
   const current = review?.key === key ? review.value : null;
   const submit = async () => {
-    if (busy || !dialog) return;
+    if (busy || submitting.current || !dialog) return;
+    submitting.current = true;
+    version.current++;
     setBusy(true);
     setError("");
     try {
@@ -66,12 +79,15 @@ export function MonthClosePanel({ month }: { month: string }) {
           body: dialog === "close" ? { month, confirmed: true } : { month, reason: reason.trim() },
         },
       );
+      if (keyRef.current !== key) return;
       setReview({ key, value: body.review });
       setDialog(null);
       setReason("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The change wasn't saved.");
+      if (keyRef.current === key)
+        setError(cause instanceof Error ? cause.message : "The change wasn't saved.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };

@@ -11,6 +11,7 @@ import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import type { PrintJob } from "@/lib/seramet-print-service";
 import { businessDateForTimestamp } from "@/lib/business-date";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { canAccessPath } from "@/platform/module-access-registry";
 import {
   buildKitchenTickets,
@@ -92,7 +93,7 @@ function BarWorkspace() {
   }, []);
   const branchRecord = branchRecords.find((item) => item.id === branchId);
   const zone = branchRecord?.timezone ?? timeZone;
-  const cutoff = Number(branchRecord?.metadata["businessDayCutoffMinutes"] ?? 0);
+  const cutoff = branchCutoffMinutes(branchRecord);
   const today = businessDateForTimestamp(new Date(clock), zone, cutoff);
   const ticketDay = (ticket: KitchenTicket) =>
     businessDateForTimestamp(ticket.startedAt, zone, cutoff);

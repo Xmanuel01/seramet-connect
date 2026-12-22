@@ -406,7 +406,7 @@ function MenuImport() {
     let active = true;
     let checking = false;
     const check = async () => {
-      if (checking) return;
+      if (checking || document.hidden) return;
       checking = true;
       try {
         const result = await importStatus(importId);
@@ -493,8 +493,10 @@ function MenuImport() {
     };
     void check();
     const timer = window.setInterval(() => void check(), 2_000);
+    document.addEventListener("visibilitychange", check);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", check);
       window.clearInterval(timer);
     };
     // addToMenu only reads refs and stable callbacks.

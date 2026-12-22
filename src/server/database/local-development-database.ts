@@ -11,8 +11,14 @@ import {
  * Test fixtures are applied only by createDemoFixtureDatabase below.
  */
 export function createLocalDevelopmentDatabase(options: { databasePath?: string } = {}) {
+  const run = process.env.CI === "true" && process.env.SERAMET_JOURNEY_RUN;
   const databasePath =
-    options.databasePath ?? resolve(process.cwd(), ".seramet", "development.sqlite");
+    options.databasePath ??
+    resolve(
+      process.cwd(),
+      ".seramet",
+      run && /^\d+$/.test(run) ? "journey/trading-" + run + ".sqlite" : "development.sqlite",
+    );
   mkdirSync(dirname(databasePath), { recursive: true });
   const database = new SqliteD1TestDatabase(databasePath);
   applyPendingMigrations(database);

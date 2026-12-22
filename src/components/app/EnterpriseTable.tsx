@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Columns3, Database, Download, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { buttonClass } from "@/components/app/button-class";
 import { Btn, Chips, Status, TD, TH } from "@/components/app/ui";
 import { downloadCsv } from "@/lib/csv-download";
 import {
@@ -114,10 +115,8 @@ export function EnterpriseTable<T extends { id: string }>({
           />
         </div>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Btn>
-              <Columns3 className="h-4 w-4" /> Columns
-            </Btn>
+          <DropdownMenuTrigger className={buttonClass()}>
+            <Columns3 className="h-4 w-4" /> Columns
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>Visible columns</DropdownMenuLabel>
@@ -126,6 +125,7 @@ export function EnterpriseTable<T extends { id: string }>({
               <DropdownMenuCheckboxItem
                 key={col.key}
                 checked={visible[col.key] ?? false}
+                disabled={visible[col.key] && visibleColumns.length === 1}
                 onCheckedChange={(checked) =>
                   setVisible((current) => ({ ...current, [col.key]: Boolean(checked) }))
                 }
@@ -334,11 +334,15 @@ export function EnterpriseTable<T extends { id: string }>({
           Showing {pageRows.length} of {filtered.length} records
         </span>
         <div className="flex items-center gap-2">
-          <Btn onClick={() => setPage((current) => Math.max(1, current - 1))}>Previous</Btn>
+          <Btn disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
+            Previous
+          </Btn>
           <span className="num font-semibold text-foreground">
             Page {safePage} / {totalPages}
           </span>
-          <Btn onClick={() => setPage((current) => Math.min(totalPages, current + 1))}>Next</Btn>
+          <Btn disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>
+            Next
+          </Btn>
         </div>
       </div>
     </div>

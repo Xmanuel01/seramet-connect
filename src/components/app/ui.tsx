@@ -1,3 +1,4 @@
+import { buttonClass, type ButtonVariant } from "./button-class";
 import { Children, isValidElement, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight, Info } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -234,13 +235,24 @@ function Chip({ item }: { item: ChipItem }) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/60 px-2 py-1 text-[12px] font-medium">
       <span className="relative inline-flex items-center">
-        <button
-          type="button"
-          onClick={() => dateRef.current?.showPicker?.() ?? dateRef.current?.click()}
-          className="font-medium"
-        >
-          {item.label ? `${item.label}: ${item.value}` : item.value}
-        </button>
+        {item.onDateChange ? (
+          <button
+            type="button"
+            onClick={() => {
+              const input = dateRef.current;
+              if (!input) return;
+              if (input.showPicker) input.showPicker();
+              else input.click();
+            }}
+            className="font-medium"
+          >
+            {item.label ? `${item.label}: ${item.value}` : item.value}
+          </button>
+        ) : (
+          <span className="font-medium">
+            {item.label ? `${item.label}: ${item.value}` : item.value}
+          </span>
+        )}
         {item.options && item.onOptionChange && (
           <select
             aria-label={item.label}
@@ -256,6 +268,7 @@ function Chip({ item }: { item: ChipItem }) {
         {item.onDateChange && (
           <input
             ref={dateRef}
+            aria-label={item.label}
             type="date"
             value={item.dateValue ?? ""}
             onChange={(event) => item.onDateChange?.(event.target.value)}
@@ -267,6 +280,7 @@ function Chip({ item }: { item: ChipItem }) {
       {item.onClear && (
         <button
           type="button"
+          aria-label={`Clear ${item.label || item.value}`}
           onClick={(event) => {
             event.stopPropagation();
             item.onClear?.();
@@ -339,14 +353,8 @@ export function Btn({
   ...buttonProps
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
   children: ReactNode;
-  variant?: "default" | "primary" | "ghost" | "danger";
+  variant?: ButtonVariant;
 }) {
-  const v = {
-    default: "border border-border bg-card hover:bg-secondary",
-    primary: "bg-primary text-primary-foreground hover:opacity-90",
-    ghost: "text-muted-foreground hover:bg-secondary hover:text-foreground",
-    danger: "bg-danger-soft text-danger hover:opacity-90",
-  }[variant];
   const missingAction = type === "button" && !onClick;
   const isDisabled = disabled || missingAction;
   const handleClick: ButtonHTMLAttributes<HTMLButtonElement>["onClick"] = (event) => {
@@ -360,11 +368,7 @@ export function Btn({
       type={type}
       onClick={handleClick}
       disabled={isDisabled}
-      className={cn(
-        "seramet-button inline-flex h-9 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        v,
-        className,
-      )}
+      className={buttonClass(variant, className)}
     >
       {children}
     </button>

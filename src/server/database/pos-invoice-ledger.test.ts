@@ -609,6 +609,7 @@ describe("authoritative invoice recognition", () => {
 
   it("keeps house-account credit control without a second revenue posting", async () => {
     const state = new PaymentOrchestrator().chargeHouseAccount(await issued(), {
+      paymentMethodId: "credit-terms",
       tenantId,
       branchId,
       customerId: "disposable-customer",
@@ -620,6 +621,10 @@ describe("authoritative invoice recognition", () => {
       actor: actor.name,
     });
     await repo.saveState(state, actor, "Place invoice on authorized house account");
+    expect(
+      (await repo.loadState(tenantId)).paymentOperations!.customerAccountEntries[0]
+        ?.paymentMethodId,
+    ).toBe("credit-terms");
     expect(state.paymentOperations!.customerAccounts[0]!.balanceMinor).toBe(12400);
     expect(await db.prepare("SELECT COUNT(*) AS count FROM journal_entries").first("count")).toBe(
       1,

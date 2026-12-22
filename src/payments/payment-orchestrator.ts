@@ -1602,6 +1602,7 @@ export class PaymentOrchestrator {
   chargeHouseAccount(
     state: TransactionState,
     input: {
+      paymentMethodId?: string;
       tenantId: string;
       branchId: string;
       customerId: string;
@@ -1672,6 +1673,7 @@ export class PaymentOrchestrator {
         customerAccountId: account.id,
         type: "INVOICE",
         sourceId: input.invoiceId,
+        ...(input.paymentMethodId ? { paymentMethodId: input.paymentMethodId } : {}),
         amountMinor: input.amountMinor,
         currency: input.currency,
         occurredAt: stamp,

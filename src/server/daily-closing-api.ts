@@ -1,4 +1,10 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
+import { tradingHours, validReportRange } from "@/finance/end-of-day";
+import { formatMinor } from "@/payments/money";
+import { endOfDay } from "@/server/end-of-day";
+import { SettlementService } from "@/payments/settlement-service";
+import { mpesaDaySummary, mpesaChannelLabels } from "@/payments/mpesa-day-summary";
+import { marketplaceDaySummary } from "@/payments/marketplace-day-summary";
 import {
   authenticateSerametRequest,
   authorizeBranchRead,
@@ -16,6 +22,113 @@ export async function handleDailyClosingApi(
   env: SerametEnv,
   repository: TransactionRepository,
 ) {
+  const url = new URL(request.url);
+  if (url.pathname === "/api/seramet/daily-closing/trading-report") {
+    if (request.method !== "GET") throw new SerametHttpError(405, "Read-only trading report");
+    const actor = await authenticateSerametRequest(request, env);
+    if (!actor.permissions.includes(permissions.reconciliationView))
+      throw new SerametHttpError(403, "Reconciliation view permission is required");
+    const { tenantId, branchId } = actor;
+    authorizeBranchRead(actor, tenantId, branchId);
+    const configuration = getConfigurationRepository();
+    const branch = configuration.getBranch(tenantId, branchId);
+    const tenant = configuration.getTenant(tenantId);
+    const timeZone = branch.timezone ?? tenant.timezone;
+    const currency = tenant.defaultCurrency;
+    const cutoff = branchCutoffMinutes(branch);
+    const from = url.searchParams.get("from") ?? "";
+    const to = url.searchParams.get("to") ?? "";
+    if (!validReportRange(from, to))
+      throw new SerametHttpError(400, "Choose a valid range of up to 31 days");
+    const date = from.slice(0, 10);
+    const hours = tradingHours(date, cutoff);
+    const businessDate = hours.from === from && hours.to === to ? date : undefined;
+    const state = await repository.loadState(tenantId);
+    const activeMethods = new Set(
+      new SettlementService(configuration).listMethods(tenantId, branchId).map((m) => m.id),
+    );
+    const connections = new Set(configuration.listConnections(tenantId, branchId).map((c) => c.id));
+    const report = endOfDay(state, {
+      tenantId,
+      branchId,
+      branch: branch.name,
+      currency,
+      timeZone,
+      cutoff,
+      from,
+      to,
+      ...(businessDate ? { businessDate } : {}),
+      // Keep historical labels, but only seed zero rows for methods available here.
+      methods: configuration.listPaymentMethods(tenantId, false).map((method) => {
+        const branches = method.metadata["branchIds"];
+        return {
+          ...method,
+          enabled:
+            activeMethods.has(method.id) &&
+            (!method.providerConnectionId || connections.has(method.providerConnectionId)) &&
+            (!Array.isArray(branches) || !branches.length || branches.includes(branchId)),
+        };
+      }),
+      users: new Map(
+        configuration
+          .snapshot()
+          .users.filter((u) => u.tenantId === tenantId)
+          .map((u) => [u.id, u.name]),
+      ),
+    });
+    // Carry-over balances are tied to a whole business day, never a partial window.
+    if (businessDate) {
+      const scope = { tenantId, branchId, businessDate, timeZone, currency };
+      const mpesa = mpesaDaySummary(state, { ...scope, businessDayCutoffMinutes: cutoff });
+      if (mpesa)
+        report.sections.Summary.push({
+          title: "M-Pesa reconciliation",
+          columns: ["Channel / status", "Count", "Amount"],
+          rows: [
+            ...mpesa.channels.map((c) => [
+              mpesaChannelLabels[c.channel],
+              c.count,
+              { minor: c.amountMinor },
+            ]),
+            ["Received", mpesa.count, { minor: mpesa.receivedMinor }],
+            ["Applied to bills", "", { minor: mpesa.onBillsMinor }],
+            [
+              "Unmatched including carry-over",
+              mpesa.stillToMatch.length,
+              { minor: mpesa.stillToMatchMinor },
+            ],
+            ["Pending STK prompts", mpesa.pendingPrompts?.length ?? 0, ""],
+            ["Failed STK prompts", mpesa.failedPrompts.length, ""],
+          ],
+        });
+      if (actor.permissions.includes(permissions.financeView)) {
+        const stores = marketplaceDaySummary(state, {
+          ...scope,
+          cutoffMinutes: cutoff,
+          connections: configuration.listConnections(tenantId, branchId),
+        });
+        if (stores.length)
+          report.sections.Summary.push({
+            title: "Marketplace reconciliation",
+            columns: ["Store", "Orders", "Fulfilled", "Gross", "Fees", "Settled", "Outstanding"],
+            rows: stores.map((store) => [
+              store.displayName ?? store.providerId,
+              store.received,
+              store.fulfilled,
+              ...[
+                store.grossMinor,
+                store.feesMinor,
+                store.settledMinor,
+                store.outstandingMinor,
+              ].map((minor) =>
+                store.currency === currency ? { minor } : formatMinor(minor, store.currency),
+              ),
+            ]),
+          });
+      }
+    }
+    return Response.json(report, { headers: { "Cache-Control": "private, no-store" } });
+  }
   const notifications = /^\/api\/seramet\/daily-closing\/notifications\/([^/]+)$/.exec(
     new URL(request.url).pathname,
   );

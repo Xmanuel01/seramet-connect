@@ -6,6 +6,7 @@ import { kitchenDisplayAvailability } from "@/kitchen/kds-availability";
 import { canAccessPath } from "@/platform/module-access-registry";
 import { formatDateTime } from "@/lib/currency";
 import { businessDateForTimestamp } from "@/lib/business-date";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useAppContext } from "@/lib/app-context";
 import { useOperationalMenu } from "@/hooks/use-operational-menu";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
@@ -161,10 +162,8 @@ function ActiveKDS() {
       document.removeEventListener("visibilitychange", update);
     };
   }, []);
-  const cutoff = Number(
-    platformState.branches.find((item) => item.id === branchId)?.metadata[
-      "businessDayCutoffMinutes"
-    ] ?? 0,
+  const cutoff = branchCutoffMinutes(
+    platformState.branches.find((item) => item.tenantId === activeTenantId && item.id === branchId),
   );
   const today = businessDateForTimestamp(new Date(clock), kitchenTimeZone, cutoff);
   const ticketDay = (ticket: KitchenTicket) =>

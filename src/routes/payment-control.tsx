@@ -133,6 +133,8 @@ function PaymentControlWorkspace() {
   const [openingFloat, setOpeningFloat] = useState("");
   const [manualPaymentId, setManualPaymentId] = useState("");
   const [manualBankId, setManualBankId] = useState("");
+  const [matchReason, setMatchReason] = useState("");
+  const [matching, setMatching] = useState(false);
   const [manualReason, setManualReason] = useState("");
   const [cashMoveDrawerId, setCashMoveDrawerId] = useState("");
   const [cashMoveType, setCashMoveType] = useState<DrawerCashMovementType>("CASH_DROP");
@@ -157,6 +159,12 @@ function PaymentControlWorkspace() {
   const settlementApp =
     appChannels.find((channel) => channel.id === settlementAppId) ?? appChannels[0];
   useEffect(() => setPeriodDate(currentBusinessDate), [branchId, currentBusinessDate]);
+  useEffect(() => {
+    setManualPaymentId("");
+    setManualBankId("");
+    setMatchReason("");
+    setSelectedTransactionId("");
+  }, [activeTenantId, branchId, isAllBranches, periodDate]);
   const currency = configuration.getTenant(activeTenantId).defaultCurrency;
   const scoped = useCallback(
     <T extends { tenantId: string; branchId?: string }>(rows: T[]) =>
@@ -203,8 +211,7 @@ function PaymentControlWorkspace() {
             transaction.customerReference?.toLowerCase().includes(term) ||
             transaction.providerTransactionId?.toLowerCase().includes(term)
           );
-        })
-        .slice(0, 100),
+        }),
     [
       operationBusinessDate,
       operations?.transactions,
@@ -238,11 +245,30 @@ function PaymentControlWorkspace() {
     (exception) => exception.status === "OPEN" || exception.status === "INVESTIGATING",
   );
   const refunds = scoped(operations?.refunds ?? []);
-  const matches = scoped(operations?.matches ?? []);
-  const unmatchedTransactions = transactions.filter((transaction) =>
-    ["PENDING", "UNVERIFIED", "VERIFYING", "NOT_FOUND", "AMOUNT_MISMATCH"].includes(
-      transaction.status,
-    ),
+  const matches = useMemo(() => scoped(operations?.matches ?? []), [operations?.matches, scoped]);
+  // Index the same approved sides used by reconciliation, without scanning all matches per row.
+  const balances = useMemo(() => {
+    const paid = new Map<string, number>();
+    const applied = new Map<string, number>();
+    for (const match of matches) {
+      if (match.status !== "APPROVED") continue;
+      if (match.leftType === "PAYMENT_TRANSACTION")
+        paid.set(match.leftId, sumMinor([paid.get(match.leftId) ?? 0, match.amountMinor]));
+      if (match.rightType === "BANK_TRANSACTION")
+        applied.set(match.rightId, sumMinor([applied.get(match.rightId) ?? 0, match.amountMinor]));
+    }
+    return {
+      payment: (item: PaymentTransaction) => item.amountMinor - (paid.get(item.id) ?? 0),
+      bank: (item: { id: string; amountMinor: number }) =>
+        Math.abs(item.amountMinor) - (applied.get(item.id) ?? 0),
+    };
+  }, [matches]);
+  const unmatchedTransactions = transactions.filter(
+    (transaction) =>
+      balances.payment(transaction) > 0 &&
+      ["PENDING", "UNVERIFIED", "VERIFYING", "NOT_FOUND", "AMOUNT_MISMATCH"].includes(
+        transaction.status,
+      ),
   );
   const cashVarianceMinor = sumMinor(drawers.map((drawer) => drawer.varianceMinor ?? 0));
   const collectedMinor = sumMinor(collections.map((collection) => collection.amountMinor));
@@ -305,54 +331,76 @@ function PaymentControlWorkspace() {
     return result.reason ?? "Safaricom did not answer; try again shortly";
   };
 
-  const runAutomaticMatching = () => {
-    runMutation(
-      "Automatic matching completed. Ambiguous records remain in review.",
-      "automaticPaymentMatching",
-      {
+  const currentPeriod = periodDate === currentBusinessDate;
+  const runAutomaticMatching = async () => {
+    if (!currentPeriod || matching) return;
+    setMatching(true);
+    try {
+      await mutateTransaction("automaticPaymentMatching", {
         input: {
           tenantId: activeTenantId,
           ...(isAllBranches ? {} : { branchId }),
           businessDate: periodDate,
         },
-      },
-    );
+      });
+      setNotice("Automatic matching completed. Ambiguous records remain in review.");
+    } catch (error) {
+      setNotice(reportError(error, "Matching failed. Try again."));
+    } finally {
+      setMatching(false);
+    }
   };
 
-  const manuallyMatch = () => {
-    // The matching session for this branch and day, not whichever session happens to be first.
-    const session = operations?.reconciliationSessions.find(
-      (candidate) =>
-        candidate.tenantId === activeTenantId &&
-        candidate.type === "PAYMENT" &&
-        candidate.status !== "REVERSED" &&
-        candidate.businessDate === periodDate &&
-        (isAllBranches ? !candidate.branchId : candidate.branchId === branchId),
-    );
-    const payment = transactions.find((candidate) => candidate.id === manualPaymentId);
-    const bank = bankTransactions.find((candidate) => candidate.id === manualBankId);
-    if (!session || !payment || !bank) {
-      setNotice(
-        "Choose Match payments for this day first, then pick a payment and its bank entry.",
-      );
-      return;
-    }
-    runMutation(
-      "Manual match recorded with audit and fraud-control history.",
-      "manualPaymentMatch",
-      {
+  const selectManualPayment = (id: string) => {
+    if (id === manualPaymentId) return;
+    setManualPaymentId(id);
+    setManualBankId("");
+    setMatchReason("");
+  };
+  const payment = unmatchedTransactions.find((candidate) => candidate.id === manualPaymentId);
+  const eligibleBanks = payment
+    ? bankTransactions.filter(
+        (item) =>
+          !["MATCHED", "IGNORED", "DUPLICATE"].includes(item.status) &&
+          balances.bank(item) > 0 &&
+          item.currency === payment.currency &&
+          (!item.branchId || item.branchId === payment.branchId),
+      )
+    : [];
+  const bank = eligibleBanks.find((candidate) => candidate.id === manualBankId);
+  const matchAmount =
+    payment && bank ? Math.min(balances.payment(payment), balances.bank(bank)) : 0;
+  const session = operations?.reconciliationSessions.find(
+    (candidate) =>
+      candidate.tenantId === activeTenantId &&
+      candidate.type === "PAYMENT" &&
+      candidate.businessDate === periodDate &&
+      candidate.status !== "REVERSED" &&
+      candidate.branchId === (isAllBranches ? undefined : branchId),
+  );
+  const manuallyMatch = async () => {
+    if (!session || !payment || !bank || !matchReason.trim() || matching || !matchAmount) return;
+    setMatching(true);
+    try {
+      await mutateTransaction("manualPaymentMatch", {
         input: {
           tenantId: activeTenantId,
           ...(isAllBranches ? {} : { branchId }),
           sessionId: session.id,
           paymentTransactionId: payment.id,
           bankTransactionId: bank.id,
-          amountMinor: Math.min(payment.amountMinor, Math.max(0, bank.amountMinor)),
+          amountMinor: matchAmount,
           actor: currentUser.name,
-          reason: manualReason,
+          reason: matchReason.trim(),
         },
-      },
-    );
+      });
+      selectManualPayment("");
+      setNotice("Manual match recorded with audit and fraud-control history.");
+    } catch (error) {
+      setNotice(reportError(error, "That didn't save. Try again."));
+    } finally {
+      setMatching(false);
+    }
   };
 
   const openingFloatMinor = (() => {
@@ -605,7 +653,10 @@ function PaymentControlWorkspace() {
       subtitle={branchLabel}
       actions={
         <>
-          <Btn onClick={runAutomaticMatching} disabled={!hasPermission(permissions.paymentsMatch)}>
+          <Btn
+            onClick={runAutomaticMatching}
+            disabled={!currentPeriod || matching || !hasPermission(permissions.paymentsMatch)}
+          >
             <RefreshCcw className="h-4 w-4" /> Match payments
           </Btn>
           <Btn
@@ -669,12 +720,20 @@ function PaymentControlWorkspace() {
             </label>
             <input
               type="date"
+              aria-label="Payment business date"
               value={periodDate}
               onChange={(event) => setPeriodDate(event.target.value)}
               className="h-9 rounded-md border border-border bg-card px-3 text-[12px] font-semibold"
             />
           </div>
         </div>
+        {hasPermission(permissions.paymentsMatch) && (
+          <p className="px-3 py-2 text-xs text-muted-foreground">
+            {currentPeriod
+              ? "Automatic matching includes outstanding entries from earlier dates, regardless of search filters."
+              : "Automatic matching is available on the current business date only."}
+          </p>
+        )}
         {notice && (
           <div className="border-b border-border bg-info-soft px-4 py-2.5 text-[12px] font-semibold text-info">
             {notice}
@@ -758,43 +817,69 @@ function PaymentControlWorkspace() {
           ))}
         {tab === "payments" && paymentView === "Unmatched" && (
           <div className="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-            <div>
+            <div className="min-w-0">
               <h2 className="mb-3 flex items-center gap-1 text-[14px] font-semibold">
                 Payments to match
               </h2>
-              <TransactionCards rows={unmatchedTransactions} />
+              <TransactionList
+                rows={unmatchedTransactions}
+                selectedId={manualPaymentId}
+                onSelect={selectManualPayment}
+              />
             </div>
-            <div className="space-y-3 rounded-lg border border-border p-3">
+            <div className="min-w-0 space-y-3 rounded-lg border border-border p-3">
               <div className="text-[13px] font-semibold">Match by hand</div>
+              {!session && currentPeriod && (
+                <p className="text-xs text-muted-foreground">
+                  Run Match payments for this date and branch first.
+                </p>
+              )}
               <select
-                value={manualPaymentId}
-                onChange={(event) => setManualPaymentId(event.target.value)}
+                aria-label="Payment to match"
+                value={payment?.id ?? ""}
+                disabled={matching || !unmatchedTransactions.length}
+                onChange={(event) => selectManualPayment(event.target.value)}
                 className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
               >
                 <option value="">Select payment</option>
                 {unmatchedTransactions.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.id} - {formatMinor(item.amountMinor, item.currency)}
+                    {item.id} - {formatMinor(balances.payment(item), item.currency)} remaining
                   </option>
                 ))}
               </select>
               <select
-                value={manualBankId}
-                onChange={(event) => setManualBankId(event.target.value)}
+                aria-label="Bank transaction to match"
+                disabled={matching || !eligibleBanks.length}
+                value={bank?.id ?? ""}
+                onChange={(event) => {
+                  setManualBankId(event.target.value);
+                  setMatchReason("");
+                }}
                 className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
               >
-                <option value="">Select bank transaction</option>
-                {bankTransactions
-                  .filter((item) => item.status !== "MATCHED" && item.amountMinor > 0)
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.externalTransactionId} - {formatMinor(item.amountMinor, item.currency)}
-                    </option>
-                  ))}
+                <option value="">
+                  {payment && !eligibleBanks.length
+                    ? "No eligible bank transactions"
+                    : "Select bank transaction"}
+                </option>
+                {eligibleBanks.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.externalTransactionId} - {formatMinor(balances.bank(item), item.currency)}{" "}
+                    remaining
+                  </option>
+                ))}
               </select>
+              {payment && bank && (
+                <p className="text-sm font-semibold">
+                  Amount to match: {formatMinor(matchAmount, payment.currency)}
+                </p>
+              )}
               <input
-                value={manualReason}
-                onChange={(event) => setManualReason(event.target.value)}
+                aria-label="Reason for manual match"
+                disabled={matching || !bank}
+                value={matchReason}
+                onChange={(event) => setMatchReason(event.target.value)}
                 className="h-10 w-full rounded-md border border-border bg-card px-3 text-[12px]"
                 placeholder="Reason (required)"
               />
@@ -802,9 +887,16 @@ function PaymentControlWorkspace() {
                 variant="primary"
                 className="w-full"
                 onClick={manuallyMatch}
-                disabled={!hasPermission(permissions.paymentsMatch)}
+                disabled={
+                  matching ||
+                  !session ||
+                  !payment ||
+                  !bank ||
+                  !matchReason.trim() ||
+                  !hasPermission(permissions.paymentsMatch)
+                }
               >
-                Match
+                {matching ? "Matching..." : "Match"}
               </Btn>
             </div>
           </div>
@@ -1242,9 +1334,12 @@ function TransactionList({
   selectedId: string;
   onSelect: (id: string) => void;
 }) {
+  const [limit, setLimit] = useState(100);
+  const visible = rows.slice(0, limit);
+  if (!rows.length) return <EmptyLine text="No payments match these filters." />;
   return (
-    <div>
-      <TransactionCards rows={rows} selectedId={selectedId} onSelect={onSelect} />
+    <div className="min-w-0">
+      <TransactionCards rows={visible} selectedId={selectedId} onSelect={onSelect} />
       <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[760px]">
           <thead>
@@ -1257,7 +1352,7 @@ function TransactionList({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {visible.map((row) => (
               <tr
                 key={row.id}
                 onClick={() => onSelect(row.id)}
@@ -1266,7 +1361,19 @@ function TransactionList({
                   selectedId === row.id && "bg-accent/60",
                 )}
               >
-                <TD className="num font-semibold">{row.id}</TD>
+                <TD className="num font-semibold">
+                  <button
+                    type="button"
+                    aria-pressed={selectedId === row.id}
+                    className="text-primary hover:underline"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(row.id);
+                    }}
+                  >
+                    {row.id}
+                  </button>
+                </TD>
                 <TD className="num text-muted-foreground">
                   {row.providerTransactionId ?? row.customerReference ?? row.merchantReference}
                 </TD>
@@ -1282,6 +1389,11 @@ function TransactionList({
           </tbody>
         </table>
       </div>
+      {limit < rows.length && (
+        <Btn className="m-3" onClick={() => setLimit((count) => count + 100)}>
+          Show more payments ({visible.length} of {rows.length})
+        </Btn>
+      )}
     </div>
   );
 }
@@ -1292,15 +1404,17 @@ function TransactionCards({
   onSelect,
 }: {
   rows: PaymentTransaction[];
-  selectedId?: string;
-  onSelect?: (id: string) => void;
+  selectedId: string;
+  onSelect: (id: string) => void;
 }) {
   return (
     <div className="grid gap-3 p-3 md:hidden">
       {rows.map((row) => (
         <button
           key={row.id}
-          onClick={() => onSelect?.(row.id)}
+          type="button"
+          aria-pressed={selectedId === row.id}
+          onClick={() => onSelect(row.id)}
           className={cn(
             "rounded-lg border border-border bg-card p-3 text-left shadow-card",
             selectedId === row.id && "border-primary",
@@ -1318,7 +1432,6 @@ function TransactionCards({
           </div>
         </button>
       ))}
-      {!rows.length && <EmptyLine text="No payments match these filters." />}
     </div>
   );
 }

@@ -623,6 +623,7 @@ export type CustomerAccount = {
 
 export type CustomerAccountEntry = Readonly<{
   id: string;
+  paymentMethodId?: string;
   tenantId: string;
   branchId?: string;
   customerAccountId: string;

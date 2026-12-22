@@ -1176,6 +1176,27 @@ it("saves how kitchen orders reach the kitchen for the manager's branch, with an
     .first<{ n: number }>();
   expect(audit!.n).toBe(1);
 
+  const bar = { kitchenMode: "KDS_ONLY", barScreen: true };
+  await expect(put(bar)).rejects.toMatchObject({ status: 400 });
+  await db
+    .prepare(
+      "INSERT INTO stations(tenant_id,id,branch_id,code,name,station_type,active,payload_json) VALUES (?,?,?,?,?,'BAR',1,'{}')",
+    )
+    .bind(actor.tenantId, crypto.randomUUID(), branchId, "DRINKS", "Drinks")
+    .run();
+  const savedBar = async () => {
+    const branch = await db
+      .prepare("SELECT payload_json FROM branches WHERE tenant_id=? AND id=?")
+      .bind(actor.tenantId, branchId)
+      .first<{ payload_json: string }>();
+    return JSON.parse(branch!.payload_json).metadata.capabilities.BAR_MODULE;
+  };
+  await put(bar);
+  expect(await savedBar()).toBe(true);
+  await put({ kitchenMode: "KDS_AND_PRINTER" });
+  expect(await savedBar()).toBe(true);
+  await put({ ...bar, barScreen: false });
+  expect(await savedBar()).toBe(false);
   await expect(put({ kitchenMode: "SOMETHING_ELSE" })).rejects.toMatchObject({ status: 400 });
   await expect(
     put({ branchId: crypto.randomUUID(), kitchenMode: "PRINTER_ONLY" }),
@@ -1184,5 +1205,6 @@ it("saves how kitchen orders reach the kitchen for the manager's branch, with an
   await expect(put({ kitchenMode: "PRINTER_ONLY" })).rejects.toMatchObject({ status: 403 });
   // Choosing it is an onboarding step, so whoever may run setup can save it too.
   actor.permissions = [permissions.setupManage];
+  await expect(put(bar)).rejects.toMatchObject({ status: 403 });
   expect((await put({ kitchenMode: "PRINTER_ONLY" }))!.status).toBe(200);
 });

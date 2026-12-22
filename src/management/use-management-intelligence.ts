@@ -123,6 +123,7 @@ export function useManagementIntelligence(enabled = true) {
   }, [readGuard, refresh]);
 
   useEffect(() => {
+    if (!enabled) return;
     const coordinator = createTransactionRefreshCoordinator({
       refresh,
       now: Date.now,
@@ -140,7 +141,7 @@ export function useManagementIntelligence(enabled = true) {
       window.removeEventListener("seramet:realtime", onLive);
       window.removeEventListener("seramet:refresh", onRefresh);
     };
-  }, [refresh]);
+  }, [enabled, refresh]);
 
   const command = useCallback(
     async <T>(path: string, body: unknown): Promise<T> => {
