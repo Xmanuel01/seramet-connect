@@ -6,6 +6,8 @@
  * The logo is the official mark served over HTTPS by the app itself; no data: URLs.
  */
 
+import { minorDigits } from "@/payments/money";
+
 export type EmailBlock =
   | { kind: "paragraph"; text: string }
   | { kind: "facts"; rows: Array<[label: string, value: string]> }
@@ -67,11 +69,18 @@ export function logoUrl(publicOrigin: string | undefined) {
 }
 
 export function formatMoney(minor: number, currency = "KES") {
-  const amount = minor / 100;
+  // Minor units differ by currency: KES has cents, UGX and RWF have none.
+  const digits = minorDigits(currency);
+  const amount = minor / 10 ** digits;
   try {
-    return new Intl.NumberFormat("en-KE", { style: "currency", currency }).format(amount);
+    return new Intl.NumberFormat("en-KE", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(amount);
   } catch {
-    return `${currency} ${amount.toFixed(2)}`;
+    return `${currency} ${amount.toFixed(digits)}`;
   }
 }
 

@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { test, expect, type BrowserContext, type Page } from "./fixtures";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./pos-stability-helpers";
 import type { TransactionState } from "../../src/lib/transaction-engine";

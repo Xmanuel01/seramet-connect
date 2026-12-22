@@ -18,6 +18,7 @@ import {
 } from "@/local-runtime/local-command-policy";
 import { recordNamespaceFor } from "@/local-runtime/bootstrap";
 import { redact } from "@/local-runtime/logger";
+import { PinVault } from "@/local-runtime/pin-vault";
 import { QueueFullError, SerialQueue } from "@/local-runtime/serial-queue";
 
 const connected: ConnectivitySnapshot = {
@@ -223,5 +224,35 @@ describe("logging and the write queue", () => {
     await expect(queue.run(async () => Promise.reject(new Error("boom")))).rejects.toThrow("boom");
     expect(await queue.run(task(4))).toBe(4);
     expect(order).toEqual([1, 2, 4]);
+  });
+});
+
+describe("PIN verifier sealing", () => {
+  it("opens only values sealed with this key for the same person and column", () => {
+    const vault = new PinVault("a-random-secret-from-the-store");
+    const sealed = vault.seal("c2FsdA==", "tenant-1", "user-1", "salt_base64");
+    expect(sealed).toMatch(/^enc:v1:/);
+    expect(sealed).not.toContain("c2FsdA");
+    expect(vault.open(sealed, "tenant-1", "user-1", "salt_base64")).toBe("c2FsdA==");
+    // Moved to another person or column, or opened with another till's key: refused.
+    expect(vault.open(sealed, "tenant-1", "user-2", "salt_base64")).toBeNull();
+    expect(vault.open(sealed, "tenant-1", "user-1", "hash_base64")).toBeNull();
+    expect(
+      new PinVault("another-till").open(sealed, "tenant-1", "user-1", "salt_base64"),
+    ).toBeNull();
+    // A plain value is never accepted as a verifier.
+    expect(vault.open("c2FsdA==", "tenant-1", "user-1", "salt_base64")).toBeNull();
+    expect(vault.open(null, "tenant-1", "user-1", "salt_base64")).toBeNull();
+  });
+
+  it("seals only the PIN table's salt and hash", () => {
+    const vault = new PinVault("secret");
+    const row = { tenant_id: "t", user_id: "u", salt_base64: "s", hash_base64: "h", iterations: 1 };
+    const sealed = vault.sealRow("employee_pin_credentials", row);
+    expect(sealed["iterations"]).toBe(1);
+    expect(vault.open(sealed["salt_base64"], "t", "u", "salt_base64")).toBe("s");
+    expect(vault.open(sealed["hash_base64"], "t", "u", "hash_base64")).toBe("h");
+    expect(row.hash_base64).toBe("h");
+    expect(vault.sealRow("users", row)).toBe(row);
   });
 });

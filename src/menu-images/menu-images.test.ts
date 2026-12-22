@@ -353,7 +353,7 @@ describe("menu photo lifecycle in the existing database and object store", () =>
     expect(objects.size).toBe(0);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM menu_image_library").get()!["n"]).toBe(0);
   });
-  it("uses the dish name for automatic Openverse discovery while retaining ranking terms and custom queries", async () => {
+  it("uses the dish name for automatic discovery while retaining ranking terms and custom queries", async () => {
     keylessDefaults();
     const { result } = await search();
     expect(result.query).toBe("East African chicken biryani");
@@ -364,6 +364,67 @@ describe("menu photo lifecycle in the existing database and object store", () =>
       .filter((url) => url.hostname === "api.openverse.org")
       .map((url) => url.searchParams.get("q"));
     expect(queries).toEqual(["Chicken Biryani", "Biryani rice platter"]);
+    expect(
+      fetcher.mock.calls
+        .map(([url]) => new URL(String(url)))
+        .filter((url) => url.hostname === "commons.wikimedia.org")
+        .map((url) => url.searchParams.get("gsrsearch")),
+    ).toEqual(["Chicken Biryani filetype:bitmap", "Biryani rice platter filetype:bitmap"]);
+  });
+  it("keeps Beef Pilau queued until the first available source and skips the longer cooldown", async () => {
+    keylessDefaults();
+    db.sqlite
+      .prepare("UPDATE menu_catalog_items SET name='Beef Pilau' WHERE tenant_id=? AND id=?")
+      .run(tenant, itemId);
+    const earliest = Math.floor(Date.now() / 1000) * 1000 + 7200000;
+    fetcher.mockImplementation(
+      async (url) =>
+        new Response(null, {
+          status: 429,
+          headers: {
+            "Retry-After": String(url).includes("api.openverse.org")
+              ? "14400"
+              : new Date(earliest).toUTCString(),
+          },
+        }),
+    );
+    const { id, result } = await search();
+    expect(result).toMatchObject({
+      status: "QUEUED",
+      error: "Wikimedia Commons is limiting photo searches",
+      candidates: [],
+    });
+    expect(Date.parse(result.retry_at!)).toBeGreaterThanOrEqual(earliest);
+    expect(Date.parse(result.retry_at!)).toBeLessThan(earliest + 910000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const state = db.sqlite
+      .prepare(
+        "SELECT blocked_until FROM menu_image_provider_usage WHERE provider_key='openverse' AND period='state'",
+      )
+      .get();
+    expect(Date.parse(String(state?.blocked_until))).toBeGreaterThanOrEqual(earliest + 7200000);
+    db.sqlite.exec(
+      "UPDATE menu_image_provider_usage SET blocked_until='2000-01-01' WHERE provider_key='commons'",
+    );
+    const photo = commons();
+    photo.query.pages["1"].title = "File:Beef Pilau.jpg";
+    photo.query.pages["1"].imageinfo[0]!.extmetadata.ImageDescription.value = "Beef Pilau rice";
+    fetcher.mockImplementation(async () => Response.json(photo));
+    await runMenuImageSearch(env, tenant, id, fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    const fallback = new URL(String(fetcher.mock.calls[2]![0]));
+    expect(fallback.hostname).toBe("commons.wikimedia.org");
+    expect(fallback.searchParams.get("gsrsearch")).toBe("Beef Pilau filetype:bitmap");
+    expect((await service.list("")).searches[0]).toMatchObject({ status: "REVIEW", error: null });
+    expect(objects.size).toBe(0);
+  });
+  it("treats Commons rate limits in successful HTTP responses as a wait, not an empty result", async () => {
+    keylessDefaults();
+    fetcher.mockImplementation(async () => Response.json({ error: { code: "ratelimited" } }));
+    const before = Date.now();
+    const { result } = await search("", "commons");
+    expect(result.status).toBe("QUEUED");
+    expect(Date.parse(result.retry_at!)).toBeGreaterThanOrEqual(before + 300000);
   });
   it.each([429, 503])(
     "falls back from Openverse HTTP %s with no keys and monitors cooldown",

@@ -1,5 +1,5 @@
 import { createClient, type User } from "@supabase/supabase-js";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 
 const certificationRequired = process.env.SERAMET_STAGING_AUTH_CERTIFICATION === "true";
 const configuration = {

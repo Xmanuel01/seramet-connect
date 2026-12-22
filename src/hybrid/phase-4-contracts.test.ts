@@ -6,6 +6,7 @@ import {
   businessProjection,
   compareFingerprints,
   fingerprintedChanges,
+  repricedOrderLines,
 } from "@/hybrid/business-fingerprint";
 import {
   conflictStrategies,
@@ -92,6 +93,36 @@ describe("business fingerprints", () => {
     expect(compareFingerprints(changes, other)).toHaveLength(1);
     expect(compareFingerprints(changes, changes)).toEqual([]);
     expect(compareFingerprints(changes, [])[0]).toMatchObject({ cloud: "ABSENT" });
+  });
+
+  it("list the catalogue lines a command added or repriced, at the till's price", () => {
+    const line = (id: string, unitPrice: number, productId?: string) => ({
+      id,
+      ...(productId ? { productId } : {}),
+      name: id.toUpperCase(),
+      category: "Food",
+      quantity: 1,
+      unitPrice,
+    });
+    const before = {
+      ...empty,
+      orders: [{ id: "ORD-1", lines: [line("a", 1200, "menu-nyama")] }],
+    } as unknown as TransactionState;
+    const after = {
+      ...empty,
+      orders: [
+        {
+          id: "ORD-1",
+          lines: [line("a", 1200, "menu-nyama"), line("b", 800, "menu-pilau"), line("c", 50)],
+        },
+        { id: "ORD-2", lines: [line("d", 250, "menu-juice")] },
+      ],
+    } as unknown as TransactionState;
+    expect(repricedOrderLines(before, after)).toEqual([
+      { orderId: "ORD-1", lineId: "b", productId: "menu-pilau", name: "B", unitPrice: 800 },
+      { orderId: "ORD-2", lineId: "d", productId: "menu-juice", name: "D", unitPrice: 250 },
+    ]);
+    expect(repricedOrderLines(after, after)).toEqual([]);
   });
 });
 

@@ -1296,6 +1296,65 @@ describe("payment references taken offline", () => {
 });
 
 describe("one writer per branch", () => {
+  it("keeps selling in the cloud until the till confirms a grant, and lets an unconfirmed grant lapse", async () => {
+    configureTransactionRecordIdNamespace(undefined);
+    const commit = (action: string, payload: unknown) => {
+      const key = randomUUID();
+      return cloud.cloudRepository.commitMutation({
+        actor: cloud.manager,
+        action,
+        payload,
+        idempotencyKey: `cloud-${key}`,
+        requestHash: `cloud-${key}`,
+        correlationId: `cloud-${key}`,
+      });
+    };
+    const authority = async () => (await admin(`branches/${cloud.branchId}/authority`, "GET")).body;
+    const granted = await grant();
+    expect(granted.status).toBe(201);
+    expect(granted.body["mode"]).toBe("CLOUD");
+    // Granted but not confirmed: the online system still sells there and the till does not.
+    await commit("upsertAndSendKitchen", {
+      draft: draft("DINE_IN", "user-peter", basket(sequence(11), "pending")),
+    });
+    expect((await authority())["mode"]).toBe("CLOUD");
+    expect(core.authority.current().mode).not.toBe("LOCAL_AUTHORITY");
+
+    // The till never confirmed in time: the grant lapses and the branch stays with the cloud.
+    const lapsedEpoch = Number(granted.body["epoch"]);
+    await cloud.db
+      .prepare("UPDATE hybrid_authority_epochs SET granted_at=? WHERE tenant_id=? AND epoch=?")
+      .bind(new Date(Date.now() - 11 * 60_000).toISOString(), cloud.tenantId, lapsedEpoch)
+      .run();
+    await uploader().runOnce();
+    expect(core.authority.current().mode).not.toBe("LOCAL_AUTHORITY");
+    const lapsed = await authority();
+    expect(lapsed["mode"]).toBe("CLOUD");
+    expect(lapsed["pendingGrant"]).toMatchObject({ epoch: lapsedEpoch, lapsed: true });
+    await commit("upsertAndSendKitchen", {
+      draft: draft("DINE_IN", "user-peter", basket(sequence(12), "lapsed")),
+    });
+
+    // A new grant replaces the lapsed one; once the till confirms it, the till sells and the
+    // cloud is fenced.
+    expect((await grant("Grant Westlands again after the lapse")).status).toBe(201);
+    expect(
+      await scalar(
+        "SELECT status FROM hybrid_authority_epochs WHERE tenant_id=? AND epoch=?",
+        cloud.tenantId,
+        lapsedEpoch,
+      ),
+    ).toBe("REVOKED");
+    await uploader().runOnce();
+    expect(core.authority.current().mode).toBe("LOCAL_AUTHORITY");
+    expect((await authority())["mode"]).toBe("LOCAL");
+    await expect(
+      commit("upsertAndSendKitchen", {
+        draft: draft("DINE_IN", "user-peter", basket(sequence(13), "fenced")),
+      }),
+    ).rejects.toMatchObject({ code: "HYBRID_WRITER_FENCED" });
+  }, 120_000);
+
   it("fences cloud writes while the till holds the branch, and forwards its changes to cloud records", async () => {
     // An order started on the online system before the outage (a marketplace order, say).
     configureTransactionRecordIdNamespace(undefined);

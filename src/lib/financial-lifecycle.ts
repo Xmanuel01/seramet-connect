@@ -63,6 +63,16 @@ const terminalOrderStatuses = new Set(["PAID", "CANCELLED", "REFUNDED"]);
 const excludedInvoiceStatuses = new Set(["VOID", "MERGED", "SPLIT"]);
 const settledInvoiceStatuses = new Set(["PAID", "PROVIDER_RECEIVABLE"]);
 
+/**
+ * A delivery-app order the app collected for (payment PROVIDER_RECEIVABLE) has no till payment
+ * to finish it, so it never reaches PAID. Once its food is served (handed to the rider), the
+ * money is owed by the app as a marketplace receivable and the order is not open business.
+ * App orders still in the kitchen remain open.
+ */
+function handedOverAppOrder(order: TransactionState["orders"][number]) {
+  return order.paymentStatus === "PROVIDER_RECEIVABLE" && order.status === "SERVED";
+}
+
 export function projectFinancialLifecycle(
   state: TransactionState,
   scope: ProjectionScope,
@@ -215,7 +225,8 @@ export function financialCloseReadiness(
     if (
       order.branchId === scope.branchId &&
       matchesDate(order.businessDate, order.createdAt) &&
-      !terminalOrderStatuses.has(order.status)
+      !terminalOrderStatuses.has(order.status) &&
+      !handedOverAppOrder(order)
     ) {
       issues.push(issue("OPEN_ORDER", order.id, "Order remains open at day close"));
     }

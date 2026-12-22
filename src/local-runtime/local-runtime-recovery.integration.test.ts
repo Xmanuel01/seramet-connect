@@ -376,6 +376,50 @@ describe("offline sign-in", () => {
     expect(stored.includes("4826")).toBe(false);
   });
 
+  it("keeps PIN verifiers sealed at rest and seals plain rows from an older version once", async () => {
+    type Verifier = { salt_base64: string; hash_base64: string };
+    const sealed = core.database.all<Verifier>(
+      "SELECT salt_base64, hash_base64 FROM employee_pin_credentials WHERE tenant_id=?",
+      cloud.tenantId,
+    );
+    expect(sealed.length).toBeGreaterThan(0);
+    for (const row of sealed) {
+      expect(row.salt_base64).toMatch(/^enc:v1:/);
+      expect(row.hash_base64).toMatch(/^enc:v1:/);
+    }
+    const plain = (await cloud.db
+      .prepare(
+        "SELECT salt_base64, hash_base64 FROM employee_pin_credentials WHERE tenant_id=? AND user_id=?",
+      )
+      .bind(cloud.tenantId, "user-amina")
+      .first<Verifier>())!;
+    const file = readFileSync(core.paths.database).toString("latin1");
+    expect(file.includes(plain.hash_base64)).toBe(false);
+    // A plain verifier written into the file (as an older version stored it) is never used...
+    core.database.run(
+      "UPDATE employee_pin_credentials SET salt_base64=?, hash_base64=? WHERE tenant_id=? AND user_id=?",
+      plain.salt_base64,
+      plain.hash_base64,
+      cloud.tenantId,
+      "user-amina",
+    );
+    await expect(
+      core.auth.signInWithPin({ userId: "user-amina", pin: "4826" }),
+    ).rejects.toMatchObject({ code: "SIGN_IN_FAILED" });
+    // ...and is sealed in place at the next start, after which the PIN works again.
+    core.close();
+    core = openCore();
+    const upgraded = core.database.get<Verifier>(
+      "SELECT salt_base64, hash_base64 FROM employee_pin_credentials WHERE tenant_id=? AND user_id=?",
+      cloud.tenantId,
+      "user-amina",
+    )!;
+    expect(upgraded.hash_base64).toMatch(/^enc:v1:/);
+    expect(upgraded.salt_base64).toMatch(/^enc:v1:/);
+    const session = await core.auth.signInWithPin({ userId: "user-amina", pin: "4826" });
+    expect(session.token).toEqual(expect.any(String));
+  });
+
   it("refuses sign-in and sessions once the offline authorisation period has passed", async () => {
     const session = await core.auth.signInWithPin({ userId: "user-amina", pin: "4826" });
     const later = new Date(Date.now() + 73 * 3_600_000);

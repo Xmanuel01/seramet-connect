@@ -112,6 +112,14 @@ the cloud removes both parts at its next cloud start.
      (KI-P6-OFFLINE-START-ONE-PERSON).
 4. When the internet returns, the app checks the session with the cloud and reloads the set-up.
    A cloud session that expired during the outage sends the person to sign in again, as today.
+5. **A tab opened by a hub PIN check** (3, second case) never takes on the browser's cloud
+   session cookie, which may belong to whoever last signed in to the cloud on this till. While
+   its hub session lasts, the tab keeps the PIN person, also after the internet returns, and the
+   browser refuses its requests to the cloud API (`installHubPinCloudGuard` in
+   `src/lib/auth-client.ts`; public sign-in and sign-out routes stay open), so the till keeps
+   selling through the hub. When the person signs out, or the hub session ends or expires, the
+   tab is treated as newly opened: with internet, the cloud sign-in page; without, the PIN check
+   of 3. A cloud sign-in in the tab replaces the hub PIN check.
 
 ## Tested here
 
