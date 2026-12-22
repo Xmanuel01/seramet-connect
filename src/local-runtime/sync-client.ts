@@ -409,7 +409,9 @@ export class SyncClient {
                 .all<{ name: string }>(`PRAGMA table_info(${table.name})`)
                 .map((column) => column.name),
             );
-            for (const row of downloaded.get(table.name) ?? []) {
+            for (const downloadedRow of downloaded.get(table.name) ?? []) {
+              // Staff PIN verifiers are written sealed (src/local-runtime/pin-vault.ts).
+              const row = this.core.pinVault.sealRow(table.name, downloadedRow);
               const names = Object.keys(row).filter((name) => columns.has(name));
               db.run(
                 `INSERT OR REPLACE INTO ${table.name} (${names.join(",")}) VALUES (${names.map(() => "?").join(",")})`,

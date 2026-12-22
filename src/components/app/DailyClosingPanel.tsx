@@ -13,6 +13,7 @@ import {
 import { useAppContext } from "@/lib/app-context";
 import type { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import {
+  cashControls,
   closingPolicy,
   drawersForDay,
   unresolvedClosingPaymentStatuses,
@@ -105,6 +106,13 @@ export function DailyClosingPanel({
     String(majorFromMinor(policy.materialVarianceMinor, currency)),
   );
   const [recipients, setRecipients] = useState<string[]>(policy.recipientUserIds);
+  // Branch cash handling. Blank amount: not set (no float check; every pay-out approved).
+  const savedCash = cashControls(policy);
+  const minorText = (minor: number | undefined) =>
+    minor === undefined ? "" : String(majorFromMinor(minor, currency));
+  const [standardFloat, setStandardFloat] = useState(minorText(savedCash.standardFloatMinor));
+  const [approvalLimit, setApprovalLimit] = useState(minorText(savedCash.payoutApprovalLimitMinor));
+  const [blindCount, setBlindCount] = useState(savedCash.blindCount);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const settingsVersion = useRef("");
   const lock = useRef(false);
@@ -122,6 +130,9 @@ export function DailyClosingPanel({
       setMode(policy.mode);
       setThreshold(String(majorFromMinor(policy.materialVarianceMinor, currency)));
       setRecipients([...policy.recipientUserIds]);
+      setStandardFloat(minorText(savedCash.standardFloatMinor));
+      setApprovalLimit(minorText(savedCash.payoutApprovalLimitMinor));
+      setBlindCount(savedCash.blindCount);
     }
     setSettingsDirty(true);
   }
@@ -557,6 +568,58 @@ export function DailyClosingPanel({
                 className="rounded-md border p-2"
               />
             </label>
+            <fieldset className="grid gap-3 rounded-md border p-3">
+              <legend className="px-1 text-sm font-semibold">Cash at the tills</legend>
+              <label className="grid gap-1 text-sm">
+                Standard float ({currency})
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={settingsDirty ? standardFloat : minorText(savedCash.standardFloatMinor)}
+                  onChange={(e) => {
+                    beginSettingsEdit();
+                    setStandardFloat(e.target.value);
+                  }}
+                  className="rounded-md border p-2"
+                  placeholder="Not set"
+                />
+                <span className="text-xs text-muted-foreground">
+                  The cash every drawer starts with. A different count needs a reason.
+                </span>
+              </label>
+              <label className="grid gap-1 text-sm">
+                Pay-outs a cashier may make without a supervisor, up to ({currency})
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={
+                    settingsDirty ? approvalLimit : minorText(savedCash.payoutApprovalLimitMinor)
+                  }
+                  onChange={(e) => {
+                    beginSettingsEdit();
+                    setApprovalLimit(e.target.value);
+                  }}
+                  className="rounded-md border p-2"
+                  placeholder="Not set: every pay-out is approved"
+                />
+                <span className="text-xs text-muted-foreground">
+                  Paid out and petty cash above this need a supervisor. Safe drops never do.
+                </span>
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={settingsDirty ? blindCount : savedCash.blindCount}
+                  onChange={(e) => {
+                    beginSettingsEdit();
+                    setBlindCount(e.target.checked);
+                  }}
+                />
+                Blind count: cashiers count without seeing the expected cash
+              </label>
+            </fieldset>
             <fieldset>
               <legend className="text-sm">Management report recipients</legend>
               {eligible.map((user) => (
@@ -594,6 +657,15 @@ export function DailyClosingPanel({
                     mode,
                     materialVarianceMinor: parseMajorAmount(threshold, currency),
                     recipientUserIds: recipients,
+                    cashControls: {
+                      standardFloatMinor: standardFloat.trim()
+                        ? parseMajorAmount(standardFloat.trim(), currency)
+                        : null,
+                      payoutApprovalLimitMinor: approvalLimit.trim()
+                        ? parseMajorAmount(approvalLimit.trim(), currency)
+                        : null,
+                      blindCount,
+                    },
                   });
                   setNotice("Closing settings saved.");
                   setSettingsDirty(false);
@@ -697,8 +769,10 @@ export function DailyClosingPanel({
                   {Object.entries(drawer.currencyBalances).map(([code, balance]) => (
                     <div key={code} className="grid gap-2 text-sm sm:grid-cols-2">
                       <span>
-                        Opening {formatMinor(balance.openingFloatMinor, code)}; expected{" "}
-                        {formatMinor(balance.expectedCashMinor, code)}
+                        Opening {formatMinor(balance.openingFloatMinor, code)}
+                        {drawer.expectedHidden
+                          ? "; count without the expected figure (blind count)"
+                          : `; expected ${formatMinor(balance.expectedCashMinor, code)}`}
                       </span>
                       {drawer.status === "OPEN" ? (
                         <label>
@@ -715,9 +789,11 @@ export function DailyClosingPanel({
                             }
                             className="mt-1 w-full rounded-md border p-2"
                           />
-                          <span className="mt-1 block">
-                            Variance: {varianceFor(drawer.id, code, balance.expectedCashMinor)}
-                          </span>
+                          {!drawer.expectedHidden && (
+                            <span className="mt-1 block">
+                              Variance: {varianceFor(drawer.id, code, balance.expectedCashMinor)}
+                            </span>
+                          )}
                         </label>
                       ) : (
                         <span>
@@ -799,9 +875,9 @@ export function DailyClosingPanel({
                   <strong>Cashier {drawer.employeeId}</strong>
                   {Object.entries(drawer.currencyBalances).map(([code, balance]) => (
                     <p key={code}>
-                      {code}: expected {formatMinor(balance.expectedCashMinor, code)}; counted{" "}
-                      {counts[`${drawer.id}:${code}`]}; variance{" "}
-                      {varianceFor(drawer.id, code, balance.expectedCashMinor)}.
+                      {drawer.expectedHidden
+                        ? `${code}: counted ${counts[`${drawer.id}:${code}`]}.`
+                        : `${code}: expected ${formatMinor(balance.expectedCashMinor, code)}; counted ${counts[`${drawer.id}:${code}`]}; variance ${varianceFor(drawer.id, code, balance.expectedCashMinor)}.`}
                     </p>
                   ))}
                   {reasons[drawer.id] && <p>Reason: {reasons[drawer.id]}</p>}

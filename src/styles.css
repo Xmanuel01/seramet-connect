@@ -833,6 +833,11 @@
   }
   .seramet-dialog-content {
     inset: auto 0 0;
+    /* Undo the desktop centring (translate-x/y -50%). Reset Tailwind's own variables:
+       the production minifier drops a plain "translate: none" next to "transform: none",
+       which left phone dialogs half off the screen (styles.mobile-dialog.test.ts). */
+    --tw-translate-x: 0;
+    --tw-translate-y: 0;
     translate: none;
     transform: none;
     width: 100%;

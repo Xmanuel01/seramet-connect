@@ -319,11 +319,16 @@ describe("a full day of sales", () => {
 
     // Cash in and out of the drawer during the day.
     const drawerId = drawerOf(state).id;
+    // A pay-out by a cashier waits for a supervisor (cash controls); no limit is set here.
     state = await run(cashier, "recordDrawerCashMovement", {
       drawerSessionId: drawerId,
       type: "PAID_OUT",
       amountMinor: 50_000,
       reason: "Charcoal delivery",
+    });
+    state = await run(supervisor, "decideDrawerPayout", {
+      requestId: state.paymentOperations!.cashRequests![0]!.id,
+      decision: "APPROVE",
     });
     state = await run(cashier, "recordDrawerCashMovement", {
       drawerSessionId: drawerId,

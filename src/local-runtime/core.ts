@@ -7,6 +7,11 @@ import { assertCloudAllowed, type RuntimeConfig } from "@/local-runtime/config";
 import { openLocalDatabase } from "@/local-runtime/database";
 import type { RuntimeLogger } from "@/local-runtime/logger";
 import { ensureRuntimeDirectories, type RuntimePaths } from "@/local-runtime/paths";
+import {
+  PIN_VERIFIER_KEY_SECRET,
+  PinVault,
+  sealStoredPinVerifiers,
+} from "@/local-runtime/pin-vault";
 import { createSecretStore, type SecretStore } from "@/local-runtime/secret-store";
 import { SerialQueue } from "@/local-runtime/serial-queue";
 import { LocalTransactionService } from "@/local-runtime/transaction-service";
@@ -45,10 +50,15 @@ export function createLocalCore(input: {
   const secrets = input.secrets ?? createSecretStore(input.paths.secrets);
   const queue = new SerialQueue();
   const authority = new AuthorityService(database, input.config);
+  // Staff PIN verifiers are stored sealed with a key that lives only in the secret store
+  // (src/local-runtime/pin-vault.ts); plain rows from an older version are sealed here, once.
+  const pinVault = new PinVault(secrets.getOrCreate(PIN_VERIFIER_KEY_SECRET));
+  sealStoredPinVerifiers(database, pinVault, input.logger);
   const auth = new LocalAuthService(
     database,
     input.config,
     secrets.getOrCreate(SESSION_PEPPER_SECRET),
+    pinVault,
   );
   const transactions = new LocalTransactionService(
     database,
@@ -92,6 +102,7 @@ export function createLocalCore(input: {
     migrations: opened.migrations,
     integrity: opened.integrity,
     secrets,
+    pinVault,
     queue,
     authority,
     auth,

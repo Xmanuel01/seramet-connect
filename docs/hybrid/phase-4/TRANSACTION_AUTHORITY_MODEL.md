@@ -15,13 +15,18 @@ branch at any time: either the cloud (default, every existing restaurant) or one
 ```mermaid
 stateDiagram-v2
   [*] --> CLOUD
-  CLOUD --> GRANTED: manager grants (CAS on expected epoch; ingestion enabled for platform, tenant policy and device)
-  GRANTED --> LOCAL_CONFIRMED: till reads epoch + token, adopts, confirms; token erased in cloud
+  CLOUD --> GRANTED: manager grants (CAS on expected epoch; ingestion enabled for platform, tenant policy and device); branch stays CLOUD, the cloud keeps selling
+  GRANTED --> LOCAL_CONFIRMED: till reads epoch + token, stores it, confirms within 10 minutes; the confirmation switches the branch to LOCAL and erases the token; only then does the till sell
+  GRANTED --> CLOUD: not confirmed in time (lapses; closed REVOKED, confirmation refused AUTHORITY_GRANT_LAPSED), or a manager revokes it (cancelled)
   LOCAL_CONFIRMED --> HANDOVER_REQUESTED: manager non-forced revoke (inbox AUTHORITY_REVOKED)
   HANDOVER_REQUESTED --> CLOUD: till stops selling, uploads all, releases (refused while anything is unsent)
   LOCAL_CONFIRMED --> CLOUD: manager FORCED revoke (till unreachable); accept_through = ingest_sequence
-  GRANTED --> CLOUD: forced revoke before the till ever confirmed
 ```
+
+A pending grant is the branch row in mode CLOUD naming the installation and the new epoch, with that
+epoch ACTIVE. While pending, the epoch cannot write (ingestion holds its commands as
+`AUTHORITY_FENCED`, code `EPOCH_NOT_CONFIRMED`, and the commit guard refuses it) and a second grant is
+refused (`AUTHORITY_PENDING`) unless the first has lapsed.
 
 ## Enforcement
 

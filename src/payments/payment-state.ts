@@ -13,6 +13,7 @@ export function emptyPaymentOperationsState(): PaymentOperationsState {
     collections: [],
     drawerSessions: [],
     cashMovements: [],
+    cashRequests: [],
     bankTransactions: [],
     settlementBatches: [],
     settlementLines: [],

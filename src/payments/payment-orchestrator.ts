@@ -659,6 +659,8 @@ export class PaymentOrchestrator {
       currency: string;
       deviceId?: string;
       actor: string;
+      standardFloatMinor?: number;
+      openingFloatReason?: string;
     },
   ) {
     assertMinorAmount(input.openingFloatMinor);
@@ -692,6 +694,10 @@ export class PaymentOrchestrator {
       businessDate,
       openedAt: stamp,
       openingFloatMinor: input.openingFloatMinor,
+      ...(input.standardFloatMinor !== undefined
+        ? { standardFloatMinor: input.standardFloatMinor }
+        : {}),
+      ...(input.openingFloatReason ? { openingFloatReason: input.openingFloatReason } : {}),
       expectedCashMinor: 0,
       status: "OPEN" as const,
       currencyBalances: {

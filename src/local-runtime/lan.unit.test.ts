@@ -1,4 +1,7 @@
 import { generateKeyPairSync, sign, X509Certificate } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseRuntimeConfig } from "@/local-runtime/config";
 import { createHubIdentity, fingerprintOf, identityMatches } from "@/local-runtime/lan/certificate";
@@ -9,6 +12,12 @@ import {
 } from "@/local-runtime/lan/terminals";
 import { assertTerminalMayCall } from "@/local-runtime/http-server";
 import { compareVersions, UpdateError, verifyUpdateManifest } from "@/local-runtime/updates";
+import {
+  checkUpdateAvailability,
+  readUpdateStatus,
+  startUpdateWatcher,
+} from "@/local-runtime/update-check";
+import { silentLogger } from "@/local-runtime/logger";
 import { issueRemoteCommandSchema, remoteResultDetailSchema } from "@/hybrid/remote-commands";
 
 describe("hub certificate", () => {
@@ -185,6 +194,85 @@ describe("signed updates", () => {
     });
     expect(() => check(plain, signed(plain))).toThrow(/HTTPS/);
     expect(compareVersions("0.10.0", "0.9.9")).toBe(1);
+  });
+
+  const manifestUrl = "https://updates.example.com/runtime/stable.json";
+  const now = () => new Date("2026-12-21T00:00:00.000Z");
+  const serving = (text: string, requested: string[] = []) =>
+    (async (url: string | URL | Request) => {
+      requested.push(String(url));
+      return new Response(String(url).endsWith(".sig") ? signed(text) : text);
+    }) as typeof fetch;
+  const unavailable = (async () => new Response("", { status: 503 })) as typeof fetch;
+
+  it("records whether an update is available without downloading it", async () => {
+    const config = parseRuntimeConfig({ updates: { manifestUrl, trustedKeys: trusted } });
+    const requested: string[] = [];
+    const status = await checkUpdateAvailability({
+      config,
+      fetch: serving(manifest(), requested),
+      currentVersion: "0.5.0",
+      now,
+    });
+    expect(status).toMatchObject({
+      available: true,
+      version: "0.6.0",
+      publishedAt: "2026-12-20T00:00:00.000Z",
+      checkedAt: "2026-12-21T00:00:00.000Z",
+      error: null,
+    });
+    // Only the manifest and its signature: the installer is not fetched.
+    expect(requested.sort()).toEqual([manifestUrl, `${manifestUrl}.sig`]);
+    // A failed check is recorded, not thrown, and keeps the last answer while it still applies.
+    const failed = await checkUpdateAvailability({
+      config,
+      fetch: unavailable,
+      currentVersion: "0.5.0",
+      previous: status,
+      now,
+    });
+    expect(failed).toMatchObject({
+      available: true,
+      version: "0.6.0",
+      lastSuccessAt: status.checkedAt,
+      error: { code: "MANIFEST_UNAVAILABLE" },
+    });
+    const updated = await checkUpdateAvailability({
+      config,
+      fetch: unavailable,
+      currentVersion: "0.6.0",
+      previous: status,
+      now,
+    });
+    expect(updated).toMatchObject({ available: false, version: null });
+  });
+
+  it("schedules the daily check only when a manifest is configured", async () => {
+    expect(
+      startUpdateWatcher({
+        config: parseRuntimeConfig({}),
+        directory: tmpdir(),
+        logger: silentLogger,
+        fetch: unavailable,
+      }),
+    ).toBeNull();
+    const directory = mkdtempSync(join(tmpdir(), "seramet-update-check-"));
+    try {
+      const watcher = startUpdateWatcher({
+        config: parseRuntimeConfig({ updates: { manifestUrl, trustedKeys: trusted } }),
+        directory,
+        logger: silentLogger,
+        fetch: serving(manifest()),
+        currentVersion: "0.5.0",
+        firstDelayMs: 60_000,
+        now,
+      })!;
+      await watcher.checkNow();
+      watcher.stop();
+      expect(readUpdateStatus(directory)).toMatchObject({ available: true, version: "0.6.0" });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("refuses a signed manifest published more than 30 days ago", () => {

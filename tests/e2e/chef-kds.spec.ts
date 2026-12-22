@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { randomInt, randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import type { TransactionState } from "../../src/lib/transaction-engine";
 import { expectFitsViewport } from "./layout-helpers";
 

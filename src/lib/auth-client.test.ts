@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enterRestaurant, revokeAllBrowserSessions } from "@/lib/auth-client";
+import {
+  CloudSignInRequiredError,
+  clearHubPinSignIn,
+  enterRestaurant,
+  hasHubPinSignIn,
+  hasHubPinSignInOnly,
+  installHubPinCloudGuard,
+  isCloudApiRequest,
+  markHubPinSignIn,
+  markInteractiveSignIn,
+  revokeAllBrowserSessions,
+} from "@/lib/auth-client";
 import { permissions } from "@/platform/permissions";
 
 afterEach(() => {
@@ -126,5 +137,83 @@ describe("restaurant entry", () => {
     });
     expect(assign).toHaveBeenCalledWith("/");
     expect(assign).not.toHaveBeenCalledWith("/seramet-setup");
+  });
+});
+
+describe("hub PIN sign-in", () => {
+  const origin = "https://pos.example";
+  const stubTab = () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("window", {
+      sessionStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => void values.set(key, String(value)),
+        removeItem: (key: string) => void values.delete(key),
+      },
+    });
+  };
+  const guarded = () => {
+    const original = vi.fn(async () => Response.json({ ok: true }));
+    const host: {
+      fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+      location: { origin: string };
+    } = { fetch: original, location: { origin } };
+    const remove = installHubPinCloudGuard(host);
+    return { host, original, remove };
+  };
+
+  it("is replaced by a cloud sign-in in the same tab", () => {
+    stubTab();
+    markHubPinSignIn();
+    expect(hasHubPinSignInOnly()).toBe(true);
+    markInteractiveSignIn();
+    expect(hasHubPinSignIn()).toBe(false);
+    expect(hasHubPinSignInOnly()).toBe(false);
+  });
+
+  it("tells cloud API requests from public routes and other origins", () => {
+    expect(isCloudApiRequest("/api/seramet/auth/session", origin)).toBe(true);
+    expect(isCloudApiRequest(`${origin}/api/seramet/transactions`, origin)).toBe(true);
+    expect(isCloudApiRequest(new URL("/api/seramet/hybrid/status", origin), origin)).toBe(true);
+    expect(isCloudApiRequest("/api/seramet/public/auth/logout", origin)).toBe(false);
+    expect(isCloudApiRequest("http://127.0.0.1:47821/local/v1/health", origin)).toBe(false);
+    expect(isCloudApiRequest("/assets/app.js", origin)).toBe(false);
+  });
+
+  it("keeps the browser's cloud cookie out of a tab signed in on the hub only", async () => {
+    stubTab();
+    markHubPinSignIn();
+    const { host, original, remove } = guarded();
+
+    await expect(host.fetch("/api/seramet/auth/session")).rejects.toBeInstanceOf(
+      CloudSignInRequiredError,
+    );
+    await expect(host.fetch("/api/seramet/hybrid/status")).rejects.toBeInstanceOf(TypeError);
+    expect(original).not.toHaveBeenCalled();
+
+    // Sign-out and the hub itself still work.
+    await host.fetch("/api/seramet/public/auth/logout", { method: "POST" });
+    await host.fetch("http://127.0.0.1:47821/local/v1/health");
+    expect(original).toHaveBeenCalledTimes(2);
+
+    remove();
+    expect(host.fetch).toBe(original);
+  });
+
+  it("leaves cloud-signed-in tabs and tabs whose hub session ended untouched", async () => {
+    stubTab();
+    const { host, original } = guarded();
+
+    await host.fetch("/api/seramet/auth/session");
+    markHubPinSignIn();
+    markInteractiveSignIn();
+    await host.fetch("/api/seramet/auth/session");
+    expect(original).toHaveBeenCalledTimes(2);
+
+    stubTab();
+    markHubPinSignIn();
+    clearHubPinSignIn();
+    await host.fetch("/api/seramet/auth/session");
+    expect(original).toHaveBeenCalledTimes(3);
   });
 });

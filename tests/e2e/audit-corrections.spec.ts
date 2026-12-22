@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { test, expect, type BrowserContext, type Page } from "./fixtures";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
@@ -325,7 +325,7 @@ test("delivery links stay client-side and never-built registers lead to the real
     ["/audit-trail", /\/enterprise$/],
     ["/leave", /\/people$/],
     ["/recruitment", /\/people$/],
-    ["/returns", /\/payment-control\?tab=refunds$/],
+    ["/returns", /\/refunds$/],
   ] as const) {
     await page.goto(path);
     await expect(page).toHaveURL(target);

@@ -19,10 +19,13 @@ import {
 } from "@/platform/repositories/configuration-repository";
 import { getSerametAccessToken } from "@/lib/access-token";
 import {
+  clearHubPinSignIn,
   clearInteractiveSignIn,
+  CloudSignInRequiredError,
   deviceStartup,
   hasHubPinSignIn,
   hasInteractiveSignIn,
+  installHubPinCloudGuard,
   markHubPinSignIn,
 } from "@/lib/auth-client";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
@@ -160,10 +163,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const lifetime = useRef(crypto.randomUUID());
   /** The shown person and set-up came from the cloud (not from the offline start-up record). */
   const cloudConfirmedRef = useRef(false);
+  /**
+   * The shown person came from a hub PIN check, not from a cloud sign-in in this tab. Such a tab
+   * never takes on the browser's cloud cookie, which may belong to someone else on a shared till.
+   */
+  const hubPinStartRef = useRef(false);
+  const aliveRef = useRef(true);
   const startFromSaved = useCallback(
-    (saved: OfflineBootRecord<AuthoritativeActor, PlatformState>) => {
+    (saved: OfflineBootRecord<AuthoritativeActor, PlatformState>, viaHubPin: boolean) => {
       tracePos("OFFLINE_HUB_START", lifetime.current);
       cloudConfirmedRef.current = false;
+      hubPinStartRef.current = viaHubPin;
       // The saved set-up may be old: the first cloud check after the internet returns reloads it.
       configurationCheckedAt.current = 0;
       repository.configurePersistence({ persistBrowser: false });
@@ -173,6 +183,68 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [repository],
   );
+  // A tab with no cloud sign-in of its own (newly opened, or its hub PIN session ended): an
+  // existing server cookie must not silently unlock it, so it goes to the sign-in page.
+  // Exception: a hub till without internet offers its saved person a PIN check on the branch hub
+  // instead of a sign-in page it cannot load.
+  const startWithoutCloudSignIn = useCallback(
+    (isActive: () => boolean) => {
+      const run = () => {
+        void offlineStart<AuthoritativeActor, PlatformState>(
+          hubClient(),
+          browserOfflineShellDependencies(),
+          {
+            tenantId: window.localStorage.getItem(sessionTenantStorageKey)?.trim() || null,
+            requireCloudUnreachable: true,
+          },
+        )
+          .catch(() => null)
+          .then((saved) => {
+            if (!isActive()) return;
+            if (hasHubPinSignIn()) {
+              // A reload during this tab's hub PIN session starts again without a second PIN.
+              if (saved && hubClient().token(offlineStartScope(saved.actor))) {
+                startFromSaved(saved, true);
+                return;
+              }
+              // That hub session is over. The cloud was not asked while it lasted (see
+              // installHubPinCloudGuard), so decide again as a tab with no sign-in at all.
+              clearHubPinSignIn();
+              run();
+              return;
+            }
+            if (saved) setBootstrap({ status: "OFFLINE_LOCKED", saved });
+            else window.location.replace("/pos-login");
+          });
+      };
+      run();
+    },
+    [startFromSaved],
+  );
+  /**
+   * The hub PIN session of this tab ended (signed out on the hub, idle limit, expired). The tab
+   * goes back to the rules for a tab with no sign-in: with internet, a normal cloud sign-in;
+   * without, the hub PIN check of the saved person. The cloud cookie is never taken on.
+   */
+  const endHubPinSession = useCallback(() => {
+    if (!hubPinStartRef.current) return;
+    hubPinStartRef.current = false;
+    tracePos("HUB_PIN_ENDED", lifetime.current);
+    clearHubPinSignIn();
+    actorRef.current = undefined;
+    cloudConfirmedRef.current = false;
+    setBootstrap({ status: "LOADING" });
+    startWithoutCloudSignIn(() => aliveRef.current);
+  }, [startWithoutCloudSignIn]);
+  useEffect(() => {
+    aliveRef.current = true;
+    // Installed before the start-up check below, which may ask the cloud for the hub status.
+    const removeGuard = installHubPinCloudGuard();
+    return () => {
+      aliveRef.current = false;
+      removeGuard();
+    };
+  }, []);
   useEffect(() => {
     const id = lifetime.current;
     tracePos("APP_MOUNT", id);
@@ -185,6 +257,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   const revalidate = useCallback(
     async (forceConfiguration = false) => {
+      // A tab started by a hub PIN check keeps that person when the internet returns and never
+      // becomes the cloud cookie's user. Once its hub session is over it needs a cloud sign-in.
+      if (hubPinStartRef.current && !hasInteractiveSignIn()) {
+        const actor = actorRef.current;
+        if (!actor || !hasHubPinSignIn() || !hubClient().token(offlineStartScope(actor)))
+          endHubPinSession();
+        // Recoverable for the connectivity check: to this tab the cloud stays unavailable.
+        throw new CloudSignInRequiredError();
+      }
       try {
         const refreshConfiguration =
           forceConfiguration || Date.now() - configurationCheckedAt.current >= 5 * 60_000;
@@ -217,33 +298,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     },
-    [repository],
+    [repository, endHubPinSession],
   );
 
   useEffect(() => {
     // An existing server cookie must not silently unlock a newly opened POS tab.
     if (!hasInteractiveSignIn()) {
-      // Exception: a hub till reopened without internet (after a power cut) offers its saved
-      // person a PIN check on the branch hub instead of a sign-in page it cannot load.
       let waiting = true;
-      void offlineStart<AuthoritativeActor, PlatformState>(
-        hubClient(),
-        browserOfflineShellDependencies(),
-        {
-          tenantId: window.localStorage.getItem(sessionTenantStorageKey)?.trim() || null,
-          requireCloudUnreachable: true,
-        },
-      )
-        .catch(() => null)
-        .then((saved) => {
-          if (!waiting) return;
-          // A reload after this tab's hub PIN check starts again without a second PIN, still
-          // only while the cloud cannot be reached.
-          if (saved && hasHubPinSignIn() && hubClient().token(offlineStartScope(saved.actor)))
-            startFromSaved(saved);
-          else if (saved) setBootstrap({ status: "OFFLINE_LOCKED", saved });
-          else window.location.replace("/pos-login");
-        });
+      startWithoutCloudSignIn(() => waiting);
       return () => {
         waiting = false;
       };
@@ -275,7 +337,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           ).catch(() => null);
           if (!active) return;
           if (saved) {
-            startFromSaved(saved);
+            startFromSaved(saved, false);
             return;
           }
           setBootstrap({ status: "ERROR", ...failure });
@@ -298,7 +360,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
       active = false;
       startupController.abort();
     };
-  }, [repository, startFromSaved]);
+  }, [repository, startFromSaved, startWithoutCloudSignIn]);
+
+  // Watch the hub session of a tab started by a hub PIN check, so its end is noticed at once.
+  useEffect(() => {
+    if (bootstrap.status !== "AUTHENTICATED" || !hubPinStartRef.current) return;
+    const client = hubClient();
+    const scope = offlineStartScope(bootstrap.actor);
+    const check = () => {
+      if (!hubPinStartRef.current) return;
+      if (hasInteractiveSignIn()) {
+        // A cloud sign-in in this tab replaced the hub PIN check; the usual checks apply.
+        hubPinStartRef.current = false;
+        return;
+      }
+      if (!hasHubPinSignIn() || client.signInRequired(scope) || !client.token(scope))
+        endHubPinSession();
+    };
+    check();
+    const unsubscribe = client.subscribe(check);
+    return () => {
+      unsubscribe();
+    };
+  }, [bootstrap, endHubPinSession]);
 
   // On a till whose branch sells through its hub, keep the offline page and start-up record
   // current after each cloud start; on a cloud-only till, remove them. Runs after start-up so it
@@ -351,9 +435,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         name={saved.actor.name}
         signIn={async (pin) => {
           await hubClient().signIn(offlineStartScope(saved.actor), pin);
-          // Hub only: once the internet returns, the cloud still asks for its own sign-in.
+          // Hub only: the tab keeps this person when the internet returns and never takes on
+          // the browser's cloud cookie; a cloud sign-in is needed once the hub session ends.
           markHubPinSignIn();
-          startFromSaved(saved);
+          startFromSaved(saved, true);
         }}
       />
     );

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 const fixture = JSON.parse(
   readFileSync(resolve(process.cwd(), ".seramet/e2e-fixture.json"), "utf8"),

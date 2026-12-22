@@ -5,6 +5,12 @@ import type { LocalCore } from "@/local-runtime/core";
 import { freeDiskBytes } from "@/local-runtime/database";
 import { LOCAL_SCHEMA_VERSION } from "@/local-runtime/local-schema";
 import { latestMigrationVerification } from "@/local-runtime/migration";
+import {
+  readUpdateStatus,
+  updateChecksConfigured,
+  updatesDirectory,
+} from "@/local-runtime/update-check";
+import { compareVersions } from "@/local-runtime/updates";
 import { hubAlerts } from "@/hybrid/operational-alerts";
 
 /**
@@ -37,6 +43,28 @@ function fileSize(path: string) {
   } catch {
     return 0;
   }
+}
+
+/**
+ * What the service's daily update check last found (update-check.ts). `available` holds only
+ * while the offered version is still newer than this one, so it clears once the till is updated.
+ */
+function updateState(core: LocalCore) {
+  if (!updateChecksConfigured(core.config)) return { configured: false as const };
+  const status = readUpdateStatus(updatesDirectory(core.paths));
+  return {
+    configured: true as const,
+    available: Boolean(
+      status?.available &&
+      status.version &&
+      compareVersions(status.version, LOCAL_RUNTIME_VERSION) > 0,
+    ),
+    version: status?.version ?? null,
+    publishedAt: status?.publishedAt ?? null,
+    checkedAt: status?.checkedAt ?? null,
+    lastSuccessAt: status?.lastSuccessAt ?? null,
+    error: status?.error ?? null,
+  };
 }
 
 export function diagnostics(core: LocalCore, extra: Record<string, unknown> = {}) {
@@ -136,6 +164,7 @@ export function diagnostics(core: LocalCore, extra: Record<string, unknown> = {}
     migration: verification ?? null,
     backup: lastBackup ?? null,
     unverifiedPaymentReferences: unverified?.n ?? 0,
+    update: updateState(core),
     ...extra,
   };
 }

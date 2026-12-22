@@ -23,7 +23,8 @@ import {
   readDomainEvents,
   registerSyncDevice,
 } from "./hybrid-sync-store";
-import { grantBranchAuthority } from "./hybrid-authority-store";
+import { confirmDeviceAuthority, grantBranchAuthority } from "./hybrid-authority-store";
+import type { SyncDeviceContext } from "./hybrid-sync-store";
 
 /**
  * The same flows as hybrid-sync-api.test.ts on the compiled PostgreSQL schema and the
@@ -247,12 +248,40 @@ describe("hybrid Phase 2 events and sync on compiled PostgreSQL", () => {
       ingestRequested: async () => true,
     });
     expect(granted.epoch).toBe(1);
-    expect(
-      await scalar(
-        "SELECT COUNT(*) FROM hybrid_branch_authority WHERE tenant_id=$1 AND mode='LOCAL'",
-        [tenantId],
-      ),
-    ).toBe(1);
+    expect(granted.mode).toBe("CLOUD");
+    const localBranches = () =>
+      scalar("SELECT COUNT(*) FROM hybrid_branch_authority WHERE tenant_id=$1 AND mode='LOCAL'", [
+        tenantId,
+      ]);
+    // The grant waits for the till's confirmation: the cloud keeps selling, the epoch cannot write.
+    expect(await localBranches()).toBe(0);
+    await repository.commitMutation(order("pg-while-pending"));
+    await expect(
+      repository.commitMutation({
+        ...order("pg-pending-holder"),
+        hybridWriter: { deviceId, branchId, epoch: 1, uploadSequence: 1 },
+      }),
+    ).rejects.toMatchObject({ code: "HYBRID_WRITER_FENCED" });
+    // The till confirms with the token it collected; only now is the branch handed over.
+    const token = String(
+      (
+        await postgres.query<{ undelivered_token: string }>(
+          "SELECT undelivered_token FROM hybrid_authority_epochs WHERE tenant_id=$1 AND epoch=1",
+          [tenantId],
+        )
+      ).rows[0]!.undelivered_token,
+    );
+    const device = {
+      tenantId,
+      deviceId,
+      branchId,
+      hardwareDeviceId,
+      ingestSequence: 0,
+    } as unknown as SyncDeviceContext;
+    await expect(
+      confirmDeviceAuthority(db, device, { epoch: 1, fencingToken: token }),
+    ).resolves.toMatchObject({ confirmed: true, mode: "LOCAL" });
+    expect(await localBranches()).toBe(1);
     // A second grant against a stale epoch is refused (compare-and-set).
     await expect(
       grantBranchAuthority(db, actor, {

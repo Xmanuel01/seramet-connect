@@ -2,8 +2,46 @@ import { normalizeTransactionState, type TransactionState } from "@/lib/transact
 import { createJournal } from "@/payments/accounting-posting";
 import { assertMinorAmount, majorFromMinor } from "@/payments/money";
 import type { CustodyMovement, CustodyObligation, PaymentOperationsState } from "@/payments/types";
+import { branchCutoffMinutes, DEFAULT_BUSINESS_DAY_CUTOFF_MINUTES } from "@/lib/branch-cutoff";
+import { businessDateForTimestamp } from "@/lib/business-date";
+import {
+  getConfigurationRepository,
+  PlatformConfigurationError,
+  type ConfigurationRepository,
+} from "@/platform/repositories/configuration-repository";
 
 export class CustodyLedger {
+  constructor(private readonly configuredRepository?: ConfigurationRepository) {}
+
+  /**
+   * Rider and delivery journals belong to the branch's business day, the same one the POS,
+   * day close and payment journals use. Before the cutoff (4:00 AM by default) that is still
+   * the previous day, not the calendar date of the UTC timestamp.
+   */
+  private businessDate(tenantId: string, branchId: string, timestamp: string) {
+    const configuration = this.configuredRepository ?? getConfigurationRepository();
+    try {
+      const branch = configuration.getBranch(tenantId, branchId);
+      return businessDateForTimestamp(
+        timestamp,
+        branch.timezone ?? configuration.getTenant(tenantId).timezone,
+        branchCutoffMinutes(branch),
+      );
+    } catch (error) {
+      if (!(error instanceof PlatformConfigurationError)) throw error;
+    }
+    try {
+      return businessDateForTimestamp(
+        timestamp,
+        configuration.getTenant(tenantId).timezone,
+        DEFAULT_BUSINESS_DAY_CUTOFF_MINUTES,
+      );
+    } catch (error) {
+      if (!(error instanceof PlatformConfigurationError)) throw error;
+      // No branch or business profile to read: keep the recorded calendar date.
+      return timestamp.slice(0, 10);
+    }
+  }
   createObligation(
     state: TransactionState,
     input: {
@@ -295,7 +333,7 @@ export class CustodyLedger {
           branchId: obligation.branchId,
           sourceType: "CUSTODY_COLLECTION",
           sourceId: movement.id,
-          businessDate: stamp.slice(0, 10),
+          businessDate: this.businessDate(input.tenantId, obligation.branchId, stamp),
           description: `Customer funds collected into rider custody for ${obligation.orderId}`,
           postedBy: input.actor,
           lines,
@@ -479,7 +517,7 @@ export class CustodyLedger {
           branchId: obligation.branchId,
           sourceType: "CUSTODY_COLLECTION",
           sourceId: movement.id,
-          businessDate: stamp.slice(0, 10),
+          businessDate: this.businessDate(input.tenantId, obligation.branchId, stamp),
           description: `Customer funds collected directly by company for ${obligation.orderId}`,
           postedBy: input.actor,
           lines,
@@ -568,7 +606,7 @@ export class CustodyLedger {
         branchId: obligation.branchId,
         sourceType: "CUSTODY_REMITTANCE",
         sourceId: movement.id,
-        businessDate: stamp.slice(0, 10),
+        businessDate: this.businessDate(input.tenantId, obligation.branchId, stamp),
         description: `Rider custody remitted for ${obligation.orderId}`,
         postedBy: input.actor,
         lines: [

@@ -523,5 +523,7 @@ describe("local diagnostics", () => {
     // Phase 4 uploads held commands (Phase 3 kept them all on the till).
     expect(outbound["uploadEnabled"]).toBe(true);
     expect(Array.isArray(outbound["byOutcome"])).toBe(true);
+    // No update manifest is configured here, so no update check runs.
+    expect(result.body["update"]).toEqual({ configured: false });
   });
 });

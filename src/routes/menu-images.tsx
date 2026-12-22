@@ -168,6 +168,13 @@ function Photo({ url, name }: { url?: string | null; name: string }) {
     </div>
   );
 }
+function searchReason(search: ImageSearch) {
+  // Jobs queued by an older worker can still carry the original HTTP message.
+  return search.retry_at && search.error === "Photo provider unavailable (429)"
+    ? "Photo searches are temporarily rate limited"
+    : search.error;
+}
+
 function MenuImages() {
   const app = useAppContext();
   const branchId = app.isAllBranches ? "" : app.branchId;
@@ -507,7 +514,8 @@ function MenuImages() {
                 />
                 {next?.retry_at && (
                   <p role="status" className="text-sm text-warning">
-                    {next.error}. Next automatic retry: {new Date(next.retry_at).toLocaleString()}.
+                    {searchReason(next)}. Next automatic retry:{" "}
+                    {new Date(next.retry_at).toLocaleString()}.
                   </p>
                 )}
                 {!!failed.length && (
@@ -638,14 +646,16 @@ function MenuImages() {
                       {entry.branches.map((b) => b.name).join(", ")}
                     </p>
                     <p className="mt-2 text-xs">
-                      {result?.status.replaceAll("_", " ") ??
-                        (entry.imageUrl ? "Photo assigned" : "No photo")}
+                      {result?.retry_at
+                        ? "Waiting for provider"
+                        : (result?.status.replaceAll("_", " ") ??
+                          (entry.imageUrl ? "Photo assigned" : "No photo"))}
                     </p>
                     {result?.error && (
                       <p
                         className={`mt-1 text-xs break-words ${result.retry_at ? "text-warning" : "text-destructive"}`}
                       >
-                        {result.error}
+                        {searchReason(result)}
                         {result.retry_at &&
                           ` · Retry: ${new Date(result.retry_at).toLocaleString()}`}
                       </p>
@@ -924,7 +934,7 @@ function MenuImages() {
                   </div>
                   {search?.error && (
                     <p role="status" className="text-sm text-warning">
-                      {search.error}
+                      {searchReason(search)}
                     </p>
                   )}
                   {search && ["QUEUED", "SEARCHING"].includes(search.status) && (

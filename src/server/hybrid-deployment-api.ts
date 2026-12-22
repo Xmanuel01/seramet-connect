@@ -328,7 +328,8 @@ async function requestHandoverAfterDemotion(
   input: DeploymentUpdate,
 ) {
   const current = await branchAuthority(db, tenantId, input.branchId);
-  if (current.mode !== "LOCAL") return false;
+  // A grant still waiting for its hub's confirmation is cancelled the same way.
+  if (current.mode !== "LOCAL" && !current.pendingGrant) return false;
   try {
     await revokeBranchAuthority(
       db,

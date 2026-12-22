@@ -4,14 +4,16 @@ import type { PermissionCode } from "@/platform/types";
 import { verifyPin } from "@/server/pos-auth-service";
 import type { RuntimeConfig } from "@/local-runtime/config";
 import type { LocalSqliteDatabase } from "@/local-runtime/database";
+import type { PinVault } from "@/local-runtime/pin-vault";
 
 /**
  * Offline sign-in (docs/hybrid/phase-3/OFFLINE_AUTHENTICATION.md).
  *
  * A cashier signs in with the same PIN as online. The PIN is checked against the PBKDF2
  * verifier the cloud stores (downloaded at bootstrap, never a PIN), with the cloud's own
- * verification function. A successful sign-in returns a random session token; only its keyed
- * hash is stored. Permissions are the staff member's cached roles, usable only while their
+ * verification function. The verifier is stored sealed (src/local-runtime/pin-vault.ts) and is
+ * opened only in memory for the check. A successful sign-in returns a random session token;
+ * only its keyed hash is stored. Permissions are the staff member's cached roles, usable only while their
  * authorisation was confirmed by the cloud within the configured offline period, so a revoked
  * person cannot sign in indefinitely. Failures are throttled per person and per installation.
  */
@@ -36,6 +38,7 @@ export class LocalAuthService {
     private readonly database: LocalSqliteDatabase,
     private readonly config: RuntimeConfig,
     private readonly pepper: string,
+    private readonly pinVault: PinVault,
   ) {}
 
   private tokenHash(token: string) {
@@ -204,12 +207,30 @@ export class LocalAuthService {
       return fail("SIGN_IN_FAILED", "That PIN is not right");
     if (user.locked_until && Date.parse(user.locked_until) > now)
       throw new LocalAuthError(423, "SIGN_IN_LOCKED", "This PIN is locked; ask a manager");
+    // Opened only here, in memory. A value that is not sealed with this till's key (planted in
+    // the file, or from another PC) never verifies.
+    const salt = this.pinVault.open(
+      user.salt_base64,
+      installation.tenant_id,
+      user.id,
+      "salt_base64",
+    );
+    const hash = this.pinVault.open(
+      user.hash_base64,
+      installation.tenant_id,
+      user.id,
+      "hash_base64",
+    );
+    if (salt === null || hash === null) {
+      this.audit(user.id, "LOCAL_SIGN_IN", "PIN_VERIFIER_UNREADABLE");
+      return fail("SIGN_IN_FAILED", "That PIN is not right");
+    }
     const valid = await verifyPin(input.pin, {
       algorithm: user.algorithm ?? "",
       algorithm_version: Number(user.algorithm_version ?? 1),
       iterations: Number(user.iterations ?? 0),
-      salt_base64: user.salt_base64 ?? "",
-      hash_base64: user.hash_base64,
+      salt_base64: salt,
+      hash_base64: hash,
     });
     if (!valid) return fail("SIGN_IN_FAILED", "That PIN is not right");
     if (user.must_change || user.temporary)

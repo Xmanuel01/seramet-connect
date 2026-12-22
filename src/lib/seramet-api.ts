@@ -93,7 +93,7 @@ import { handleHybridDeploymentApi } from "@/server/hybrid-deployment-api";
 import { handleHybridRolloutApi } from "@/server/hybrid-rollout-api";
 import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
-import { requireFullAuthentication } from "@/server/pos-auth-service";
+import { PosIdentityService, requireFullAuthentication } from "@/server/pos-auth-service";
 import { validActionKey } from "@/integrations/marketplace/manual-actions";
 import { handleInventoryApi } from "@/server/inventory-api";
 import { handleCookbookApi } from "@/server/cookbook-api";
@@ -121,7 +121,7 @@ import { handleGuestApi } from "@/server/guest-api";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import { handleRegistrationApi } from "@/server/registration-api";
 import { handleSupabaseAuthApi } from "@/server/supabase-auth-api";
-import { handleIdentityDeviceApi } from "@/server/identity-device-api";
+import { handleIdentityDeviceApi, hashNetworkSignal } from "@/server/identity-device-api";
 import { handleObjectStorageApi } from "@/server/object-storage-api";
 import { handleMenuImagesApi } from "@/server/menu-images-api";
 import { readOperationalMenuCatalog } from "@/server/menu-catalog-read";
@@ -136,6 +136,11 @@ type MutationRequest = {
   payload?: unknown;
   idempotencyKey?: string;
   expectedRevision?: number;
+  /**
+   * A supervisor approving at someone else's till (only for `decideDrawerPayout`): their code
+   * and PIN. Verified, then the command runs as them; never stored or hashed.
+   */
+  approver?: { identifier?: unknown; pin?: unknown };
 };
 
 function marketplaceActionKey(request: Request, bodyKey: unknown) {
@@ -1503,10 +1508,12 @@ async function replaceTransactions(request: Request, env: SerametEnv, repo: Tran
 }
 
 async function mutateTransactions(request: Request, env: SerametEnv, repo: TransactionRepository) {
-  const actor = await authenticateSerametRequest(request, env);
+  const till = await authenticateSerametRequest(request, env);
   const body = await readJson<MutationRequest>(request);
-  assertKnownFields(body, ["action", "payload", "idempotencyKey", "expectedRevision"]);
+  assertKnownFields(body, ["action", "payload", "idempotencyKey", "expectedRevision", "approver"]);
   if (!body.action) throw new SerametHttpError(400, "Missing transaction action");
+  // Who the command runs as: the signed-in person, or a supervisor approving at their till.
+  const actor = body.approver === undefined ? till : await approverAtTill(request, env, till, body);
   if (repo.authoritative && body.action === "replaceState") {
     throw new SerametHttpError(
       405,
@@ -1651,7 +1658,7 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
           code: error.code,
           message: "This order changed on another terminal. Refresh to continue.",
           correlationId,
-          current: { revision: currentRevision, state: filterStateForActor(latest, actor) },
+          current: { revision: currentRevision, state: filterStateForActor(latest, till) },
         },
         409,
       );
@@ -1701,7 +1708,7 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   return json(
     {
       ok: true,
-      state: filterStateForActor(result.state, actor),
+      state: filterStateForActor(result.state, till),
       revision: result.revision,
       duplicate: result.duplicate,
       orderId: result.orderId,
@@ -1710,6 +1717,39 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     },
     200,
     result.duplicate ? { "x-seramet-idempotent-replay": "true" } : undefined,
+  );
+}
+
+/**
+ * Verifies a supervisor's code and PIN typed on someone else's till, for approving a pay-out
+ * there. Rate limited per till user on top of the PIN lockout; the PIN is never logged.
+ */
+async function approverAtTill(
+  request: Request,
+  env: SerametEnv,
+  till: ServerActor,
+  body: MutationRequest,
+): Promise<ServerActor> {
+  if (body.action !== "decideDrawerPayout")
+    throw new SerametHttpError(400, "A supervisor PIN is only accepted to approve a pay-out");
+  const identifier = body.approver?.identifier;
+  const pin = body.approver?.pin;
+  if (
+    typeof identifier !== "string" ||
+    !identifier.trim() ||
+    identifier.length > 254 ||
+    typeof pin !== "string" ||
+    !/^\d{4,6}$/.test(pin)
+  )
+    throw new SerametHttpError(400, "Enter the supervisor's code and PIN");
+  if (!env.SERAMET_DB)
+    throw new ServerOperationError("DATABASE_UNAVAILABLE", 503, "Identity store unavailable");
+  await consumeRateLimit(env, `${till.tenantId}:${till.id}`, sensitiveRateLimits.approverPin);
+  return new PosIdentityService(env.SERAMET_DB).verifyApprover(
+    till,
+    identifier,
+    pin,
+    await hashNetworkSignal(request),
   );
 }
 
@@ -2096,8 +2136,17 @@ function mergePaymentOperations(
     transactions: merge(current.transactions, next.transactions),
     allocations: merge(current.allocations, next.allocations),
     collections: merge(current.collections, next.collections),
-    drawerSessions: merge(current.drawerSessions, next.drawerSessions),
+    // A drawer sent back with its expected cash hidden (blind count) keeps the server's copy.
+    drawerSessions: merge(
+      current.drawerSessions,
+      next.drawerSessions.map((drawer) =>
+        drawer.expectedHidden
+          ? (current.drawerSessions.find((row) => row.id === drawer.id) ?? drawer)
+          : drawer,
+      ),
+    ),
     cashMovements: merge(current.cashMovements, next.cashMovements),
+    cashRequests: merge(current.cashRequests ?? [], next.cashRequests ?? []),
     bankTransactions: merge(current.bankTransactions, next.bankTransactions),
     settlementBatches,
     settlementLines: [
