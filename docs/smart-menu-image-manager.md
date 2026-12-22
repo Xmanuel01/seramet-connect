@@ -20,7 +20,20 @@ unchanged. Sourced photos are not published to external marketplaces.
 Search metadata is cached for 24 hours. Durable jobs survive leaving the page;
 cancelled/rejected searches cannot be approved by a late response. The UI polls
 status without blocking POS operations. Transient provider failures use the existing
-worker retry/backoff policy. Retry failed items explicitly after quota exhaustion.
+worker retry/backoff policy. **Waiting for provider** means the job is still queued.
+The time shown is the next scheduled attempt, not a promise of a photograph. Do
+not cancel or requeue it to clear a rate limit. **Retry failed** applies only to
+failed jobs. The manager can leave the page; the worker, not the browser, retries.
+
+For automatic searches, the two keyless indexes use the dish name for discovery
+and the expanded terms for ranking. An edited query is preserved. If a provider
+returns HTTP 429 or Commons returns a rate-limit error inside a successful HTTP
+response, other enabled sources and cached results remain eligible. Honor numeric
+and HTTP-date Retry-After values with a 60-second floor; without a usable header
+wait five minutes for a rate limit. Shared cooldowns apply across tenants. Existing
+quota gates, randomized scheduling and the seven-day job horizon still apply.
+When no eligible provider can run before expiry, use a private upload or retry
+the failed search after the limit clears. Never reset counters to force a search.
 
 ## Provider setup and rights
 
