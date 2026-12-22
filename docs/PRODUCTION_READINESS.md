@@ -64,6 +64,14 @@ with bold off must be switched on per printer by an administrator.
   - Multi-branch days.
   - Non-cash refunds, which are blocked: KI-398-NONCASH-REFUND-BLOCKED.
 
+## PRR-401-GATE-REMOVED, 2026-12-22, owner change to `main` protection
+
+- **What changed:** on 2026-12-22 the owner removed the required `owner-approved-production-candidate` status from `main` branch protection in GitHub settings, from a phone, to merge reviewed PRs without a laptop. Still required: `validate`, `postgres-crm` and `postgres-recovery-fixture`, branches up to date, conversation resolution, and no admin bypass.
+- **Why:** this cloud session cannot write commit statuses (the GitHub proxy refuses it), and the approval comment this session posts gains an automatic footer that the approval script rejects (`INVALID_APPROVAL_JSON`). So the documented per-commit approval could not be completed without the owner's own machine.
+- **Effect:** `docs/SOLO_RELEASE_POLICY.md` no longer matches `main`'s settings. Any merge into `main` now promotes to production once the three test checks pass, with no explicit per-commit owner approval.
+- **Next step (owner decision):** restore the check (Settings > Branches > `main` > required status checks, add `owner-approved-production-candidate`), or amend the policy to match. Then update this entry.
+- **PRs merged while removed:** listed in issue [#401](https://github.com/Xmanuel01/seramet-connect/issues/401).
+
 ## PRR-401-TILL-CASH-CONTROLS, 2026-12-22, built and tested, deployment open
 
 - **Owner and issue:** Xmanuel01, [#401](https://github.com/Xmanuel01/seramet-connect/issues/401), in PR [#399](https://github.com/Xmanuel01/seramet-connect/pull/399).
