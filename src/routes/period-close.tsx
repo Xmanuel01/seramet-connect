@@ -2,6 +2,7 @@ import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
@@ -9,7 +10,11 @@ import { DailyClosingPanel } from "@/components/app/DailyClosingPanel";
 import { MonthClosePanel } from "@/finance/MonthClosePanel";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { FinanceFetchState, FinanceQuality, NeedsAttention } from "@/finance/finance-ui";
-import { useFinanceReport, type FinanceStatement } from "@/finance/use-finance-report";
+import {
+  financeQueryRoot,
+  useFinanceReport,
+  type FinanceStatement,
+} from "@/finance/use-finance-report";
 import { humanize } from "@/finance/finance-labels";
 import { useAppContext } from "@/lib/app-context";
 import { ManagementReadModelState } from "@/management/ui";
@@ -66,6 +71,10 @@ function PeriodCloseWorkspace() {
     timeZone,
   } = useAppContext();
   const engine = useTransactionEngine();
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const [reviewRefresh, setReviewRefresh] = useState(0);
+  const [refreshError, setRefreshError] = useState(false);
   const { tab: requestedTab } = Route.useSearch();
   const navigate = useNavigate();
   // Payment and finance staff reach this page to close the day; the monthly, quarterly and
@@ -76,11 +85,43 @@ function PeriodCloseWorkspace() {
   );
   const tab = visibleTabs.some((item) => item.id === requestedTab) ? requestedTab : "daily";
   const [date, setDate] = useState<string>();
-  const management = useManagementIntelligence();
+  const showReadiness =
+    tab === "daily" && !isAllBranches && hasPermission(permissions.managementView);
+  const management = useManagementIntelligence(showReadiness);
   const readiness = management.control?.closeReadiness;
   const canDaily = canUseUnifiedDailyClose(moduleAccess, granted);
   const canReadHistory = canDaily && hasPermission(permissions.reconciliationView);
   const canMarketplace = hasPermission(permissions.financeView);
+  const refresh = async () => {
+    if (refreshing || isAllBranches) return;
+    setRefreshing(true);
+    setRefreshError(false);
+    try {
+      const reads: Promise<unknown>[] = [engine.syncFromBackend()];
+      if (showReadiness) reads.push(management.refresh());
+      if (tab === "daily" || tab === "history") {
+        reads.push(
+          queryClient.refetchQueries({
+            type: "active",
+            queryKey: ["trading-report", activeTenantId, branchId],
+          }),
+        );
+      } else if (canReadHistory) {
+        if (tab === "monthly") setReviewRefresh((value) => value + 1);
+        reads.push(
+          queryClient.refetchQueries({
+            type: "active",
+            queryKey: [financeQueryRoot, activeTenantId, branchId, "statement"],
+          }),
+        );
+      }
+      await Promise.all(reads);
+    } catch {
+      setRefreshError(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const branch = platformState.branches.find(
     (item) => item.tenantId === activeTenantId && item.id === branchId,
   );
@@ -105,16 +146,12 @@ function PeriodCloseWorkspace() {
       title="Period close"
       subtitle={branchLabel}
       actions={
-        <Btn
-          onClick={() => {
-            void management.refresh();
-            void engine.syncFromBackend().catch(() => undefined);
-          }}
-        >
-          Refresh
+        <Btn disabled={isAllBranches || refreshing} onClick={() => void refresh()}>
+          {refreshing ? "Refreshing..." : "Refresh"}
         </Btn>
       }
     >
+      {refreshError && <p role="alert">Closing data could not be refreshed. Try again.</p>}
       <div role="tablist" aria-label="Closing periods" className="mb-4 flex gap-1 overflow-x-auto">
         {visibleTabs.map((item) => (
           <button
@@ -141,12 +178,15 @@ function PeriodCloseWorkspace() {
         </Panel>
       ) : tab === "daily" ? (
         <div className="space-y-4">
-          <ManagementReadModelState
-            status={management.status}
-            error={management.error}
-            empty={!readiness}
-          />
-          {management.status === "ready" &&
+          {showReadiness && (
+            <ManagementReadModelState
+              status={management.status}
+              error={management.error}
+              empty={!readiness}
+            />
+          )}
+          {showReadiness &&
+            management.status === "ready" &&
             readiness &&
             (!date || date === readiness.businessDate) && (
               <>
@@ -210,7 +250,12 @@ function PeriodCloseWorkspace() {
           <DailyClosingPanel engine={engine} historyOnly />
         </Panel>
       ) : (
-        <PeriodReview kind={tab} currentDate={currentDate} engine={engine} />
+        <PeriodReview
+          kind={tab}
+          currentDate={currentDate}
+          engine={engine}
+          reviewRefresh={reviewRefresh}
+        />
       )}
     </AppShell>
   );
@@ -220,7 +265,9 @@ function PeriodReview({
   kind,
   currentDate,
   engine,
+  reviewRefresh,
 }: {
+  reviewRefresh: number;
   kind: PeriodReviewKind;
   currentDate: string;
   engine: ReturnType<typeof useTransactionEngine>;
@@ -306,7 +353,7 @@ function PeriodReview({
             );
           })}
           {kind === "monthly" ? (
-            <MonthClosePanel month={month} />
+            <MonthClosePanel key={month} month={month} refreshVersion={reviewRefresh} />
           ) : (
             <div className="flex items-center gap-1.5 text-sm">
               <Link to="/period-close" search={{ tab: "monthly" }} className="text-primary">

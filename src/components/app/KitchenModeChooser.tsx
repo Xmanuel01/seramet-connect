@@ -6,7 +6,7 @@ import { permissions } from "@/platform/permissions";
 import { kitchenModeLabels } from "@/lib/printer-labels";
 import type { KitchenOperatingMode } from "@/lib/seramet-print-service";
 import { Btn } from "@/components/app/ui";
-import { readConfiguredKitchenMode } from "@/kitchen/kds-availability";
+import { barScreenEnabled, readConfiguredKitchenMode } from "@/kitchen/kds-availability";
 
 const modes: KitchenOperatingMode[] = [
   "KDS_ONLY",
@@ -30,6 +30,17 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
     (item) => item.tenantId === activeTenantId && item.id === selectedBranchId && item.active,
   );
   const current = readConfiguredKitchenMode(selectedBranch?.metadata["kitchenMode"]);
+  const currentBar = barScreenEnabled(selectedBranch?.metadata);
+  const [barDraft, setBarDraft] = useState<boolean>();
+  const hasBar = platformState.stations.some(
+    (station) =>
+      station.tenantId === activeTenantId &&
+      station.branchId === selectedBranchId &&
+      station.active &&
+      ["BAR", "COFFEE"].includes(station.stationType),
+  );
+  const barScreen = barDraft ?? currentBar;
+  const changeBar = (hasBar || currentBar) && barScreen !== currentBar;
   const [draft, setDraft] = useState<KitchenOperatingMode | "">("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -43,7 +54,7 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
   const selected = draft || current || "";
 
   const save = async () => {
-    if (!mayManage || !selected || selected === current || lock.current) return;
+    if (!mayManage || !selected || (selected === current && !changeBar) || lock.current) return;
     lock.current = true;
     setBusy(true);
     setNotice("");
@@ -58,7 +69,11 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
           "x-seramet-tenant-id": activeTenantId,
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ branchId: selectedBranchId, kitchenMode: selected }),
+        body: JSON.stringify({
+          branchId: selectedBranchId,
+          kitchenMode: selected,
+          ...(changeBar ? { barScreen } : {}),
+        }),
         signal: AbortSignal.timeout(15000),
       });
       if (!response.ok) {
@@ -73,6 +88,7 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
         }),
       );
       setDraft("");
+      setBarDraft(undefined);
       setNotice("Saved.");
     } catch (error) {
       setNotice(
@@ -110,9 +126,23 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
           ))}
         </select>
       </label>
+      {(hasBar || currentBar) && (
+        <label className="flex h-9 items-center gap-2 text-[12px] font-semibold">
+          <input
+            type="checkbox"
+            checked={barScreen}
+            disabled={!mayManage || busy}
+            onChange={(event) => {
+              setBarDraft(event.target.checked);
+              setNotice("");
+            }}
+          />
+          Enable Bar screen
+        </label>
+      )}
       <Btn
         variant="primary"
-        disabled={!mayManage || busy || !selected || selected === current}
+        disabled={!mayManage || busy || !selected || (selected === current && !changeBar)}
         onClick={() => void save()}
       >
         {busy ? "Saving..." : "Save configuration"}

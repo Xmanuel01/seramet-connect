@@ -89,6 +89,11 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
   ]) {
     await expect(trading.getByRole("table", { name, exact: true })).toBeVisible();
   }
+  const refreshed = page.waitForResponse((response) =>
+    response.url().includes("/api/seramet/daily-closing/trading-report?"),
+  );
+  await page.getByRole("button", { name: "Refresh", exact: true }).first().click();
+  expect((await refreshed).ok()).toBe(true);
   const workbook = page.waitForEvent("download");
   await trading.getByRole("button", { name: "Export Excel" }).click();
   const file = await workbook;

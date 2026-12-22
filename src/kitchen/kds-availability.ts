@@ -3,6 +3,16 @@ import type { PlatformState } from "@/platform/types";
 
 export type KitchenDisplayAvailability = "ENABLED" | "DISABLED" | "UNCONFIGURED" | "SELECT_BRANCH";
 
+export function barScreenEnabled(metadata?: Record<string, unknown>) {
+  const capabilities = metadata?.["capabilities"];
+  return (
+    typeof capabilities === "object" &&
+    capabilities !== null &&
+    "BAR_MODULE" in capabilities &&
+    capabilities.BAR_MODULE === true
+  );
+}
+
 export function readConfiguredKitchenMode(value: unknown): KitchenOperatingMode | undefined {
   switch (value) {
     case "KDS_ONLY":

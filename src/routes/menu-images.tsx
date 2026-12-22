@@ -191,6 +191,11 @@ function MenuImages() {
   const [page, setPage] = useState(1);
   useEffect(() => setPage(1), [category, term, scope]);
   const can = (code: string) => app.permissions.includes(code);
+  const canView = can(permissions.menuImagesView);
+  const canApply = (entry: ImageMenuItem) =>
+    can(permissions.menuImagesApprove) && (!entry.imageUrl || can(permissions.menuImagesReplace));
+  const readVersion = useRef(0);
+  const hasWork = data?.searches.some((entry) => ["QUEUED", "SEARCHING"].includes(entry.status));
   const headers = useMemo(() => {
     const token = getSerametAccessToken();
     return {
@@ -228,37 +233,53 @@ function MenuImages() {
   );
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
+      const version = ++readVersion.current;
       const result = (await request(undefined, "", signal)) as Snapshot;
-      if (scopeRef.current === scope && !signal?.aborted) setSnapshot({ scope, data: result });
+      if (version === readVersion.current && scopeRef.current === scope && !signal?.aborted)
+        setSnapshot({ scope, data: result });
     },
     [request, scope],
   );
   useEffect(() => {
-    const controller = new AbortController();
+    setSnapshot(null);
     setSelected(new Set());
     setBusy(false);
     setFocused(null);
     setHistory(null);
     setChoices({});
     setError("");
+  }, [refresh, canView]);
+  useEffect(() => {
+    if (!canView || busy) return;
+    const controller = new AbortController();
+    let loading = false;
     const load = () => {
-      void refresh(controller.signal).catch((cause: Error) => {
-        if (!controller.signal.aborted) setError(cause.message);
-      });
+      if (document.hidden || loading) return;
+      loading = true;
+      void refresh(controller.signal)
+        .catch((cause: Error) => {
+          if (!controller.signal.aborted) setError(cause.message);
+        })
+        .finally(() => {
+          loading = false;
+        });
     };
-    load();
-    const interval = setInterval(load, 5000);
+    if (!data) load();
+    const interval = hasWork ? setInterval(load, 5000) : undefined;
+    document.addEventListener("visibilitychange", load);
     return () => {
       controller.abort();
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", load);
     };
-  }, [refresh]);
-  const work = async (operation: () => Promise<unknown>) => {
+  }, [refresh, data, canView, hasWork, busy]);
+  const work = async (operation: () => Promise<unknown>, readOnly = false) => {
     setBusy(true);
     setError("");
     const startedScope = scope;
     try {
       await operation();
+      if (readOnly) return;
       invalidateOperationalMenu();
       if (scopeRef.current === startedScope) await refresh();
     } catch (cause) {
@@ -367,7 +388,7 @@ function MenuImages() {
           <a href="/menu-import" className="text-sm text-primary underline">
             Menu management
           </a>
-          <Btn disabled={busy} onClick={() => void work(() => refresh())}>
+          <Btn disabled={busy} onClick={() => void work(() => refresh(), true)}>
             <RefreshCw size={16} /> Refresh
           </Btn>
         </div>
@@ -533,6 +554,7 @@ function MenuImages() {
                       !items.some(
                         (entry) =>
                           selected.has(entry.id) &&
+                          canApply(entry) &&
                           latest.get(entry.id)?.status === "REVIEW" &&
                           latest.get(entry.id)?.candidates.length,
                       )
@@ -540,6 +562,8 @@ function MenuImages() {
                     onClick={() =>
                       void work(async () => {
                         for (const target of items.filter((entry) => selected.has(entry.id))) {
+                          if (scopeRef.current !== scope) return;
+                          if (!canApply(target)) continue;
                           const result = latest.get(target.id);
                           const photo =
                             result?.candidates.find((entry) => entry.id === choices[result.id]) ??
@@ -665,7 +689,7 @@ function MenuImages() {
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
                           className="sr-only"
-                          disabled={busy || !can(permissions.menuImagesApprove)}
+                          disabled={busy || !canApply(entry) || !can(permissions.menuImagesUpload)}
                           onChange={(event) => {
                             const file = event.target.files?.[0];
                             event.target.value = "";
@@ -685,7 +709,7 @@ function MenuImages() {
                               `&history=${encodeURIComponent(entry.id)}`,
                             );
                             if (scopeRef.current === scope) setHistory(response.history);
-                          });
+                          }, true);
                         }}
                       >
                         <History size={16} />
@@ -958,7 +982,9 @@ function MenuImages() {
                   )}
                   <div className="flex flex-wrap justify-end gap-2">
                     <Btn
-                      disabled={busy || !search || !can(permissions.menuImagesSearch)}
+                      disabled={
+                        busy || search?.status !== "REVIEW" || !can(permissions.menuImagesSearch)
+                      }
                       onClick={() =>
                         void work(() =>
                           request({ action: "reject", searchId: search!.id, branchId }),
