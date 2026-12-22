@@ -227,6 +227,30 @@ export function openversePhotos(body: unknown): PhotoCandidate[] {
     }
   });
 }
+// Retry-After can be either a delay or an HTTP date. Never shorten a provider's
+// long cooldown to the old one-hour ceiling, even if this job will expire first.
+function providerDelay(response: Response, status: number) {
+  const raw = response.headers.get("retry-after")?.trim();
+  const fallback = status === 429 ? 300 : 60;
+  if (!raw) return fallback;
+  const seconds = /^\d+$/.test(raw)
+    ? Number(raw)
+    : Math.ceil((Date.parse(raw) - Date.now()) / 1000);
+  if (!Number.isFinite(seconds)) return fallback;
+  // Keep persisted timestamps in four-digit ISO year range even for bad input.
+  const maxSeconds = Math.floor((Date.UTC(9999, 0, 1) - Date.now()) / 1000);
+  return Math.min(maxSeconds, Math.max(60, seconds));
+}
+
+function providerLimit(provider: PhotoProvider, response: Response) {
+  const name = { openverse: "Openverse", commons: "Wikimedia Commons", pexels: "Pexels" }[provider];
+  return new PhotoProviderError(
+    `${name} is limiting photo searches`,
+    429,
+    providerDelay(response, 429),
+  );
+}
+
 export async function searchPhotoProvider(
   provider: PhotoProvider,
   query: string,
@@ -292,16 +316,21 @@ export async function searchPhotoProvider(
     redirect: "manual",
     signal: AbortSignal.timeout(12_000),
   });
+  if (response.status === 429) throw providerLimit(provider, response);
   if (!response.ok)
     throw new PhotoProviderError(
       `Photo provider unavailable (${response.status})`,
       response.status,
-      Math.min(3600, Math.max(60, Number(response.headers.get("retry-after")) || 60)),
+      providerDelay(response, response.status),
     );
   const body: unknown = JSON.parse(
     new TextDecoder().decode(await boundedResponse(response, 2 * 1024 * 1024)),
   );
-  if (record(body)["error"]) throw new PhotoProviderError("Photo provider is busy", 503);
+  const error = record(body)["error"];
+  if (provider === "commons" && record(error)["code"] === "ratelimited")
+    throw providerLimit(provider, response);
+  if (error)
+    throw new PhotoProviderError("Photo provider is busy", 503, providerDelay(response, 503));
   return {
     photos:
       provider === "openverse"

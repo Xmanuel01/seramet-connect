@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page } from "./fixtures";
 
 export async function expectFitsViewport(page: Page) {
   const layout = await page.evaluate(() => ({

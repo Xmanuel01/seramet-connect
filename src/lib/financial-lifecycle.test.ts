@@ -77,6 +77,25 @@ describe("canonical financial lifecycle projection", () => {
     ).toEqual(["OPEN_CASH_DRAWER", "OPEN_ORDER", "UNSETTLED_INVOICE"]);
   });
 
+  it("does not hold the day open for a delivery-app order the app paid for once it is served", () => {
+    const state = settledState();
+    const order = state.orders[0]!;
+    order.paymentStatus = "PROVIDER_RECEIVABLE";
+    state.bills[0]!.status = "PROVIDER_RECEIVABLE";
+    state.bills[0]!.paymentStatus = "PROVIDER_RECEIVABLE";
+    const codes = () =>
+      financialCloseReadiness(state, { tenantId, branchId, businessDate }).map((item) => item.code);
+    // Still being cooked: the order is open.
+    order.status = "SENT_TO_KITCHEN";
+    expect(codes()).toEqual(["OPEN_ORDER"]);
+    // Handed to the rider: the app owes the money; nothing is open at the branch.
+    order.status = "SERVED";
+    expect(codes()).toEqual([]);
+    // An unpaid served order is still open.
+    order.paymentStatus = "UNPAID";
+    expect(codes()).toContain("OPEN_ORDER");
+  });
+
   it("attributes legacy and spanning-midnight drawers to the branch business date", () => {
     const state = createEmptyTransactionState(tenantId);
     state.paymentOperations!.drawerSessions.push({

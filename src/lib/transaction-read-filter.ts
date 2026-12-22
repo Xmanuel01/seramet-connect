@@ -79,6 +79,7 @@ function filterPaymentOperations(
     collections: keep(operations.collections),
     drawerSessions: keep(operations.drawerSessions),
     cashMovements: keep(operations.cashMovements),
+    cashRequests: keep(operations.cashRequests ?? []),
     bankTransactions: keep(operations.bankTransactions),
     settlementBatches,
     settlementLines: operations.settlementLines.filter(

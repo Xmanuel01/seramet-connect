@@ -31,11 +31,19 @@ import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { SettlementService } from "@/payments/settlement-service";
 import { drawerForCashSale, prepareDrawerCashMovement } from "@/payments/cash-drawer-selection";
 import {
+  cancelPayout,
+  decidePayout,
+  openingFloatCheck,
+  payoutNeedsApproval,
+  requestPayout,
+} from "@/payments/cash-controls";
+import {
   closeBusinessDay,
   reopenBusinessDay,
   closeCashierShift,
   closeCompatibleDrawer,
   configureClosing,
+  type CashControlsInput,
   type DrawerCount,
   type ClosingMode,
 } from "@/payments/daily-closing";
@@ -377,6 +385,7 @@ export function applyServerMutation(
           materialVarianceMinor: number;
           recipientUserIds: string[];
           summarySendMinutes?: number;
+          cashControls?: CashControlsInput;
         },
       );
     case "closeCashierShift":
@@ -1655,10 +1664,22 @@ export function applyServerMutation(
         !actor.permissions.includes(permissions.reconciliationApprove)
       )
         throw new Error("Cannot open another cashier's drawer");
-      return paymentOrchestrator.openDrawer(state, { ...requested, actor: actor.id });
+      const opening = openingFloatCheck(state, actor, requested);
+      return paymentOrchestrator.openDrawer(state, {
+        tenantId: requested.tenantId,
+        branchId: requested.branchId,
+        employeeId: requested.employeeId,
+        openingFloatMinor: requested.openingFloatMinor,
+        currency: requested.currency,
+        ...(requested.deviceId ? { deviceId: requested.deviceId } : {}),
+        ...opening,
+        actor: actor.id,
+      });
     }
     case "recordDrawerCashMovement": {
       const movement = prepareDrawerCashMovement(state, actor, input);
+      // Above the branch's approval limit the pay-out waits for a supervisor.
+      if (payoutNeedsApproval(state, actor, movement)) return requestPayout(state, actor, movement);
       return paymentOrchestrator.addCashMovement(state, {
         tenantId: actor.tenantId,
         branchId: actor.branchId,
@@ -1672,6 +1693,10 @@ export function applyServerMutation(
         ...(movement.outflow ? { approvedBy: actor.name } : {}),
       });
     }
+    case "decideDrawerPayout":
+      return decidePayout(state, actor, input);
+    case "cancelDrawerPayout":
+      return cancelPayout(state, actor, input);
     case "closePaymentDrawer": {
       const requested = input["input"] as Parameters<typeof paymentOrchestrator.closeDrawer>[1] & {
         confirmed?: boolean;

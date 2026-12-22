@@ -81,6 +81,7 @@ export const paymentCollections = [
   "collections",
   "drawerSessions",
   "cashMovements",
+  "cashRequests",
   "bankTransactions",
   "settlementBatches",
   "settlementLines",
@@ -163,6 +164,7 @@ const TERMINAL_STATUSES: Record<string, readonly string[]> = {
   "payments:journals": ["POSTED", "REVERSED"],
   "payments:dayCloses": ["CLOSED"],
   "payments:fraudFlags": ["RESOLVED"],
+  "payments:cashRequests": ["APPROVED", "REJECTED", "CANCELLED"],
 };
 
 /** Covers the current and the previous business day in any time zone. */
@@ -4240,7 +4242,7 @@ function flattenState(state: TransactionState): PersistedEntity[] {
   }
   const paymentOperations = state.paymentOperations ?? emptyPaymentOperationsState();
   for (const key of paymentCollections) {
-    for (const value of paymentOperations[key] as Array<Record<string, unknown>>) {
+    for (const value of (paymentOperations[key] ?? []) as Array<Record<string, unknown>>) {
       entities.push(entityFromRecord(`payments:${key}`, value, now));
     }
   }
@@ -4722,6 +4724,7 @@ const financiallyLockedActions = new Set([
   "voidOrder",
   "openPaymentDrawer",
   "recordDrawerCashMovement",
+  "decideDrawerPayout",
   "applyUnallocatedPayment",
   "collectCashPayment",
   "holdOrder",

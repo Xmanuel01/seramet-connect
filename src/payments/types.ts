@@ -169,6 +169,15 @@ export type CashDrawerSession = {
   countedCashMinor?: MinorAmount;
   varianceMinor?: MinorAmount;
   status: "OPEN" | "CLOSED" | "REVIEW_REQUIRED" | "APPROVED";
+  /** The branch's standard float when the drawer opened, if one is set. */
+  standardFloatMinor?: MinorAmount;
+  /** Why the counted opening float differs from the standard float. */
+  openingFloatReason?: string;
+  /**
+   * Set on a copy sent to someone who may not see the expected cash (blind count): expected
+   * cash and variance read 0 and mean nothing.
+   */
+  expectedHidden?: true;
   closedBy?: string;
   approvedBy?: string;
   approvalReason?: string;
@@ -196,6 +205,32 @@ export type CashMovementType =
   | "PETTY_CASH"
   | "CORRECTION"
   | "CLOSING";
+
+/**
+ * Cash a cashier asked to take out of a drawer (paid out or petty cash) above the branch's
+ * approval limit. No cash moves until a supervisor approves it; the approval records the
+ * movement.
+ */
+export type CashPayoutRequest = {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  drawerSessionId: string;
+  businessDate?: string;
+  type: "PAID_OUT" | "PETTY_CASH";
+  amountMinor: MinorAmount;
+  currency: string;
+  reason: string;
+  requestedById: string;
+  requestedBy: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+  decidedById?: string;
+  decidedBy?: string;
+  decisionReason?: string;
+  cashMovementId?: string;
+  createdAt: string;
+  updatedAt: string;
+};
 
 export type CashMovement = Readonly<{
   id: string;
@@ -643,6 +678,8 @@ export type PaymentOperationsState = {
   collections: PaymentCollection[];
   drawerSessions: CashDrawerSession[];
   cashMovements: CashMovement[];
+  /** Optional in older stored states; normalized to an empty list. */
+  cashRequests?: CashPayoutRequest[];
   bankTransactions: BankTransaction[];
   settlementBatches: SettlementBatch[];
   settlementLines: SettlementLine[];

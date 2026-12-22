@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { createLocalDevelopmentDatabase } from "../../src/server/database/local-development-database";
 
 test("store defaults persist per store without a marketplace operation", async ({
