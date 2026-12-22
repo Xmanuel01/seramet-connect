@@ -243,6 +243,7 @@ it("keeps gift card and loyalty redemptions out of money received", () => {
     occurredAt: stamp,
     createdAt: stamp,
     createdBy: "operator",
+    merchantReference: bill.id,
     metadata: { customerValueType: "LOYALTY", customerValueId: "card" },
   });
   const summary = endOfDay(state, { ...scope, methods: [method] }).sections.Summary;
