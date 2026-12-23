@@ -589,7 +589,7 @@ export function DailyClosingPanel({
                 </span>
               </label>
               <label className="grid gap-1 text-sm">
-                Pay-outs a cashier may make without a supervisor, up to ({currency})
+                Pay-outs a cashier may make without approval, up to ({currency})
                 <input
                   type="number"
                   min="0"
@@ -605,7 +605,8 @@ export function DailyClosingPanel({
                   placeholder="Not set: every pay-out is approved"
                 />
                 <span className="text-xs text-muted-foreground">
-                  Paid out and petty cash above this need a supervisor. Safe drops never do.
+                  Paid out and petty cash above this need a role with Approve till pay-outs (set in
+                  Roles). Safe drops never do.
                 </span>
               </label>
               <label className="flex items-center gap-2 text-sm">

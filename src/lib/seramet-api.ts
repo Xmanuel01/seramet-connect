@@ -1731,7 +1731,7 @@ async function approverAtTill(
   body: MutationRequest,
 ): Promise<ServerActor> {
   if (body.action !== "decideDrawerPayout")
-    throw new SerametHttpError(400, "A supervisor PIN is only accepted to approve a pay-out");
+    throw new SerametHttpError(400, "An approver PIN is only accepted to approve a pay-out");
   const identifier = body.approver?.identifier;
   const pin = body.approver?.pin;
   if (

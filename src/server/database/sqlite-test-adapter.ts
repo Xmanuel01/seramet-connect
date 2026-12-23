@@ -156,6 +156,7 @@ export const migrationFiles = [
   "0048_hybrid_cloud_event_foundation.sql",
   "0049_hybrid_bidirectional_sync.sql",
   "0050_hybrid_remote_management.sql",
+  "0051_cash_payout_approve.sql",
 ] as const;
 
 export function applyPendingMigrations(database: SqliteD1TestDatabase) {

@@ -85,7 +85,7 @@ export function prepareDrawerCashMovement(
     drawer.employeeId !== actor.id &&
     !actor.permissions.includes(permissions.reconciliationApprove)
   ) {
-    throw new Error("Only a supervisor can move cash in another cashier's drawer");
+    throw new Error("Only someone who can close the day can move cash in another cashier's drawer");
   }
   const movementType = type as DrawerCashMovementType;
   const outflow = outflows.has(movementType);

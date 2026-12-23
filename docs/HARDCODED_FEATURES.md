@@ -127,6 +127,18 @@ Baseline `1f326aa`; tracking [#306](https://github.com/Xmanuel01/seramet-connect
 - **Fixed rule:** the approver must not be the person asking. This is a safety invariant.
 - **Acceptance:** `src/server/cash-controls.test.ts` (defaults, setting, clearing and keeping each value).
 
+## HC-402-pos-supervisor-role
+
+2026-12-23, medium, branch `claude/nifty-sagan-ouavv3` ([#402](https://github.com/Xmanuel01/seramet-connect/issues/402), owner Xmanuel01). Inspected at `a3dbce3c`.
+
+- **Finding:** "supervisor" at the till meant whoever held `reconciliation.approve`, the day-closing right. A business could not let a shift lead approve pay-outs without also letting them close the day. Till text and PIN prompts said "supervisor" whatever the business calls the role.
+- **Change:**
+  - New permission `cash.payout.approve` ("Approve till pay-outs" in the role editor's risky actions). `decideDrawerPayout`, the till and Payment Control check it.
+  - The Supervisor preset and the Manager template include it. Migration `0051_cash_payout_approve.sql` gives it to every role that had `reconciliation.approve`, so nobody loses approval on upgrade.
+  - The till names the business's own active roles that hold it (`payoutApproverLabel`), for example "Waiting for approval by Shift lead or Manager", and prompts for an "Approver code" and "Approver PIN".
+- **Still fixed:** closing another cashier's drawer and moving cash in it still need `reconciliation.approve`. That is a permission, not a role name. Audit events still stamp fixed role names; see TD-402-AUDIT-ROLE.
+- **Acceptance:** `src/server/cash-controls.test.ts`: "lets whichever role grants Approve till pay-outs approve, and no other", the approver label, and the backfill.
+
 ## New entry template
 
 ID; module; priority; status; inspected SHA; exact path/lines; current value; classification (business policy, technical constant, mock, safety invariant); impact; proposed remediation; acceptance tests; issue/PR; owner; validation/deployment evidence.

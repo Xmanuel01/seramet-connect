@@ -52,7 +52,8 @@ function amountMinor(value: string, currency: string, allowZero = false) {
 
 /**
  * The till's cash controls: a start-of-shift float count, a Cash button for safe drops,
- * pay-outs and cash added, a supervisor's approval with their PIN, and the end-of-shift count.
+ * pay-outs and cash added, an approver's PIN (any role with Approve till pay-outs), and the
+ * end-of-shift count.
  * Every rule (who may approve, the float, blind count) is enforced by the server; this only
  * asks the questions at the right moment.
  */
@@ -65,6 +66,7 @@ export function TillCash({
   hasPermission,
   mutate,
   decidePayoutWithSupervisorPin,
+  approvers,
   ready,
 }: {
   state: TransactionState;
@@ -75,6 +77,8 @@ export function TillCash({
   hasPermission: (permission: PermissionCode) => boolean;
   mutate: Mutate;
   decidePayoutWithSupervisorPin: DecideWithPin;
+  /** Who approves pay-outs here, from the business's roles (payoutApproverLabel). */
+  approvers: string;
   /** The till's records have loaded, so a missing drawer really is missing. */
   ready: boolean;
 }) {
@@ -91,13 +95,18 @@ export function TillCash({
   const pending = (state.paymentOperations?.cashRequests ?? []).filter(
     (row) => row.status === "PENDING" && row.drawerSessionId === drawer?.id,
   );
-  const supervisor = hasPermission(permissions.reconciliationApprove);
+  // Approving pay-outs and closing someone else's drawer are separate rights, each given to
+  // whichever roles the business chooses.
+  const supervisor = hasPermission(permissions.cashPayoutApprove);
+  const closesForOthers = hasPermission(permissions.reconciliationApprove);
   const canOpen = hasPermission(permissions.cashOpen);
   const canMove = hasPermission(permissions.cashAdjust);
   const canClose =
     hasPermission(permissions.cashClose) &&
     !!drawer &&
-    (policy.mode === "MULTI_CASHIER_SHIFTS" ? drawer.employeeId === currentUser.id : supervisor);
+    (policy.mode === "MULTI_CASHIER_SHIFTS"
+      ? drawer.employeeId === currentUser.id
+      : closesForOthers);
 
   // "Not now" holds for this browser session, so moving between pages does not ask again.
   const skipKey = `seramet.till.startShift.skip:${tenantId}:${branchId}:${currentUser.id}`;
@@ -171,6 +180,7 @@ export function TillCash({
           pending={pending}
           currentUserId={currentUser.id}
           supervisor={supervisor}
+          approvers={approvers}
           approvalLimitMinor={controls.payoutApprovalLimitMinor}
           currency={currency}
           money={money}
@@ -221,7 +231,8 @@ export function TillCash({
                 {(closedShift.varianceMinor ?? 0) === 0
                   ? "The drawer balances."
                   : `Difference ${money(closedShift.varianceMinor ?? 0)}.`}{" "}
-                {closedShift.status === "REVIEW_REQUIRED" && "A supervisor will review it."}
+                {closedShift.status === "REVIEW_REQUIRED" &&
+                  "It will be reviewed before the day closes."}
               </div>
             </div>
           )}
@@ -328,6 +339,7 @@ function CashSheet({
   pending,
   currentUserId,
   supervisor,
+  approvers,
   approvalLimitMinor,
   currency,
   money,
@@ -343,6 +355,7 @@ function CashSheet({
   pending: CashPayoutRequest[];
   currentUserId: string;
   supervisor: boolean;
+  approvers: string;
   approvalLimitMinor: number | undefined;
   currency: string;
   money: (minor: number) => string;
@@ -381,7 +394,7 @@ function CashSheet({
       );
       setNotice(
         held
-          ? "Waiting for a supervisor. Don't hand over the cash until it is approved."
+          ? `Waiting for approval by ${approvers}. Don't hand over the cash until it is approved.`
           : `${moveLabels[type]} of ${money(minor)} recorded.`,
       );
       setAmount("");
@@ -446,14 +459,16 @@ function CashSheet({
               />
             </label>
             {needsApproval && (
-              <p className="text-[12px] text-warning">A supervisor approves this before you pay.</p>
+              <p className="text-[12px] text-warning">
+                Needs approval by {approvers} before you pay.
+              </p>
             )}
             <Btn
               variant="primary"
               onClick={record}
               disabled={minor === null || reason.trim().length < 3 || busy}
             >
-              {busy ? "Saving…" : needsApproval ? "Ask a supervisor" : "Record"}
+              {busy ? "Saving…" : needsApproval ? "Ask for approval" : "Record"}
             </Btn>
           </div>
         )}
@@ -543,7 +558,7 @@ function PendingPayout({
         <strong>
           {request.type === "PETTY_CASH" ? "Petty cash" : "Pay out"} {money(request.amountMinor)}
         </strong>{" "}
-        waiting for a supervisor
+        waiting for approval
         <div className="text-[12px] text-muted-foreground">
           {request.reason} · asked by {request.requestedBy}
         </div>
@@ -551,15 +566,15 @@ function PendingPayout({
       {needPin && (
         <div className="grid grid-cols-2 gap-2">
           <input
-            aria-label="Supervisor code or email"
+            aria-label="Approver code or email"
             value={identifier}
             onChange={(event) => setIdentifier(event.target.value)}
             autoComplete="off"
             className="h-10 rounded-md border border-border bg-card px-3"
-            placeholder="Supervisor code"
+            placeholder="Approver code"
           />
           <input
-            aria-label="Supervisor PIN"
+            aria-label="Approver PIN"
             value={pin}
             onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
             type="password"
@@ -685,7 +700,7 @@ function EndShiftDialog({
         <>
           {blocked && (
             <p className="text-[12px] text-warning">
-              A pay-out is still waiting for a supervisor. Approve, reject or cancel it first.
+              A pay-out is still waiting for approval. Approve, reject or cancel it first.
             </p>
           )}
           {drawerCurrencies.map((code) => (

@@ -56,7 +56,7 @@ export const staffRolePresets: Record<string, { label: string; permissions: Perm
       p.paymentsCollect,
       p.cashOpen,
       p.cashClose,
-      // Safe drops, and pay-outs that a supervisor approves (closing settings, cash controls).
+      // Safe drops, and pay-outs that a role with "Approve till pay-outs" approves.
       p.cashAdjust,
     ],
   },
@@ -83,6 +83,8 @@ export const staffRolePresets: Record<string, { label: string; permissions: Perm
       p.cashOpen,
       p.cashClose,
       p.cashAdjust,
+      // Approves cashier pay-outs above the branch limit; any role can be given this.
+      p.cashPayoutApprove,
       p.reconciliationView,
       p.reconciliationManage,
       p.paymentsReconcile,

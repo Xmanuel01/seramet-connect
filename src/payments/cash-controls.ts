@@ -26,8 +26,9 @@ type Actor = {
   permissions: readonly PermissionCode[];
 };
 
+/** An approver is anyone whose roles grant "Approve till pay-outs"; the business picks the roles. */
 const isSupervisor = (actor: Pick<Actor, "permissions">) =>
-  actor.permissions.includes(permissions.reconciliationApprove);
+  actor.permissions.includes(permissions.cashPayoutApprove);
 
 /** The standard float and the reason for a different count, to record on the new drawer. */
 export function openingFloatCheck(
@@ -48,6 +49,26 @@ export function openingFloatCheck(
     standardFloatMinor,
     ...(requested.openingFloatMinor !== standardFloatMinor ? { openingFloatReason: reason } : {}),
   };
+}
+
+/**
+ * Who approves pay-outs here, for the till's wording: the names of the business's active roles
+ * that grant "Approve till pay-outs" ("Manager or Shift lead"), or a neutral phrase when none do.
+ */
+export function payoutApproverLabel(
+  roles: readonly { name: string; active: boolean; permissions: readonly string[] }[],
+) {
+  const names = [
+    ...new Set(
+      roles
+        .filter((role) => role.active && role.permissions.includes(permissions.cashPayoutApprove))
+        .map((role) => role.name.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (!names.length) return "someone who can approve pay-outs";
+  if (names.length > 3) return `${names.slice(0, 3).join(", ")} or another approver`;
+  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
 }
 
 /** Whether this cash-out must wait for a supervisor under the branch's approval limit. */
@@ -85,7 +106,7 @@ export function requestPayout(
     )
   )
     throw new Error(
-      "You already have a pay-out waiting for a supervisor. Wait for it, or cancel it first.",
+      "You already have a pay-out waiting for approval. Wait for it, or cancel it first.",
     );
   const stamp = new Date().toISOString();
   requests.unshift({
@@ -118,7 +139,8 @@ export function decidePayout(
   actor: Actor,
   input: Record<string, unknown>,
 ) {
-  if (!isSupervisor(actor)) throw new Error("Only a supervisor can approve a pay-out");
+  if (!isSupervisor(actor))
+    throw new Error("Only a role with Approve till pay-outs can approve a pay-out");
   const decision = input["decision"];
   if (decision !== "APPROVE" && decision !== "REJECT") throw new Error("Choose approve or reject");
   const reason = typeof input["reason"] === "string" ? input["reason"].trim() : "";

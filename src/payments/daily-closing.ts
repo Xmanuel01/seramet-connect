@@ -373,7 +373,7 @@ function finalizeDrawer(
   ).length;
   if (waiting)
     throw new DailyClosingError(
-      `${waiting} pay-out request${waiting === 1 ? " is" : "s are"} waiting for a supervisor on this drawer. Approve or reject ${waiting === 1 ? "it" : "them"} first.`,
+      `${waiting} pay-out request${waiting === 1 ? " is" : "s are"} waiting for approval on this drawer. Approve or reject ${waiting === 1 ? "it" : "them"} first.`,
     );
   const currencies = Object.keys(drawer.currencyBalances).sort();
   if (currencies.join() !== Object.keys(count.countedByCurrency).sort().join())
