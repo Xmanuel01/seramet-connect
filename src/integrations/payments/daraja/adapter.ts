@@ -50,7 +50,14 @@ export const darajaDefinition: ProviderDefinition = {
     qrCpi: { type: "string" },
     qrMerchantName: { type: "string" },
   },
-  secretFields: ["consumerKey", "consumerSecret", "passkey", "webhookSecret"],
+  secretFields: [
+    "consumerKey",
+    "consumerSecret",
+    "passkey",
+    "webhookSecret",
+    "initiatorName",
+    "securityCredential",
+  ],
   enabled: true,
 };
 
@@ -234,6 +241,164 @@ export function createDarajaAdapter(
         return providerFailure(error);
       }
     },
+    // Uncertified organization APIs are deliberately sandbox-only. This is a balance query,
+    // not a payment authorization; it never creates a ledger entry.
+    requestOrganizationPayout: async (input, context) => {
+      const connection = context.connection;
+      if (connection.environment !== "SANDBOX")
+        return failure("AUTHORIZATION", "M-Pesa disbursements require separate live certification");
+      const initiator = context.credentials["initiatorName"];
+      const securityCredential = context.credentials["securityCredential"];
+      const shortcode = String(connection.configuration["shortcode"] ?? "");
+      const callbackUrl = darajaCallbackUrl(connection, context, env);
+      if (
+        !connection.branchId ||
+        !initiator ||
+        !securityCredential ||
+        !/^\d{5,7}$/.test(shortcode) ||
+        !callbackUrl.startsWith("https://") ||
+        !context.credentials["webhookSecret"]
+      )
+        return failure(
+          "NOT_CONFIGURED",
+          "Configure the branch, API initiator, encrypted credential and HTTPS callback",
+        );
+      if (
+        !Number.isSafeInteger(input.amountMinor) ||
+        input.amountMinor <= 0 ||
+        input.amountMinor % 100 !== 0 ||
+        !/^[A-Za-z0-9]{1,19}$/.test(input.requestId) ||
+        input.currency !== "KES" ||
+        input.remarks.trim().length < 2 ||
+        input.remarks.length > 100
+      )
+        return failure("VALIDATION", "Invalid payout reference, amount or remarks");
+      const mobile = input.kind === "B2C";
+      if (
+        !["B2C", "BUSINESS_BUY_GOODS", "BUSINESS_PAYBILL"].includes(input.kind) ||
+        (mobile
+          ? !/^254[17]\d{8}$/.test(input.recipient)
+          : !/^\d{5,7}$/.test(input.recipient) ||
+            !input.accountReference ||
+            input.accountReference.length > 13)
+      )
+        return failure("VALIDATION", "Invalid recipient or account reference");
+      try {
+        const token = await darajaToken(context, runtime);
+        const common = {
+          SecurityCredential: securityCredential,
+          Amount: input.amountMinor / 100,
+          PartyA: shortcode,
+          PartyB: input.recipient,
+          Remarks: input.remarks,
+          QueueTimeOutURL: callbackUrl,
+          ResultURL: callbackUrl,
+        };
+        const { data } = await runtime.http.request<{
+          ResponseCode?: string | number;
+          ConversationID?: string;
+          OriginatorConversationID?: string;
+        }>({
+          ...requestBase(context, "sandbox-organization-payout"),
+          baseUrls,
+          path: mobile ? "/mpesa/b2c/v3/paymentrequest" : "/mpesa/b2b/v1/paymentrequest",
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: mobile
+            ? {
+                ...common,
+                OriginatorConversationID: input.requestId,
+                InitiatorName: initiator,
+                CommandID: "BusinessPayment",
+              }
+            : {
+                ...common,
+                Initiator: initiator,
+                CommandID:
+                  input.kind === "BUSINESS_BUY_GOODS" ? "BusinessBuyGoods" : "BusinessPayBill",
+                SenderIdentifierType: "4",
+                RecieverIdentifierType: "4",
+                AccountReference: input.accountReference,
+              },
+        });
+        if (
+          String(data.ResponseCode) !== "0" ||
+          !data.ConversationID ||
+          !data.OriginatorConversationID
+        )
+          return failure("PROVIDER_ERROR", "M-Pesa did not acknowledge the disbursement");
+        return {
+          ok: true,
+          value: {
+            status: "PENDING",
+            conversationId: data.ConversationID,
+            originatorConversationId: data.OriginatorConversationID,
+          },
+        };
+      } catch (error) {
+        return providerFailure(error);
+      }
+    },
+    queryAccountBalance: async (context) => {
+      const connection = context.connection;
+      if (connection.environment !== "SANDBOX")
+        return failure("AUTHORIZATION", "M-Pesa organization balance requires live certification");
+      const initiator = context.credentials["initiatorName"];
+      const securityCredential = context.credentials["securityCredential"];
+      const shortcode = String(connection.configuration["shortcode"] ?? "");
+      const callbackUrl = darajaCallbackUrl(connection, context, env);
+      if (
+        !connection.branchId ||
+        !initiator ||
+        !securityCredential ||
+        !/^\d{5,7}$/.test(shortcode) ||
+        !callbackUrl.startsWith("https://") ||
+        !context.credentials["webhookSecret"]
+      )
+        return failure(
+          "NOT_CONFIGURED",
+          "Configure the branch, API initiator, encrypted security credential and HTTPS callback",
+        );
+      try {
+        const token = await darajaToken(context, runtime);
+        const { data } = await runtime.http.request<{
+          ResponseCode?: string | number;
+          ConversationID?: string;
+          OriginatorConversationID?: string;
+        }>({
+          ...requestBase(context, "account-balance"),
+          baseUrls,
+          path: "/mpesa/accountbalance/v1/query",
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: {
+            Initiator: initiator,
+            SecurityCredential: securityCredential,
+            CommandID: "AccountBalance",
+            PartyA: shortcode,
+            IdentifierType: "4",
+            Remarks: "Seramet balance inquiry",
+            QueueTimeOutURL: callbackUrl,
+            ResultURL: callbackUrl,
+          },
+        });
+        if (
+          String(data.ResponseCode) !== "0" ||
+          !data.ConversationID ||
+          !data.OriginatorConversationID
+        )
+          return failure("PROVIDER_ERROR", "M-Pesa did not acknowledge the balance inquiry");
+        return {
+          ok: true,
+          value: {
+            conversationId: data.ConversationID,
+            originatorConversationId: data.OriginatorConversationID,
+          },
+        };
+      } catch (error) {
+        return providerFailure(error);
+      }
+    },
     queryPayment: async (providerReference, context) => {
       try {
         const token = await darajaToken(context, runtime);
@@ -329,8 +494,16 @@ function parseDarajaWebhook(
   if (!payload || typeof payload !== "object")
     return failure("VALIDATION", "Invalid Daraja callback");
   const root = payload as {
+    Result?: {
+      ResultType?: number | string;
+      ResultCode?: number | string;
+      ConversationID?: string;
+      OriginatorConversationID?: string;
+      ResultParameters?: { ResultParameter?: Array<{ Key?: string; Value?: unknown }> };
+    };
     Body?: { stkCallback?: Record<string, unknown> };
     TransID?: string;
+    BusinessShortCode?: string | number;
     TransAmount?: string | number;
     TransTime?: string;
     BillRefNumber?: string;
@@ -338,6 +511,36 @@ function parseDarajaWebhook(
     FirstName?: string;
     LastName?: string;
   };
+  if (root.Result && request.connection.environment === "SANDBOX") {
+    const result = root.Result;
+    if (
+      !result.ConversationID ||
+      !result.OriginatorConversationID ||
+      !/^-?\d+$/.test(String(result.ResultCode)) ||
+      !["0", "1"].includes(String(result.ResultType))
+    )
+      return failure("VALIDATION", "Invalid M-Pesa organization result");
+    const balances = result.ResultParameters?.ResultParameter?.find(
+      (entry) => entry.Key === "AccountBalance",
+    )?.Value;
+    // The runtime matches the conversation to an outstanding balance request; no generic
+    // organization result is ever mapped to an incoming invoice payment.
+    if (
+      String(result.ResultType) === "0" &&
+      String(result.ResultCode) === "0" &&
+      typeof balances !== "string"
+    )
+      return failure("VALIDATION", "Successful balance response is missing account balances");
+    return {
+      ok: true,
+      value: {
+        eventType: "ACCOUNT_BALANCE_RESULT",
+        providerEventId: `balance:${result.ConversationID}:${result.ResultType}:${result.ResultCode}`,
+        externalResourceId: result.ConversationID,
+        payload,
+      },
+    };
+  }
   const callback = root.Body?.stkCallback;
   if (callback) {
     const metadata = callback["CallbackMetadata"] as
@@ -385,6 +588,27 @@ function parseDarajaWebhook(
     };
   }
   if (root.TransID && root.TransAmount) {
+    const config = request.connection.configuration;
+    const merchant = String(root.BusinessShortCode ?? "").trim();
+    const expected = [
+      String(config["c2bShortcode"] ?? "").trim(),
+      String(
+        accountType(request.connection) === "TILL"
+          ? (config["tillNumber"] ?? "")
+          : (config["shortcode"] ?? ""),
+      ).trim(),
+    ].filter(Boolean);
+    if (!merchant || !expected.includes(merchant))
+      return failure("VALIDATION", "M-Pesa payment belongs to an unknown merchant account");
+    if (typeof root.TransID !== "string" || !/^[A-Za-z0-9]{6,40}$/.test(root.TransID.trim()))
+      return failure("VALIDATION", "M-Pesa confirmation is missing a valid transaction code");
+    let amountMinor: number;
+    try {
+      amountMinor = parseMajorAmount(String(root.TransAmount), "KES");
+    } catch {
+      return failure("VALIDATION", "Invalid M-Pesa transaction amount");
+    }
+    if (amountMinor <= 0) return failure("VALIDATION", "M-Pesa collection must be positive");
     // Till, Paybill and QR payments: the customer paid without an STK prompt.
     const billReference = root.BillRefNumber?.trim();
     const payerName = [root.FirstName, root.LastName].filter(Boolean).join(" ").trim();
@@ -397,7 +621,7 @@ function parseDarajaWebhook(
         externalResourceId: billReference || root.TransID,
         providerTransactionId: root.TransID,
         ...(billReference ? { merchantReference: billReference } : {}),
-        amountMinor: parseMajorAmount(String(root.TransAmount), "KES"),
+        amountMinor,
         currency: "KES",
         ...(occurredAt ? { occurredAt } : {}),
         directPayment: {
@@ -555,7 +779,7 @@ function providerFailure(error: unknown): ProviderOperationResult<never> {
 }
 
 function failure(
-  code: "NOT_CONFIGURED" | "VALIDATION" | "PROVIDER_ERROR",
+  code: "NOT_CONFIGURED" | "VALIDATION" | "PROVIDER_ERROR" | "AUTHORIZATION",
   message: string,
 ): ProviderOperationResult<never> {
   return { ok: false, code, message, retryable: false };

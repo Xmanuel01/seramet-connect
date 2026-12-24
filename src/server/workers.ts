@@ -420,7 +420,8 @@ export async function findTenantsWithSweepWork(
          SELECT DISTINCT tenant_id FROM provider_events
          WHERE direction = 'INBOUND'
            AND status IN ('RETRY_PENDING', 'RECEIVED', 'PROCESSING')
-           AND event_type IN ('ORDER_CREATED', 'ORDER_UPDATED', 'ORDER_CANCELLED')
+           AND (event_type IN ('ORDER_CREATED', 'ORDER_UPDATED', 'ORDER_CANCELLED')
+             OR (provider_id = 'provider-daraja' AND event_type IN ('PAYMENT_CONFIRMED','PAYMENT_FAILED','ACCOUNT_BALANCE_RESULT')))
            AND received_at >= ?
            AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL`,
       [now, new Date(at.getTime() - INBOUND_RECOVERY_WINDOW_MS).toISOString()],

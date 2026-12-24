@@ -116,3 +116,22 @@ code signing when funded (KI-P5-INSTALLER-UNSIGNED); hub database encryption.
 - Deferred from the approved mockup (not shown in the app until built): Android back button/gesture closing the panel or top sheet before navigating; pinning a page to the tab bar itself; order details as a half-height sheet; settings for fingerprint/Face ID, change PIN, auto-lock, signed-in devices, text size, sounds and vibration, start page, keep screen on at POS, offline and sync status; record-level Recent items (e.g. a specific order) — Recent currently lists pages.
 - Step 2 (open): phone layouts for Home dashboard cards, POS photo grid with floating order bar, Orders card list and grouped Settings. Acceptance: mobile-all-pages suite at 320/390/430px, representative cashier and owner flows on a real iPhone and Android phone.
 - Step 3 (open), ROADMAP-367-BIOMETRIC: owner approved fingerprint/Face ID unlock after a first PIN sign-in on a device. Requires a server-verified WebAuthn platform-credential design bound to employee, tenant and device, revocation with PIN reset/device revoke, lockout parity with PIN, audit events and a security review before release. Not started; no biometric control is shown until it works.
+
+## ROADMAP-404 — Direct merchant M-Pesa completion
+
+[#404](https://github.com/Xmanuel01/seramet-connect/issues/404), 2026-12-24.
+The candidate hardens hybrid statement-based verification and bounded recovery of received
+Daraja payment callbacks, and introduces sandbox-only balance inquiry and B2C/B2B request
+transport. Remaining release gates, in dependency order:
+
+1. Source-linked allocation of an existing cloud collection to a hybrid invoice without a
+   duplicate collection, with device acknowledgements and period integrity.
+2. Official merchant Pull Transactions contract: scoped pagination, durable watermark,
+   overlap/deduplication, missing-event review, completeness and recovery checks.
+3. Official settlement feed and reconciliation: gross, charges, net, dates, bank reference,
+   exceptions, no duplicate journals, and closed-period controls.
+4. Refund/reversal and payout commands: dual approval, actor and branch scope, immutable
+   idempotency, original transaction linkage, async result/timeout handling, financial
+   postings only on authoritative confirmation, and audit/exception queues.
+5. Verify real sandbox and live Safaricom merchant entitlements, credentials, endpoints and
+   callbacks; production release and actual money movement each require separate approval.

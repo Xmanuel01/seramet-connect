@@ -1,5 +1,5 @@
 const sensitiveKey =
-  /authorization|cookie|password|secret|token|private.?key|client.?secret|api.?key|passkey/i;
+  /authorization|cookie|password|secret|token|private.?key|client.?secret|api.?key|passkey|security.?credential/i;
 
 export function redactSensitive<T>(value: T): T {
   return redact(value, new WeakSet()) as T;

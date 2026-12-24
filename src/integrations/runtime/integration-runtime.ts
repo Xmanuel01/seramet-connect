@@ -542,9 +542,8 @@ export class IntegrationRuntime {
   ) {
     const normalized = normalizeIntegrationError(error);
     const attempt = event.attemptCount + 1;
-    // Marketplace order events get bounded retries; other webhooks (payments) keep their own
-    // provider-driven handling unchanged.
-    const managedRetry = inboundOrderEventTypes.includes(event.eventType);
+    // Marketplace order events and authenticated Daraja notifications get bounded retries.
+    const managedRetry = managedInboundEvent(connection, event.eventType);
     if (managedRetry) {
       const current = await this.dependencies.repository.getIdempotency(
         event.tenantId,
@@ -639,10 +638,10 @@ export class IntegrationRuntime {
     const leaseExpired = now - Date.parse(record.updatedAt) > INBOUND_CLAIM_LEASE_MS;
     const event = await this.events.get(tenantId, record.eventId);
     if (!event) {
-      if (!deliveredEventType || !inboundOrderEventTypes.includes(deliveredEventType)) return null;
+      if (!deliveredEventType || !managedInboundEvent(connection, deliveredEventType)) return null;
       if (record.status !== "FAILED" && !leaseExpired) return null;
     } else {
-      if (event.connectionId !== connection.id || !inboundOrderEventTypes.includes(event.eventType))
+      if (event.connectionId !== connection.id || !managedInboundEvent(connection, event.eventType))
         return null;
       const due =
         event.status === "RETRY_PENDING" &&
@@ -722,9 +721,21 @@ export class IntegrationRuntime {
             error,
           );
         }
+        let parsed: ParsedProviderEvent;
+        try {
+          parsed = await storedInboundEvent(taken.event, adapter, connection, credentials);
+        } catch (error) {
+          throw await this.failInboundAttempt(
+            taken.event,
+            connection,
+            event.idempotencyKey!,
+            taken.record.updatedAt,
+            error,
+          );
+        }
         await this.runInboundEvent(
           taken.event,
-          storedOrderEvent(taken.event, adapter),
+          parsed,
           connection,
           adapter,
           credentials,
@@ -895,6 +906,173 @@ export class IntegrationRuntime {
     );
     if (!result.ok) throw resultToError(result);
     return result.value;
+  }
+
+  /** A sandbox-only read operation. Acknowledgement is PENDING, never a balance. */
+  async requestMpesaBalance(tenantId: string, connectionId: string, actorId: string) {
+    const connection = this.requireTenantConnection(tenantId, connectionId);
+    this.assertConnectionEnabled(connection);
+    if (
+      connection.providerId !== "provider-daraja" ||
+      connection.environment !== "SANDBOX" ||
+      !connection.branchId
+    )
+      throw new UnsupportedCapabilityError(
+        "Only sandbox branch M-Pesa balance inquiries are enabled",
+      );
+    const adapter = this.dependencies.registry.resolve(connection);
+    if (!adapter.queryAccountBalance)
+      throw new UnsupportedCapabilityError("Balance query unavailable");
+    const credentials = await this.resolveCredentials(connection);
+    const stamp = new Date().toISOString();
+    const eventId = crypto.randomUUID();
+    await this.events.append({
+      id: eventId,
+      tenantId,
+      branchId: connection.branchId,
+      connectionId,
+      providerId: connection.providerId,
+      direction: "OUTBOUND",
+      eventType: "ACCOUNT_BALANCE_REQUEST",
+      providerEventId: eventId,
+      idempotencyKey: eventId,
+      payloadHash: await stableHash({ actorId }),
+      correlationId: eventId,
+      payload: { actorId },
+      receivedAt: stamp,
+      createdAt: stamp,
+      status: "PROCESSING",
+      attemptCount: 1,
+    });
+    const result = await adapter.queryAccountBalance({
+      connection,
+      credentials,
+      correlationId: eventId,
+    });
+    if (!result.ok) {
+      // No retry: an ambiguous acknowledgement may still result in a callback.
+      await this.events.updateStatus(tenantId, eventId, {
+        status: result.retryable ? "RETRY_PENDING" : "FAILED",
+        lastError: result.message,
+      });
+      return { requestId: eventId, status: result.retryable ? "UNKNOWN" : "FAILED" };
+    }
+    await this.events.updateStatus(tenantId, eventId, {
+      externalResourceId: result.value.conversationId,
+      responseMetadata: { originatorConversationId: result.value.originatorConversationId },
+    });
+    return { requestId: eventId, status: "PENDING" };
+  }
+
+  async getMpesaBalanceRequest(tenantId: string, connectionId: string, requestId: string) {
+    const connection = this.requireTenantConnection(tenantId, connectionId);
+    const event = await this.events.get(tenantId, requestId);
+    if (
+      !event ||
+      event.connectionId !== connection.id ||
+      event.branchId !== connection.branchId ||
+      event.eventType !== "ACCOUNT_BALANCE_REQUEST" ||
+      event.direction !== "OUTBOUND"
+    )
+      throw new MappingError("Balance request not found");
+    return {
+      requestId,
+      status:
+        event.status === "PROCESSED"
+          ? "COMPLETED"
+          : event.status === "FAILED"
+            ? "FAILED"
+            : event.status === "RETRY_PENDING"
+              ? "UNKNOWN"
+              : "PENDING",
+      ...(event.status === "PROCESSED"
+        ? { balances: event.responseMetadata?.["balances"], receivedAt: event.processedAt }
+        : {}),
+    };
+  }
+
+  private async processMpesaBalanceResult(
+    event: IntegrationEvent,
+    parsed: ParsedProviderEvent,
+    connection: IntegrationConnection,
+  ) {
+    if (connection.providerId !== "provider-daraja" || connection.environment !== "SANDBOX")
+      throw new IntegrationValidationError("Organization callbacks are not live-certified");
+    const result = (
+      parsed.payload as {
+        Result?: {
+          ResultType?: string | number;
+          ResultCode?: string | number;
+          OriginatorConversationID?: string;
+          ResultParameters?: { ResultParameter?: Array<{ Key?: string; Value?: unknown }> };
+        };
+      }
+    ).Result;
+    const requests = await this.events.list(event.tenantId, {
+      connectionId: connection.id,
+      branchId: connection.branchId!,
+      eventType: "ACCOUNT_BALANCE_REQUEST",
+      direction: "OUTBOUND",
+    });
+    const matches = requests.filter(
+      (item) =>
+        item.externalResourceId === parsed.externalResourceId &&
+        item.responseMetadata?.["originatorConversationId"] === result?.OriginatorConversationID,
+    );
+    if (matches.length !== 1)
+      throw new IntegrationError(
+        "Balance request acknowledgement not found",
+        "BALANCE_REQUEST_UNRESOLVED",
+        true,
+        409,
+      );
+    const request = matches[0]!;
+    if (request.status === "PROCESSED" || request.status === "FAILED")
+      return { status: "DUPLICATE" };
+    if (!result || String(result.ResultType) !== "0") return { status: "PENDING" };
+    if (String(result.ResultCode) !== "0") {
+      await this.events.updateStatus(event.tenantId, request.id, {
+        status: "FAILED",
+        processedAt: new Date().toISOString(),
+        lastError: "M-Pesa balance inquiry failed",
+      });
+      return { status: "FAILED" };
+    }
+    const raw = result.ResultParameters?.ResultParameter?.find(
+      (entry) => entry.Key === "AccountBalance",
+    )?.Value;
+    if (typeof raw !== "string" || raw.length > 4096)
+      throw new IntegrationValidationError("Balance data is missing or too large");
+    const balances = raw.split("&").map((entry) => {
+      const [account, currency, current, available, reserved, uncleared, ...extra] =
+        entry.split("|");
+      if (
+        !account ||
+        currency !== "KES" ||
+        extra.length ||
+        [current, available, reserved, uncleared].some((v) => v === undefined)
+      )
+        throw new IntegrationValidationError("Unrecognized M-Pesa balance account format");
+      return {
+        account,
+        currency,
+        amountsMinor: [current!, available!, reserved!, uncleared!].map((v) => {
+          try {
+            return parseMajorAmount(v, currency);
+          } catch {
+            throw new IntegrationValidationError("Invalid account balance amount");
+          }
+        }),
+      };
+    });
+    if (new Set(balances.map((item) => item.account)).size !== balances.length)
+      throw new IntegrationValidationError("Duplicate account balances");
+    await this.events.updateStatus(event.tenantId, request.id, {
+      status: "PROCESSED",
+      processedAt: new Date().toISOString(),
+      responseMetadata: { ...request.responseMetadata, balances },
+    });
+    return { status: "COMPLETED" };
   }
 
   async recoverActiveOrders(tenantId: string, connectionId: string) {
@@ -2247,8 +2425,13 @@ export class IntegrationRuntime {
       existingMapping && !["ORDER_UPDATED", "ORDER_CANCELLED"].includes(original.eventType);
     if (!alreadyApplied) {
       // Order webhooks usually only name the order, so a replay fetches it again.
-      const parsed: ParsedProviderEvent = inboundOrderEventTypes.includes(original.eventType)
-        ? storedOrderEvent(original, adapter)
+      const parsed: ParsedProviderEvent = managedInboundEvent(connection, original.eventType)
+        ? await storedInboundEvent(
+            original,
+            adapter,
+            connection,
+            await this.resolveCredentials(connection),
+          )
         : {
             eventType: original.eventType as ParsedProviderEvent["eventType"],
             ...(original.providerEventId ? { providerEventId: original.providerEventId } : {}),
@@ -2826,6 +3009,8 @@ export class IntegrationRuntime {
       );
     } else if (parsed.eventType === "ORDER_CANCELLED") {
       result = await this.processIncomingOrderCancellation(event, parsed, connection);
+    } else if (parsed.eventType === "ACCOUNT_BALANCE_RESULT") {
+      result = await this.processMpesaBalanceResult(event, parsed, connection);
     } else if (parsed.eventType === "PAYMENT_CONFIRMED" || parsed.eventType === "PAYMENT_FAILED") {
       result = await this.processPaymentEvent(event, parsed, connection, adapter, credentials);
     } else if (
@@ -4483,6 +4668,42 @@ export const INBOUND_CLAIM_LEASE_MS = 5 * 60_000;
 /** The recovery sweep leaves inbound events older than this to staff replay. */
 export const INBOUND_RECOVERY_WINDOW_MS = 24 * 60 * 60_000;
 const inboundOrderEventTypes: string[] = ["ORDER_CREATED", "ORDER_UPDATED", "ORDER_CANCELLED"];
+
+function managedInboundEvent(connection: IntegrationConnection, eventType: string) {
+  return (
+    inboundOrderEventTypes.includes(eventType) ||
+    (connection.providerId === "provider-daraja" &&
+      ["PAYMENT_CONFIRMED", "PAYMENT_FAILED", "ACCOUNT_BALANCE_RESULT"].includes(eventType))
+  );
+}
+
+/** Re-parse the previously authenticated durable callback. Recheck its identity to avoid
+ * replaying a different payment or a corrupted payload. Never initiate a new STK request. */
+async function storedInboundEvent(
+  event: IntegrationEvent,
+  adapter: ProviderAdapter,
+  connection: IntegrationConnection,
+  credentials: Record<string, string>,
+): Promise<ParsedProviderEvent> {
+  if (inboundOrderEventTypes.includes(event.eventType)) return storedOrderEvent(event, adapter);
+  if (!adapter.parseWebhook)
+    throw new IntegrationValidationError("Stored M-Pesa callback cannot be parsed");
+  const parsed = await adapter.parseWebhook({
+    rawBody: new TextEncoder().encode(JSON.stringify(event.payload)),
+    headers: {},
+    connection,
+    credentials,
+    payload: event.payload,
+  });
+  if (!parsed.ok) throw resultToError(parsed);
+  if (
+    parsed.value.eventType !== event.eventType ||
+    parsed.value.providerEventId !== event.providerEventId ||
+    parsed.value.externalResourceId !== event.externalResourceId
+  )
+    throw new IntegrationValidationError("Stored M-Pesa callback identity changed");
+  return parsed.value;
+}
 
 /**
  * Backoff for inbound retries: 30 s, 1, 2 and 4 minutes. Marketplaces cancel an order nobody

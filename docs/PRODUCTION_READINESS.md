@@ -414,3 +414,15 @@ Status: open; [#367](https://github.com/Xmanuel01/seramet-connect/issues/367), 2
 - Android CI remediation: initial runs 50536665188 and 50536762922 failed before compilation (missing SDK manager and retired SDK tools package); run 50536875601 reached Gradle and revealed Android Browser Helper 2.8.0 requires API 24. Provision supported SDK tools and use minSdk 24; rerun package/lint without overriding library safety requirements.
 
 - 2026-12-20 worker remediation candidate (KI-367-WORKER-FIXTURE): schema 47 adds only `daily_user_staff_metrics`; schema 46 production remains untouched. Existing `daily_staff_metrics` references legacy employees and is retained without historical edits/backfill. Record exact candidate CI, including real PostgreSQL migration/RLS checks and full browser worker logs, before approving a release. A schema-version change requires separately approved migration and compatible Worker promotion using existing protected workflow, verified backup/restore and a forward-fix/recovery plan; previous Worker schema 46 would reject schema 47, so a simple Worker rollback is not sufficient. Confirm runtime-role access, live readiness/schema/build identity and queue consumer after approved deployment. Do not replay old failed jobs or recalculate past financial periods without separate authorization. The six-phase hybrid architecture remains unchanged; Android signing, physical devices/printer and live invitation acceptance remain open.
+
+### PRR-404-MPESA-CERTIFICATION (blocked)
+
+2026-12-24, [#404](https://github.com/Xmanuel01/seramet-connect/issues/404), base
+`a3dbce3c`. Direct merchant M-Pesa candidate; no schema changes. Local tests exercise
+scoped hybrid evidence, callback replay, sandbox balance acknowledgements/results, and
+sandbox organization payout request construction with simulated HTTP. They are not real
+Safaricom sandbox or production certification. Promotion of these new organization
+operations remains blocked: confirm official contracts and merchant entitlements, complete
+source-linked cloud-payment allocation, historical pull and settlement reconciliation,
+implement refund/reversal and approved payout workflows, validate permissions and
+PostgreSQL concurrency, then run a separately authorized live certification.

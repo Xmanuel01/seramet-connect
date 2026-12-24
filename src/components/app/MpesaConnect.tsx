@@ -22,7 +22,13 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
   const [shortcode, setShortcode] = useState("");
   const [tillNumber, setTillNumber] = useState("");
   const [businessName, setBusinessName] = useState("");
-  const [keys, setKeys] = useState({ consumerKey: "", consumerSecret: "", passkey: "" });
+  const [keys, setKeys] = useState({
+    consumerKey: "",
+    consumerSecret: "",
+    passkey: "",
+    initiatorName: "",
+    securityCredential: "",
+  });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "success" | "error"; message: string } | null>(null);
   const existing = centre.integrations.find(
@@ -35,7 +41,11 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
     setNotice(null);
     try {
       const credentials = Object.fromEntries(
-        Object.entries(keys).filter(([, value]) => value.trim()),
+        Object.entries(keys).filter(
+          ([key, value]) =>
+            value.trim() &&
+            (environment === "SANDBOX" || !["initiatorName", "securityCredential"].includes(key)),
+        ),
       );
       await centre.command("/api/seramet/setup/provider-connections", {
         providerId: "provider-daraja",
@@ -50,7 +60,13 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
         ...(Object.keys(credentials).length ? { credentials } : {}),
         enabled: true,
       });
-      setKeys({ consumerKey: "", consumerSecret: "", passkey: "" });
+      setKeys({
+        consumerKey: "",
+        consumerSecret: "",
+        passkey: "",
+        initiatorName: "",
+        securityCredential: "",
+      });
       setNotice({
         kind: "success",
         message: "M-Pesa saved. Next, turn on payment notifications.",
@@ -200,6 +216,31 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
               />
             </label>
           ))}
+          {environment === "SANDBOX" && (
+            <>
+              <p className="text-[11px] text-muted-foreground">
+                Optional: sandbox organization balance inquiry credentials. Enter the encrypted
+                SecurityCredential from Daraja, not the operator password.
+              </p>
+              {(
+                [
+                  ["initiatorName", "API initiator"],
+                  ["securityCredential", "Encrypted security credential"],
+                ] as const
+              ).map(([key, label]) => (
+                <label className={labelClass} key={key}>
+                  {label}
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    className={inputClass}
+                    value={keys[key]}
+                    onChange={(event) => setKeys({ ...keys, [key]: event.target.value })}
+                  />
+                </label>
+              ))}
+            </>
+          )}
         </div>
         {notice && (
           <p
@@ -259,6 +300,78 @@ export function MpesaNotificationsButton({
           className={`text-[11px] ${state === "error" ? "text-danger" : "text-success"}`}
         >
           {message}
+        </span>
+      )}
+    </div>
+  );
+}
+
+type BalanceResponse = {
+  requestId: string;
+  status: string;
+  balances?: Array<{ account: string; currency: string; amountsMinor: number[] }>;
+};
+export function MpesaBalanceButton({
+  centre,
+  connectionId,
+}: {
+  centre: Centre;
+  connectionId: string;
+}) {
+  const [result, setResult] = useState<BalanceResponse | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const root = `/api/seramet/integrations/connections/${encodeURIComponent(connectionId)}/mpesa-balance`;
+  const query = async (check: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      setResult(
+        await centre.send<BalanceResponse>(
+          check && result ? `${root}/${encodeURIComponent(result.requestId)}` : root,
+          {},
+        ),
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Balance inquiry failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-2 flex flex-col items-end gap-1">
+      <Btn
+        disabled={busy || result?.status === "PENDING" || result?.status === "UNKNOWN"}
+        onClick={() => void query(false)}
+      >
+        Request sandbox balance
+      </Btn>
+      {(result?.status === "PENDING" || result?.status === "UNKNOWN") && (
+        <Btn disabled={busy} onClick={() => void query(true)}>
+          Check result
+        </Btn>
+      )}
+      {result && (
+        <span role="status" className="text-xs">
+          Balance inquiry: {result.status}
+        </span>
+      )}
+      {result?.balances?.map((row) => (
+        <div key={row.account} className="text-xs text-right">
+          <p className="font-semibold">{row.account}</p>
+          <p>
+            {row.currency} {row.amountsMinor.map((n) => (n / 100).toFixed(2)).join(" / ")}
+          </p>
+        </div>
+      ))}
+      {result?.balances && (
+        <span className="text-xs text-muted-foreground">
+          Balances in provider-reported field order (sandbox).
+        </span>
+      )}
+      {error && (
+        <span role="alert" className="text-xs text-danger">
+          {error}
         </span>
       )}
     </div>

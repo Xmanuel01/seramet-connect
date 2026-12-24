@@ -1212,7 +1212,56 @@ describe("payment references taken offline", () => {
     ).toBe(2);
 
     // Safaricom's statement line arrives in the cloud for the first code, for the exact amount.
+    // An unlinked wallet requires an explicitly mapped account.
+    await cloud.db
+      .prepare("UPDATE payment_methods SET clearing_account_id=? WHERE tenant_id=? AND id=?")
+      .bind("clearing", cloud.tenantId, "mpesa")
+      .run();
     const stamp = new Date().toISOString();
+    for (const invalid of [
+      { id: "wrong-branch", branchId: cloud.otherBranchId, currency: "KES", accountId: "clearing" },
+      { id: "wrong-currency", branchId: cloud.branchId, currency: "USD", accountId: "clearing" },
+      { id: "wrong-account", branchId: cloud.branchId, currency: "KES", accountId: "receivable" },
+    ]) {
+      await cloud.db
+        .prepare(
+          `INSERT INTO authoritative_records (tenant_id,entity_type,entity_id,branch_id,payload_json,version,created_at,updated_at)
+         VALUES (?,?,?,?,?,1,?,?)`,
+        )
+        .bind(
+          cloud.tenantId,
+          "payments:bankTransactions",
+          invalid.id,
+          invalid.branchId,
+          JSON.stringify({
+            ...invalid,
+            status: "IMPORTED",
+            reference: "QFT4K2L9XA",
+            amountMinor: Math.round(proven.total * 100),
+          }),
+          stamp,
+          stamp,
+        )
+        .run();
+    }
+    await uploader().runOnce();
+    expect(
+      core.database.get<{ status: string }>(
+        "SELECT status FROM local_payment_references WHERE reference_normalized='QFT4K2L9XA'",
+      )?.status,
+    ).toBe("MANUALLY_RECORDED_UNVERIFIED");
+    const pendingId = await scalar(
+      "SELECT id FROM hybrid_payment_references WHERE tenant_id=? AND reference_normalized='QFT4K2L9XA'",
+      cloud.tenantId,
+    );
+    expect(
+      (
+        await admin(`payment-references/${String(pendingId)}/decide`, "POST", {
+          decision: "VERIFY",
+          reason: "Customer showed receipt",
+        })
+      ).status,
+    ).toBe(409);
     await cloud.db
       .prepare(
         `INSERT INTO authoritative_records (tenant_id,entity_type,entity_id,branch_id,payload_json,version,created_at,updated_at)
@@ -1225,6 +1274,9 @@ describe("payment references taken offline", () => {
         cloud.branchId,
         JSON.stringify({
           id: "stmt-line-1",
+          currency: "KES",
+          status: "IMPORTED",
+          accountId: "clearing",
           reference: "QFT4K2L9XA",
           amountMinor: Math.round(proven.total * 100),
         }),

@@ -23,11 +23,14 @@ type RecordByKind = {
 
 /** Statuses an inbound order event can be left in when it still needs an attempt. */
 export const INBOUND_RECOVERY_STATUSES: string[] = ["RETRY_PENDING", "RECEIVED", "PROCESSING"];
-/** Marketplace order webhooks; the only inbound events the runtime retries itself. */
+/** Marketplace orders and verified Daraja payment callbacks eligible for bounded recovery. */
 export const INBOUND_RECOVERY_EVENT_TYPES: string[] = [
   "ORDER_CREATED",
   "ORDER_UPDATED",
   "ORDER_CANCELLED",
+  "PAYMENT_CONFIRMED",
+  "PAYMENT_FAILED",
+  "ACCOUNT_BALANCE_RESULT",
 ];
 
 export type IntegrationRepository = {
@@ -189,6 +192,8 @@ class MemoryIntegrationRepository implements IntegrationRepository {
           row.direction === "INBOUND" &&
           INBOUND_RECOVERY_STATUSES.includes(row.status) &&
           INBOUND_RECOVERY_EVENT_TYPES.includes(row.eventType) &&
+          (!(row.eventType.startsWith("PAYMENT_") || row.eventType === "ACCOUNT_BALANCE_RESULT") ||
+            row.providerId === "provider-daraja") &&
           !row.responseMetadata?.["replayOf"] &&
           row.receivedAt >= since,
       )
@@ -569,6 +574,7 @@ class D1IntegrationRepository implements IntegrationRepository {
         `SELECT payload_json FROM provider_events
          WHERE tenant_id = ? AND direction = 'INBOUND' AND status IN (${statuses})
            AND event_type IN (${types}) AND received_at >= ?
+           AND (event_type NOT IN ('PAYMENT_CONFIRMED','PAYMENT_FAILED','ACCOUNT_BALANCE_RESULT') OR provider_id = 'provider-daraja')
            AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL
          ORDER BY received_at ASC LIMIT ?`,
       )

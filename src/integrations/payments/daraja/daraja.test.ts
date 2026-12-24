@@ -155,6 +155,20 @@ describe("Daraja requests for a restaurant's own till or Paybill", () => {
     });
   });
 
+  it("rejects direct callbacks for another merchant or invalid amount", async () => {
+    const adapter = createDarajaAdapter({});
+    for (const invalid of [
+      { ...c2b("RKT1ABC2DE", "1500", ""), BusinessShortCode: "999999" },
+      { ...c2b("RKT1ABC2DE", "1500", ""), BusinessShortCode: "" },
+      c2b("RKT1ABC2DE", "-10", ""),
+      c2b("RKT1ABC2DE", "not-an-amount", ""),
+    ])
+      expect(await adapter.parseWebhook!(webhook(invalid))).toMatchObject({
+        ok: false,
+        code: "VALIDATION",
+      });
+  });
+
   it("accepts a callback only with the connection's key", async () => {
     const adapter = createDarajaAdapter({});
     expect(await adapter.verifyWebhook!(webhook(c2b("R1", "10", ""), "hook-key-123"))).toBe(true);
@@ -163,7 +177,137 @@ describe("Daraja requests for a restaurant's own till or Paybill", () => {
   });
 });
 
+describe("sandbox organization balance", () => {
+  it("records acknowledgement as pending and only accepts the matching authenticated result", async () => {
+    const { adapter, request } = adapterWith({
+      ResponseCode: "0",
+      ConversationID: "BALANCE-CONVERSATION",
+      OriginatorConversationID: "ORIGIN",
+    });
+    const { runtime, transactions } = runtimeFixture(adapter);
+    const connectionId = "connection-demo-daraja-wst";
+    const started = await runtime.requestMpesaBalance(tenantId, connectionId, "manager-id");
+    expect(started.status).toBe("PENDING");
+    expect(request.mock.calls[1]?.[0]).toMatchObject({
+      path: "/mpesa/accountbalance/v1/query",
+      body: {
+        PartyA: "600100",
+        CommandID: "AccountBalance",
+        Initiator: "sandbox-user",
+        SecurityCredential: "encrypted-provider-value",
+        IdentifierType: "4",
+      },
+    });
+    const payload = {
+      Result: {
+        ResultType: 0,
+        ResultCode: 0,
+        ConversationID: "BALANCE-CONVERSATION",
+        OriginatorConversationID: "ORIGIN",
+        ResultParameters: {
+          ResultParameter: [
+            { Key: "AccountBalance", Value: "Working Account|KES|100.50|90.50|10|0" },
+          ],
+        },
+      },
+    };
+    await runtime.handleWebhook(envelope(payload));
+    await runtime.handleWebhook(envelope(payload));
+    expect(
+      await runtime.getMpesaBalanceRequest(tenantId, connectionId, started.requestId),
+    ).toMatchObject({
+      status: "COMPLETED",
+      balances: [
+        { account: "Working Account", currency: "KES", amountsMinor: [10050, 9050, 1000, 0] },
+      ],
+    });
+    expect(transactions.state.paymentOperations?.transactions ?? []).toHaveLength(0);
+  });
+  it("builds documented sandbox B2C and B2B requests without treating acknowledgement as completed", async () => {
+    for (const kind of ["B2C", "BUSINESS_BUY_GOODS", "BUSINESS_PAYBILL"] as const) {
+      const { adapter, request } = adapterWith({
+        ResponseCode: "0",
+        ConversationID: "CONVERSATION",
+        OriginatorConversationID: "ORIGIN",
+      });
+      const target = connection({ accountType: "PAYBILL", shortcode: "600100" });
+      const ctx = {
+        ...context(target),
+        credentials: {
+          ...credentials,
+          initiatorName: "sandbox-user",
+          securityCredential: "encrypted",
+        },
+      };
+      const input = {
+        kind,
+        requestId: "PAYOUT123456",
+        recipient: kind === "B2C" ? "254712345678" : "123456",
+        accountReference: "SUPPLIER01",
+        amountMinor: 50000,
+        currency: "KES",
+        remarks: "Supplier test",
+      };
+      expect(await adapter.requestOrganizationPayout!(input, ctx)).toMatchObject({
+        ok: true,
+        value: { status: "PENDING" },
+      });
+      expect(request.mock.calls[1]?.[0]).toMatchObject({
+        path: kind === "B2C" ? "/mpesa/b2c/v3/paymentrequest" : "/mpesa/b2b/v1/paymentrequest",
+        body: {
+          PartyA: "600100",
+          PartyB: input.recipient,
+          Amount: 500,
+          CommandID:
+            kind === "B2C"
+              ? "BusinessPayment"
+              : kind === "BUSINESS_BUY_GOODS"
+                ? "BusinessBuyGoods"
+                : "BusinessPayBill",
+        },
+      });
+      expect(
+        await adapter.requestOrganizationPayout!(input, {
+          ...ctx,
+          connection: { ...target, environment: "PRODUCTION" },
+        }),
+      ).toMatchObject({ ok: false, code: "AUTHORIZATION" });
+      expect(request).toHaveBeenCalledTimes(2);
+    }
+  });
+  it("cannot query live organization balances before certification", async () => {
+    const { adapter, request } = adapterWith({});
+    const live = connection({ accountType: "PAYBILL", shortcode: "600100" }, "PRODUCTION");
+    expect(await adapter.queryAccountBalance!(context(live))).toMatchObject({
+      ok: false,
+      code: "AUTHORIZATION",
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
 describe("payments that reach the till without a Seramet prompt", () => {
+  it("recovers a verified callback after a transient failure without collecting twice", async () => {
+    const { runtime, transactions } = runtimeFixture();
+    vi.useFakeTimers();
+    try {
+      const save = vi
+        .spyOn(transactions, "saveState")
+        .mockRejectedValueOnce(new Error("temporary database unavailability"));
+      const payment = envelope(c2b("RKT1ABC2DE", "1500", ""));
+      await expect(runtime.handleWebhook(payment)).rejects.toThrow("temporary database");
+      vi.advanceTimersByTime(31_000);
+      expect((await runtime.processDueInboundRetries(tenantId)).results).toEqual([
+        expect.objectContaining({ status: "PROCESSED" }),
+      ]);
+      await runtime.handleWebhook(payment);
+      expect(transactions.state.paymentOperations?.transactions).toHaveLength(1);
+      expect(save).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a till payment as one unallocated M-Pesa collection, even if notified twice", async () => {
     const { runtime, transactions } = runtimeFixture();
     const first = await runtime.handleWebhook(envelope(c2b("RKT1ABC2DE", "1500", "")));
@@ -468,8 +612,12 @@ class MemoryTransactions implements TransactionRepository {
   async appendProviderEvent(_event: ProviderWebhookEvent) {}
 }
 
-function runtimeFixture() {
+function runtimeFixture(adapter = createDarajaAdapter({})) {
   const platform = createDefaultDemoPlatformState();
+  const demoConnection = platform.connections.find(
+    (row) => row.id === "connection-demo-daraja-wst",
+  );
+  if (demoConnection) demoConnection.configuration["shortcode"] = "600100";
   const configuration = new ConfigurationRepository(platform);
   setConfigurationRepositoryForTests(configuration);
   const transactions = new MemoryTransactions();
@@ -477,11 +625,16 @@ function runtimeFixture() {
     {},
     {
       configuration,
-      registry: new ProviderRegistry().register(createDarajaAdapter({})),
+      registry: new ProviderRegistry().register(adapter),
       repository: createIntegrationRepository(),
       transactions,
       credentials: new StaticCredentialResolver({
-        "secret://seramet/demo/daraja/westlands": { webhookSecret: "demo-hook-key" },
+        "secret://seramet/demo/daraja/westlands": {
+          ...credentials,
+          webhookSecret: "demo-hook-key",
+          initiatorName: "sandbox-user",
+          securityCredential: "encrypted-provider-value",
+        },
       }),
     },
   );

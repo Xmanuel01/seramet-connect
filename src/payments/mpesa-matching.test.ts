@@ -226,14 +226,14 @@ describe("M-Pesa notifications", () => {
     transactions.state = applyServerMutation(
       withBills(bill("INV-A", 1_500)),
       "applyConfiguredPayment",
-      posPayment("RKE1", 150_000),
+      posPayment("RKE0000001", 150_000),
       cashier(),
     );
-    const result = await runtime.handleWebhook(envelope(c2b("RKE1", "1500", "")));
+    const result = await runtime.handleWebhook(envelope(c2b("RKE0000001", "1500", "")));
     expect(result.result).toMatchObject({ status: "VERIFIED_TYPED_CODE" });
     const payments = transactions.state.paymentOperations!.transactions;
     expect(payments).toHaveLength(1);
-    expect(payments[0]).toMatchObject({ status: "CONFIRMED", providerTransactionId: "RKE1" });
+    expect(payments[0]).toMatchObject({ status: "CONFIRMED", providerTransactionId: "RKE0000001" });
     expect(transactions.state.bills[0]!.paymentStatus).toBe("PAID");
   });
 
@@ -242,10 +242,10 @@ describe("M-Pesa notifications", () => {
     transactions.state = applyServerMutation(
       withBills(bill("INV-A", 1_500)),
       "applyConfiguredPayment",
-      posPayment("RKE2", 150_000),
+      posPayment("RKE0000002", 150_000),
       cashier(),
     );
-    const result = await runtime.handleWebhook(envelope(c2b("RKE2", "1000", "")));
+    const result = await runtime.handleWebhook(envelope(c2b("RKE0000002", "1000", "")));
     expect(result.result).toMatchObject({ status: "AMOUNT_MISMATCH" });
     expect(transactions.state.bills[0]!.paymentStatus).not.toBe("PAID");
   });
@@ -253,13 +253,15 @@ describe("M-Pesa notifications", () => {
   it("apply a Paybill payment whose account number names a bill with the exact balance", async () => {
     const { runtime, transactions } = runtimeFixture();
     transactions.state = withBills(bill("INV-KE-000555", 2_000));
-    const result = await runtime.handleWebhook(envelope(c2b("RKE3", "2000", "INVKE000555")));
+    const result = await runtime.handleWebhook(envelope(c2b("RKE0000003", "2000", "INVKE000555")));
     expect(result.result).toMatchObject({
       status: "APPLIED_BY_ACCOUNT_REFERENCE",
       invoiceId: "INV-KE-000555",
     });
     expect(transactions.state.bills[0]!.paymentStatus).toBe("PAID");
-    expect(transaction(transactions.state, "RKE3").metadata["matchedBy"]).toBe("ACCOUNT_REFERENCE");
+    expect(transaction(transactions.state, "RKE0000003").metadata["matchedBy"]).toBe(
+      "ACCOUNT_REFERENCE",
+    );
   });
 });
 

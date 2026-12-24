@@ -9,6 +9,7 @@ import {
   type SyncDeviceContext,
 } from "@/server/hybrid-sync-store";
 import { branchAuthority, inboxStatement } from "@/server/hybrid-authority-store";
+import { parseMajorAmount } from "@/payments/money";
 import { remoteCommandLimits, type RemoteCommandKind } from "@/hybrid/remote-commands";
 
 /**
@@ -30,67 +31,99 @@ type ReferenceInput = {
   recordedAt: string;
 };
 
-type Evidence = { source: string; id: string; amountMinor: number | null };
+type Evidence = { source: string; id: string; amountMinor: number };
+type ReferenceScope = {
+  branchId: string;
+  paymentMethodId: string;
+  reference: string;
+  currency: string;
+};
 
-/**
- * Provider evidence the cloud already holds for a reference: imported provider statements and
- * bank lines, and payment transactions confirmed by a provider callback. A cashier's entry on
- * its own is never evidence.
+/** Evidence must be attributable to the same branch, currency and configured payment account.
+ * A generic bank line or a manually confirmed POS transaction is not M-Pesa evidence.
  */
 async function evidenceFor(
   db: D1Database,
   tenantId: string,
-  reference: string,
+  scope: ReferenceScope,
 ): Promise<Evidence[]> {
+  const method = await db
+    .prepare(
+      `SELECT provider_connection_id, settlement_account_id, clearing_account_id
+       FROM payment_methods WHERE tenant_id=? AND id=? AND active=1`,
+    )
+    .bind(tenantId, scope.paymentMethodId)
+    .first<{
+      provider_connection_id: string | null;
+      settlement_account_id: string | null;
+      clearing_account_id: string | null;
+    }>();
+  if (!method) return [];
+  const connectionId = method.provider_connection_id;
+  if (connectionId) {
+    const connection = await db
+      .prepare("SELECT branch_id FROM provider_connections WHERE tenant_id=? AND id=?")
+      .bind(tenantId, connectionId)
+      .first<{ branch_id: string | null }>();
+    if (connection?.branch_id !== scope.branchId) return [];
+  }
   const rows = await db
     .prepare(
       `SELECT entity_type, entity_id, payload_json FROM authoritative_records
-       WHERE tenant_id = ?
+       WHERE tenant_id = ? AND branch_id = ?
          AND entity_type IN ('state:externalTransactions', 'payments:transactions', 'payments:bankTransactions')
          AND (UPPER(COALESCE(json_extract(payload_json, '$.reference'), '')) = ?
            OR UPPER(COALESCE(json_extract(payload_json, '$.receiptNumber'), '')) = ?
            OR UPPER(COALESCE(json_extract(payload_json, '$.providerTransactionId'), '')) = ?)
-       LIMIT 5`,
+       LIMIT 101`,
     )
-    .bind(tenantId, reference, reference, reference)
+    .bind(tenantId, scope.branchId, scope.reference, scope.reference, scope.reference)
     .all<{ entity_type: string; entity_id: string; payload_json: string }>();
+  // Do not silently ignore an ambiguous/truncated result set.
+  if ((rows.results ?? []).length > 100) return [];
   const evidence: Evidence[] = [];
   for (const row of rows.results ?? []) {
     const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+    if (payload["currency"] !== scope.currency) continue;
+    let amountMinor: number;
     if (row.entity_type === "payments:transactions") {
-      // Only money a provider confirmed coming in counts.
-      const status = String(payload["status"] ?? "");
-      const direction = String(payload["direction"] ?? "");
-      if (!["CONFIRMED", "SETTLED", "SUCCEEDED", "COMPLETED"].includes(status)) continue;
-      if (direction && !["INBOUND", "IN", "COLLECTION"].includes(direction)) continue;
-      evidence.push({
-        source: row.entity_type,
-        id: row.entity_id,
-        amountMinor: Number.isFinite(Number(payload["amountMinor"]))
-          ? Number(payload["amountMinor"])
-          : null,
-      });
-    } else if (row.entity_type === "state:externalTransactions") {
+      // A cloud-posted collection would be counted again by local settlement, even if a bank
+      // statement also contains it. Keep the reference pending for a source-linked allocation.
       if (
-        String(payload["direction"] ?? "")
-          .toUpperCase()
-          .startsWith("OUT")
+        payload["direction"] === "COLLECTION" &&
+        ["CONFIRMED", "MANUALLY_CONFIRMED", "REVERSED"].includes(String(payload["status"]))
+      )
+        return [];
+      continue;
+    } else if (row.entity_type === "state:externalTransactions") {
+      const metadata = payload["providerMetadata"] as Record<string, unknown> | undefined;
+      if (
+        payload["direction"] !== "INBOUND" ||
+        payload["reconciliationStatus"] !== "UNMATCHED" ||
+        !connectionId ||
+        metadata?.["providerConnectionId"] !== connectionId
       )
         continue;
-      const amount = Number(payload["amount"]);
-      evidence.push({
-        source: row.entity_type,
-        id: row.entity_id,
-        amountMinor: Number.isFinite(amount) ? Math.round(amount * 100) : null,
-      });
+      try {
+        amountMinor = parseMajorAmount(String(payload["amount"]), scope.currency);
+      } catch {
+        continue;
+      }
     } else {
-      const amount = Number(payload["amountMinor"]);
-      evidence.push({
-        source: row.entity_type,
-        id: row.entity_id,
-        amountMinor: Number.isFinite(amount) ? amount : null,
-      });
+      if (payload["status"] !== "IMPORTED" && payload["status"] !== "UNMATCHED") continue;
+      if (connectionId) {
+        if (payload["providerConnectionId"] !== connectionId) continue;
+      } else if (
+        !payload["accountId"] ||
+        ![method.settlement_account_id, method.clearing_account_id].includes(
+          String(payload["accountId"]),
+        )
+      )
+        continue;
+      amountMinor = Number(payload["amountMinor"]);
     }
+    if (Number.isSafeInteger(amountMinor) && amountMinor > 0)
+      evidence.push({ source: row.entity_type, id: row.entity_id, amountMinor });
   }
   return evidence;
 }
@@ -111,19 +144,37 @@ export async function uploadPaymentReferences(
   for (const reference of references) {
     const existing = await db
       .prepare(
-        `SELECT id, device_id, invoice_id, amount_minor, status FROM hybrid_payment_references
+        `SELECT id, device_id, branch_id, invoice_id, payment_method_id, reference_normalized, amount_minor, currency, status FROM hybrid_payment_references
          WHERE tenant_id = ? AND (id = ? OR (payment_method_id = ? AND reference_normalized = ?))`,
       )
       .bind(device.tenantId, reference.id, reference.paymentMethodId, reference.reference)
       .all<{
         id: string;
         device_id: string;
+        branch_id: string;
         invoice_id: string;
+        payment_method_id: string;
+        reference_normalized: string;
+        currency: string;
         amount_minor: number;
         status: string;
       }>();
     const same = (existing.results ?? []).find((row) => row.id === reference.id);
     if (same) {
+      if (
+        same.device_id !== device.deviceId ||
+        same.branch_id !== device.branchId ||
+        same.invoice_id !== reference.invoiceId ||
+        same.payment_method_id !== reference.paymentMethodId ||
+        same.reference_normalized !== reference.reference ||
+        same.currency !== reference.currency ||
+        Number(same.amount_minor) !== reference.amountMinor
+      )
+        throw new SyncProtocolError(
+          409,
+          "REFERENCE_REPLAY_MISMATCH",
+          "Payment reference identity was reused with different details",
+        );
       results.push({ id: reference.id, status: same.status });
       continue;
     }
@@ -219,13 +270,14 @@ export async function verifyPendingReferences(
 ) {
   const pending = await db
     .prepare(
-      `SELECT id, invoice_id, payment_method_id, reference_normalized, amount_minor
-       FROM hybrid_payment_references WHERE tenant_id = ? AND device_id = ? AND status = 'UNVERIFIED'
+      `SELECT id, invoice_id, payment_method_id, reference_normalized, amount_minor, currency
+       FROM hybrid_payment_references WHERE tenant_id = ? AND device_id = ? AND branch_id = ? AND status = 'UNVERIFIED'
        ORDER BY received_at LIMIT 100`,
     )
-    .bind(device.tenantId, device.deviceId)
+    .bind(device.tenantId, device.deviceId, device.branchId)
     .all<{
       id: string;
+      currency: string;
       invoice_id: string;
       payment_method_id: string;
       reference_normalized: string;
@@ -234,35 +286,45 @@ export async function verifyPendingReferences(
   const decided: Array<{ id: string; status: string }> = [];
   const stamp = now.toISOString();
   for (const row of pending.results ?? []) {
-    const evidence = await evidenceFor(db, device.tenantId, row.reference_normalized);
-    const exact = evidence.filter((entry) => entry.amountMinor === Number(row.amount_minor));
-    if (exact.length === 0) continue;
-    // Every row found carries this code. One row per source is the same provider transaction
-    // seen twice (a statement line and its callback); two rows from one source are two
-    // transactions, so the reference stays for a manager to decide.
-    if (new Set(exact.map((entry) => entry.source)).size !== exact.length) continue;
-    const match = exact.find((entry) => entry.source === "payments:transactions") ?? exact[0]!;
-    // Provider evidence settles one reference only: if any of these rows already verified
-    // another reference (for example under another payment method), leave this one for review.
-    const used = await db
-      .prepare(
-        `SELECT id FROM hybrid_payment_references
-         WHERE tenant_id = ? AND status = 'VERIFIED' AND id <> ?
-           AND (${exact.map(() => "(matched_source = ? AND matched_id = ?)").join(" OR ")})
-         LIMIT 1`,
-      )
-      .bind(device.tenantId, row.id, ...exact.flatMap((entry) => [entry.source, entry.id]))
-      .first<{ id: string }>();
-    if (used) continue;
-    const changed = await db.batch([
-      db
+    if (!db.transaction) throw new Error("Payment verification requires transactional storage");
+    const verified = await db.transaction(async (tx) => {
+      const evidence = await evidenceFor(tx, device.tenantId, {
+        branchId: device.branchId,
+        paymentMethodId: row.payment_method_id,
+        reference: row.reference_normalized,
+        currency: row.currency,
+      });
+      const exact = evidence.filter((entry) => entry.amountMinor === Number(row.amount_minor));
+      if (exact.length === 0 || exact.length !== evidence.length) return false;
+      // More than one row in the same source is ambiguous, even when amounts agree.
+      if (new Set(exact.map((entry) => entry.source)).size !== exact.length) return false;
+      const match = exact[0]!;
+      // Provider evidence settles one reference only, including across payment methods.
+      const used = await tx
+        .prepare(
+          `SELECT id FROM hybrid_payment_references
+           WHERE tenant_id = ? AND status = 'VERIFIED' AND id <> ?
+             AND (reference_normalized = ? OR (${exact.map(() => "(matched_source = ? AND matched_id = ?)").join(" OR ")}))
+           LIMIT 1`,
+        )
+        .bind(
+          device.tenantId,
+          row.id,
+          row.reference_normalized,
+          ...exact.flatMap((entry) => [entry.source, entry.id]),
+        )
+        .first<{ id: string }>();
+      if (used) return false;
+      const changed = await tx
         .prepare(
           `UPDATE hybrid_payment_references SET status = 'VERIFIED', matched_source = ?, matched_id = ?,
-             verified_by = 'provider-evidence', verified_at = ?
-           WHERE tenant_id = ? AND id = ? AND status = 'UNVERIFIED'`,
+           verified_by = 'provider-evidence', verified_at = ?
+         WHERE tenant_id = ? AND id = ? AND status = 'UNVERIFIED'`,
         )
-        .bind(match.source, match.id, stamp, device.tenantId, row.id),
-      inboxStatement(db, {
+        .bind(match.source, match.id, stamp, device.tenantId, row.id)
+        .run();
+      if (changed.meta?.changes !== 1) return false;
+      await inboxStatement(tx, {
         tenantId: device.tenantId,
         deviceId: device.deviceId,
         kind: "PAYMENT_REFERENCE_VERIFIED",
@@ -276,9 +338,10 @@ export async function verifyPendingReferences(
         },
         actorId: "provider-evidence",
         stamp,
-      }),
-    ]);
-    if (changed[0]?.meta?.changes === 1) decided.push({ id: row.id, status: "VERIFIED" });
+      }).run();
+      return true;
+    });
+    if (verified) decided.push({ id: row.id, status: "VERIFIED" });
   }
   return decided;
 }
@@ -313,20 +376,30 @@ export async function decidePaymentReference(
     throw new SyncProtocolError(404, "REFERENCE_NOT_FOUND", "No such payment reference");
   if (row.status !== "UNVERIFIED")
     throw new SyncProtocolError(409, "REFERENCE_DECIDED", "This reference was already decided");
-  const status = input.decision === "VERIFY" ? "VERIFIED" : "REJECTED";
+  if (input.decision === "VERIFY")
+    throw new SyncProtocolError(
+      409,
+      "PROVIDER_EVIDENCE_REQUIRED",
+      "Import matching provider evidence before verifying this payment",
+    );
+  const status = "REJECTED";
   const stamp = now.toISOString();
-  const results = await db.batch([
-    db
+  if (!db.transaction) throw new Error("Payment review requires transactional storage");
+  await db.transaction(async (tx) => {
+    const result = await tx
       .prepare(
         `UPDATE hybrid_payment_references SET status = ?, matched_source = 'MANUAL_REVIEW',
            verified_by = ?, verified_at = ?, decision_reason = ?
          WHERE tenant_id = ? AND id = ? AND status = 'UNVERIFIED'`,
       )
-      .bind(status, actor.id, stamp, input.reason, actor.tenantId, row.id),
-    inboxStatement(db, {
+      .bind(status, actor.id, stamp, input.reason, actor.tenantId, row.id)
+      .run();
+    if (result.meta?.changes !== 1)
+      throw new SyncProtocolError(409, "REFERENCE_DECIDED", "This reference was already decided");
+    await inboxStatement(tx, {
       tenantId: actor.tenantId,
       deviceId: row.device_id,
-      kind: status === "VERIFIED" ? "PAYMENT_REFERENCE_VERIFIED" : "PAYMENT_REFERENCE_REJECTED",
+      kind: "PAYMENT_REFERENCE_REJECTED",
       payload: {
         referenceId: row.id,
         invoiceId: row.invoice_id,
@@ -337,8 +410,8 @@ export async function decidePaymentReference(
       },
       actorId: actor.id,
       stamp,
-    }),
-    auditStatement(db, {
+    }).run();
+    await auditStatement(tx, {
       tenantId: actor.tenantId,
       branchId: row.branch_id,
       actorId: actor.id,
@@ -348,10 +421,8 @@ export async function decidePaymentReference(
       reason: input.reason,
       metadata: { invoiceId: row.invoice_id, amountMinor: Number(row.amount_minor) },
       stamp,
-    }),
-  ]);
-  if (results[0]?.meta?.changes !== 1)
-    throw new SyncProtocolError(409, "REFERENCE_DECIDED", "This reference was already decided");
+    }).run();
+  });
   return { id: row.id, status };
 }
 

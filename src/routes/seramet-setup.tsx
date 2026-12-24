@@ -40,7 +40,11 @@ import { branchCreationView } from "@/onboarding/branch-creation";
 import { useAppContext } from "@/lib/app-context";
 import { UberEatsConnect } from "@/components/app/UberEatsConnect";
 import { GlovoConnect } from "@/components/app/GlovoConnect";
-import { MpesaConnect, MpesaNotificationsButton } from "@/components/app/MpesaConnect";
+import {
+  MpesaConnect,
+  MpesaNotificationsButton,
+  MpesaBalanceButton,
+} from "@/components/app/MpesaConnect";
 import { OnboardingWizard } from "@/onboarding/OnboardingWizard";
 import { ONBOARDING_RESUME_BELOW_BPS } from "@/onboarding/onboarding-steps";
 import { formatMinor, parseMajorAmount } from "@/payments/money";
@@ -1635,6 +1639,9 @@ function ProviderPanel({
                     </TD>
                     <TD className="text-right">
                       <MpesaNotificationsButton centre={centre} connectionId={item.connectionId} />
+                      {item.environment === "SANDBOX" && item.branchId && (
+                        <MpesaBalanceButton centre={centre} connectionId={item.connectionId} />
+                      )}
                     </TD>
                   </tr>
                 ))}

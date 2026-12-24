@@ -965,6 +965,42 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       return json({ ok: true, health });
     }
 
+    const balanceRoute =
+      /^\/api\/seramet\/integrations\/connections\/([^/]+)\/mpesa-balance(?:\/([^/]+))?$/.exec(
+        url.pathname,
+      );
+    if (
+      balanceRoute &&
+      (request.method === "POST" || (request.method === "GET" && balanceRoute[2]))
+    ) {
+      const actor = await requirePermission(request, env, permissions.settingsIntegrationManage);
+      const connectionId = decodeURIComponent(balanceRoute[1]!);
+      authorizeMarketplaceConnection(actor, connectionId);
+      const runtime = createIntegrationRuntime(env);
+      if (request.method === "POST" && !balanceRoute[2]) {
+        await consumeRateLimit(
+          env,
+          `mpesa-balance:${actor.tenantId}:${connectionId}`,
+          sensitiveRateLimits.mpesaBalance,
+        );
+        return json(
+          {
+            ok: true,
+            ...(await runtime.requestMpesaBalance(actor.tenantId, connectionId, actor.id)),
+          },
+          202,
+        );
+      }
+      return json({
+        ok: true,
+        ...(await runtime.getMpesaBalanceRequest(
+          actor.tenantId,
+          connectionId,
+          decodeURIComponent(balanceRoute[2]!),
+        )),
+      });
+    }
+
     const notificationRoute =
       /^\/api\/seramet\/integrations\/connections\/([^/]+)\/payment-notifications$/.exec(
         url.pathname,

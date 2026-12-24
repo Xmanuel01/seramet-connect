@@ -38,6 +38,7 @@ export type NormalizedProviderEventType =
   | "PAYMENT_CONFIRMED"
   | "PAYMENT_FAILED"
   | "REFUND_CONFIRMED"
+  | "ACCOUNT_BALANCE_RESULT"
   | "UNKNOWN";
 
 export type ProviderHealth = {
@@ -331,6 +332,32 @@ export type ProviderAdapter = {
     providerReference: string,
     context: ProviderExecutionContext,
   ) => Promise<ProviderOperationResult<NormalizedPaymentProviderStatus>>;
+  /** Sandbox transport only; not advertised as a payout capability until approval,
+   * idempotent command persistence and final-result reconciliation are wired. */
+  requestOrganizationPayout?: (
+    input: {
+      kind: "B2C" | "BUSINESS_BUY_GOODS" | "BUSINESS_PAYBILL";
+      requestId: string;
+      recipient: string;
+      accountReference?: string;
+      amountMinor: number;
+      currency: string;
+      remarks: string;
+    },
+    context: ProviderExecutionContext,
+  ) => Promise<
+    ProviderOperationResult<{
+      status: "PENDING";
+      conversationId: string;
+      originatorConversationId: string;
+    }>
+  >;
+  queryAccountBalance?: (context: ProviderExecutionContext) => Promise<
+    ProviderOperationResult<{
+      conversationId: string;
+      originatorConversationId: string;
+    }>
+  >;
   requestPaymentRefund?: (
     input: unknown,
     context: ProviderExecutionContext,
