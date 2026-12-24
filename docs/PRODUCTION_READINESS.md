@@ -417,12 +417,23 @@ Status: open; [#367](https://github.com/Xmanuel01/seramet-connect/issues/367), 2
 
 ### PRR-404-MPESA-CERTIFICATION (blocked)
 
-2026-12-24, [#404](https://github.com/Xmanuel01/seramet-connect/issues/404), base
-`a3dbce3c`. Direct merchant M-Pesa candidate; no schema changes. Local tests exercise
-scoped hybrid evidence, callback replay, sandbox balance acknowledgements/results, and
-sandbox organization payout request construction with simulated HTTP. They are not real
-Safaricom sandbox or production certification. Promotion of these new organization
-operations remains blocked: confirm official contracts and merchant entitlements, complete
-source-linked cloud-payment allocation, historical pull and settlement reconciliation,
-implement refund/reversal and approved payout workflows, validate permissions and
-PostgreSQL concurrency, then run a separately authorized live certification.
+2026-12-24, [#404](https://github.com/Xmanuel01/seramet-connect/issues/404),
+[PR #405](https://github.com/Xmanuel01/seramet-connect/pull/405), base `a3dbce3c`.
+Direct merchant M-Pesa candidate; no schema changes. Local mock-HTTP and disposable
+tests are not real Safaricom sandbox or production certification. Scope remains sandbox
+for new organization operations, history retrieval and exact bank settlement matching.
+
+Required before promotion: confirm official merchant-level entitlements and callback contract;
+validate real sandbox registration/pagination, exact collection allocation and settlements,
+reversal and payout success/failure/timeout, balance callback and result authentication.
+Run protected exact-candidate CI including real PostgreSQL concurrency and independent
+merchant/NCBA statement reconciliation. Retain uncertainty and exception queues; do not
+send synthetic production payments. Live credentials, explicitly authorized test funds,
+approved limits and separately approved production rollout are outstanding. Provider bank
+settlement feeds, aggregate charges and scheduled history watermarking are not certified.
+
+Local candidate evidence, 2026-12-24: 174 payment and integration regression tests
+passed; two cloud/local hybrid payment-reference scenarios passed (including immutable
+source-linked allocation of a provider-confirmed collection); the sandbox full-refund
+reversal callback test passed separately. These are simulated-provider and local fixtures,
+not externally certified Safaricom results. Final exact-head CI remains required.

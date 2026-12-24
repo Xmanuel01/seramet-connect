@@ -1,4 +1,9 @@
 import {
+  darajaHistoryDate,
+  parseHistoryPage,
+  validateHistoryWindow,
+} from "@/integrations/payments/daraja/history";
+import {
   createPaymentAdapterRuntime,
   type PaymentAdapterRuntime,
 } from "@/integrations/payments/adapter-runtime";
@@ -49,6 +54,8 @@ export const darajaDefinition: ProviderDefinition = {
     transactionType: { type: "string" },
     qrCpi: { type: "string" },
     qrMerchantName: { type: "string" },
+    pullOrganizationName: { type: "string" },
+    pullQueryTransport: { type: "string" },
   },
   secretFields: [
     "consumerKey",
@@ -243,6 +250,112 @@ export function createDarajaAdapter(
     },
     // Uncertified organization APIs are deliberately sandbox-only. This is a balance query,
     // not a payment authorization; it never creates a ledger entry.
+    registerPaymentHistory: async (input, context) => {
+      const connection = context.connection;
+      if (connection.environment !== "SANDBOX")
+        return failure("AUTHORIZATION", "Live Pull Transactions requires certification");
+      const shortcode = String(
+        connection.configuration["c2bShortcode"] ??
+          connection.configuration["tillNumber"] ??
+          connection.configuration["shortcode"] ??
+          "",
+      );
+      const number = normalizePhone(input.nominatedNumber);
+      const callback = darajaCallbackUrl(connection, context, env);
+      if (
+        !connection.branchId ||
+        !/^\d{5,7}$/.test(shortcode) ||
+        !/^254[17]\d{8}$/.test(number) ||
+        !callback.startsWith("https://") ||
+        !context.credentials["webhookSecret"]
+      )
+        return failure(
+          "VALIDATION",
+          "Configure the merchant shortcode, nominated Kenyan number and secure callback",
+        );
+      try {
+        const token = await darajaToken(context, runtime);
+        const { data } = await runtime.http.request<Record<string, unknown>>({
+          ...requestBase(context, "pull-register"),
+          baseUrls,
+          method: "POST",
+          path: "/pulltransactions/v1/register",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: {
+            ShortCode: shortcode,
+            RequestType: "Pull",
+            NominatedNumber: number,
+            CallBackURL: callback,
+          },
+        });
+        const code = String(data["ResponseStatus"] ?? data["Response Status"] ?? "");
+        if (
+          !["1000", "1001"].includes(code) ||
+          String(data["ShortCode"]) !== shortcode ||
+          !data["ResponseRefID"]
+        )
+          return failure(
+            "PROVIDER_ERROR",
+            "M-Pesa did not confirm registration for this shortcode",
+          );
+        return {
+          ok: true,
+          value: { status: "REGISTERED", reference: String(data["ResponseRefID"]) },
+        };
+      } catch (error) {
+        return providerFailure(error);
+      }
+    },
+    pullPaymentHistory: async (input, context) => {
+      const connection = context.connection;
+      if (connection.environment !== "SANDBOX")
+        return failure("AUTHORIZATION", "Live Pull Transactions requires certification");
+      const shortcode = String(
+        connection.configuration["c2bShortcode"] ??
+          connection.configuration["tillNumber"] ??
+          connection.configuration["shortcode"] ??
+          "",
+      );
+      const organization = String(connection.configuration["pullOrganizationName"] ?? "").trim();
+      const transport = connection.configuration["pullQueryTransport"];
+      if (
+        !connection.branchId ||
+        !/^\d{5,7}$/.test(shortcode) ||
+        !organization ||
+        !["POST_JSON", "GET_QUERY"].includes(String(transport))
+      )
+        return failure(
+          "NOT_CONFIGURED",
+          "Confirm the sandbox Pull Transactions merchant name and transport profile",
+        );
+      try {
+        validateHistoryWindow(input);
+      } catch {
+        return failure("VALIDATION", "History is limited to a valid 48-hour window");
+      }
+      try {
+        const token = await darajaToken(context, runtime);
+        const body = {
+          ShortCode: shortcode,
+          StartDate: darajaHistoryDate(input.start),
+          EndDate: darajaHistoryDate(input.end),
+          OffSetValue: String(input.offset),
+        };
+        const { data } = await runtime.http.request<unknown>({
+          ...requestBase(context, "pull-query"),
+          baseUrls,
+          method: transport === "POST_JSON" ? "POST" : "GET",
+          path:
+            "/pulltransactions/v1/query" +
+            (transport === "GET_QUERY" ? "?" + new URLSearchParams(body).toString() : ""),
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          ...(transport === "POST_JSON" ? { body } : {}),
+        });
+        return { ok: true, value: parseHistoryPage(data, input, organization) };
+      } catch (error) {
+        return providerFailure(error);
+      }
+    },
     requestOrganizationPayout: async (input, context) => {
       const connection = context.connection;
       if (connection.environment !== "SANDBOX")
@@ -310,6 +423,7 @@ export function createDarajaAdapter(
                 OriginatorConversationID: input.requestId,
                 InitiatorName: initiator,
                 CommandID: "BusinessPayment",
+                Occasion: "Seramet payout",
               }
             : {
                 ...common,
@@ -327,6 +441,80 @@ export function createDarajaAdapter(
           !data.OriginatorConversationID
         )
           return failure("PROVIDER_ERROR", "M-Pesa did not acknowledge the disbursement");
+        return {
+          ok: true,
+          value: {
+            status: "PENDING",
+            conversationId: data.ConversationID,
+            originatorConversationId: data.OriginatorConversationID,
+          },
+        };
+      } catch (error) {
+        return providerFailure(error);
+      }
+    },
+    requestOrganizationReversal: async (input, context) => {
+      const connection = context.connection;
+      if (connection.environment !== "SANDBOX")
+        return failure("AUTHORIZATION", "Live reversals require certification");
+      const initiator = context.credentials["initiatorName"];
+      const securityCredential = context.credentials["securityCredential"];
+      const shortcode = String(
+        connection.configuration["c2bShortcode"] ??
+          connection.configuration["tillNumber"] ??
+          connection.configuration["shortcode"] ??
+          "",
+      );
+      const callback = darajaCallbackUrl(connection, context, env);
+      if (
+        !connection.branchId ||
+        !initiator ||
+        !securityCredential ||
+        !/^\d{5,7}$/.test(shortcode) ||
+        !callback.startsWith("https://") ||
+        !context.credentials["webhookSecret"]
+      )
+        return failure("NOT_CONFIGURED", "Configure merchant reversal credentials");
+      if (
+        !/^[A-Z0-9]{6,40}$/.test(input.receipt) ||
+        !Number.isSafeInteger(input.amountMinor) ||
+        input.amountMinor <= 0 ||
+        input.remarks.length < 2 ||
+        input.remarks.length > 100
+      )
+        return failure("VALIDATION", "Invalid original receipt, amount or remarks");
+      try {
+        const token = await darajaToken(context, runtime);
+        const { data } = await runtime.http.request<{
+          ResponseCode?: string | number;
+          ConversationID?: string;
+          OriginatorConversationID?: string;
+        }>({
+          ...requestBase(context, "reversal"),
+          baseUrls,
+          path: "/mpesa/reversal/v1/request",
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: {
+            Initiator: initiator,
+            SecurityCredential: securityCredential,
+            CommandID: "TransactionReversal",
+            TransactionID: input.receipt,
+            Amount: (input.amountMinor / 100).toFixed(2),
+            ReceiverParty: shortcode,
+            RecieverIdentifierType: "4",
+            ResultURL: callback,
+            QueueTimeOutURL: callback,
+            Remarks: input.remarks,
+            Occasion: "Refund",
+          },
+        });
+        if (
+          String(data.ResponseCode) !== "0" ||
+          !data.ConversationID ||
+          !data.OriginatorConversationID
+        )
+          return failure("PROVIDER_ERROR", "Reversal was not acknowledged");
         return {
           ok: true,
           value: {
@@ -523,19 +711,12 @@ function parseDarajaWebhook(
     const balances = result.ResultParameters?.ResultParameter?.find(
       (entry) => entry.Key === "AccountBalance",
     )?.Value;
-    // The runtime matches the conversation to an outstanding balance request; no generic
-    // organization result is ever mapped to an incoming invoice payment.
-    if (
-      String(result.ResultType) === "0" &&
-      String(result.ResultCode) === "0" &&
-      typeof balances !== "string"
-    )
-      return failure("VALIDATION", "Successful balance response is missing account balances");
+    const balance = typeof balances === "string";
     return {
       ok: true,
       value: {
-        eventType: "ACCOUNT_BALANCE_RESULT",
-        providerEventId: `balance:${result.ConversationID}:${result.ResultType}:${result.ResultCode}`,
+        eventType: balance ? "ACCOUNT_BALANCE_RESULT" : "MPESA_ORGANIZATION_RESULT",
+        providerEventId: `organization:${result.ConversationID}:${result.ResultType}:${result.ResultCode}`,
         externalResourceId: result.ConversationID,
         payload,
       },

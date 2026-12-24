@@ -1,3 +1,5 @@
+import { exactDirectCollection } from "@/payments/mpesa-matching";
+import { parseMajorAmount } from "@/payments/money";
 import { randomUUID } from "node:crypto";
 import { authorizeSerametMutation, SerametHttpError, type ServerActor } from "@/lib/seramet-auth";
 import type { TransactionMutationResult } from "@/lib/seramet-repository";
@@ -190,7 +192,13 @@ export class LocalTransactionService {
         );
       await this.loadConfiguration();
       const current = await this.repository.loadState(installation.tenant_id);
-      this.assertTender(policy, input.payload, installation.tenant_id);
+      this.assertTender(
+        policy,
+        input.payload,
+        installation.tenant_id,
+        installation.branch_id,
+        current,
+      );
       let cloudOwned: LocalCommandError | undefined;
       try {
         this.assertOwnership(input.payload, current);
@@ -477,13 +485,20 @@ export class LocalTransactionService {
     policy: (typeof localCommandPolicies)[string],
     payload: unknown,
     tenantId: string,
+    branchId: string,
+    state: TransactionState,
   ) {
     const tender = tenderOf(policy, payload);
     if (!tender) return;
     let category = tender.category;
+    let method: { id: string; category: string; provider_connection_id: string | null } | undefined;
     if (tender.methodId !== undefined) {
-      const method = this.database.get<{ category: string }>(
-        "SELECT category FROM payment_methods WHERE tenant_id=? AND active=1 AND (id=? OR code=?)",
+      method = this.database.get<{
+        id: string;
+        category: string;
+        provider_connection_id: string | null;
+      }>(
+        "SELECT id, category, provider_connection_id FROM payment_methods WHERE tenant_id=? AND active=1 AND (id=? OR code=?)",
         tenantId,
         tender.methodId,
         tender.methodId,
@@ -496,8 +511,8 @@ export class LocalTransactionService {
     const settle = ((payload ?? {}) as { input?: Record<string, unknown> }).input ?? {};
     const verified =
       policy.tender === "settleInvoice" && tender.methodId !== undefined
-        ? this.database.get<{ id: string }>(
-            `SELECT r.id FROM local_payment_references r JOIN payment_methods m
+        ? this.database.get<{ id: string; currency: string; amount_minor: number }>(
+            `SELECT r.id, r.currency, r.amount_minor FROM local_payment_references r JOIN payment_methods m
                ON m.tenant_id=? AND m.id=r.payment_method_id
              WHERE r.status='EXTERNALLY_VERIFIED' AND r.invoice_id=? AND (m.id=? OR m.code=?)
                AND r.amount_minor=? AND r.reference_normalized=?`,
@@ -512,7 +527,37 @@ export class LocalTransactionService {
               .replace(/\s+/g, ""),
           )
         : undefined;
-    if (verified) return;
+    if (verified) {
+      const bill = state.bills.find((b) => b.id === String(settle["invoiceId"] ?? ""));
+      if (
+        !bill ||
+        parseMajorAmount(Math.max(0, bill.total - bill.paid), verified.currency) <
+          verified.amount_minor
+      )
+        throw new LocalCommandError(
+          409,
+          "AMOUNT_EXCEEDS_OUTSTANDING",
+          "The verified reference exceeds the outstanding invoice",
+        );
+      if (
+        method?.provider_connection_id &&
+        !exactDirectCollection(state, {
+          tenantId,
+          branchId,
+          methodId: method.id,
+          connectionId: method.provider_connection_id,
+          reference: String(settle["reference"] ?? ""),
+          currency: verified.currency,
+          amountMinor: verified.amount_minor,
+        })
+      )
+        throw new LocalCommandError(
+          409,
+          "PROVIDER_COLLECTION_NOT_SYNCED",
+          "Wait for the confirmed M-Pesa collection to synchronize before settling",
+        );
+      return;
+    }
     throw new LocalCommandError(
       409,
       "EXTERNAL_PAYMENT_UNAVAILABLE_OFFLINE",

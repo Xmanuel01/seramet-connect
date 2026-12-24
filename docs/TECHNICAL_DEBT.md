@@ -189,3 +189,15 @@ Branch `feature/hybrid-phase-3-local-runtime`. Details:
 - **TD-356-admin-rate-limit** — open / before Phase 2, low. The platform rollout PUT is not
   covered by `sensitiveRateLimits` (`src/server/rate-limit.ts`). Add it with the other
   sensitive platform operations; acceptance: repeated PUTs are throttled and audited.
+
+## TD-404-DIRECT-COLLECTION-PROJECTION
+
+2026-12-24, [#404](https://github.com/Xmanuel01/seramet-connect/issues/404), P1 candidate.
+`src/payments/payment-state.ts` and `src/server/database/authoritative-transaction-repository.ts`:
+confirmed provider collection records and their relational mirrors are immutable. The
+available direct-collection balance is now derived from append-only allocations rather than
+updating the original provider payload. The SQL working-set predicate still uses the original
+unallocated field, so fully allocated direct receipts may remain in the working set longer
+than necessary. Review indexed allocation-aware residual queries and raw reporting consumers
+before scale; no history rewrite or relaxation of payment immutability. Certify exact
+projection, no double count and working-set efficiency in PostgreSQL.

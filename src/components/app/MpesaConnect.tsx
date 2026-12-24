@@ -22,6 +22,8 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
   const [shortcode, setShortcode] = useState("");
   const [tillNumber, setTillNumber] = useState("");
   const [businessName, setBusinessName] = useState("");
+  const [pullOrganizationName, setPullOrganizationName] = useState("");
+  const [pullQueryTransport, setPullQueryTransport] = useState("");
   const [keys, setKeys] = useState({
     consumerKey: "",
     consumerSecret: "",
@@ -56,6 +58,10 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
           shortcode: shortcode.trim(),
           ...(accountType === "TILL" ? { tillNumber: tillNumber.trim() } : {}),
           ...(businessName.trim() ? { qrMerchantName: businessName.trim() } : {}),
+          ...(environment === "SANDBOX" && pullOrganizationName.trim()
+            ? { pullOrganizationName: pullOrganizationName.trim() }
+            : {}),
+          ...(environment === "SANDBOX" && pullQueryTransport ? { pullQueryTransport } : {}),
         },
         ...(Object.keys(credentials).length ? { credentials } : {}),
         enabled: true,
@@ -219,7 +225,7 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
           {environment === "SANDBOX" && (
             <>
               <p className="text-[11px] text-muted-foreground">
-                Optional: sandbox organization balance inquiry credentials. Enter the encrypted
+                Optional: sandbox balance, reversal and payout credentials. Enter the encrypted
                 SecurityCredential from Daraja, not the operator password.
               </p>
               {(
@@ -239,6 +245,26 @@ export function MpesaConnect({ centre }: { centre: Centre }) {
                   />
                 </label>
               ))}
+              <label className={labelClass}>
+                Pull Transactions organization name
+                <input
+                  className={inputClass}
+                  value={pullOrganizationName}
+                  onChange={(e) => setPullOrganizationName(e.target.value)}
+                />
+              </label>
+              <label className={labelClass}>
+                Sandbox history transport (confirm with Safaricom)
+                <select
+                  className={inputClass}
+                  value={pullQueryTransport}
+                  onChange={(e) => setPullQueryTransport(e.target.value)}
+                >
+                  <option value="">Not configured</option>
+                  <option value="POST_JSON">POST JSON</option>
+                  <option value="GET_QUERY">GET query parameters</option>
+                </select>
+              </label>
             </>
           )}
         </div>
@@ -375,5 +401,314 @@ export function MpesaBalanceButton({
         </span>
       )}
     </div>
+  );
+}
+
+type MpesaOperationsResponse = {
+  accounts: Array<{ id: string; name: string; type: string }>;
+  refunds: Array<{ id: string; invoiceId: string; amount: number }>;
+  operations: Array<{
+    id: string;
+    status: string;
+    payload: { kind: string; amountMinor: number; requestedBy: string };
+    lastError?: string;
+  }>;
+};
+type HistoryResponse = {
+  nextOffset: number | null;
+  outcomes: Array<{ receipt: string; status: string }>;
+  needsReview: boolean;
+};
+export function MpesaOperationsPanel({
+  centre,
+  connectionId,
+}: {
+  centre: Centre;
+  connectionId: string;
+}) {
+  const root = `/api/seramet/integrations/connections/${encodeURIComponent(connectionId)}`;
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [data, setData] = useState<MpesaOperationsResponse | null>(null);
+  const [number, setNumber] = useState("");
+  const localTime = (ms: number) =>
+    new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const [start, setStart] = useState(() => localTime(Date.now() - 86400000));
+  const [end, setEnd] = useState(() => localTime(Date.now()));
+  const [history, setHistory] = useState<HistoryResponse | null>(null);
+  const [form, setForm] = useState({
+    kind: "B2C",
+    amount: "",
+    recipient: "",
+    accountReference: "",
+    sourceAccountId: "",
+    expenseAccountId: "",
+    refundId: "",
+    remarks: "",
+  });
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await work();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Operation failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const refresh = async () =>
+    setData(await centre.send<MpesaOperationsResponse>(root + "/mpesa-operations/list", {}));
+  const pull = async (offset: number) =>
+    setHistory(
+      await centre.send<HistoryResponse>(root + "/mpesa-history/pull", {
+        start: new Date(start).toISOString(),
+        end: new Date(end).toISOString(),
+        offset,
+      }),
+    );
+  const update = (name: keyof typeof form, value: string) =>
+    setForm((f) => ({ ...f, [name]: value }));
+  return (
+    <details className="mt-3 text-left border rounded-md p-2 min-w-[230px]">
+      <summary className="cursor-pointer text-xs font-semibold">Sandbox M-Pesa operations</summary>
+      <div className="grid gap-2 pt-3">
+        <p className="text-xs font-semibold">Transaction history</p>
+        <label className={labelClass}>
+          Nominated merchant number
+          <input
+            className={inputClass}
+            value={number}
+            onChange={(e) => setNumber(e.target.value)}
+          />
+        </label>
+        <Btn
+          disabled={busy || !number}
+          onClick={() =>
+            void run(async () => {
+              await centre.send(root + "/mpesa-history/register", { nominatedNumber: number });
+              setMessage("Registration acknowledged; confirm entitlement with Safaricom.");
+            })
+          }
+        >
+          Register history access
+        </Btn>
+        <label className={labelClass}>
+          From (local time)
+          <input
+            type="datetime-local"
+            className={inputClass}
+            value={start}
+            onChange={(e) => {
+              setStart(e.target.value);
+              setHistory(null);
+            }}
+          />
+        </label>
+        <label className={labelClass}>
+          To (local time)
+          <input
+            type="datetime-local"
+            className={inputClass}
+            value={end}
+            onChange={(e) => {
+              setEnd(e.target.value);
+              setHistory(null);
+            }}
+          />
+        </label>
+        <Btn disabled={busy} onClick={() => void run(() => pull(0))}>
+          Recover history (last 48 hours)
+        </Btn>
+        {history && (
+          <div className="text-xs">
+            <p>
+              {history.outcomes.length} rows processed;{" "}
+              {history.needsReview ? "review required" : "no reported conflicts"}.
+            </p>
+            {history.outcomes.map((row) => (
+              <p key={row.receipt}>
+                {row.receipt}: {row.status}
+              </p>
+            ))}
+            {history.nextOffset !== null && (
+              <Btn disabled={busy} onClick={() => void run(() => pull(history.nextOffset!))}>
+                Next page
+              </Btn>
+            )}
+          </div>
+        )}
+        <p className="text-xs font-semibold mt-2">Settlement reconciliation</p>
+        <Btn
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              const r = await centre.send<{ matches: string[]; review: string[] }>(
+                root + "/mpesa-settlement/sync",
+                {},
+              );
+              setMessage(
+                `${r.matches.length} exact bank credits matched; ${r.review.length} require review.`,
+              );
+            })
+          }
+        >
+          Reconcile imported bank credits
+        </Btn>
+        <p className="text-xs font-semibold mt-2">Refund reversals and business payments</p>
+        <Btn disabled={busy} onClick={() => void run(refresh)}>
+          Load requests and accounts
+        </Btn>
+        {data && (
+          <>
+            <label className={labelClass}>
+              Operation
+              <select
+                className={inputClass}
+                value={form.kind}
+                onChange={(e) => update("kind", e.target.value)}
+              >
+                <option value="B2C">Pay customer / mobile number</option>
+                <option value="BUSINESS_BUY_GOODS">Pay business till</option>
+                <option value="BUSINESS_PAYBILL">Pay business Paybill</option>
+                <option value="REVERSAL">Reverse approved refund</option>
+              </select>
+            </label>
+            {form.kind === "REVERSAL" ? (
+              <label className={labelClass}>
+                Approved refund
+                <select
+                  className={inputClass}
+                  value={form.refundId}
+                  onChange={(e) => update("refundId", e.target.value)}
+                >
+                  <option value="">Select refund</option>
+                  {data.refunds.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.invoiceId} · KES {r.amount}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <>
+                <label className={labelClass}>
+                  Recipient (254… or shortcode)
+                  <input
+                    className={inputClass}
+                    value={form.recipient}
+                    onChange={(e) => update("recipient", e.target.value)}
+                  />
+                </label>
+                {form.kind !== "B2C" && (
+                  <label className={labelClass}>
+                    Account reference
+                    <input
+                      className={inputClass}
+                      value={form.accountReference}
+                      onChange={(e) => update("accountReference", e.target.value)}
+                    />
+                  </label>
+                )}
+                <label className={labelClass}>
+                  Amount (whole KES)
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    className={inputClass}
+                    value={form.amount}
+                    onChange={(e) => update("amount", e.target.value)}
+                  />
+                </label>
+                {(["sourceAccountId", "expenseAccountId"] as const).map((field) => (
+                  <label className={labelClass} key={field}>
+                    {field === "sourceAccountId" ? "Linked M-Pesa account" : "Expense account"}
+                    <select
+                      className={inputClass}
+                      value={form[field]}
+                      onChange={(e) => update(field, e.target.value)}
+                    >
+                      <option value="">Select account</option>
+                      {data.accounts
+                        .filter(
+                          (a) =>
+                            a.type === (field === "sourceAccountId" ? "MOBILE_MONEY" : "EXPENSE"),
+                        )
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                ))}
+              </>
+            )}
+            <label className={labelClass}>
+              Reason
+              <input
+                className={inputClass}
+                maxLength={100}
+                value={form.remarks}
+                onChange={(e) => update("remarks", e.target.value)}
+              />
+            </label>
+            <Btn
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await centre.send(root + "/mpesa-operations/request", {
+                    ...form,
+                    amountMinor: Number(form.amount) * 100,
+                    requestKey: key,
+                  });
+                  setKey(crypto.randomUUID());
+                  setMessage("Request recorded. A different authorized user must approve.");
+                  await refresh();
+                })
+              }
+            >
+              Submit for approval
+            </Btn>
+            {data.operations.map((op) => (
+              <div className="border-t pt-2 text-xs" key={op.id}>
+                <p className="font-semibold">
+                  {op.payload.kind} · KES {(op.payload.amountMinor / 100).toFixed(2)}
+                </p>
+                <p>{op.status}</p>
+                {op.lastError && <p>{op.lastError}</p>}
+                {op.status === "QUEUED" && (
+                  <Btn
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await centre.send(root + "/mpesa-operations/approve", { requestId: op.id });
+                        await refresh();
+                      })
+                    }
+                  >
+                    Approve sandbox request
+                  </Btn>
+                )}
+              </div>
+            ))}
+          </>
+        )}
+        {message && (
+          <p className="text-xs text-success" role="status">
+            {message}
+          </p>
+        )}
+        {error && (
+          <p className="text-xs text-danger" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </details>
   );
 }

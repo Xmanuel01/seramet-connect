@@ -1,3 +1,13 @@
+import {
+  buildOrganizationRequest,
+  assertOrganizationPeriodOpen,
+  type MpesaOrganizationRequest,
+} from "@/integrations/payments/daraja/organization";
+import { ReconciliationEngine } from "@/payments/reconciliation-engine";
+import { createJournal } from "@/payments/accounting-posting";
+import { payOutRefund } from "@/payments/refund-payout";
+import { currentBusinessDate } from "@/payments/daily-closing";
+import type { DarajaHistoryWindow } from "@/integrations/payments/daraja/history";
 import type { TransactionDomainPlan } from "@/lib/transaction-followup";
 import { storeMenuCatalog } from "@/integrations/marketplace/store-menu";
 import type { ProviderRegistry } from "@/integrations/provider-registry";
@@ -908,6 +918,541 @@ export class IntegrationRuntime {
     return result.value;
   }
 
+  async registerMpesaHistory(tenantId: string, connectionId: string, nominatedNumber: string) {
+    const connection = this.requireSandboxDaraja(tenantId, connectionId);
+    const adapter = this.dependencies.registry.resolve(connection);
+    if (!adapter.registerPaymentHistory)
+      throw new UnsupportedCapabilityError("Pull registration unavailable");
+    const result = await adapter.registerPaymentHistory(
+      { nominatedNumber },
+      {
+        connection,
+        credentials: await this.resolveCredentials(connection),
+        correlationId: crypto.randomUUID(),
+      },
+    );
+    if (!result.ok) throw resultToError(result);
+    return result.value;
+  }
+
+  private requireSandboxDaraja(tenantId: string, connectionId: string) {
+    const connection = this.requireTenantConnection(tenantId, connectionId);
+    this.assertConnectionEnabled(connection);
+    if (
+      connection.providerId !== "provider-daraja" ||
+      connection.environment !== "SANDBOX" ||
+      !connection.branchId
+    )
+      throw new UnsupportedCapabilityError("A sandbox branch Daraja connection is required");
+    return connection;
+  }
+
+  async recoverMpesaHistory(
+    tenantId: string,
+    connectionId: string,
+    input: DarajaHistoryWindow,
+    actorId: string,
+  ) {
+    const connection = this.requireSandboxDaraja(tenantId, connectionId);
+    const adapter = this.dependencies.registry.resolve(connection);
+    if (!adapter.pullPaymentHistory)
+      throw new UnsupportedCapabilityError("Pull Transactions unavailable");
+    const id = crypto.randomUUID();
+    const stamp = new Date().toISOString();
+    const event: IntegrationEvent = {
+      id,
+      tenantId,
+      branchId: connection.branchId!,
+      connectionId,
+      providerId: connection.providerId,
+      direction: "OUTBOUND",
+      eventType: "MPESA_HISTORY_PAGE",
+      providerEventId: id,
+      idempotencyKey: id,
+      correlationId: id,
+      payload: { ...input, actorId },
+      payloadHash: await stableHash({ input, actorId }),
+      receivedAt: stamp,
+      createdAt: stamp,
+      status: "PROCESSING",
+      attemptCount: 1,
+    };
+    await this.events.append(event);
+    try {
+      const pulled = await adapter.pullPaymentHistory(input, {
+        connection,
+        credentials: await this.resolveCredentials(connection),
+        correlationId: id,
+      });
+      if (!pulled.ok) throw resultToError(pulled);
+      // Bound per-request work. Offset is a row offset; a subsequent request may replay overlaps.
+      const page = pulled.value.rows.slice(0, 50);
+      const outcomes: Array<{ receipt: string; status: string }> = [];
+      for (const row of page) {
+        const repository = this.dependencies.transactions;
+        const latest = repository.loadStateWithRevision
+          ? await repository.loadStateWithRevision(tenantId)
+          : { state: await repository.loadState(tenantId), revision: undefined };
+        const existing = latest.state.paymentOperations?.transactions.find(
+          (t) => t.providerConnectionId === connectionId && t.providerTransactionId === row.receipt,
+        );
+        if (existing) {
+          if (
+            existing.branchId !== connection.branchId ||
+            existing.amountMinor !== row.amountMinor ||
+            existing.currency !== "KES" ||
+            existing.direction !== "COLLECTION"
+          )
+            throw new IntegrationValidationError(
+              "Historical receipt conflicts with a recorded collection",
+            );
+          outcomes.push({ receipt: row.receipt, status: "DUPLICATE" });
+          continue;
+        }
+        const date = currentBusinessDate(tenantId, connection.branchId!, new Date(row.occurredAt));
+        if (
+          latest.state.paymentOperations?.dayCloses.some(
+            (d) =>
+              d.branchId === connection.branchId &&
+              d.businessDate === date &&
+              d.status === "CLOSED",
+          )
+        ) {
+          outcomes.push({ receipt: row.receipt, status: "CLOSED_PERIOD_REVIEW" });
+          continue;
+        }
+        const parsed: ParsedProviderEvent = {
+          eventType: "PAYMENT_CONFIRMED",
+          providerEventId: row.receipt,
+          externalResourceId: row.receipt,
+          providerTransactionId: row.receipt,
+          amountMinor: row.amountMinor,
+          currency: "KES",
+          occurredAt: row.occurredAt,
+          merchantReference: row.accountReference ?? row.receipt,
+          directPayment: {
+            ...(row.accountReference ? { customerReference: row.accountReference } : {}),
+          },
+          payload: row,
+        };
+        const outcome = await this.recordDirectPayment(
+          event,
+          parsed,
+          connection,
+          latest.state,
+          parsed.directPayment!,
+          latest.revision,
+        );
+        outcomes.push({ receipt: row.receipt, status: String(outcome.status) });
+      }
+      const nextOffset = page.length ? input.offset + page.length : pulled.value.nextOffset;
+      const summary = {
+        requestId: id,
+        nextOffset,
+        outcomes,
+        complete: nextOffset === null,
+        needsReview: outcomes.some(
+          (o) => o.status === "CLOSED_PERIOD_REVIEW" || o.status === "AMOUNT_MISMATCH",
+        ),
+      };
+      await this.events.updateStatus(tenantId, id, {
+        status: summary.needsReview ? "MAPPING_REQUIRED" : "PROCESSED",
+        processedAt: new Date().toISOString(),
+        responseMetadata: summary,
+      });
+      return summary;
+    } catch (error) {
+      await this.events.updateStatus(tenantId, id, {
+        status: "FAILED",
+        lastError:
+          "M-Pesa history page could not be fully reconciled; replay the same window and offset",
+      });
+      throw error;
+    }
+  }
+
+  async syncMpesaSettlements(tenantId: string, connectionId: string) {
+    const connection = this.requireSandboxDaraja(tenantId, connectionId);
+    const repository = this.dependencies.transactions;
+    const latest = repository.loadStateWithRevision
+      ? await repository.loadStateWithRevision(tenantId)
+      : { state: await repository.loadState(tenantId), revision: undefined };
+    const result = new ReconciliationEngine(
+      this.dependencies.configuration,
+    ).syncExactMpesaSettlements(latest.state, {
+      tenantId,
+      branchId: connection.branchId!,
+      connectionId,
+    });
+    if (result.matches.length) {
+      const branch = this.dependencies.configuration.getBranch(tenantId, connection.branchId!);
+      await repository.saveState(
+        result.state,
+        systemActor(tenantId, branch.id, branch.name),
+        "Exact M-Pesa settlement reconciliation",
+        latest.revision === undefined ? undefined : { expectedRevision: latest.revision },
+      );
+    }
+    return { matches: result.matches, review: result.review };
+  }
+
+  async createMpesaOrganizationRequest(
+    tenantId: string,
+    connectionId: string,
+    actorId: string,
+    body: Record<string, unknown>,
+  ) {
+    const connection = this.requireSandboxDaraja(tenantId, connectionId);
+    const state = await this.dependencies.transactions.loadState(tenantId);
+    const payload = buildOrganizationRequest(
+      state,
+      connection,
+      actorId,
+      body,
+      this.dependencies.configuration,
+    );
+    // A reversal can only be requested once for its original collection, irrespective of a
+    // browser-generated request key. Payout retries reuse the caller's immutable request key.
+    const identity =
+      payload.kind === "REVERSAL" ? payload.originalTransactionId : payload.requestKey;
+    const id =
+      "mpesa-org-" + (await stableHash({ tenantId, connectionId, identity, kind: payload.kind }));
+    const hash = await stableHash(payload);
+    const existing = await this.events.get(tenantId, id);
+    if (existing) {
+      if (existing.payloadHash !== hash)
+        throw new IntegrationValidationError(
+          "Operation key is already in use with different details",
+        );
+      return existing;
+    }
+    const now = new Date().toISOString();
+    const event: IntegrationEvent = {
+      id,
+      tenantId,
+      branchId: connection.branchId!,
+      connectionId,
+      providerId: connection.providerId,
+      direction: "OUTBOUND",
+      eventType: "MPESA_ORGANIZATION_REQUEST",
+      providerEventId: id,
+      idempotencyKey: id,
+      correlationId: id,
+      payload,
+      payloadHash: hash,
+      receivedAt: now,
+      createdAt: now,
+      status: "QUEUED",
+      attemptCount: 0,
+    };
+    try {
+      await this.events.append(event);
+    } catch (error) {
+      const prior = await this.events.get(tenantId, id);
+      if (!prior || prior.payloadHash !== hash) throw error;
+      return prior;
+    }
+    return event;
+  }
+
+  async listMpesaOrganizationRequests(tenantId: string, connectionId: string) {
+    const connection = this.requireSandboxDaraja(tenantId, connectionId);
+    const state = await this.dependencies.transactions.loadState(tenantId);
+    const accounts = (state.paymentOperations?.accounts ?? [])
+      .filter(
+        (a) =>
+          a.tenantId === tenantId &&
+          a.active &&
+          a.currency === "KES" &&
+          (!a.branchId || a.branchId === connection.branchId) &&
+          (a.type === "EXPENSE" ||
+            (a.type === "MOBILE_MONEY" && a.providerConnectionId === connectionId)),
+      )
+      .map(({ id, name, type }) => ({ id, name, type }));
+    const refunds = state.refunds
+      .filter(
+        (r) =>
+          r.tenantId === tenantId && r.branchId === connection.branchId && r.status === "APPROVED",
+      )
+      .map(({ id, invoiceId, amount }) => ({ id, invoiceId, amount }));
+    return {
+      operations: await this.events.list(tenantId, {
+        connectionId,
+        eventType: "MPESA_ORGANIZATION_REQUEST",
+        direction: "OUTBOUND",
+      }),
+      accounts,
+      refunds,
+    };
+  }
+
+  async approveMpesaOrganizationRequest(
+    tenantId: string,
+    connectionId: string,
+    requestId: string,
+    actorId: string,
+  ) {
+    const connection = this.requireSandboxDaraja(tenantId, connectionId);
+    const event = await this.events.get(tenantId, requestId);
+    if (
+      !event ||
+      event.connectionId !== connectionId ||
+      event.branchId !== connection.branchId ||
+      event.eventType !== "MPESA_ORGANIZATION_REQUEST"
+    )
+      throw new MappingError("Organization request not found");
+    const payload = event.payload as MpesaOrganizationRequest;
+    if (payload.requestedBy === actorId)
+      throw new IntegrationValidationError("A different authorized person must approve");
+    if (event.status !== "QUEUED") return event;
+    const state = await this.dependencies.transactions.loadState(tenantId);
+    assertOrganizationPeriodOpen(
+      state,
+      connection.branchId!,
+      currentBusinessDate(tenantId, connection.branchId!),
+    );
+    const current = buildOrganizationRequest(
+      state,
+      connection,
+      payload.requestedBy,
+      payload,
+      this.dependencies.configuration,
+    );
+    if ((await stableHash(current)) !== event.payloadHash)
+      throw new IntegrationValidationError(
+        "The approved operation no longer matches the original request",
+      );
+    const adapter = this.dependencies.registry.resolve(connection);
+    const credentials = await this.resolveCredentials(connection);
+    const claim = await this.idempotency.claim(
+      tenantId,
+      connectionId,
+      `mpesa-send:${requestId}`,
+      event.id,
+    );
+    if (!claim.claimed) return (await this.events.get(tenantId, requestId))!;
+    // Never retry a disbursement automatically, even when the provider acknowledgement is lost.
+    const context = { connection, credentials, correlationId: requestId };
+    await this.events.updateStatus(tenantId, requestId, {
+      status: "PROCESSING",
+      attemptCount: 1,
+      responseMetadata: { approvedBy: actorId },
+    });
+    try {
+      const result =
+        payload.kind === "REVERSAL"
+          ? await adapter.requestOrganizationReversal?.(
+              {
+                receipt: payload.originalReceipt!,
+                amountMinor: payload.amountMinor,
+                remarks: payload.remarks,
+              },
+              context,
+            )
+          : await adapter.requestOrganizationPayout?.(
+              {
+                kind: payload.kind,
+                requestId: (await stableHash(requestId)).slice(0, 19),
+                recipient: payload.recipient!,
+                ...(payload.accountReference ? { accountReference: payload.accountReference } : {}),
+                amountMinor: payload.amountMinor,
+                currency: "KES",
+                remarks: payload.remarks,
+              },
+              context,
+            );
+      if (!result?.ok) {
+        return this.events.updateStatus(tenantId, requestId, {
+          status: "MAPPING_REQUIRED",
+          lastError: "Provider acknowledgement absent; investigate before any further request",
+        });
+      }
+      return this.events.updateStatus(tenantId, requestId, {
+        status: "PROCESSING",
+        externalResourceId: result.value.conversationId,
+        responseMetadata: {
+          approvedBy: actorId,
+          originatorConversationId: result.value.originatorConversationId,
+        },
+      });
+    } catch {
+      return this.events.updateStatus(tenantId, requestId, {
+        status: "MAPPING_REQUIRED",
+        lastError: "Provider outcome is uncertain; do not resend",
+      });
+    }
+  }
+
+  private async processMpesaOrganizationResult(
+    event: IntegrationEvent,
+    parsed: ParsedProviderEvent,
+    connection: IntegrationConnection,
+  ) {
+    if (
+      connection.environment !== "SANDBOX" ||
+      connection.providerId !== "provider-daraja" ||
+      !connection.branchId
+    )
+      throw new IntegrationValidationError("Organization callbacks are not live-certified");
+    const result = (
+      parsed.payload as {
+        Result?: {
+          ResultType?: number | string;
+          ResultCode?: number | string;
+          OriginatorConversationID?: string;
+          TransactionID?: string;
+          ResultParameters?: { ResultParameter?: Array<{ Key?: string; Value?: unknown }> };
+        };
+      }
+    ).Result;
+    const matches = await this.dependencies.repository.findMpesaOrganizationRequests(
+      event.tenantId,
+      connection.id,
+      String(parsed.externalResourceId ?? ""),
+      String(result?.OriginatorConversationID ?? ""),
+    );
+    if (matches.length !== 1 || matches[0]!.branchId !== connection.branchId)
+      throw new IntegrationError(
+        "M-Pesa organization acknowledgement not found",
+        "MPESA_ORGANIZATION_UNRESOLVED",
+        true,
+        409,
+      );
+    const request = matches[0]!;
+    if (request.eventType === "ACCOUNT_BALANCE_REQUEST")
+      return this.processMpesaBalanceResult(event, parsed, connection);
+    if (request.status === "PROCESSED" || request.status === "FAILED")
+      return { status: "DUPLICATE" };
+    if (!result || String(result.ResultType) !== "0") return { status: "PENDING" };
+    if (String(result.ResultCode) !== "0") {
+      // Nonzero results may be timeout/ambiguous. Keep an explicit review gate and no ledger.
+      await this.events.updateStatus(event.tenantId, request.id, {
+        status: "MAPPING_REQUIRED",
+        lastError: "M-Pesa returned a non-success result; confirm final status before retry",
+      });
+      return { status: "NEEDS_REVIEW" };
+    }
+    const payload = request.payload as MpesaOrganizationRequest;
+    const receipt = String(result.TransactionID ?? "").toUpperCase();
+    const fields = result.ResultParameters?.ResultParameter ?? [];
+    const amount = fields.find((p) => p.Key === "TransactionAmount" || p.Key === "Amount")?.Value;
+    if (
+      !/^[A-Z0-9]{6,40}$/.test(receipt) ||
+      receipt === payload.originalReceipt ||
+      ((payload.kind !== "REVERSAL" || amount !== undefined) &&
+        parseMajorAmount(String(amount ?? ""), "KES") !== payload.amountMinor)
+    )
+      throw new IntegrationValidationError(
+        "Organization result does not prove the requested transfer",
+      );
+    const returnedReceipt = fields.find((p) => p.Key === "TransactionReceipt")?.Value;
+    if (returnedReceipt !== undefined && String(returnedReceipt).toUpperCase() !== receipt)
+      throw new IntegrationValidationError("Organization receipt fields conflict");
+    const repository = this.dependencies.transactions;
+    const latest = repository.loadStateWithRevision
+      ? await repository.loadStateWithRevision(event.tenantId)
+      : { state: await repository.loadState(event.tenantId), revision: undefined };
+    let next = latest.state;
+    const date = currentBusinessDate(event.tenantId, connection.branchId);
+    const branch = this.dependencies.configuration.getBranch(event.tenantId, connection.branchId);
+    const actor = systemActor(event.tenantId, branch.id, branch.name);
+    const journalId = "MPESA-DISBURSEMENT-" + request.id;
+    const already =
+      payload.kind === "REVERSAL"
+        ? next.refunds.some(
+            (r) =>
+              r.id === payload.refundId &&
+              r.status === "COMPLETED" &&
+              r.payoutReference === receipt,
+          )
+        : next.paymentOperations?.journals.some(
+            (j) =>
+              j.id === journalId &&
+              j.sourceId === request.id &&
+              j.lines.some(
+                (line) =>
+                  line.metadata["receipt"] === receipt &&
+                  line.metadata["connectionId"] === connection.id,
+              ),
+          );
+    if (!already) {
+      assertOrganizationPeriodOpen(next, branch.id, date);
+      if (
+        (await stableHash(
+          buildOrganizationRequest(
+            next,
+            connection,
+            payload.requestedBy,
+            payload,
+            this.dependencies.configuration,
+          ),
+        )) !== request.payloadHash
+      )
+        throw new IntegrationValidationError(
+          "Financial source or refund changed; provider result must be reconciled",
+        );
+      if (payload.kind === "REVERSAL") {
+        next = payOutRefund(
+          next,
+          actor,
+          { refundId: payload.refundId!, reference: receipt },
+          { originalTransactionId: payload.originalTransactionId!, receipt },
+        );
+      } else {
+        const prior = next.paymentOperations!.journals.find(
+          (j) =>
+            j.sourceType === "PROVIDER_DISBURSEMENT" &&
+            j.lines.some(
+              (line) =>
+                line.metadata["receipt"] === receipt &&
+                line.metadata["connectionId"] === connection.id,
+            ),
+        );
+        if (prior) throw new IntegrationValidationError("M-Pesa disbursement receipt already used");
+        next.paymentOperations!.journals.unshift(
+          createJournal({
+            id: journalId,
+            tenantId: event.tenantId,
+            branchId: branch.id,
+            sourceType: "PROVIDER_DISBURSEMENT",
+            sourceId: request.id,
+            businessDate: date,
+            description: `M-Pesa ${payload.kind} ${receipt}`,
+            postedBy: actor.name,
+            lines: [
+              {
+                accountId: payload.expenseAccountId!,
+                debitMinor: payload.amountMinor,
+                creditMinor: 0,
+                currency: "KES",
+                metadata: { receipt, connectionId: connection.id },
+              },
+              {
+                accountId: payload.sourceAccountId!,
+                debitMinor: 0,
+                creditMinor: payload.amountMinor,
+                currency: "KES",
+                metadata: { receipt, connectionId: connection.id },
+              },
+            ],
+          }),
+        );
+      }
+      await repository.saveState(
+        next,
+        actor,
+        `Confirmed M-Pesa organization operation ${request.id}`,
+        latest.revision === undefined ? undefined : { expectedRevision: latest.revision },
+      );
+    }
+    await this.events.updateStatus(event.tenantId, request.id, {
+      status: "PROCESSED",
+      processedAt: new Date().toISOString(),
+      responseMetadata: { ...request.responseMetadata, receipt, ledgerPosted: true },
+    });
+    return { status: "COMPLETED" };
+  }
+
   /** A sandbox-only read operation. Acknowledgement is PENDING, never a balance. */
   async requestMpesaBalance(tenantId: string, connectionId: string, actorId: string) {
     const connection = this.requireTenantConnection(tenantId, connectionId);
@@ -1008,16 +1553,15 @@ export class IntegrationRuntime {
         };
       }
     ).Result;
-    const requests = await this.events.list(event.tenantId, {
-      connectionId: connection.id,
-      branchId: connection.branchId!,
-      eventType: "ACCOUNT_BALANCE_REQUEST",
-      direction: "OUTBOUND",
-    });
-    const matches = requests.filter(
-      (item) =>
-        item.externalResourceId === parsed.externalResourceId &&
-        item.responseMetadata?.["originatorConversationId"] === result?.OriginatorConversationID,
+    const matches = (
+      await this.dependencies.repository.findMpesaOrganizationRequests(
+        event.tenantId,
+        connection.id,
+        String(parsed.externalResourceId ?? ""),
+        String(result?.OriginatorConversationID ?? ""),
+      )
+    ).filter(
+      (row) => row.eventType === "ACCOUNT_BALANCE_REQUEST" && row.branchId === connection.branchId,
     );
     if (matches.length !== 1)
       throw new IntegrationError(
@@ -3009,8 +3553,11 @@ export class IntegrationRuntime {
       );
     } else if (parsed.eventType === "ORDER_CANCELLED") {
       result = await this.processIncomingOrderCancellation(event, parsed, connection);
-    } else if (parsed.eventType === "ACCOUNT_BALANCE_RESULT") {
-      result = await this.processMpesaBalanceResult(event, parsed, connection);
+    } else if (
+      parsed.eventType === "ACCOUNT_BALANCE_RESULT" ||
+      parsed.eventType === "MPESA_ORGANIZATION_RESULT"
+    ) {
+      result = await this.processMpesaOrganizationResult(event, parsed, connection);
     } else if (parsed.eventType === "PAYMENT_CONFIRMED" || parsed.eventType === "PAYMENT_FAILED") {
       result = await this.processPaymentEvent(event, parsed, connection, adapter, credentials);
     } else if (
@@ -3047,6 +3594,7 @@ export class IntegrationRuntime {
     connection: IntegrationConnection,
     state: TransactionState,
     direct: NonNullable<ParsedProviderEvent["directPayment"]>,
+    expectedRevision?: number,
   ) {
     if (parsed.eventType !== "PAYMENT_CONFIRMED")
       return { status: "IGNORED", reason: "Direct payment was not completed" };
@@ -3075,7 +3623,16 @@ export class IntegrationRuntime {
         item.providerConnectionId === connection.id &&
         item.providerTransactionId === parsed.providerTransactionId,
     );
-    if (existing) return { paymentTransactionId: existing.id, status: "DUPLICATE" };
+    if (existing) {
+      if (
+        existing.branchId !== branchId ||
+        existing.amountMinor !== parsed.amountMinor ||
+        existing.currency !== parsed.currency ||
+        existing.direction !== "COLLECTION"
+      )
+        throw new IntegrationValidationError("Conflicting M-Pesa receipt evidence");
+      return { paymentTransactionId: existing.id, status: "DUPLICATE" };
+    }
     const orchestrator = new PaymentOrchestrator(this.dependencies.configuration);
     const actor = `${connection.displayName} notification`;
     // A cashier already typed this receipt code for a bill: the notification verifies it.
@@ -3099,6 +3656,7 @@ export class IntegrationRuntime {
         verified,
         systemActor(event.tenantId, typed.branchId, branch.name),
         `${connection.displayName} verified typed receipt ${parsed.providerTransactionId}`,
+        expectedRevision === undefined ? undefined : { expectedRevision },
       );
       const outcome = verified.paymentOperations?.transactions.find(
         (item) => item.providerTransactionId === parsed.providerTransactionId,
@@ -3150,6 +3708,7 @@ export class IntegrationRuntime {
       next,
       systemActor(event.tenantId, branch.id, branch.name),
       `${connection.displayName} direct payment ${parsed.providerTransactionId}`,
+      expectedRevision === undefined ? undefined : { expectedRevision },
     );
     return {
       paymentTransactionId: transaction?.id,
@@ -3167,7 +3726,12 @@ export class IntegrationRuntime {
   ) {
     if (!parsed.externalResourceId)
       throw new IntegrationValidationError("Payment callback is missing its intent reference");
-    const state = await this.dependencies.transactions.loadState(event.tenantId);
+    const repository = this.dependencies.transactions;
+    const latest = repository.loadStateWithRevision
+      ? await repository.loadStateWithRevision(event.tenantId)
+      : { state: await repository.loadState(event.tenantId), revision: undefined };
+    const { state, revision } = latest;
+    const guard = revision === undefined ? undefined : { expectedRevision: revision };
     const daraja = connection.providerId === "provider-daraja";
     const operationIntent = parsed.directPayment
       ? openIntentForReference(state, event.tenantId, connection, parsed)
@@ -3191,7 +3755,14 @@ export class IntegrationRuntime {
                 item.externalReference === parsed.externalResourceId),
           );
     if (!operationIntent && !legacyIntent && parsed.directPayment) {
-      return this.recordDirectPayment(event, parsed, connection, state, parsed.directPayment);
+      return this.recordDirectPayment(
+        event,
+        parsed,
+        connection,
+        state,
+        parsed.directPayment,
+        revision,
+      );
     }
     if (!operationIntent && !legacyIntent) {
       throw new MappingError("Payment callback does not match a Seramet payment intent");
@@ -3257,6 +3828,7 @@ export class IntegrationRuntime {
           reconciled,
           systemActor(event.tenantId, branch.id, branch.name),
           "Matched M-Pesa prompt to existing receipt",
+          guard,
         );
         return {
           paymentIntentId: operationIntent.id,
@@ -3338,6 +3910,7 @@ export class IntegrationRuntime {
       next,
       systemActor(event.tenantId, branch.id, branch.name),
       `${connection.displayName} ${providerStatus.toLowerCase()} for ${operationIntent?.id ?? legacyIntent!.id}`,
+      guard,
     );
     const now = new Date().toISOString();
     await this.mappings.upsert({
@@ -4673,7 +5246,12 @@ function managedInboundEvent(connection: IntegrationConnection, eventType: strin
   return (
     inboundOrderEventTypes.includes(eventType) ||
     (connection.providerId === "provider-daraja" &&
-      ["PAYMENT_CONFIRMED", "PAYMENT_FAILED", "ACCOUNT_BALANCE_RESULT"].includes(eventType))
+      [
+        "PAYMENT_CONFIRMED",
+        "PAYMENT_FAILED",
+        "ACCOUNT_BALANCE_RESULT",
+        "MPESA_ORGANIZATION_RESULT",
+      ].includes(eventType))
   );
 }
 

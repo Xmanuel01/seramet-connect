@@ -965,6 +965,115 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       return json({ ok: true, health });
     }
 
+    const mpesaHistory =
+      /^\/api\/seramet\/integrations\/connections\/([^/]+)\/mpesa-history\/(register|pull)$/.exec(
+        url.pathname,
+      );
+    if (mpesaHistory && request.method === "POST") {
+      const actor = await requirePermission(request, env, permissions.settingsIntegrationManage);
+      const connectionId = decodeURIComponent(mpesaHistory[1]!);
+      authorizeMarketplaceConnection(actor, connectionId);
+      await consumeRateLimit(
+        env,
+        `mpesa-history:${actor.tenantId}:${connectionId}`,
+        sensitiveRateLimits.configuration,
+      );
+      requireFullAuthentication(actor);
+      const body = await readJson<Record<string, unknown>>(request);
+      const runtime = createIntegrationRuntime(env);
+      if (mpesaHistory[2] === "register")
+        return json({
+          ok: true,
+          result: await runtime.registerMpesaHistory(
+            actor.tenantId,
+            connectionId,
+            String(body["nominatedNumber"] ?? ""),
+          ),
+        });
+      return json({
+        ok: true,
+        ...(await runtime.recoverMpesaHistory(
+          actor.tenantId,
+          connectionId,
+          {
+            start: String(body["start"] ?? ""),
+            end: String(body["end"] ?? ""),
+            offset: Number(body["offset"] ?? 0),
+          },
+          actor.id,
+        )),
+      });
+    }
+
+    const mpesaSettlement =
+      /^\/api\/seramet\/integrations\/connections\/([^/]+)\/mpesa-settlement\/sync$/.exec(
+        url.pathname,
+      );
+    if (mpesaSettlement && request.method === "POST") {
+      const actor = await requirePermission(request, env, permissions.settingsIntegrationManage);
+      requireFullAuthentication(actor);
+      await requirePermission(request, env, permissions.reconciliationApprove);
+      await requirePermission(request, env, permissions.settlementsPost);
+      const connectionId = decodeURIComponent(mpesaSettlement[1]!);
+      authorizeMarketplaceConnection(actor, connectionId);
+      await consumeRateLimit(
+        env,
+        `mpesa-settlement:${actor.tenantId}:${connectionId}`,
+        sensitiveRateLimits.configuration,
+      );
+      return json({
+        ok: true,
+        ...(await createIntegrationRuntime(env).syncMpesaSettlements(actor.tenantId, connectionId)),
+      });
+    }
+
+    const mpesaOperations =
+      /^\/api\/seramet\/integrations\/connections\/([^/]+)\/mpesa-operations\/(list|request|approve)$/.exec(
+        url.pathname,
+      );
+    if (mpesaOperations && request.method === "POST") {
+      const actor = await requirePermission(request, env, permissions.settingsIntegrationManage);
+      requireFullAuthentication(actor);
+      const connectionId = decodeURIComponent(mpesaOperations[1]!);
+      authorizeMarketplaceConnection(actor, connectionId);
+      const runtime = createIntegrationRuntime(env);
+      const action = mpesaOperations[2];
+      if (action === "list")
+        return json({
+          ok: true,
+          ...(await runtime.listMpesaOrganizationRequests(actor.tenantId, connectionId)),
+        });
+      await requirePermission(
+        request,
+        env,
+        action === "approve"
+          ? permissions.paymentsRefundApprove
+          : permissions.paymentsRefundRequest,
+      );
+      await requirePermission(request, env, permissions.reconciliationManage);
+      await consumeRateLimit(
+        env,
+        `mpesa-operations:${actor.tenantId}:${connectionId}`,
+        sensitiveRateLimits.mpesaBalance,
+      );
+      const body = await readJson<Record<string, unknown>>(request);
+      const operation =
+        action === "approve"
+          ? await runtime.approveMpesaOrganizationRequest(
+              actor.tenantId,
+              connectionId,
+              String(body["requestId"] ?? ""),
+              actor.id,
+            )
+          : await runtime.createMpesaOrganizationRequest(
+              actor.tenantId,
+              connectionId,
+              actor.id,
+              body,
+            );
+      return json({ ok: true, operation }, 202);
+    }
+
     const balanceRoute =
       /^\/api\/seramet\/integrations\/connections\/([^/]+)\/mpesa-balance(?:\/([^/]+))?$/.exec(
         url.pathname,
@@ -974,6 +1083,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       (request.method === "POST" || (request.method === "GET" && balanceRoute[2]))
     ) {
       const actor = await requirePermission(request, env, permissions.settingsIntegrationManage);
+      requireFullAuthentication(actor);
       const connectionId = decodeURIComponent(balanceRoute[1]!);
       authorizeMarketplaceConnection(actor, connectionId);
       const runtime = createIntegrationRuntime(env);

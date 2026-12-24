@@ -87,14 +87,27 @@ async function evidenceFor(
     if (payload["currency"] !== scope.currency) continue;
     let amountMinor: number;
     if (row.entity_type === "payments:transactions") {
-      // A cloud-posted collection would be counted again by local settlement, even if a bank
-      // statement also contains it. Keep the reference pending for a source-linked allocation.
+      // A linked wallet must allocate the original provider-confirmed collection, not create
+      // a second collection from a statement or a manually typed receipt.
+      if (payload["direction"] !== "COLLECTION") continue;
+      if (!connectionId || payload["providerConnectionId"] !== connectionId) return [];
+      const metadata = payload["metadata"] as Record<string, unknown> | undefined;
       if (
-        payload["direction"] === "COLLECTION" &&
-        ["CONFIRMED", "MANUALLY_CONFIRMED", "REVERSED"].includes(String(payload["status"]))
+        payload["status"] !== "CONFIRMED" ||
+        payload["paymentMethodId"] !== scope.paymentMethodId ||
+        String(payload["providerTransactionId"] ?? "").toUpperCase() !== scope.reference ||
+        metadata?.["directPayment"] !== true ||
+        Number(payload["unallocatedAmountMinor"]) !== Number(payload["amountMinor"])
       )
         return [];
-      continue;
+      const allocated = await db
+        .prepare(
+          "SELECT id FROM payment_allocations WHERE tenant_id=? AND payment_transaction_id=? LIMIT 1",
+        )
+        .bind(tenantId, row.entity_id)
+        .first();
+      if (allocated) return [];
+      amountMinor = Number(payload["amountMinor"]);
     } else if (row.entity_type === "state:externalTransactions") {
       const metadata = payload["providerMetadata"] as Record<string, unknown> | undefined;
       if (
@@ -125,6 +138,9 @@ async function evidenceFor(
     if (Number.isSafeInteger(amountMinor) && amountMinor > 0)
       evidence.push({ source: row.entity_type, id: row.entity_id, amountMinor });
   }
+  // A statement alone is not sufficient for a connected wallet; wait for its confirmed
+  // collection (from an authenticated callback or provider recovery).
+  if (connectionId && !evidence.some((row) => row.source === "payments:transactions")) return [];
   return evidence;
 }
 
@@ -298,7 +314,7 @@ export async function verifyPendingReferences(
       if (exact.length === 0 || exact.length !== evidence.length) return false;
       // More than one row in the same source is ambiguous, even when amounts agree.
       if (new Set(exact.map((entry) => entry.source)).size !== exact.length) return false;
-      const match = exact[0]!;
+      const match = exact.find((row) => row.source === "payments:transactions") ?? exact[0]!;
       // Provider evidence settles one reference only, including across payment methods.
       const used = await tx
         .prepare(
@@ -335,6 +351,7 @@ export async function verifyPendingReferences(
           amountMinor: Number(row.amount_minor),
           reference: row.reference_normalized,
           evidence: match.source,
+          evidenceId: match.id,
         },
         actorId: "provider-evidence",
         stamp,

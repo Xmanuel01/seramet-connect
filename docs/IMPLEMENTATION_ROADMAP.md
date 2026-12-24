@@ -120,18 +120,22 @@ code signing when funded (KI-P5-INSTALLER-UNSIGNED); hub database encryption.
 ## ROADMAP-404 — Direct merchant M-Pesa completion
 
 [#404](https://github.com/Xmanuel01/seramet-connect/issues/404), 2026-12-24.
-The candidate hardens hybrid statement-based verification and bounded recovery of received
-Daraja payment callbacks, and introduces sandbox-only balance inquiry and B2C/B2B request
-transport. Remaining release gates, in dependency order:
+The candidate implements source-linked hybrid verification/allocation, received callback
+replay, sandbox history registration and bounded page recovery, exact imported-bank-credit
+settlement matching, and gated sandbox balances, reversal and maker/checker B2B/B2C
+operations. No new migration; no live movement. Remaining release gates:
 
-1. Source-linked allocation of an existing cloud collection to a hybrid invoice without a
-   duplicate collection, with device acknowledgements and period integrity.
-2. Official merchant Pull Transactions contract: scoped pagination, durable watermark,
-   overlap/deduplication, missing-event review, completeness and recovery checks.
-3. Official settlement feed and reconciliation: gross, charges, net, dates, bank reference,
-   exceptions, no duplicate journals, and closed-period controls.
-4. Refund/reversal and payout commands: dual approval, actor and branch scope, immutable
-   idempotency, original transaction linkage, async result/timeout handling, financial
-   postings only on authoritative confirmation, and audit/exception queues.
-5. Verify real sandbox and live Safaricom merchant entitlements, credentials, endpoints and
-   callbacks; production release and actual money movement each require separate approval.
+1. Verify cloud-to-till allocation and concurrent/closed-period scenarios on the exact
+   candidate in the disposable PostgreSQL and local-runtime environments.
+2. Confirm the actual merchant Pull Transactions transport/response contract and entitlement;
+   add approved scheduling, durable checkpoints with overlap and gap recovery; validate real
+   sandbox response and older merchant statement recovery.
+3. Obtain official M-Pesa/NCBA settlement feed and account mappings. Certify gross, charges,
+   net and batch/transfer identities, automated ingestion, reconciliation exceptions, and
+   no duplicate journals. The current exact imported-credit matcher does not infer aggregates.
+4. Certify permitted merchant-specific reversal and payout contracts, full and partial refund
+   requirements, timeouts, callbacks, ledger postings and recovery. Booking a refund liability
+   does not prove that money left; no induced retry after uncertain acknowledgement.
+5. Verify actual Safaricom sandbox and live merchant credentials and entitlements; separately
+   approve controlled live transactions and protected production release with exact candidate
+   checks, verified backups and recovery.

@@ -138,6 +138,8 @@ export type PaymentAllocation = Readonly<{
   currency: string;
   createdAt: string;
   createdBy: string;
+  legacyPaymentId?: string;
+  matchedBy?: "RECEIPT_CODE" | "ACCOUNT_REFERENCE" | "CASHIER_CONFIRMED";
 }>;
 
 export type PaymentCollection = Readonly<{
@@ -546,7 +548,8 @@ export type FinancialJournal = {
     | "CASH_MOVEMENT"
     | "CUSTODY_COLLECTION"
     | "CUSTODY_REMITTANCE"
-    | "DELIVERY_FEE_SETTLEMENT";
+    | "DELIVERY_FEE_SETTLEMENT"
+    | "PROVIDER_DISBURSEMENT";
   sourceId: string;
   businessDate: string;
   description: string;

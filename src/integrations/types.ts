@@ -39,6 +39,7 @@ export type NormalizedProviderEventType =
   | "PAYMENT_FAILED"
   | "REFUND_CONFIRMED"
   | "ACCOUNT_BALANCE_RESULT"
+  | "MPESA_ORGANIZATION_RESULT"
   | "UNKNOWN";
 
 export type ProviderHealth = {
@@ -332,6 +333,16 @@ export type ProviderAdapter = {
     providerReference: string,
     context: ProviderExecutionContext,
   ) => Promise<ProviderOperationResult<NormalizedPaymentProviderStatus>>;
+  registerPaymentHistory?: (
+    input: { nominatedNumber: string },
+    context: ProviderExecutionContext,
+  ) => Promise<ProviderOperationResult>;
+  pullPaymentHistory?: (
+    input: import("@/integrations/payments/daraja/history").DarajaHistoryWindow,
+    context: ProviderExecutionContext,
+  ) => Promise<
+    ProviderOperationResult<import("@/integrations/payments/daraja/history").DarajaHistoryPage>
+  >;
   /** Sandbox transport only; not advertised as a payout capability until approval,
    * idempotent command persistence and final-result reconciliation are wired. */
   requestOrganizationPayout?: (
@@ -344,6 +355,16 @@ export type ProviderAdapter = {
       currency: string;
       remarks: string;
     },
+    context: ProviderExecutionContext,
+  ) => Promise<
+    ProviderOperationResult<{
+      status: "PENDING";
+      conversationId: string;
+      originatorConversationId: string;
+    }>
+  >;
+  requestOrganizationReversal?: (
+    input: { receipt: string; amountMinor: number; remarks: string },
     context: ProviderExecutionContext,
   ) => Promise<
     ProviderOperationResult<{

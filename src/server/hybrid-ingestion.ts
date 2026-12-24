@@ -20,6 +20,8 @@ import {
   type RepricedLine,
 } from "@/hybrid/business-fingerprint";
 import { parseMajorAmount } from "@/payments/money";
+import { exactDirectCollection } from "@/payments/mpesa-matching";
+import type { TransactionGuard } from "@/lib/seramet-repository";
 import {
   classifyConflict,
   conflictTypeForReplayError,
@@ -519,6 +521,98 @@ export class IngestionService {
       .bind(sequence, stamp, this.device.tenantId, this.device.deviceId, sequence - 1);
   }
 
+  private async verifiedSettlement(command: HeldSubmission): Promise<
+    | false
+    | undefined
+    | {
+        guard: TransactionGuard;
+        invoiceId: string;
+        collectionId?: string;
+        collection?: Parameters<typeof exactDirectCollection>[1];
+      }
+  > {
+    if (command.action !== "settleInvoice") return undefined;
+    const nested = (command.payload as { input?: Record<string, unknown> } | null)?.input;
+    if (!nested) return false;
+    const method = await this.db
+      .prepare(
+        "SELECT id, category, provider_connection_id FROM payment_methods WHERE tenant_id=? AND active=1 AND (id=? OR code=?)",
+      )
+      .bind(
+        this.device.tenantId,
+        String(nested["paymentMethodId"]),
+        String(nested["paymentMethodId"]),
+      )
+      .first<{ id: string; category: string; provider_connection_id: string | null }>();
+    if (!method) return false;
+    if (method.category === "CASH") return undefined;
+    const invoiceId = String(nested["invoiceId"] ?? "");
+    const reference = String(nested["reference"] ?? "")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "");
+    const row = await this.db
+      .prepare(
+        `SELECT id, amount_minor, currency, matched_source, matched_id
+       FROM hybrid_payment_references WHERE tenant_id=? AND device_id=? AND branch_id=?
+       AND invoice_id=? AND payment_method_id=? AND reference_normalized=? AND status='VERIFIED'`,
+      )
+      .bind(
+        this.device.tenantId,
+        this.device.deviceId,
+        this.device.branchId,
+        invoiceId,
+        method.id,
+        reference,
+      )
+      .first<{
+        id: string;
+        amount_minor: number;
+        currency: string;
+        matched_source: string;
+        matched_id: string;
+      }>();
+    if (!row) return false;
+    let amountMinor: number;
+    try {
+      amountMinor = parseMajorAmount(String(nested["amount"]), row.currency);
+    } catch {
+      return false;
+    }
+    if (amountMinor !== Number(row.amount_minor)) return false;
+    if (method.provider_connection_id && row.matched_source !== "payments:transactions")
+      return false;
+    const guard = {
+      predicate:
+        "EXISTS (SELECT 1 FROM hybrid_payment_references WHERE tenant_id=? AND id=? AND device_id=? AND status='VERIFIED' AND matched_source=? AND matched_id=?)",
+      bindings: [
+        this.device.tenantId,
+        row.id,
+        this.device.deviceId,
+        row.matched_source,
+        row.matched_id,
+      ],
+    };
+    return {
+      guard,
+      invoiceId,
+      ...(method.provider_connection_id
+        ? {
+            collectionId: row.matched_id,
+            collection: {
+              tenantId: this.device.tenantId,
+              branchId: this.device.branchId,
+              methodId: method.id,
+              connectionId: method.provider_connection_id,
+              currency: row.currency,
+              reference,
+              amountMinor,
+            },
+          }
+        : {}),
+    };
+  }
+
   /** Runs one command. Never writes for a held command; `finish` records the outcome. */
   async process(
     command: HeldSubmission,
@@ -568,6 +662,10 @@ export class IngestionService {
     const actor = await ingestionActor(this.db, this.device, command.actorId, command.clockAt);
     if ("refused" in actor) return hold("PERMISSION_REVOKED", { code: actor.refused });
 
+    // Replay cannot trust the offline client to assert an external tender was verified.
+    const proof = await this.verifiedSettlement(command);
+    if (proof === false) return hold("PAYMENT_REFERENCE", { code: "PROVIDER_EVIDENCE_REQUIRED" });
+
     const recordNamespace = await restoredRecordNamespace(
       this.device.tenantId,
       this.device.deviceId,
@@ -585,9 +683,28 @@ export class IngestionService {
         correlationId: command.commandId,
         deviceId: this.device.hardwareDeviceId,
         replayContext: { clock: command.clockAt, uuidSeed: command.commandId, recordNamespace },
+        ...(proof ? { guards: [proof.guard] } : {}),
         validateTransition: (before, after) => {
           authorise(actor, this.device, before, command.action, command.payload);
           assertMutationScope(before, after, actor);
+          if (proof?.collection) {
+            const original = exactDirectCollection(before, proof.collection);
+            const applied = after.paymentOperations?.allocations.filter(
+              (a) => a.paymentTransactionId === proof.collectionId,
+            );
+            if (
+              !original ||
+              original.id !== proof.collectionId ||
+              applied?.length !== 1 ||
+              applied[0]!.invoiceId !== proof.invoiceId ||
+              applied[0]!.amountMinor !== proof.collection.amountMinor
+            )
+              throw new ServerOperationError(
+                "INVALID_STATE_TRANSITION",
+                409,
+                "M-Pesa collection no longer matches this verified invoice",
+              );
+          }
         },
         verifyTransition: async (before, after) => {
           cloudChanges = await fingerprintedChanges(before, after);

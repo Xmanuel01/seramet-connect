@@ -5,6 +5,7 @@ import {
 } from "@/lib/transaction-engine";
 import { parseMajorAmount } from "@/payments/money";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
+import { exactDirectCollection, directPaymentByReceipt } from "@/payments/mpesa-matching";
 import { drawerForCashSale } from "@/payments/cash-drawer-selection";
 import {
   getConfigurationRepository,
@@ -222,6 +223,32 @@ export class SettlementService {
     }
 
     if (method.category === "DIGITAL_WALLET") {
+      if (
+        method.providerConnectionId &&
+        directPaymentByReceipt(next, input.tenantId, reference, method.providerConnectionId)
+      ) {
+        const collection = exactDirectCollection(next, {
+          tenantId: input.tenantId,
+          branchId: branch.id,
+          methodId: method.id,
+          connectionId: method.providerConnectionId,
+          reference,
+          currency,
+          amountMinor: tenderedMinor,
+        });
+        if (!collection || amountMinor !== tenderedMinor)
+          throw new PlatformConfigurationError(
+            "The M-Pesa collection is already used or does not exactly match this invoice",
+          );
+        return paymentOrchestrator.applyUnallocatedCollection(next, {
+          tenantId: input.tenantId,
+          transactionId: collection.id,
+          allocations: allocation,
+          actor: input.cashier,
+          matchedBy: "RECEIPT_CODE",
+          deviceId,
+        });
+      }
       return paymentOrchestrator.recordReferencedPayment(next, {
         tenantId: input.tenantId,
         branchId: branch.id,

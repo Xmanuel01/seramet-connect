@@ -44,6 +44,7 @@ import {
   MpesaConnect,
   MpesaNotificationsButton,
   MpesaBalanceButton,
+  MpesaOperationsPanel,
 } from "@/components/app/MpesaConnect";
 import { OnboardingWizard } from "@/onboarding/OnboardingWizard";
 import { ONBOARDING_RESUME_BELOW_BPS } from "@/onboarding/onboarding-steps";
@@ -1640,7 +1641,10 @@ function ProviderPanel({
                     <TD className="text-right">
                       <MpesaNotificationsButton centre={centre} connectionId={item.connectionId} />
                       {item.environment === "SANDBOX" && item.branchId && (
-                        <MpesaBalanceButton centre={centre} connectionId={item.connectionId} />
+                        <>
+                          <MpesaBalanceButton centre={centre} connectionId={item.connectionId} />
+                          <MpesaOperationsPanel centre={centre} connectionId={item.connectionId} />
+                        </>
                       )}
                     </TD>
                   </tr>

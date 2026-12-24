@@ -4,6 +4,11 @@ import {
   createDarajaAdapter,
   darajaTimestamp,
 } from "@/integrations/payments/daraja/adapter";
+import {
+  parseHistoryPage,
+  validateHistoryWindow,
+  darajaHistoryDate,
+} from "@/integrations/payments/daraja/history";
 import type { PaymentAdapterRuntime } from "@/integrations/payments/adapter-runtime";
 import { ProviderRegistry } from "@/integrations/provider-registry";
 import { StaticCredentialResolver } from "@/integrations/runtime/credential-resolver";
@@ -274,6 +279,179 @@ describe("sandbox organization balance", () => {
       ).toMatchObject({ ok: false, code: "AUTHORIZATION" });
       expect(request).toHaveBeenCalledTimes(2);
     }
+  });
+  it("requires independent approval and books a sandbox payout only once on the exact result", async () => {
+    const { adapter, request } = adapterWith({
+      ResponseCode: "0",
+      ConversationID: "PAYOUT-CONVERSATION",
+      OriginatorConversationID: "PAYOUT-ORIGIN",
+    });
+    const { runtime, transactions } = runtimeFixture(adapter);
+    const connectionId = "connection-demo-daraja-wst";
+    const stamp = new Date().toISOString();
+    transactions.state.paymentOperations!.accounts.push(
+      {
+        id: "mobile-source",
+        tenantId,
+        branchId,
+        code: "MOBILE",
+        name: "M-Pesa",
+        type: "MOBILE_MONEY",
+        currency: "KES",
+        providerConnectionId: connectionId,
+        active: true,
+        createdAt: stamp,
+        updatedAt: stamp,
+      },
+      {
+        id: "expense",
+        tenantId,
+        branchId,
+        code: "EXPENSE",
+        name: "Expense",
+        type: "EXPENSE",
+        currency: "KES",
+        active: true,
+        createdAt: stamp,
+        updatedAt: stamp,
+      },
+    );
+    const input = {
+      kind: "B2C",
+      amountMinor: 50000,
+      recipient: "254712345678",
+      sourceAccountId: "mobile-source",
+      expenseAccountId: "expense",
+      requestKey: "payout-test-key",
+      remarks: "Supplier expense",
+    };
+    const created = await runtime.createMpesaOrganizationRequest(
+      tenantId,
+      connectionId,
+      "maker",
+      input,
+    );
+    expect(created.status).toBe("QUEUED");
+    expect(
+      (await runtime.createMpesaOrganizationRequest(tenantId, connectionId, "maker", input)).id,
+    ).toBe(created.id);
+    await expect(
+      runtime.approveMpesaOrganizationRequest(tenantId, connectionId, created.id, "maker"),
+    ).rejects.toThrow(/different authorized/);
+    expect(request).not.toHaveBeenCalled();
+    expect(
+      (await runtime.approveMpesaOrganizationRequest(tenantId, connectionId, created.id, "checker"))
+        .status,
+    ).toBe("PROCESSING");
+    await runtime.approveMpesaOrganizationRequest(tenantId, connectionId, created.id, "checker");
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(transactions.state.paymentOperations!.journals).toHaveLength(0);
+    const payload = {
+      Result: {
+        ResultType: 0,
+        ResultCode: 0,
+        ConversationID: "PAYOUT-CONVERSATION",
+        OriginatorConversationID: "PAYOUT-ORIGIN",
+        TransactionID: "PAYMENT001",
+        ResultParameters: {
+          ResultParameter: [
+            { Key: "TransactionAmount", Value: 500 },
+            { Key: "TransactionReceipt", Value: "PAYMENT001" },
+          ],
+        },
+      },
+    };
+    await runtime.handleWebhook(envelope(payload));
+    await runtime.handleWebhook(envelope(payload));
+    expect(transactions.state.paymentOperations!.journals).toHaveLength(1);
+    expect(transactions.state.paymentOperations!.journals[0]).toMatchObject({
+      sourceType: "PROVIDER_DISBURSEMENT",
+      lines: [
+        { accountId: "expense", debitMinor: 50000 },
+        { accountId: "mobile-source", creditMinor: 50000 },
+      ],
+    });
+    expect(
+      (await runtime.listMpesaOrganizationRequests(tenantId, connectionId)).operations[0]?.status,
+    ).toBe("PROCESSED");
+  });
+
+  it("completes a fully approved sandbox refund only after a correlated reversal result", async () => {
+    const { adapter, request } = adapterWith({
+      ResponseCode: "0",
+      ConversationID: "REV-CONVERSATION",
+      OriginatorConversationID: "REV-ORIGIN",
+    });
+    const { runtime, transactions } = runtimeFixture(adapter);
+    const connectionId = "connection-demo-daraja-wst";
+    const invoiceId = "INV-REVERSAL";
+    transactions.state = withOpenIntent(transactions.state, invoiceId, 500);
+    transactions.state.paymentOperations!.intents = [];
+    transactions.state = new PaymentOrchestrator().confirmProviderCollection(transactions.state, {
+      tenantId,
+      branchId,
+      paymentMethodId: "payment-demo-mpesa-till",
+      providerConnectionId: connectionId,
+      providerTransactionId: "ORIGINAL123",
+      merchantReference: invoiceId,
+      amountMinor: 50000,
+      currency: "KES",
+      allocations: [{ invoiceId, amountMinor: 50000 }],
+      actor: "Provider",
+      occurredAt: new Date().toISOString(),
+      metadata: { directPayment: true },
+    });
+    transactions.state.refunds.push({
+      id: "REFUND123",
+      tenantId,
+      branchId,
+      orderId: "ORD-REVERSAL",
+      invoiceId,
+      branch: "Westlands",
+      amount: 500,
+      method: "MPESA_TILL_MANUAL",
+      reason: "Cancelled",
+      requestedBy: "Cashier",
+      requestedById: "cashier",
+      approvedBy: "Supervisor",
+      approvedById: "supervisor",
+      status: "APPROVED",
+      createdAt: new Date().toISOString(),
+    });
+    const created = await runtime.createMpesaOrganizationRequest(tenantId, connectionId, "maker", {
+      kind: "REVERSAL",
+      refundId: "REFUND123",
+      requestKey: "reverse-test-key",
+      remarks: "Approved refund",
+    });
+    expect(
+      (await runtime.approveMpesaOrganizationRequest(tenantId, connectionId, created.id, "checker"))
+        .status,
+    ).toBe("PROCESSING");
+    expect(request.mock.calls[1]?.[0]).toMatchObject({
+      path: "/mpesa/reversal/v1/request",
+      body: { TransactionID: "ORIGINAL123", Amount: "500.00" },
+    });
+    expect(transactions.state.refunds[0]?.status).toBe("APPROVED");
+    const payload = {
+      Result: {
+        ResultType: 0,
+        ResultCode: 0,
+        ConversationID: "REV-CONVERSATION",
+        OriginatorConversationID: "REV-ORIGIN",
+        TransactionID: "REVERSAL123",
+        ResultParameters: { ResultParameter: [{ Key: "Amount", Value: 500 }] },
+      },
+    };
+    await runtime.handleWebhook(envelope(payload));
+    await runtime.handleWebhook(envelope(payload));
+    expect(transactions.state.refunds[0]).toMatchObject({
+      status: "COMPLETED",
+      payoutReference: "REVERSAL123",
+    });
+    expect(
+      transactions.state.paymentOperations!.transactions.filter((t) => t.direction === "REFUND"),
+    ).toHaveLength(1);
   });
   it("cannot query live organization balances before certification", async () => {
     const { adapter, request } = adapterWith({});
@@ -640,3 +818,46 @@ function runtimeFixture(adapter = createDarajaAdapter({})) {
   );
   return { runtime, transactions };
 }
+
+describe("sandbox history validation", () => {
+  it("checks window, organization, timestamps and exact paging; rejects conflicting rows", () => {
+    const now = Date.parse("2026-12-24T03:00:00Z");
+    const input = { start: "2026-12-23T02:00:00Z", end: "2026-12-24T02:00:00Z", offset: 5 };
+    expect(validateHistoryWindow(input, now)).toBeTruthy();
+    expect(darajaHistoryDate(input.end)).toBe("2026-12-24 05:00:00");
+    const row = {
+      transactionId: "RECEIPT123",
+      trxDate: "2026-12-23T12:00:00+03:00",
+      amount: "25.50",
+      transactiontype: "c2b-pay-bill-debit",
+      organizationname: "Merchant",
+      billreference: "INV123",
+    };
+    const raw = { ResponseCode: "1000", ResponseRefID: "REF", Response: JSON.stringify([[row]]) };
+    expect(parseHistoryPage(raw, input, "Merchant")).toEqual({
+      rows: [
+        {
+          receipt: "RECEIPT123",
+          occurredAt: "2026-12-23T09:00:00.000Z",
+          amountMinor: 2550,
+          accountReference: "INV123",
+        },
+      ],
+      nextOffset: 6,
+    });
+    expect(() => parseHistoryPage(raw, input, "Other")).toThrow(/out-of-scope/);
+    expect(() => parseHistoryPage({ ...raw, Response: [row, row] }, input, "Merchant")).toThrow();
+    expect(() =>
+      parseHistoryPage(
+        { ...raw, Response: [{ ...row, trxDate: "2026-12-22T09:00:00Z" }] },
+        input,
+        "Merchant",
+      ),
+    ).toThrow();
+    expect(
+      parseHistoryPage({ ...raw, ResponseCode: "1001", Response: [] }, input, "Merchant")
+        .nextOffset,
+    ).toBeNull();
+    expect(() => validateHistoryWindow({ ...input, start: "2026-12-20T00:00:00Z" }, now)).toThrow();
+  });
+});

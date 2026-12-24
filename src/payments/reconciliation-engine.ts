@@ -109,6 +109,158 @@ export class ReconciliationEngine {
     return next;
   }
 
+  /** Automatically settle only uniquely identified, separately imported bank transfers.
+   * No fuzzy matching, aggregate inferred settlement, or provider-side transfer initiation. */
+  syncExactMpesaSettlements(
+    state: TransactionState,
+    input: {
+      tenantId: string;
+      branchId: string;
+      connectionId: string;
+    },
+  ) {
+    const next = normalizeTransactionState(state);
+    assertTenant(next, input.tenantId);
+    const operations = requiredOperations(next);
+    const connection = this.configuration
+      .listConnections(input.tenantId)
+      .find(
+        (c) =>
+          c.id === input.connectionId &&
+          c.branchId === input.branchId &&
+          c.providerId === "provider-daraja" &&
+          c.environment === "SANDBOX" &&
+          !["DISABLED", "UNCONFIGURED", "CREDENTIALS_REQUIRED"].includes(c.status),
+      );
+    if (!connection) throw new Error("A sandbox Daraja branch connection is required");
+    const methods = this.configuration
+      .listPaymentMethods(input.tenantId, true)
+      .filter((m) => m.providerConnectionId === input.connectionId);
+    const matches: string[] = [];
+    const review: string[] = [];
+    const stamp = new Date().toISOString();
+    const used = (type: string, id: string) =>
+      operations.matches.some(
+        (m) =>
+          m.status !== "REJECTED" &&
+          m.status !== "REVERSED" &&
+          ((m.leftType === type && m.leftId === id) || (m.rightType === type && m.rightId === id)),
+      );
+    for (const payment of operations.transactions.filter(
+      (p) =>
+        p.tenantId === input.tenantId &&
+        p.branchId === input.branchId &&
+        p.providerConnectionId === input.connectionId &&
+        p.direction === "COLLECTION" &&
+        p.status === "CONFIRMED" &&
+        p.currency === "KES" &&
+        !!p.providerTransactionId,
+    )) {
+      if (used("PAYMENT_TRANSACTION", payment.id)) continue;
+      const method = methods.find((m) => m.id === payment.paymentMethodId);
+      const collection = operations.collections.find(
+        (c) =>
+          c.paymentTransactionId === payment.id &&
+          c.tenantId === input.tenantId &&
+          c.branchId === input.branchId &&
+          c.collectionState === "IN_CLEARING" &&
+          c.currency === "KES" &&
+          c.amountMinor === payment.amountMinor,
+      );
+      if (
+        !method?.settlementAccountId ||
+        !collection ||
+        method.settlementAccountId === collection.accountId
+      )
+        continue;
+      const account = operations.accounts.find(
+        (a) =>
+          a.id === method.settlementAccountId &&
+          a.active &&
+          a.type === "BANK" &&
+          a.tenantId === input.tenantId &&
+          a.currency === "KES" &&
+          (!a.branchId || a.branchId === input.branchId),
+      );
+      if (!account) continue;
+      const receipt = payment.providerTransactionId!.trim().toUpperCase();
+      const candidates = operations.bankTransactions.filter(
+        (b) =>
+          b.tenantId === input.tenantId &&
+          b.branchId === input.branchId &&
+          b.accountId === account.id &&
+          b.providerConnectionId === input.connectionId &&
+          b.currency === "KES" &&
+          ["IMPORTED", "UNMATCHED"].includes(b.status) &&
+          b.reference?.trim().toUpperCase() === receipt,
+      );
+      if (!candidates.length) continue;
+      const bank = candidates[0]!;
+      const date = bank.date.slice(0, 10);
+      if (
+        candidates.length !== 1 ||
+        bank.amountMinor !== payment.amountMinor ||
+        used("BANK_TRANSACTION", bank.id) ||
+        operations.transactions.filter(
+          (p) =>
+            p.providerConnectionId === input.connectionId &&
+            p.providerTransactionId?.trim().toUpperCase() === receipt &&
+            p.direction === "COLLECTION",
+        ).length !== 1 ||
+        operations.dayCloses.some(
+          (d) => d.branchId === input.branchId && d.businessDate === date && d.status === "CLOSED",
+        )
+      ) {
+        review.push(payment.id);
+        continue;
+      }
+      const session: ReconciliationSession = {
+        id: nextId("RECON", operations.reconciliationSessions),
+        tenantId: input.tenantId,
+        branchId: input.branchId,
+        type: "PAYMENT",
+        businessDate: date,
+        status: "MATCHING",
+        createdBy: "SYSTEM",
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+      operations.reconciliationSessions.unshift(session);
+      const match: PaymentMatch = Object.freeze({
+        id: nextId("MATCH4", operations.matches),
+        tenantId: input.tenantId,
+        branchId: input.branchId,
+        reconciliationSessionId: session.id,
+        leftType: "PAYMENT_TRANSACTION",
+        leftId: payment.id,
+        rightType: "BANK_TRANSACTION",
+        rightId: bank.id,
+        amountMinor: bank.amountMinor,
+        currency: "KES",
+        confidence: "EXACT",
+        status: "APPROVED",
+        matchedBy: "SYSTEM",
+        reason: "Exact scoped M-Pesa settlement receipt and bank credit",
+        createdAt: stamp,
+      });
+      operations.matches.unshift(match);
+      replaceBank(operations, bank.id, { ...bank, status: "MATCHED" });
+      postPaymentBankReconciliation(operations, {
+        matchId: match.id,
+        paymentTransactionId: payment.id,
+        bankTransactionId: bank.id,
+        bankAccountId: account.id,
+        amountMinor: match.amountMinor,
+        currency: "KES",
+        businessDate: date,
+        actor: "SYSTEM",
+      });
+      resolveResidualException(operations, "PAYMENT", payment.id);
+      matches.push(match.id);
+    }
+    return { state: next, matches, review };
+  }
+
   upsertRule(
     state: TransactionState,
     input: Omit<ReconciliationRule, "createdAt" | "updatedAt"> & { createdAt?: string },
