@@ -78,6 +78,25 @@ describe("page error boundary", () => {
     expect(html).not.toContain("This page didn&#x27;t load");
   });
 
+  it("keeps the app mounted when an unopened page fails because there is no internet", async () => {
+    // Regression 2026-12-24: offline, this error unmounted the whole app and the open POS.
+    vi.stubGlobal("navigator", { onLine: false });
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const router = failingRouter(
+        new TypeError("Failed to fetch dynamically imported module: /assets/x.js"),
+      );
+      await router.load();
+      const html = renderToString(createElement(RouterProvider, { router }));
+      expect(html).toContain('id="app-frame"');
+      expect(html).toContain("You&#x27;re offline");
+      expect(html).toContain("Go back");
+    } finally {
+      error.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     ["/guest/table-4", true],
     ["/login", true],
