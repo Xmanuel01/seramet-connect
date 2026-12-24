@@ -65,6 +65,16 @@ function tokenMatches(authorization, token) {
 const sameScope = (a, b) =>
   a.tenantId === b.tenantId && a.branchId === b.branchId && a.bridgeId === b.bridgeId;
 
+// Seramet derives this key per restaurant, branch and bridge, and gives it only to someone
+// allowed to manage that branch's printers. Holding the same key proves the same authority
+// that made the current pairing, so a browser that lost its token can link again.
+function sameEnrollment(current, next) {
+  if (!sameScope(current, next)) return false;
+  const known = Buffer.from(current.signingKey);
+  const supplied = Buffer.from(next.signingKey);
+  return known.length === supplied.length && timingSafeEqual(known, supplied);
+}
+
 const pairingErrors = {
   INVALID_PAIRING: 400,
   ALREADY_PAIRED: 409,
@@ -109,7 +119,8 @@ export async function startBridgeService({
   const pair = async (body, origin, authorization) => {
     const next = pairingConfig(body, origin, { port, dataDir });
     // Checked inside the queue, so a pairing that just committed is honoured.
-    if (config && !tokenMatches(authorization, config.token)) throw new Error("ALREADY_PAIRED");
+    if (config && !tokenMatches(authorization, config.token) && !sameEnrollment(config, next))
+      throw new Error("ALREADY_PAIRED");
     let release;
     swapping = new Promise((resolve) => (release = resolve));
     try {

@@ -40,6 +40,35 @@ export function PageErrorMessage({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+/** A page whose code was never loaded on this device, opened without internet. */
+export function OfflinePageMessage({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div role="alert" className="mx-auto max-w-md px-4 py-16 text-center">
+      <h2 className="text-xl font-semibold tracking-tight text-foreground">You're offline</h2>
+      <p className="mt-2 text-sm text-muted-foreground">
+        This page needs the internet to open. Go back to where you were, or try again when the
+        connection returns. Don't refresh: Seramet may not reopen without internet.
+      </p>
+      <div className="mt-6 flex flex-wrap justify-center gap-2">
+        <button
+          type="button"
+          onClick={() => window.history.back()}
+          className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+        >
+          Go back
+        </button>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          Try again
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The router's default error component, so each page gets its own error boundary. Before
  * this, only the root route had one: an error on one page (for example the printers page in
@@ -56,13 +85,22 @@ export function PageError({ error, reset }: ErrorComponentProps) {
   const outsideApp = useRouterState({
     select: (state) => isOutsideApp(state.location.pathname),
   });
-  if (isStaleBuildError(error)) throw error;
+  // Without internet a page that was never opened fails exactly like one from an older deploy.
+  // Handing it to the root boundary would unmount the app, and with it the cashier's POS.
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const pageMissing = isStaleBuildError(error);
+  if (pageMissing && !offline) throw error;
   console.error(error);
   const retry = () => {
     void router.invalidate();
     reset();
   };
-  const message = <PageErrorMessage onRetry={retry} />;
+  const message =
+    pageMissing && offline ? (
+      <OfflinePageMessage onRetry={retry} />
+    ) : (
+      <PageErrorMessage onRetry={retry} />
+    );
   const standalone = <div className="flex min-h-screen items-center bg-background">{message}</div>;
   if (outsideApp) return standalone;
   return (

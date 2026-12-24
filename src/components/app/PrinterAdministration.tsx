@@ -196,6 +196,9 @@ export function PrinterAdministration() {
   }, [checkThisPc, mayManage]);
   const thisPcBridgeId =
     thisPc !== "checking" && thisPc.state === "paired" ? thisPc.bridgeId : null;
+  // The bridge can answer while this browser no longer holds its token (cleared browsing data,
+  // another browser). It then refuses every print, so it must not read as ready.
+  const browserLinked = installedBridge.enabled && installedBridge.token.length >= 32;
   const updateAvailable =
     thisPc !== "checking" &&
     (thisPc.state === "unpaired" || thisPc.state === "paired") &&
@@ -489,15 +492,15 @@ export function PrinterAdministration() {
                           ? "The Seramet Print Bridge on this computer is blocking this website. Reinstall it from the download below."
                           : thisPc.state === "unpaired"
                             ? `The Seramet Print Bridge is installed on ${thisPc.machineName}. Connect it to start printing.`
-                            : !installedBridge.enabled ||
-                                installedBridge.token.length < 32 ||
-                                pairedElsewhere
-                              ? `${thisPc.machineName} is connected to a different restaurant or branch. Reconnect it here.`
-                              : detected
-                                ? `${thisPc.machineName} is ready to print.`
-                                : discovering
-                                  ? `${thisPc.machineName} is connected. Looking for its printers...`
-                                  : `${thisPc.machineName} is connected, but its printers couldn't be listed. See the message below.`}
+                            : !browserLinked
+                              ? `The print bridge is running on ${thisPc.machineName}, but this browser isn't linked to it, so nothing will print. Choose Reconnect this PC.`
+                              : pairedElsewhere
+                                ? `${thisPc.machineName} is connected to a different restaurant or branch. Reconnect it here.`
+                                : detected
+                                  ? `${thisPc.machineName} is ready to print.`
+                                  : discovering
+                                    ? `${thisPc.machineName} is connected. Looking for its printers...`
+                                    : `${thisPc.machineName} is connected, but its printers couldn't be listed. See the message below.`}
                   </p>
                 </div>
               </div>
@@ -509,6 +512,15 @@ export function PrinterAdministration() {
                   >
                     <Download className="h-4 w-4" />
                     Download for Windows
+                  </a>
+                )}
+                {thisPc !== "checking" && thisPc.state !== "missing" && !updateAvailable && (
+                  <a
+                    href={printBridgeDownloadUrl}
+                    className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-sm font-semibold hover:bg-secondary"
+                  >
+                    <Download className="h-4 w-4" />
+                    Download print app
                   </a>
                 )}
                 {updateAvailable && (
@@ -611,7 +623,10 @@ export function PrinterAdministration() {
           </div>
         )}
         {notice && (
-          <div role="status" className="text-sm">
+          <div
+            role="status"
+            className="rounded-lg border border-border bg-secondary/40 p-3 text-sm font-semibold"
+          >
             {notice}
           </div>
         )}

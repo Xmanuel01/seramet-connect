@@ -84,9 +84,10 @@ export async function pairLocalBridge({
   if (code === "ALREADY_PAIRED")
     throw Object.assign(
       new Error(
-        "This computer's print bridge is connected from another browser. To move it here, open " +
-          "Windows Settings > Apps, uninstall Seramet Print Bridge, run the installer again, " +
-          "then click Connect this PC.",
+        "This browser is no longer linked to the print bridge on this computer, so nothing can " +
+          "print. Download the latest print app from this page and open it, then choose Reconnect " +
+          "this PC. If it is still refused, uninstall Seramet Print Bridge in Windows Settings > " +
+          "Apps, open the download again, then connect this PC.",
       ),
       { code },
     );
