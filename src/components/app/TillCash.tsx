@@ -232,7 +232,7 @@ export function TillCash({
                   ? "The drawer balances."
                   : `Difference ${money(closedShift.varianceMinor ?? 0)}.`}{" "}
                 {closedShift.status === "REVIEW_REQUIRED" &&
-                  "It will be reviewed before the day closes."}
+                  "Someone who can close the day will review it."}
               </div>
             </div>
           )}

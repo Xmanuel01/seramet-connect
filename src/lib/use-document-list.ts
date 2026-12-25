@@ -20,7 +20,10 @@ export type DocumentListRequest = {
   /** Omitted for "all branches". */
   branchId?: string;
   kind: DocumentKind;
+  /** The first business date, or the only one when `to` is left out. */
   date: string;
+  /** The last business date of a range; defaults to `date`. */
+  to?: string;
   status?: InvoiceListStatus;
   limit?: number;
 };
@@ -28,6 +31,15 @@ export type DocumentListRequest = {
 export const documentQueryRoot = "document-list";
 /** Pages fetched for one day before the list relies on the till's own copy. */
 export const MAX_DOCUMENT_PAGES = 10;
+/** "All dates" reads this many recent business days from the server, newest first. */
+export const RECENT_DOCUMENT_DAYS = 90;
+
+/** The recent days "All dates" covers, ending on `today` (a YYYY-MM-DD business date). */
+export function recentDocumentWindow(today: string, days = RECENT_DOCUMENT_DAYS) {
+  const end = new Date(`${today}T00:00:00Z`);
+  const start = new Date(end.getTime() - (days - 1) * 86_400_000);
+  return { from: start.toISOString().slice(0, 10), to: today };
+}
 const REQUEST_TIMEOUT_MS = 20_000;
 
 async function fetchDocuments<T>(path: string, signal: AbortSignal) {
@@ -55,8 +67,10 @@ export function documentQueryOptions<T>(
   ) => Promise<{ rows: T[]; hasMore: boolean }> = fetchDocuments,
 ) {
   const { tenantId, userId, branchId, kind, date, status = "all", limit = 200 } = request;
+  const to = request.to ?? date;
+  const period = to === date ? date : `${date}..${to}`;
   return queryOptions({
-    queryKey: [documentQueryRoot, tenantId, userId, branchId ?? "ALL", kind, date, status, limit],
+    queryKey: [documentQueryRoot, tenantId, userId, branchId ?? "ALL", kind, period, status, limit],
     staleTime: 15_000,
     gcTime: 5 * 60_000,
     refetchOnWindowFocus: true,
@@ -75,7 +89,7 @@ export function documentQueryOptions<T>(
         for (let page = 0; hasMore && page < MAX_DOCUMENT_PAGES; page++) {
           const search = new URLSearchParams({
             from: date,
-            to: date,
+            to,
             limit: String(limit),
             offset: String(page * limit),
           });
@@ -123,17 +137,22 @@ export function mergeDocuments<T extends { id: string; issuedAt?: string }>(
 }
 
 /**
- * One business date of invoices or receipts. Disabled when `date` is empty
- * ("all dates"), which only the till's local copy can answer.
+ * One business date of invoices or receipts. When `date` is empty ("all dates") and
+ * `today` is given, the last RECENT_DOCUMENT_DAYS business days up to `today` are read
+ * instead, so clearing the date still shows past days and not only the till's copy.
  */
 export function useDocumentList<K extends DocumentKind>(
   kind: K,
   date: string,
-  options: { status?: InvoiceListStatus; enabled?: boolean } = {},
+  options: { status?: InvoiceListStatus; enabled?: boolean; today?: string } = {},
 ) {
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
   const queryClient = useQueryClient();
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const isDate = (value: string | undefined): value is string =>
+    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const recent = !date && isDate(options.today) ? recentDocumentWindow(options.today) : null;
+  const from = recent?.from ?? date;
+  const valid = isDate(from);
   const enabled = valid && options.enabled !== false;
   const branchScope = isAllBranches ? "ALL" : branchId;
   const query = useQuery({
@@ -142,7 +161,8 @@ export function useDocumentList<K extends DocumentKind>(
       userId: currentUser.id,
       ...(isAllBranches ? {} : { branchId }),
       kind,
-      date,
+      date: from,
+      ...(recent ? { to: recent.to } : {}),
       ...(options.status ? { status: options.status } : {}),
     }),
     enabled,

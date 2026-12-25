@@ -1741,7 +1741,7 @@ async function approverAtTill(
     typeof pin !== "string" ||
     !/^\d{4,6}$/.test(pin)
   )
-    throw new SerametHttpError(400, "Enter the supervisor's code and PIN");
+    throw new SerametHttpError(400, "Enter the approver's code and PIN");
   if (!env.SERAMET_DB)
     throw new ServerOperationError("DATABASE_UNAVAILABLE", 503, "Identity store unavailable");
   await consumeRateLimit(env, `${till.tenantId}:${till.id}`, sensitiveRateLimits.approverPin);

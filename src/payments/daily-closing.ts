@@ -399,7 +399,9 @@ function finalizeDrawer(
     (!actor.permissions.includes(permissions.cashAdjust) ||
       !actor.permissions.includes(permissions.reconciliationApprove))
   ) {
-    throw new DailyClosingError("Material variance requires supervisor cash-adjustment approval");
+    throw new DailyClosingError(
+      "A cash difference this large needs approval from someone who can adjust cash and close the day",
+    );
   }
   let next = paymentOrchestrator.closeDrawer(state, {
     tenantId: actor.tenantId,
@@ -442,7 +444,9 @@ export function closeCashierShift(state: TransactionState, actor: ServerActor, c
     policy.mode !== "MULTI_CASHIER_SHIFTS" &&
     !actor.permissions.includes(permissions.reconciliationApprove)
   )
-    throw new DailyClosingError("This branch uses supervisor-led daily closing");
+    throw new DailyClosingError(
+      "In this branch one person closes the day. Ask someone who can close the day to count this drawer",
+    );
   const drawer = state.paymentOperations?.drawerSessions.find(
     (d) =>
       d.id === count.drawerSessionId &&
@@ -472,7 +476,9 @@ export function closeCompatibleDrawer(
   const policy = closingPolicy(state, actor.tenantId, actor.branchId);
   if (policy.mode === "MULTI_CASHIER_SHIFTS") return closeCashierShift(state, actor, count);
   if (!actor.permissions.includes(permissions.reconciliationApprove))
-    throw new DailyClosingError("This branch uses supervisor-led daily closing");
+    throw new DailyClosingError(
+      "In this branch one person closes the day. Ask someone who can close the day to count this drawer",
+    );
   return finalizeDrawer(state, actor, count, policy);
 }
 
@@ -618,12 +624,22 @@ export function closeBusinessDay(
         throw new DailyClosingError("Finalized cash variance requires an explanation");
     }
   }
-  if (
-    next.paymentOperations!.drawerSessions.some(
-      (d) => d.branchId === actor.branchId && ["OPEN", "REVIEW_REQUIRED"].includes(d.status),
-    )
-  )
-    throw new DailyClosingError("Another active cashier session must be resolved before closing");
+  const stillActive = next.paymentOperations!.drawerSessions.find(
+    (d) => d.branchId === actor.branchId && ["OPEN", "REVIEW_REQUIRED"].includes(d.status),
+  );
+  if (stillActive)
+    throw new DailyClosingError(
+      stillActive.status === "OPEN"
+        ? `Drawer ${stillActive.id}, opened on ${
+            stillActive.businessDate ??
+            businessDateForTimestamp(
+              stillActive.openedAt,
+              accounting.timeZone,
+              accounting.businessDayCutoffMinutes,
+            )
+          }, is still open. Someone who can close the day must count and end it on Period Close first`
+        : `Drawer ${stillActive.id} is waiting for its count to be approved before this day can close`,
+    );
   const readiness = financialCloseReadiness(next, {
     tenantId: actor.tenantId,
     branchId: actor.branchId,

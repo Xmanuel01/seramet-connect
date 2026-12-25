@@ -1137,16 +1137,12 @@ export class PosIdentityService {
     if (!valid || !employee?.["hash_base64"]) {
       await derivePin(pin, zeroSalt());
       await this.recordAttempt(scope, undefined, "FAILURE", "APPROVER_INVALID", networkHash);
-      throw operation("AUTHENTICATION_REQUIRED", 401, "Supervisor code or PIN is incorrect");
+      throw operation("AUTHENTICATION_REQUIRED", 401, "Approver code or PIN is incorrect");
     }
     const userId = String(employee["id"]);
     if (employee["locked_until"] && Date.parse(String(employee["locked_until"])) > Date.now()) {
       await this.recordAttempt(scope, userId, "LOCKED", "TEMPORARY_LOCKOUT", networkHash);
-      throw operation(
-        "AUTHENTICATION_REQUIRED",
-        429,
-        "This supervisor's PIN is temporarily locked",
-      );
+      throw operation("AUTHENTICATION_REQUIRED", 429, "This approver's PIN is temporarily locked");
     }
     const correct = await verifyPin(pin, {
       algorithm: String(employee["algorithm"]),
@@ -1179,7 +1175,7 @@ export class PosIdentityService {
       throw operation(
         "AUTHENTICATION_REQUIRED",
         lockedUntil ? 429 : 401,
-        "Supervisor code or PIN is incorrect",
+        "Approver code or PIN is incorrect",
       );
     }
     const [roles, granted] = await Promise.all([

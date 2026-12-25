@@ -211,7 +211,7 @@ export function renderShiftReport(input: ShiftReportInput, ctx: PrintContext): P
       ["Receipts", input.receiptRange],
       ["eTIMS pending", input.etimsPending !== undefined ? String(input.etimsPending) : undefined],
     ]),
-    z && signatures(width, ["Cashier", "Supervisor"]),
+    z && signatures(width, ["Cashier", "Checked by"]),
     footer(width, z ? `Counters reset. Printed ${input.shiftEnd}.` : "Interim report only."),
   ]);
   return { kind: z ? "Z_REPORT" : "X_REPORT", paper: ctx.paper, content, qrCodes: [] };

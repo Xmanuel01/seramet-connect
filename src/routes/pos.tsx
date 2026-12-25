@@ -476,6 +476,7 @@ function POS() {
       branchOrders.filter(
         (order) =>
           Boolean(order.table) &&
+          !order.tableReleasedAt &&
           [
             "HELD",
             "OPEN",
@@ -793,7 +794,6 @@ function POS() {
     !billedOrderIds.has(activeOrder.id) &&
     hasPermission(permissions.ordersCancel) &&
     backendStatus === "synced" &&
-    !Object.entries(lines).some(([id, qty]) => qty > (sentQuantities[id] ?? 0)) &&
     activeOrder.lines.every((line) => line.sentAt || line.productionStatus === "CANCELLED") &&
     !orderActionBusy &&
     activeMutationCount === 0 &&
@@ -803,14 +803,13 @@ function POS() {
 
   const cancellableSentLines = (productId: string) => {
     if (!activeOrder || !mayVoidSentItems) return [];
-    const activeLines = activeOrder.lines.filter((line) => line.productionStatus !== "CANCELLED");
-    const candidates = activeLines.filter(
+    // Any sent item can come off with a reason, also once the kitchen has started it (the
+    // kitchen gets a cancellation ticket). Removing the last item cancels the whole order,
+    // which the removal dialog says before it is confirmed.
+    return activeOrder.lines.filter(
       (line) =>
-        line.productId === productId && line.sentAt && (line.productionStatus ?? "NEW") === "NEW",
+        line.productId === productId && line.sentAt && line.productionStatus !== "CANCELLED",
     );
-    // Never cancel the entire order by accident. Last-item replacement needs an atomic
-    // substitution workflow rather than a void followed by a separate add.
-    return candidates.length < activeLines.length ? candidates : [];
   };
   // An order is billed once it has been to the kitchen and nothing new is waiting to go.
   const appBooked = activeOrder?.paymentStatus === "PROVIDER_RECEIVABLE";
@@ -1062,6 +1061,7 @@ function POS() {
     };
   };
 
+  const [confirmClearCart, setConfirmClearCart] = useState(false);
   const bump = (id: string, d: number) =>
     setLines((current) => ({
       ...current,
@@ -2402,6 +2402,45 @@ function POS() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Status>{activeOrder?.status.replaceAll("_", " ") ?? "New"}</Status>
+                  {items.length > 0 && (!activeOrder || hasUnsentItems) && (
+                    <button
+                      type="button"
+                      disabled={orderActionBusy}
+                      onClick={() => {
+                        // Two taps, so a cart is never emptied by a stray touch.
+                        if (!confirmClearCart) {
+                          setConfirmClearCart(true);
+                          window.setTimeout(() => setConfirmClearCart(false), 4000);
+                          return;
+                        }
+                        setConfirmClearCart(false);
+                        if (!activeOrder) {
+                          clearCurrentOrder("Cart cleared.");
+                          return;
+                        }
+                        // A saved order keeps what was sent; only the unsent additions go.
+                        setLines(
+                          activeOrder.lines.reduce<Record<string, number>>((quantities, line) => {
+                            if (line.productId && line.productionStatus !== "CANCELLED")
+                              quantities[line.productId] =
+                                (quantities[line.productId] ?? 0) + line.quantity;
+                            return quantities;
+                          }, {}),
+                        );
+                        setPrintNotice("Unsent items removed. The saved order is unchanged.");
+                        setPrintNoticeType("idle");
+                      }}
+                      aria-label={activeOrder ? "Remove unsent items" : "Clear cart"}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-semibold text-danger hover:bg-secondary disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {confirmClearCart
+                        ? "Tap again"
+                        : activeOrder
+                          ? "Remove unsent"
+                          : "Clear cart"}
+                    </button>
+                  )}
                   {activeOrder && !hasUnsentItems && (
                     <button
                       type="button"
@@ -2475,7 +2514,11 @@ function POS() {
                               : "Remove item"
                             : removableSentLines.length
                               ? "Remove sent items (reason required)"
-                              : "Sent item locked; use authorized order correction"
+                              : activeOrder && billedOrderIds.has(activeOrder.id)
+                                ? "Already billed: void items from Invoices"
+                                : !hasPermission(permissions.ordersCancel)
+                                  ? "Someone allowed to cancel orders can remove sent items"
+                                  : "Wait for the till to finish saving, then try again"
                         }
                         disabled={orderActionBusy || (!removesUnsent && !removableSentLines.length)}
                         onClick={() => {
@@ -2660,15 +2703,28 @@ function POS() {
               if (!result || "offline" in result)
                 throw new Error("Removal not confirmed. Check the saved order before retrying.");
               const saved = result.state.orders.find((order) => order.id === activeOrder.id);
-              if (!saved || saved.status === "CANCELLED")
-                throw new Error("Check the saved order before continuing.");
-              setLines(
-                saved.lines.reduce<Record<string, number>>((quantities, line) => {
-                  if (line.productId && line.productionStatus !== "CANCELLED")
-                    quantities[line.productId] = (quantities[line.productId] ?? 0) + line.quantity;
-                  return quantities;
-                }, {}),
+              if (!saved) throw new Error("Check the saved order before continuing.");
+              // Items added on this till but not yet sent stay in the cart.
+              const unsent = Object.fromEntries(
+                Object.entries(lines)
+                  .map(([id, qty]) => [id, qty - (sentQuantities[id] ?? 0)] as const)
+                  .filter(([, extra]) => extra > 0),
               );
+              if (saved.status === "CANCELLED") {
+                clearCurrentOrder(
+                  `${saved.id} cancelled: its last item was removed. The kitchen gets a cancellation ticket.`,
+                  "success",
+                );
+                if (Object.keys(unsent).length) setLines(unsent);
+                return;
+              }
+              const kept = saved.lines.reduce<Record<string, number>>((quantities, line) => {
+                if (line.productId && line.productionStatus !== "CANCELLED")
+                  quantities[line.productId] = (quantities[line.productId] ?? 0) + line.quantity;
+                return quantities;
+              }, {});
+              for (const [id, extra] of Object.entries(unsent)) kept[id] = (kept[id] ?? 0) + extra;
+              setLines(kept);
               orderBaseline.current = {
                 revision: result.revision ?? transactionRevision,
                 digest: await digestOrder(saved),

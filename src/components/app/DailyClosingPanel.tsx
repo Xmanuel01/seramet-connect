@@ -3,6 +3,7 @@ import { EndOfDayReport } from "@/components/app/EndOfDayReport";
 import { useEffect, useRef, useState } from "react";
 import { Download, RefreshCcw, ShieldCheck } from "lucide-react";
 import { Btn, Status } from "@/components/app/ui";
+import { formatDateTime } from "@/lib/currency";
 import {
   Dialog,
   DialogContent,
@@ -164,7 +165,18 @@ export function DailyClosingPanel({
     return () => controller.abort();
   }, [activeTenantId, branchId, contextRefresh]);
   const drawers = drawersForDay(state, activeTenantId, branchId, date);
-  const selectedDrawers = targetShift ? drawers.filter((d) => d.id === targetShift) : drawers;
+  // A drawer opened on an earlier day and never ended blocks every later close, and it is not
+  // on the selected day's list, so it is offered here for a supervisor to count and end.
+  const earlierOpenDrawers = (state.paymentOperations?.drawerSessions ?? []).filter(
+    (d) =>
+      d.tenantId === activeTenantId &&
+      d.branchId === branchId &&
+      d.status === "OPEN" &&
+      !drawers.some((day) => day.id === d.id),
+  );
+  const selectedDrawers = targetShift
+    ? [...drawers, ...earlierOpenDrawers].filter((d) => d.id === targetShift)
+    : drawers;
   const countsNeeded = selectedDrawers.filter((d) => d.status === "OPEN");
   const openDrawerCount = drawers.filter((d) => d.status === "OPEN").length;
   const projection = projectFinancialLifecycle(state, {
@@ -219,6 +231,7 @@ export function DailyClosingPanel({
     marketplace,
     projection: { ...projection, calculatedAt: undefined },
     drawers,
+    earlierOpenDrawers,
     readiness,
   });
   const canClose = targetShift
@@ -504,6 +517,38 @@ export function DailyClosingPanel({
           below, then close the day.
         </p>
       )}
+      {earlierOpenDrawers.length > 0 && (
+        <div className="space-y-2 border-t pt-3 text-sm">
+          <p className="text-muted-foreground">
+            {earlierOpenDrawers.length === 1
+              ? "A drawer from an earlier day is still open."
+              : `${earlierOpenDrawers.length} drawers from earlier days are still open.`}{" "}
+            No day can close until it is counted and ended.
+            {!hasPermission(permissions.reconciliationApprove) &&
+              " Ask someone who can close the day to count and end it here."}
+          </p>
+          {hasPermission(permissions.reconciliationApprove) &&
+            earlierOpenDrawers.map((d) => (
+              <div key={d.id} className="flex flex-wrap justify-between gap-2">
+                <span>
+                  {repository.snapshot().users.find((user) => user.id === d.employeeId)?.name ??
+                    "Cashier"}{" "}
+                  / drawer {d.id}, opened {formatDateTime(d.openedAt, undefined, undefined, zone)}
+                </span>
+                <Btn
+                  disabled={unavailable || !hasPermission(permissions.cashClose)}
+                  onClick={() => {
+                    setTargetShift(d.id);
+                    setConfirmFingerprint(null);
+                    setOpen(true);
+                  }}
+                >
+                  Count and end
+                </Btn>
+              </div>
+            ))}
+        </div>
+      )}
       {(policy.mode === "MULTI_CASHIER_SHIFTS" ||
         (openDrawerCount > 1 && hasPermission(permissions.reconciliationApprove))) &&
         drawers
@@ -546,7 +591,7 @@ export function DailyClosingPanel({
                 }}
                 className="rounded-md border p-2"
               >
-                <option value="SUPERVISOR_DAILY_CLOSE">Supervisor-led daily closing</option>
+                <option value="SUPERVISOR_DAILY_CLOSE">One person closes the day</option>
                 <option value="MULTI_CASHIER_SHIFTS">Multiple cashier shifts</option>
               </select>
             </label>

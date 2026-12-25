@@ -258,6 +258,7 @@ export const mutationPermission: Record<string, PermissionCode> = {
   mergeBills: permissions.invoicesManage,
   splitBill: permissions.invoicesManage,
   voidOrder: permissions.ordersCancel,
+  clearTable: permissions.ordersUpdate,
   cancelOrder: permissions.ordersCancel,
   requestRefund: permissions.paymentsRefundRequest,
   approveRefund: permissions.paymentsRefundApprove,

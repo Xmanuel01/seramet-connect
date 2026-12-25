@@ -1249,7 +1249,7 @@ export function useTransactionEngine() {
     }) => {
       if (executionModeNow !== "CLOUD_ONLY")
         throw new UserFacingError(
-          "On this till the approver approves from Payment Control, signed in as themselves.",
+          "On this till, someone who can approve pay-outs does it from Payment Control, signed in as themselves.",
         );
       const requestScope = scopeKey;
       const send = (expectedRevision: number) =>

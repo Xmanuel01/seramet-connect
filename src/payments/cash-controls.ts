@@ -140,7 +140,7 @@ export function decidePayout(
   input: Record<string, unknown>,
 ) {
   if (!isSupervisor(actor))
-    throw new Error("Only a role with Approve till pay-outs can approve a pay-out");
+    throw new Error("Only someone allowed to approve pay-outs can approve this");
   const decision = input["decision"];
   if (decision !== "APPROVE" && decision !== "REJECT") throw new Error("Choose approve or reject");
   const reason = typeof input["reason"] === "string" ? input["reason"].trim() : "";

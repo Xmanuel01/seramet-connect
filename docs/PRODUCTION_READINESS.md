@@ -74,6 +74,15 @@ KITCHEN ORDER / BAR ORDER print double size and centred, RECEIPT keeps
 "[ PAID ]" on the same line, and nothing wraps or clips. Existing printers saved
 with bold off must be switched on per printer by an administrator.
 
+## PRR-406-BRIDGE-3.7.0, 2026-12-24, open
+
+Fix for KI-406-BRIDGE-TOKEN-LOST ([#406](https://github.com/Xmanuel01/seramet-connect/issues/406)) bumps the Windows print bridge to 3.7.0. Merging to main
+triggers _Publish Windows Print Bridge_, which must succeed before the Printers page download
+works. It also ships the Roboto rendering added after 3.6.0. No migration. Bridges on 3.6.0 keep
+printing while their browser holds its token. Rollback: revert the merge; an installed 3.7.0
+bridge works with the previous site. Acceptance: release `print-bridge-v3.7.0` exists with its
+checksum, and the Ngong till relinks and prints without uninstalling.
+
 ## PRR-344-NGONG-MENU-DIRECT-LOAD, 2026-12-15, data operation done / follow-up open
 
 - What: at the owner's explicit request, the Mona Swahili Restaurant, Ngong menu (owner-supplied `mona-swahili-seramet-v3-import.csv`, 343 rows) was inserted directly into the production Supabase project (`menu_catalog_items` + `menu_item_branch_settings`) for tenant `b06dee43…` / branch `97cbad34…`. This was done while the manual item form was broken ([KI-344-MANUAL-ITEM-BLANK-PRICE](KNOWN_ISSUES.md)).

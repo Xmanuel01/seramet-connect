@@ -41,6 +41,7 @@ export function activeTableOrders(orders: TransactionOrder[], branchId: string, 
       (order) =>
         order.branchId === branchId &&
         order.table === table &&
+        !order.tableReleasedAt &&
         !["CANCELLED", "PAID", "REFUNDED"].includes(order.status),
     )
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
