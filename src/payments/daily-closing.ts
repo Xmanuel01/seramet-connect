@@ -373,7 +373,7 @@ function finalizeDrawer(
   ).length;
   if (waiting)
     throw new DailyClosingError(
-      `${waiting} pay-out request${waiting === 1 ? " is" : "s are"} waiting for a supervisor on this drawer. Approve or reject ${waiting === 1 ? "it" : "them"} first.`,
+      `${waiting} pay-out request${waiting === 1 ? " is" : "s are"} waiting for approval on this drawer. Approve or reject ${waiting === 1 ? "it" : "them"} first.`,
     );
   const currencies = Object.keys(drawer.currencyBalances).sort();
   if (currencies.join() !== Object.keys(count.countedByCurrency).sort().join())
@@ -399,7 +399,9 @@ function finalizeDrawer(
     (!actor.permissions.includes(permissions.cashAdjust) ||
       !actor.permissions.includes(permissions.reconciliationApprove))
   ) {
-    throw new DailyClosingError("Material variance requires supervisor cash-adjustment approval");
+    throw new DailyClosingError(
+      "A cash difference this large needs approval from someone who can adjust cash and close the day",
+    );
   }
   let next = paymentOrchestrator.closeDrawer(state, {
     tenantId: actor.tenantId,
@@ -442,7 +444,9 @@ export function closeCashierShift(state: TransactionState, actor: ServerActor, c
     policy.mode !== "MULTI_CASHIER_SHIFTS" &&
     !actor.permissions.includes(permissions.reconciliationApprove)
   )
-    throw new DailyClosingError("This branch uses supervisor-led daily closing");
+    throw new DailyClosingError(
+      "In this branch one person closes the day. Ask someone who can close the day to count this drawer",
+    );
   const drawer = state.paymentOperations?.drawerSessions.find(
     (d) =>
       d.id === count.drawerSessionId &&
@@ -472,7 +476,9 @@ export function closeCompatibleDrawer(
   const policy = closingPolicy(state, actor.tenantId, actor.branchId);
   if (policy.mode === "MULTI_CASHIER_SHIFTS") return closeCashierShift(state, actor, count);
   if (!actor.permissions.includes(permissions.reconciliationApprove))
-    throw new DailyClosingError("This branch uses supervisor-led daily closing");
+    throw new DailyClosingError(
+      "In this branch one person closes the day. Ask someone who can close the day to count this drawer",
+    );
   return finalizeDrawer(state, actor, count, policy);
 }
 
@@ -631,8 +637,8 @@ export function closeBusinessDay(
               accounting.timeZone,
               accounting.businessDayCutoffMinutes,
             )
-          }, is still open. A supervisor must count and end it on Period Close before this day can close`
-        : `Drawer ${stillActive.id} is waiting for a supervisor to approve its count before this day can close`,
+          }, is still open. Someone who can close the day must count and end it on Period Close first`
+        : `Drawer ${stillActive.id} is waiting for its count to be approved before this day can close`,
     );
   const readiness = financialCloseReadiness(next, {
     tenantId: actor.tenantId,

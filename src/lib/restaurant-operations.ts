@@ -189,7 +189,7 @@ export function deriveBranchOperations(
       detail:
         variance > 0
           ? `Unresolved cash variance: ${formatMoney(variance)}.`
-          : "Cash close-out is awaiting supervisor review.",
+          : "Cash close-out is waiting for review.",
       branch: displayBranch(branch),
       time: "Live",
       action: "Review reconciliation",

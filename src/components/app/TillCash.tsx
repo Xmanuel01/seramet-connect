@@ -221,7 +221,8 @@ export function TillCash({
                 {(closedShift.varianceMinor ?? 0) === 0
                   ? "The drawer balances."
                   : `Difference ${money(closedShift.varianceMinor ?? 0)}.`}{" "}
-                {closedShift.status === "REVIEW_REQUIRED" && "A supervisor will review it."}
+                {closedShift.status === "REVIEW_REQUIRED" &&
+                  "Someone who can close the day will review it."}
               </div>
             </div>
           )}
@@ -381,7 +382,7 @@ function CashSheet({
       );
       setNotice(
         held
-          ? "Waiting for a supervisor. Don't hand over the cash until it is approved."
+          ? "Waiting for someone who can approve pay-outs. Don't hand over the cash until it is approved."
           : `${moveLabels[type]} of ${money(minor)} recorded.`,
       );
       setAmount("");
@@ -446,14 +447,16 @@ function CashSheet({
               />
             </label>
             {needsApproval && (
-              <p className="text-[12px] text-warning">A supervisor approves this before you pay.</p>
+              <p className="text-[12px] text-warning">
+                Someone who can approve pay-outs approves this before you pay.
+              </p>
             )}
             <Btn
               variant="primary"
               onClick={record}
               disabled={minor === null || reason.trim().length < 3 || busy}
             >
-              {busy ? "Saving…" : needsApproval ? "Ask a supervisor" : "Record"}
+              {busy ? "Saving…" : needsApproval ? "Ask for approval" : "Record"}
             </Btn>
           </div>
         )}
@@ -543,7 +546,7 @@ function PendingPayout({
         <strong>
           {request.type === "PETTY_CASH" ? "Petty cash" : "Pay out"} {money(request.amountMinor)}
         </strong>{" "}
-        waiting for a supervisor
+        waiting for approval
         <div className="text-[12px] text-muted-foreground">
           {request.reason} · asked by {request.requestedBy}
         </div>
@@ -551,15 +554,15 @@ function PendingPayout({
       {needPin && (
         <div className="grid grid-cols-2 gap-2">
           <input
-            aria-label="Supervisor code or email"
+            aria-label="Approver code or email"
             value={identifier}
             onChange={(event) => setIdentifier(event.target.value)}
             autoComplete="off"
             className="h-10 rounded-md border border-border bg-card px-3"
-            placeholder="Supervisor code"
+            placeholder="Approver code"
           />
           <input
-            aria-label="Supervisor PIN"
+            aria-label="Approver PIN"
             value={pin}
             onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
             type="password"
@@ -685,7 +688,7 @@ function EndShiftDialog({
         <>
           {blocked && (
             <p className="text-[12px] text-warning">
-              A pay-out is still waiting for a supervisor. Approve, reject or cancel it first.
+              A pay-out is still waiting for approval. Approve, reject or cancel it first.
             </p>
           )}
           {drawerCurrencies.map((code) => (

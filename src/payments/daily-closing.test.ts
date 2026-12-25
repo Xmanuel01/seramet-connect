@@ -166,7 +166,9 @@ describe("unified daily closing", () => {
       snapshot: { revision: 1, cashVarianceMinor: 0 },
     });
     expect(day.snapshot!.dailyReport!.drawers).toHaveLength(1);
-    expect(() => closeCashierShift(state, cashier, count(state))).toThrow(/supervisor-led/);
+    expect(() => closeCashierShift(state, cashier, count(state))).toThrow(
+      /one person closes the day/,
+    );
   });
   it("requires explicit confirmation and rejects future dates", () => {
     const state = opened();
