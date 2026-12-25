@@ -44,7 +44,7 @@ export function InvoiceSplitDialog({
   close: () => void;
   confirm: (splits: InvoiceSplit[]) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<Mode>("evenly");
+  const [mode, setMode] = useState<Mode>("amounts");
   const [rows, setRows] = useState(() => [blank(), blank()]);
   // Which person (by row) takes each item, for a split by item.
   const [owners, setOwners] = useState<Record<string, string>>({});
@@ -186,9 +186,9 @@ export function InvoiceSplitDialog({
             <div role="radiogroup" aria-label="How to split" className="flex flex-wrap gap-4">
               {(
                 [
+                  ["amounts", "By amount"],
                   ["evenly", "Split evenly"],
                   ["items", "By item"],
-                  ["amounts", "By amount"],
                 ] as const
               ).map(([value, text]) => (
                 <label key={value} className="flex items-center gap-2 text-sm">
@@ -205,6 +205,38 @@ export function InvoiceSplitDialog({
                   {text}
                 </label>
               ))}
+            </div>
+            <div role="radiogroup" aria-label="Split arrangement" className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="split-arrangement"
+                  checked={rows.length === 2}
+                  onChange={() => {
+                    if (rows.slice(2).some((row) => row.label.trim() || row.amount.trim())) {
+                      setError(
+                        "Remove additional people before switching to two people. Your amounts were retained.",
+                      );
+                      return;
+                    }
+                    for (const row of rows.slice(2)) removeRow(row.id);
+                    setError("");
+                  }}
+                />
+                Two people
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="split-arrangement"
+                  checked={rows.length > 2}
+                  onChange={() => {
+                    if (rows.length === 2) setRows((current) => [...current, blank()]);
+                    setError("");
+                  }}
+                />
+                Multiple people
+              </label>
             </div>
             <div className="space-y-3">
               {rows.map((row, index) => (
