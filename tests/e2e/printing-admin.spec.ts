@@ -159,11 +159,15 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
     await expect
       .poll(() => Buffer.concat(chunks).toString("ascii"))
       .toContain("PRINTER TEST - NOT A SALE");
-    // ESC a 1 then GS v 0 with a 4-byte-wide (32 dot), 16-row image, black on the left.
+    // ESC a 1 then GS v 0. The upload keeps the black left half; the server trims the
+    // blank right half and prints the 16 x 16 square three times larger: 6 bytes (48 dots)
+    // wide, 48 rows, all black.
     const printed = Buffer.concat(chunks);
-    const logoAt = printed.indexOf(Buffer.from([27, 97, 1, 29, 118, 48, 0, 4, 0, 16, 0]));
+    const logoAt = printed.indexOf(Buffer.from([27, 97, 1, 29, 118, 48, 0, 6, 0, 48, 0]));
     expect(logoAt).toBeGreaterThanOrEqual(0);
-    expect([...printed.subarray(logoAt + 11, logoAt + 15)]).toEqual([255, 255, 0, 0]);
+    expect([...printed.subarray(logoAt + 11, logoAt + 11 + 6 * 48)]).toEqual(
+      Array(6 * 48).fill(255),
+    );
     expect(logoAt).toBeLessThan(printed.indexOf(Buffer.from("PRINTER TEST - NOT A SALE")));
     expect(Buffer.concat(chunks).toString("ascii")).toContain("RECEIPT");
     await page.getByRole("button", { name: "Check print queue", exact: true }).click();
