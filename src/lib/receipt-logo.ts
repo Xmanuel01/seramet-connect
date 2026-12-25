@@ -107,7 +107,7 @@ export async function processReceiptLogoFile(
   const image = await createImageBitmap(file);
   // Find the artwork first, at a working size, so blank margins around it don't
   // shrink the mark itself when it is scaled down to printer dots.
-  const crop = artworkBox(image, threshold);
+  const { crop, polarity } = artworkBox(image, threshold);
   // Fits 58mm paper and every 80mm printer, and about 25mm tall at 203 dpi.
   const scale = Math.min(
     1,
@@ -126,7 +126,9 @@ export async function processReceiptLogoFile(
   context.drawImage(image, crop.left, crop.top, crop.width, crop.height, 0, 0, width, height);
   image.close();
   const imageData = context.getImageData(0, 0, width, height);
-  const mono = convertRgbaToMonochrome(imageData.data, width, height, threshold);
+  // Polarity comes from the whole picture: a tight crop of a solid mark would
+  // otherwise look like a dark background and print inverted.
+  const mono = convertRgbaToMonochrome(imageData.data, width, height, threshold, polarity);
   for (let index = 0; index < mono.pixels.length; index += 1) {
     const value = mono.pixels[index] ? 0 : 255;
     const source = index * 4;
@@ -157,10 +159,17 @@ const ARTWORK_SCAN_SIZE = 1200;
 
 /**
  * The part of the picture that holds the artwork, in the picture's own pixels,
- * with a small border. The whole picture when nothing prints.
+ * with a small border (the whole picture when nothing prints), and whether the
+ * whole picture is a light mark on a dark background.
  */
-function artworkBox(image: ImageBitmap, threshold: number) {
-  const whole = { left: 0, top: 0, width: image.width, height: image.height };
+function artworkBox(
+  image: ImageBitmap,
+  threshold: number,
+): { crop: ReturnType<typeof cropToImage>; polarity: "normal" | "inverted" } {
+  const whole = {
+    crop: { left: 0, top: 0, width: image.width, height: image.height },
+    polarity: "normal" as const,
+  };
   const scale = Math.min(1, ARTWORK_SCAN_SIZE / Math.max(image.width, image.height));
   const width = Math.max(8, Math.round(image.width * scale));
   const height = Math.max(8, Math.round(image.height * scale));
@@ -172,15 +181,28 @@ function artworkBox(image: ImageBitmap, threshold: number) {
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, width, height);
   context.drawImage(image, 0, 0, width, height);
-  const { pixels } = convertRgbaToMonochrome(
+  const { box, polarity } = findArtwork(
     context.getImageData(0, 0, width, height).data,
     width,
     height,
     threshold,
   );
-  const box = inkBounds(pixels, width, height);
-  if (!box) return whole;
-  return cropToImage(box, width, height, image.width, image.height);
+  if (!box) return { ...whole, polarity };
+  return { crop: cropToImage(box, width, height, image.width, image.height), polarity };
+}
+
+/** Where the artwork is in a picture, and whether it is light on a dark background. */
+export function findArtwork(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  threshold = 150,
+) {
+  const polarity: "normal" | "inverted" = hasDarkLogoBackground(data, width, height)
+    ? "inverted"
+    : "normal";
+  const { pixels } = convertRgbaToMonochrome(data, width, height, threshold, polarity);
+  return { box: inkBounds(pixels, width, height), polarity };
 }
 
 /** A box found on the working copy, padded by a dot and mapped back to the picture. */

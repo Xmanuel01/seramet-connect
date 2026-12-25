@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   convertRgbaToMonochrome,
   cropToImage,
+  findArtwork,
   hasDarkLogoBackground,
   invertPrintableLogo,
 } from "./receipt-logo";
@@ -101,5 +102,23 @@ describe("receipt logo ink polarity", () => {
       width: 10,
       height: 10,
     });
+  });
+  it("keeps a solid mark black after cropping, using the whole picture's polarity", () => {
+    // 32 x 16: black left half, white right half (the printing-admin browser test's logo).
+    const data = new Uint8ClampedArray(32 * 16 * 4);
+    for (let i = 0; i < 32 * 16; i++) {
+      const v = i % 32 < 16 ? 0 : 255;
+      data.set([v, v, v, 255], i * 4);
+    }
+    const found = findArtwork(data, 32, 16);
+    expect(found).toEqual({ box: { left: 0, top: 0, width: 16, height: 16 }, polarity: "normal" });
+    const crop = cropToImage(found.box!, 32, 16, 32, 16);
+    const cropped = new Uint8ClampedArray(crop.width * crop.height * 4);
+    for (let y = 0; y < crop.height; y++)
+      cropped.set(data.subarray(y * 32 * 4, (y * 32 + crop.width) * 4), y * crop.width * 4);
+    // Alone, the tight crop reads as a dark background and would print inverted.
+    expect(hasDarkLogoBackground(cropped, crop.width, crop.height)).toBe(true);
+    const mono = convertRgbaToMonochrome(cropped, crop.width, crop.height, 150, found.polarity);
+    expect(mono.pixels.reduce((sum, ink) => sum + ink, 0)).toBe(16 * 16);
   });
 });
