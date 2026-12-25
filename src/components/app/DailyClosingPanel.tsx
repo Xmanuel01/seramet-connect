@@ -650,8 +650,8 @@ export function DailyClosingPanel({
                   placeholder="Not set: every pay-out is approved"
                 />
                 <span className="text-xs text-muted-foreground">
-                  Paid out and petty cash above this need approval from someone who can approve
-                  pay-outs. Safe drops never do.
+                  Paid out and petty cash above this need a role with Approve till pay-outs (set in
+                  Roles). Safe drops never do.
                 </span>
               </label>
               <label className="flex items-center gap-2 text-sm">

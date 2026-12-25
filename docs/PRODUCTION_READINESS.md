@@ -133,6 +133,13 @@ checksum, and the Ngong till relinks and prints without uninstalling.
 - **Next step (owner decision):** restore the check (Settings > Branches > `main` > required status checks, add `owner-approved-production-candidate`), or amend the policy to match. Then update this entry.
 - **PRs merged while removed:** listed in issue [#401](https://github.com/Xmanuel01/seramet-connect/issues/401).
 
+## PRR-402-SCHEMA-51, 2026-12-23, deployment open
+
+- Migration `0051_cash_payout_approve.sql` (data only: one permission row, plus grants for roles holding `reconciliation.approve`) and `CURRENT_SCHEMA_VERSION` 51 ([#402](https://github.com/Xmanuel01/seramet-connect/issues/402)).
+- **Order:** the API refuses to start unless the database schema equals the code's version (`assertCurrentSchema`). Apply 51 in the same release step as the code, as for earlier versions. Until 51 is applied, nobody can approve pay-outs, because no role holds the new permission.
+- **Rollback:** the migration only adds rows. Code at schema 50 would refuse a database at 51, so roll back code and schema together under the existing runbook. Deleting the `cash.payout.approve` rows and the version-51 row restores 50.
+- **Acceptance:** after release, a Supervisor or Manager role shows "Approve till pay-outs" ticked in Roles, and approves a pay-out at the till.
+
 ## PRR-401-TILL-CASH-CONTROLS, 2026-12-22, built and tested, deployment open
 
 - **Owner and issue:** Xmanuel01, [#401](https://github.com/Xmanuel01/seramet-connect/issues/401), in PR [#399](https://github.com/Xmanuel01/seramet-connect/pull/399).

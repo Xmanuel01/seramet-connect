@@ -52,7 +52,8 @@ function amountMinor(value: string, currency: string, allowZero = false) {
 
 /**
  * The till's cash controls: a start-of-shift float count, a Cash button for safe drops,
- * pay-outs and cash added, a supervisor's approval with their PIN, and the end-of-shift count.
+ * pay-outs and cash added, an approver's PIN (any role with Approve till pay-outs), and the
+ * end-of-shift count.
  * Every rule (who may approve, the float, blind count) is enforced by the server; this only
  * asks the questions at the right moment.
  */
@@ -65,6 +66,7 @@ export function TillCash({
   hasPermission,
   mutate,
   decidePayoutWithSupervisorPin,
+  approvers,
   ready,
 }: {
   state: TransactionState;
@@ -75,6 +77,8 @@ export function TillCash({
   hasPermission: (permission: PermissionCode) => boolean;
   mutate: Mutate;
   decidePayoutWithSupervisorPin: DecideWithPin;
+  /** Who approves pay-outs here, from the business's roles (payoutApproverLabel). */
+  approvers: string;
   /** The till's records have loaded, so a missing drawer really is missing. */
   ready: boolean;
 }) {
@@ -91,13 +95,18 @@ export function TillCash({
   const pending = (state.paymentOperations?.cashRequests ?? []).filter(
     (row) => row.status === "PENDING" && row.drawerSessionId === drawer?.id,
   );
-  const supervisor = hasPermission(permissions.reconciliationApprove);
+  // Approving pay-outs and closing someone else's drawer are separate rights, each given to
+  // whichever roles the business chooses.
+  const supervisor = hasPermission(permissions.cashPayoutApprove);
+  const closesForOthers = hasPermission(permissions.reconciliationApprove);
   const canOpen = hasPermission(permissions.cashOpen);
   const canMove = hasPermission(permissions.cashAdjust);
   const canClose =
     hasPermission(permissions.cashClose) &&
     !!drawer &&
-    (policy.mode === "MULTI_CASHIER_SHIFTS" ? drawer.employeeId === currentUser.id : supervisor);
+    (policy.mode === "MULTI_CASHIER_SHIFTS"
+      ? drawer.employeeId === currentUser.id
+      : closesForOthers);
 
   // "Not now" holds for this browser session, so moving between pages does not ask again.
   const skipKey = `seramet.till.startShift.skip:${tenantId}:${branchId}:${currentUser.id}`;
@@ -171,6 +180,7 @@ export function TillCash({
           pending={pending}
           currentUserId={currentUser.id}
           supervisor={supervisor}
+          approvers={approvers}
           approvalLimitMinor={controls.payoutApprovalLimitMinor}
           currency={currency}
           money={money}
@@ -329,6 +339,7 @@ function CashSheet({
   pending,
   currentUserId,
   supervisor,
+  approvers,
   approvalLimitMinor,
   currency,
   money,
@@ -344,6 +355,7 @@ function CashSheet({
   pending: CashPayoutRequest[];
   currentUserId: string;
   supervisor: boolean;
+  approvers: string;
   approvalLimitMinor: number | undefined;
   currency: string;
   money: (minor: number) => string;
@@ -382,7 +394,7 @@ function CashSheet({
       );
       setNotice(
         held
-          ? "Waiting for someone who can approve pay-outs. Don't hand over the cash until it is approved."
+          ? `Waiting for approval by ${approvers}. Don't hand over the cash until it is approved.`
           : `${moveLabels[type]} of ${money(minor)} recorded.`,
       );
       setAmount("");
@@ -448,7 +460,7 @@ function CashSheet({
             </label>
             {needsApproval && (
               <p className="text-[12px] text-warning">
-                Someone who can approve pay-outs approves this before you pay.
+                Needs approval by {approvers} before you pay.
               </p>
             )}
             <Btn

@@ -68,6 +68,7 @@ import {
   type TransactionLine,
   type TransactionOrder,
 } from "@/lib/transaction-engine";
+import { payoutApproverLabel } from "@/payments/cash-controls";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import { posInvoicePricing } from "@/payments/pos-invoice-components";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
@@ -198,6 +199,7 @@ function POS() {
     currentUser,
     platformState,
     role,
+    roleRecords,
     hasPermission,
   } = useAppContext();
   const tenant = platformState.tenants.find((item) => item.id === activeTenantId)!;
@@ -1681,6 +1683,7 @@ function POS() {
               hasPermission={hasPermission}
               mutate={(action, payload) => mutateBackendTransaction(action, payload)}
               decidePayoutWithSupervisorPin={decidePayoutWithSupervisorPin}
+              approvers={payoutApproverLabel(roleRecords)}
               ready={backendStatus === "synced"}
             />
             <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">

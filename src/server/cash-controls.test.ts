@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ServerActor } from "@/lib/seramet-auth";
 import {
@@ -5,6 +7,7 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { filterStateForActor } from "@/lib/transaction-read-filter";
+import { payoutApproverLabel } from "@/payments/cash-controls";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { setConfigurationRepositoryForTests } from "@/platform/repositories/configuration-repository";
 import { staffRolePresets } from "@/platform/staff-role-presets";
@@ -281,6 +284,38 @@ describe("pay-outs a supervisor approves", () => {
     expect(drawerOf(stateNow).expectedCashMinor).toBe(150_000);
   });
 
+  it("lets whichever role grants Approve till pay-outs approve, and no other", async () => {
+    stateNow = await payOut(20_000);
+    const [request] = stateNow.paymentOperations!.cashRequests!;
+    // Closing the day is a different right: it does not approve pay-outs by itself.
+    const closer: ServerActor = {
+      ...base,
+      id: "cash-closer",
+      name: "Day closer",
+      role: "Night manager",
+      permissions: allPermissionCodes.filter((code) => code !== permissions.cashPayoutApprove),
+    };
+    await expect(
+      run(closer, "decideDrawerPayout", { requestId: request!.id, decision: "APPROVE" }),
+    ).rejects.toThrow();
+    // A business-made role with the cashier's rights plus this one permission approves.
+    const shiftLead: ServerActor = {
+      ...base,
+      id: "cash-shift-lead",
+      name: "Wanjiru Shift lead",
+      role: "Shift lead",
+      permissions: [...staffRolePresets["cashier"]!.permissions, permissions.cashPayoutApprove],
+    };
+    stateNow = await run(shiftLead, "decideDrawerPayout", {
+      requestId: request!.id,
+      decision: "APPROVE",
+    });
+    expect(stateNow.paymentOperations!.cashRequests![0]).toMatchObject({
+      status: "APPROVED",
+      decidedBy: shiftLead.name,
+    });
+  });
+
   it("records a supervisor's own pay-out straight away", async () => {
     stateNow = await payOut(30_000, supervisor);
     expect(stateNow.paymentOperations!.cashRequests ?? []).toHaveLength(0);
@@ -346,5 +381,69 @@ describe("blind count", () => {
   it("gives the standard cashier role cash adjust so safe drops can be recorded", () => {
     expect(cashier.permissions).toContain(permissions.cashAdjust);
     expect(cashier.permissions).not.toContain(permissions.reconciliationView);
+  });
+});
+
+describe("who approves pay-outs is the business's choice", () => {
+  const role = (name: string, granted: string[], active = true) => ({
+    name,
+    active,
+    permissions: granted,
+  });
+  it("names the active roles that grant Approve till pay-outs", () => {
+    expect(
+      payoutApproverLabel([
+        role("Cashier", [permissions.cashAdjust]),
+        role("Shift lead", [permissions.cashPayoutApprove]),
+        role("Manager", [permissions.cashPayoutApprove]),
+        role("Old supervisor", [permissions.cashPayoutApprove], false),
+      ]),
+    ).toBe("Shift lead or Manager");
+    expect(payoutApproverLabel([role("Owner", [permissions.cashPayoutApprove])])).toBe("Owner");
+    expect(payoutApproverLabel([role("Cashier", [permissions.cashAdjust])])).toBe(
+      "someone who can approve pay-outs",
+    );
+  });
+
+  it("keeps pay-out approval for roles that had it before the permission existed", () => {
+    const sql = readFileSync(
+      resolve(process.cwd(), "migrations/0051_cash_payout_approve.sql"),
+      "utf8",
+    );
+    // A day-closing role made before the permission existed, and a cashier role.
+    db.sqlite.exec(
+      `INSERT INTO roles (tenant_id,id,code,name,active) VALUES
+         ('${tenantId}','role-closer','NIGHT_MANAGER','Night manager',1),
+         ('${tenantId}','role-till','TILL','Till',1);
+       INSERT INTO role_permissions (tenant_id,role_id,permission_code) VALUES
+         ('${tenantId}','role-closer','reconciliation.approve'),
+         ('${tenantId}','role-till','cash.adjust');`,
+    );
+    const before = db.sqlite
+      .prepare(
+        "SELECT COUNT(DISTINCT role_id) count FROM role_permissions WHERE permission_code='reconciliation.approve'",
+      )
+      .get()?.["count"];
+    expect(Number(before)).toBeGreaterThan(0);
+    // The backfill statements only; the version row is already recorded.
+    for (const statement of sql
+      .split(";")
+      .filter((part) => /INSERT INTO (permissions|role_permissions)/.test(part)))
+      db.sqlite.exec(statement);
+    const missing = db.sqlite
+      .prepare(
+        `SELECT COUNT(*) count FROM role_permissions a WHERE a.permission_code='reconciliation.approve'
+         AND NOT EXISTS (SELECT 1 FROM role_permissions b WHERE b.tenant_id=a.tenant_id
+           AND b.role_id=a.role_id AND b.permission_code='cash.payout.approve')`,
+      )
+      .get()?.["count"];
+    expect(Number(missing)).toBe(0);
+    const granted = db.sqlite
+      .prepare(
+        "SELECT role_id FROM role_permissions WHERE tenant_id=? AND permission_code='cash.payout.approve'",
+      )
+      .all(tenantId)
+      .map((row) => row["role_id"]);
+    expect(granted).toEqual(["role-closer"]);
   });
 });
