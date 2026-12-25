@@ -13,6 +13,7 @@ import { useAppContext } from "@/lib/app-context";
 import { useBusinessToday } from "@/hooks/use-business-today";
 import { formatDateTime } from "@/lib/currency";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
+import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 const stateStyle: Record<string, string> = {
   Available: "border-border bg-card",
@@ -46,7 +47,35 @@ export function TableManagement({
   const zone = branch?.timezone ?? timeZone;
   const cutoff = branchCutoffMinutes(branch);
   const today = useBusinessToday(cutoff, zone);
-  const { state } = useTransactionEngine();
+  const { state, mutate } = useTransactionEngine();
+  const [askReason, reasonDialog] = useReasonPrompt();
+  const [clearing, setClearing] = useState(false);
+  const [clearNotice, setClearNotice] = useState("");
+  // Frees the table only. The orders and their bills stay open in Orders and Invoices.
+  const clearPosTable = async (tableNo: string) => {
+    if (clearing) return;
+    const reason = await askReason({
+      title: `Clear table ${tableNo}`,
+      description:
+        "Frees the table for new guests. Its orders and bills stay as they are, and still need to be paid or voided in Invoices.",
+      minLength: 3,
+      suggestions: ["Guests have left", "Bill paid elsewhere", "Wrong table on the order"],
+      confirmLabel: "Clear table",
+    });
+    if (!reason) return;
+    setClearing(true);
+    setClearNotice("");
+    try {
+      await mutate("clearTable", { table: tableNo, reason });
+      setClearNotice(`Table ${tableNo} is free. Its bill is still in Invoices.`);
+    } catch (error) {
+      setClearNotice(
+        error instanceof Error ? error.message : "The table wasn't cleared. Try again.",
+      );
+    } finally {
+      setClearing(false);
+    }
+  };
   const dayClosed = (state.paymentOperations?.dayCloses ?? []).some(
     (day) => day.branchId === branchId && day.businessDate === today && day.status === "CLOSED",
   );
@@ -101,6 +130,7 @@ export function TableManagement({
 
   return (
     <section className="mt-4 space-y-4" aria-label="Table management">
+      {reasonDialog}
       <div className="flex flex-wrap items-center gap-2">
         <DiningAreaDialog
           branchLabel={branchLabel}
@@ -231,11 +261,18 @@ export function TableManagement({
               {onCloseSession && selectedTable.sessionId && (
                 <Btn onClick={() => void onCloseSession(selectedTable.sessionId!)}>Clear table</Btn>
               )}
-              {selectedTable.state === "Occupied" && !selectedTable.sessionId && (
-                <p className="text-xs text-muted-foreground">
-                  Resolve open POS orders before releasing this table.
-                </p>
-              )}
+              {selectedTable.state === "Occupied" &&
+                !selectedTable.sessionId &&
+                (hasPermission(permissions.ordersUpdate) ? (
+                  <Btn disabled={clearing} onClick={() => void clearPosTable(selectedTable.no)}>
+                    Clear table
+                  </Btn>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Ask a supervisor to clear this table, or settle its open orders.
+                  </p>
+                ))}
+              {clearNotice && <p className="text-xs text-muted-foreground">{clearNotice}</p>}
               <EditTableDialog
                 key={selectedTable.id}
                 table={{

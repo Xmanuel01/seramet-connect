@@ -42,23 +42,43 @@ export function voidOrder(
   }
   if (orders.some((order) => order && pendingGuestReview(order)))
     throw new Error("Use cashier review to reject or change a pending guest order");
-  // Invoices already voided (for example the one an earlier item void replaced) are history.
+  if (sourceBill && ["SPLIT", "MERGED"].includes(sourceBill.status))
+    throw new Error(
+      sourceBill.status === "SPLIT"
+        ? "This invoice was split; void it from one of its open parts"
+        : "This invoice was merged into another; void the merged invoice",
+    );
+  // Only invoices still in force count. Void ones (such as one an earlier item void replaced),
+  // and the originals of a split or a merge, are history.
   const bills = state.bills.filter(
-    (bill) => bill.status !== "VOID" && bill.orderIds.some((id) => orderIds.includes(id)),
+    (bill) =>
+      !["VOID", "SPLIT", "MERGED"].includes(bill.status) &&
+      bill.orderIds.some((id) => orderIds.includes(id)),
   );
-  if (sourceBill && bills.some((bill) => bill.id !== sourceBill.id))
+  const activeLineIds = orders.flatMap((order) =>
+    order!.lines.filter((line) => line.productionStatus !== "CANCELLED").map((line) => line.id),
+  );
+  const wholeOrder =
+    input.lineIds === undefined ||
+    (Array.isArray(input.lineIds) && activeLineIds.every((id) => input.lineIds!.includes(id)));
+  const splitParent = bills.find((bill) => bill.splitFromBillId)?.splitFromBillId;
+  const splitParts = splitParent
+    ? bills.every((bill) => bill.splitFromBillId === splitParent)
+    : false;
+  if (splitParent && !splitParts)
+    throw new Error(
+      "This order's invoices were split and changed again; use the authorized invoice correction workflow",
+    );
+  // Voiding a split bill voids the whole table: every open part, and the order. Each part holds
+  // all the items, so voiding single items from one part would not say which guest's share drops.
+  if (splitParts && !wholeOrder)
+    throw new Error(
+      "This bill is split. Merge its parts back into one invoice first, then void the items",
+    );
+  if (sourceBill && !splitParts && bills.some((bill) => bill.id !== sourceBill.id))
     throw new Error(
       "This order has multiple invoices; use the authorized invoice correction workflow",
     );
-  if (
-    bills.some(
-      (bill) =>
-        bill.splitFromBillId ||
-        bill.sourceBillIds?.length ||
-        ["SPLIT", "MERGED"].includes(bill.status),
-    )
-  )
-    throw new Error("Split or merged invoices require an authorized invoice correction");
   if (
     bills.some(
       (bill) => bill.paid > 0 || bill.paymentStatus !== "UNPAID" || bill.status === "VOID",

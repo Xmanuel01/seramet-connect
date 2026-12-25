@@ -140,7 +140,10 @@ async function bill(orderId: string) {
   const order = state.orders.find((row) => row.id === orderId)!;
   const next = await run(cashier, "requestBillWithDraft", {
     orderId,
-    draft: draft(order.channel, order.lines, order.customer),
+    draft: {
+      ...draft(order.channel, order.lines, order.customer),
+      ...(order.table ? { table: order.table } : {}),
+    },
   });
   return next.bills.find((row) => row.orderIds.includes(orderId))!;
 }
@@ -699,5 +702,203 @@ describe("voids, split bills, merged bills and late-night sales", () => {
     const morning = await placeOrder("TAKEAWAY", [line("Pilau", 800, 1)]);
     state = await repo.loadState(tenantId);
     expect(state.orders.find((row) => row.id === morning.id)!.businessDate).toBe("2026-12-15");
+  });
+});
+
+describe("tables, split bills put back together, voids and an old drawer", () => {
+  async function openDrawerAt(stampIso?: string) {
+    if (stampIso) vi.setSystemTime(new Date(stampIso));
+    return run(cashier, "openPaymentDrawer", {
+      input: {
+        tenantId,
+        branchId,
+        employeeId: cashier.id,
+        openingFloatMinor: 10_000,
+        currency: "KES",
+        deviceId: `${branchId}-POS`,
+        actor: cashier.name,
+      },
+    });
+  }
+  async function tableOrder(table: string, lines: ReturnType<typeof line>[]) {
+    const before = (await repo.loadState(tenantId)).orders.map((order) => order.id);
+    const state = await run(cashier, "upsertAndSendKitchen", {
+      draft: { ...draft("DINE_IN", lines, `Table ${table}`), table },
+    });
+    const order = state.orders.find((row) => !before.includes(row.id))!;
+    await cook(order.id);
+    return order;
+  }
+  const busyTables = (state: TransactionState) =>
+    [
+      ...new Set(
+        state.orders
+          .filter(
+            (order) =>
+              order.table &&
+              !order.tableReleasedAt &&
+              !["CANCELLED", "PAID", "REFUNDED"].includes(order.status),
+          )
+          .map((order) => order.table),
+      ),
+    ].sort();
+
+  it("puts a split bill back together, takes payment, and frees the table", async () => {
+    await openDrawerAt();
+    const order = await tableOrder("T05", [line("Pilau", 800, 2), line("Chips Masala", 350, 1)]);
+    const invoice = await bill(order.id);
+    let state = await run(cashier, "splitBill", {
+      billId: invoice.id,
+      splits: [
+        { label: "Person 1", amount: 1000 },
+        { label: "Person 2", amount: 600 },
+        { label: "Person 3", amount: invoice.total - 1600 },
+      ],
+    });
+    const parts = state.bills.filter((row) => row.splitFromBillId === invoice.id);
+    // Each part carries every item, so merging them back used to fail on repeated items.
+    state = await run(cashier, "mergeBills", {
+      billIds: parts.map((row) => row.id),
+      reason: "Guests paying together after all",
+    });
+    const merged = state.bills.find((row) => row.sourceBillIds?.includes(parts[0]!.id))!;
+    expect(merged).toMatchObject({ status: "OPEN", total: invoice.total });
+    expect(merged.lines.map((row) => row.id).sort()).toEqual(
+      invoice.lines.map((row) => row.id).sort(),
+    );
+    expect(busyTables(state)).toEqual(["T05"]);
+    state = await settle(merged.id, "cash", merged.total);
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
+    // Paying the bill in full frees the table on its own.
+    expect(busyTables(state)).toEqual([]);
+  });
+
+  it("explains why a split bill with a payment on one part can't be merged", async () => {
+    await openDrawerAt();
+    const order = await tableOrder("T06", [line("Pilau", 800, 1)]);
+    const invoice = await bill(order.id);
+    let state = await run(cashier, "splitBill", {
+      billId: invoice.id,
+      splits: [
+        { label: "A", amount: 400 },
+        { label: "B", amount: 400 },
+      ],
+    });
+    const [first, second] = state.bills.filter((row) => row.splitFromBillId === invoice.id);
+    state = await settle(first!.id, "cash", 400);
+    await expect(
+      run(cashier, "mergeBills", { billIds: [first!.id, second!.id], reason: "Together" }),
+    ).rejects.toThrow(/already has a payment/);
+    // The table stays busy until the last part is paid, then frees itself.
+    expect(busyTables(state)).toEqual(["T06"]);
+    state = await settle(second!.id, "cash", 400);
+    expect(busyTables(state)).toEqual([]);
+  });
+
+  it("voids a split bill as a whole, and refuses single items until it is merged back", async () => {
+    await openDrawerAt();
+    const order = await tableOrder("T07", [line("Pilau", 800, 1), line("Soda", 100, 2, "BAR")]);
+    const invoice = await bill(order.id);
+    let state = await run(cashier, "splitBill", {
+      billId: invoice.id,
+      splits: [
+        { label: "A", amount: 500 },
+        { label: "B", amount: invoice.total - 500 },
+      ],
+    });
+    const parts = state.bills.filter((row) => row.splitFromBillId === invoice.id);
+    await expect(
+      run(supervisor, "voidOrder", {
+        invoiceId: parts[0]!.id,
+        lineIds: [order.lines.find((row) => row.name === "Soda")!.id],
+        reason: "Sodas never came",
+      }),
+    ).rejects.toThrow(/Merge its parts back/);
+    state = await run(supervisor, "voidOrder", { invoiceId: parts[0]!.id, reason: "Guests left" });
+    for (const part of parts)
+      expect(state.bills.find((row) => row.id === part.id)!.status).toBe("VOID");
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("CANCELLED");
+    expect(busyTables(state)).toEqual([]);
+  });
+
+  it("voids one table's items from a merged bill and reissues it for the rest", async () => {
+    await openDrawerAt();
+    const a = await tableOrder("T08", [line("Pilau", 800, 1)]);
+    const b = await tableOrder("T09", [line("Chips Masala", 350, 2)]);
+    const [billA, billB] = [await bill(a.id), await bill(b.id)];
+    let state = await run(cashier, "mergeBills", {
+      billIds: [billA.id, billB.id],
+      reason: "One bill for both tables",
+    });
+    const merged = state.bills.find((row) => row.sourceBillIds?.includes(billA.id))!;
+    state = await run(supervisor, "voidOrder", {
+      invoiceId: merged.id,
+      lineIds: [b.lines[0]!.id],
+      reason: "Chips sent back",
+    });
+    expect(state.bills.find((row) => row.id === merged.id)!.status).toBe("VOID");
+    const corrected = state.bills.find((row) => row.replacesBillId === merged.id)!;
+    expect(corrected).toMatchObject({ status: "OPEN", total: 800 });
+    expect(state.orders.find((row) => row.id === b.id)!.status).toBe("CANCELLED");
+    state = await settle(corrected.id, "cash", 800);
+    expect(state.orders.find((row) => row.id === a.id)!.status).toBe("PAID");
+  });
+
+  it("clears a table by hand without touching its unpaid bill", async () => {
+    await openDrawerAt();
+    const order = await tableOrder("T01", [line("Pilau", 800, 1)]);
+    const invoice = await bill(order.id);
+    await expect(run(cashier, "clearTable", { table: "T01", reason: "" })).rejects.toThrow(
+      /reason/,
+    );
+    let state = await run(cashier, "clearTable", { table: "T01", reason: "Guests have left" });
+    expect(busyTables(state)).toEqual([]);
+    const after = state.orders.find((row) => row.id === order.id)!;
+    expect(after).toMatchObject({
+      status: "BILL_REQUESTED",
+      tableRelease: { reason: "Guests have left" },
+    });
+    expect(state.bills.find((row) => row.id === invoice.id)).toMatchObject({
+      status: "OPEN",
+      paid: 0,
+      total: invoice.total,
+    });
+    await expect(run(cashier, "clearTable", { table: "T01", reason: "Again" })).rejects.toThrow(
+      /no open orders/,
+    );
+    // The bill can still be paid after the table is free.
+    state = await settle(invoice.id, "cash", invoice.total);
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
+  });
+
+  it("lets a supervisor end a drawer left open from an earlier day, then close today", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await openDrawerAt("2026-12-15T16:20:00.000Z");
+    vi.setSystemTime(new Date("2026-12-24T08:20:00.000Z"));
+    const order = await placeOrder("TAKEAWAY", [line("Pilau", 800, 1)]);
+    await cook(order.id);
+    const invoice = await bill(order.id);
+    let state = await settle(invoice.id, "cash", invoice.total);
+    const drawer = drawerOf(state);
+    await expect(
+      run(supervisor, "closeBusinessDay", {
+        businessDate: "2026-12-24",
+        drawerCounts: [],
+        confirmed: true,
+      }),
+    ).rejects.toThrow(/opened on 2026-12-15, is still open/);
+    state = await run(supervisor, "closeCashierShift", {
+      drawerSessionId: drawer.id,
+      countedByCurrency: { KES: drawer.expectedCashMinor },
+    });
+    expect(drawerOf(state).status).toBe("CLOSED");
+    state = await run(supervisor, "closeBusinessDay", {
+      businessDate: "2026-12-24",
+      drawerCounts: [],
+      confirmed: true,
+    });
+    expect(
+      state.paymentOperations!.dayCloses.find((row) => row.businessDate === "2026-12-24")!.status,
+    ).toBe("CLOSED");
   });
 });

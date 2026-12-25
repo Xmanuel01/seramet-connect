@@ -105,6 +105,9 @@ export type TransactionOrder = {
   branchId?: string;
   branch: string;
   table?: string;
+  /** Set when staff free the table by hand; the order and its invoice are left as they are. */
+  tableReleasedAt?: string;
+  tableRelease?: { by: string; reason: string };
   customer: string;
   customerId?: string;
   customerCode?: string;
@@ -3549,15 +3552,26 @@ export const TransactionEngine = {
     if (bills.length !== billIds.length || bills.length < 2) {
       throw new Error("Every invoice selected for merge must exist");
     }
-    if (bills.some((bill) => bill.paymentStatus !== "UNPAID" || bill.status !== "OPEN")) {
-      throw new Error("Only open unpaid invoices can be merged");
+    const blocked = bills.find((bill) => bill.paymentStatus !== "UNPAID" || bill.status !== "OPEN");
+    if (blocked) {
+      throw new Error(
+        blocked.paid > 0 || ["PARTIAL", "PAID"].includes(blocked.paymentStatus)
+          ? `Invoice ${blocked.id} already has a payment, so it can't be merged. Take the rest as payments on each invoice instead`
+          : blocked.status === "PENDING"
+            ? `Invoice ${blocked.id} is waiting for a payment to confirm. Finish or cancel that payment, then merge`
+            : `Only open unpaid invoices can be merged; ${blocked.id} is ${blocked.status.toLowerCase()}`,
+      );
     }
     const tenantIds = new Set(bills.map((bill) => bill.tenantId ?? next.tenantId));
     const branchIds = new Set(bills.map((bill) => bill.branchId ?? bill.branch));
     if (tenantIds.size !== 1 || branchIds.size !== 1) {
       throw new Error("Invoices from different tenants or branches cannot be merged");
     }
-    const allLines = bills.flatMap((bill) => bill.lines);
+    // Parts of one split bill each carry the original lines, so merging them back must list each
+    // line once (the invoice line rows are keyed by line id, and a repeat was refused).
+    const allLines = [
+      ...new Map(bills.flatMap((bill) => bill.lines).map((line) => [line.id, line])).values(),
+    ];
     const firstBill = bills[0]!;
     const customerIds = [...new Set(bills.map((bill) => bill.customerId).filter(Boolean))];
     const customerCodes = [...new Set(bills.map((bill) => bill.customerCode).filter(Boolean))];
