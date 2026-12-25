@@ -341,13 +341,14 @@ export function invoiceRich(
   const named = Boolean(input.business.payTo?.length);
   const details: RichBlock[] = [
     ...(till && !named
-      ? [text([raw("payText", "Till No. "), run("payText", till)], { pad: 3 })]
+      ? [text([raw("payHead", "Till No. "), run("payHead", till)], { pad: 3 })]
       : []),
     ...(paybill && !named ? [field("Paybill", paybill, "payText", "payText")] : []),
     ...(paybill && !named && clean(input.mpesa?.account)
       ? [field("Account", clean(input.mpesa?.account), "payText", "payText")]
       : []),
-    field("Amount", `${currency} ${money(balance)}`, "payText", "payText"),
+    // The till and the amount to pay print bold, as on text-mode printers.
+    field("Amount", `${currency} ${money(balance)}`, "payHead", "payHead"),
   ];
   const pay: RichBlock[] =
     (till || paybill) && balance > 0
@@ -431,7 +432,7 @@ function paymentBlocks(
     blocks.push(field("Method", clean(payment.method), "payText", "payText"));
     if (clean(payment.reference))
       blocks.push(field("Reference", clean(payment.reference), "payText", "payText"));
-    blocks.push(field("Amount Paid", `${currency} ${money(payment.amount)}`, "payText", "payText"));
+    blocks.push(field("Amount Paid", `${currency} ${money(payment.amount)}`, "payHead", "payHead"));
   });
   if (change) blocks.push(field("Change", `${currency} ${money(change)}`, "payText", "payText"));
   if (balance > 0)

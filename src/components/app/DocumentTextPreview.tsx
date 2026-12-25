@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { solidRules } from "../../../printing-core/solid-rules.mjs";
 import {
   renderRichDocument,
@@ -6,6 +6,7 @@ import {
   type RichDocument,
   type RichLogo,
 } from "../../../printing-core/rich-render.mjs";
+import { prepareReceiptLogo } from "../../../printing-core/receipt-logo.mjs";
 
 const PREVIEW_DOTS = { "80mm": 576, "58mm": 384 } as const;
 
@@ -22,11 +23,16 @@ export function RichDocumentPreview({
   logo?: RichLogo;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  // The logo as the server sends it to the printer for this paper.
+  const printed = useMemo(
+    () => (logo ? prepareReceiptLogo(logo, document.paper) : undefined),
+    [logo, document.paper],
+  );
   useEffect(() => {
     const element = canvas.current;
     const context = element?.getContext("2d");
     if (!element || !context) return;
-    const bitmap = renderRichDocument(withLogo(document, logo), PREVIEW_DOTS[document.paper]);
+    const bitmap = renderRichDocument(withLogo(document, printed), PREVIEW_DOTS[document.paper]);
     element.width = bitmap.width;
     element.height = bitmap.height;
     const image = context.createImageData(bitmap.width, bitmap.height);
@@ -39,7 +45,7 @@ export function RichDocumentPreview({
         image.data[i + 3] = 255;
       }
     context.putImageData(image, 0, 0);
-  }, [document, logo]);
+  }, [document, printed]);
   return (
     <div className="min-w-0 w-full" data-testid="document-preview">
       <canvas

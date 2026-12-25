@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   convertRgbaToMonochrome,
+  cropToImage,
   hasDarkLogoBackground,
   invertPrintableLogo,
 } from "./receipt-logo";
@@ -74,5 +75,31 @@ describe("receipt logo ink polarity", () => {
   it("keeps unused bits white on each row of a non-byte-aligned image", () => {
     const fixed = invertPrintableLogo({ width: 9, height: 2, data: btoa("\0\0\0\0") });
     expect([...atob(fixed.data)].map((value) => value.charCodeAt(0))).toEqual([255, 128, 255, 128]);
+  });
+  it("sees a dark background through the light rim that scaling blends in", () => {
+    const data = logo(25, 220, 32, 32);
+    // The outermost dots blend with the white canvas when the picture is scaled.
+    for (let i = 0; i < 32; i++)
+      for (const at of [i, 31 * 32 + i, i * 32, i * 32 + 31])
+        data.set([200, 200, 200, 255], at * 4);
+    expect(hasDarkLogoBackground(data, 32, 32)).toBe(true);
+    const result = convertRgbaToMonochrome(data, 32, 32);
+    // Inverted, the rim would print as lines down every side; it stays white.
+    for (let i = 0; i < 32; i++) {
+      expect(result.pixels[i * 32]).toBe(0);
+      expect(result.pixels[i * 32 + 31]).toBe(0);
+      expect(result.pixels[i]).toBe(0);
+    }
+  });
+  it("maps the artwork found on the working copy back to the picture, with a dot to spare", () => {
+    expect(
+      cropToImage({ left: 100, top: 50, width: 200, height: 100 }, 1200, 600, 2400, 1200),
+    ).toEqual({ left: 198, top: 98, width: 404, height: 204 });
+    expect(cropToImage({ left: 0, top: 0, width: 10, height: 10 }, 10, 10, 10, 10)).toEqual({
+      left: 0,
+      top: 0,
+      width: 10,
+      height: 10,
+    });
   });
 });

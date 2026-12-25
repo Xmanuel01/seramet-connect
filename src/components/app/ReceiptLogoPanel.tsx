@@ -12,6 +12,7 @@ import {
   toPrintableLogo,
   type PrintableReceiptLogo,
 } from "@/lib/receipt-logo";
+import { prepareReceiptLogo } from "../../../printing-core/receipt-logo.mjs";
 import { Btn, InfoTip, Panel, PanelHead, Status } from "@/components/app/ui";
 
 type Scope = "COMPANY" | "BRANCH";
@@ -84,8 +85,13 @@ export function ReceiptLogoPanel({
     );
   }, [inUse, onInUseChange]);
   const inUseLabel = saved.branch ? `${branch} logo` : saved.company ? "Company logo" : "No logo";
-  const inUseImage = useMemo(() => (inUse ? printableLogoToDataUrl(inUse) : ""), [inUse]);
-  const draftImage = useMemo(() => (draft ? printableLogoToDataUrl(draft.logo) : ""), [draft]);
+  // Shown as the printer gets it: edge lines and blank margins trimmed, strokes thickened.
+  const asPrinted = (logo: PrintableReceiptLogo) => {
+    const printed = prepareReceiptLogo(logo, "80mm");
+    return printed ? printableLogoToDataUrl(printed) : "";
+  };
+  const inUseImage = useMemo(() => (inUse ? asPrinted(inUse) : ""), [inUse]);
+  const draftImage = useMemo(() => (draft ? asPrinted(draft.logo) : ""), [draft]);
 
   const choose = async (event: ChangeEvent<HTMLInputElement>, scope: Scope) => {
     const file = event.target.files?.[0];
