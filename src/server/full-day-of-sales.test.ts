@@ -11,6 +11,7 @@ import {
 } from "@/server/database/sqlite-test-adapter";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import { businessDateForTimestamp } from "@/lib/business-date";
+import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { tradingHours } from "@/finance/end-of-day";
 import { endOfDay } from "./end-of-day";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -900,5 +901,146 @@ describe("tables, split bills put back together, voids and an old drawer", () =>
     expect(
       state.paymentOperations!.dayCloses.find((row) => row.businessDate === "2026-12-24")!.status,
     ).toBe("CLOSED");
+  });
+});
+
+describe("splitting a bill by item, evenly and by amount", () => {
+  async function openDrawer() {
+    return run(cashier, "openPaymentDrawer", {
+      input: {
+        tenantId,
+        branchId,
+        employeeId: cashier.id,
+        openingFloatMinor: 10_000,
+        currency: "KES",
+        deviceId: `${branchId}-POS`,
+        actor: cashier.name,
+      },
+    });
+  }
+  async function tableBill(lines: ReturnType<typeof line>[]) {
+    const before = (await repo.loadState(tenantId)).orders.map((order) => order.id);
+    const state = await run(cashier, "upsertAndSendKitchen", {
+      draft: { ...draft("DINE_IN", lines, "Table T05"), table: "T05" },
+    });
+    const order = state.orders.find((row) => !before.includes(row.id))!;
+    await cook(order.id);
+    return { order, invoice: await bill(order.id) };
+  }
+
+  it("gives each person their own items, takes payment from each, and closes the day", async () => {
+    await openDrawer();
+    const { order, invoice } = await tableBill([
+      line("Pilau", 800, 1),
+      line("Chips Masala", 350, 2),
+      line("Soda", 100, 3, "BAR"),
+    ]);
+    const id = (name: string) => invoice.lines.find((row) => row.name === name)!.id;
+    let state = await run(cashier, "splitBill", {
+      billId: invoice.id,
+      splits: [
+        // The amounts the till sends are ignored for an item split; the items decide.
+        { label: "Amina", amount: 1, lineIds: [id("Pilau"), id("Soda")] },
+        { label: "Brian", amount: 1, lineIds: [id("Chips Masala")] },
+      ],
+    });
+    const parts = state.bills.filter((row) => row.splitFromBillId === invoice.id);
+    const amina = parts.find((row) => row.customer === "Amina")!;
+    const brian = parts.find((row) => row.customer === "Brian")!;
+    expect(amina).toMatchObject({ total: 1100, splitMethod: "ITEM" });
+    expect(brian).toMatchObject({ total: 700, splitMethod: "ITEM" });
+    expect(amina.lines.map((row) => row.name).sort()).toEqual(["Pilau", "Soda"]);
+    expect(brian.lines.map((row) => row.name)).toEqual(["Chips Masala"]);
+
+    state = await settle(amina.id, "mpesa", amina.total, "QHT4K2LM9W");
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PARTIALLY_PAID");
+    state = await settle(brian.id, "cash", brian.total);
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
+
+    const drawer = drawerOf(state);
+    state = await run(supervisor, "closeBusinessDay", {
+      businessDate,
+      drawerCounts: [
+        { drawerSessionId: drawer.id, countedByCurrency: { KES: drawer.expectedCashMinor } },
+      ],
+      confirmed: true,
+    });
+    const day = state.paymentOperations!.dayCloses.find((row) => row.status === "CLOSED")!;
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: 180_000,
+      collectedMinor: 180_000,
+      cashVarianceMinor: 0,
+    });
+  });
+
+  it("refuses an item split that leaves an item out or gives one twice", async () => {
+    await openDrawer();
+    const { invoice } = await tableBill([line("Pilau", 800, 1), line("Soda", 100, 1, "BAR")]);
+    const [pilau, soda] = invoice.lines.map((row) => row.id);
+    await expect(
+      run(cashier, "splitBill", {
+        billId: invoice.id,
+        splits: [
+          { label: "A", amount: 1, lineIds: [pilau] },
+          { label: "B", amount: 1, lineIds: [pilau] },
+        ],
+      }),
+    ).rejects.toThrow(/exactly one person/);
+    await expect(
+      run(cashier, "splitBill", {
+        billId: invoice.id,
+        splits: [
+          { label: "A", amount: 1, lineIds: [soda] },
+          { label: "B", amount: 1, lineIds: [] },
+        ],
+      }),
+    ).rejects.toThrow(/exactly one person/);
+  });
+
+  it("splits evenly, puts the parts back together, and splits again by item", async () => {
+    await openDrawer();
+    const { order, invoice } = await tableBill([
+      line("Pilau", 800, 1),
+      line("Chips Masala", 350, 1),
+    ]);
+    // 1,150 between three people: 383.34, 383.33 and 383.33.
+    let state = await run(cashier, "splitBill", {
+      billId: invoice.id,
+      splits: [
+        { label: "A", amount: 383.34 },
+        { label: "B", amount: 383.33 },
+        { label: "C", amount: 383.33 },
+      ],
+    });
+    const even = state.bills.filter((row) => row.splitFromBillId === invoice.id);
+    expect(even.map((row) => row.splitMethod)).toEqual(["EQUAL", "EQUAL", "EQUAL"]);
+    // A share of the bill prints as one line, not every item at a smaller total.
+    const printedShare = billingRecordToPrintOrder(even[0]!, [], state.orders);
+    expect(printedShare.lines).toHaveLength(1);
+    expect(printedShare.lines[0]!.name).toMatch(/^Share of INV-/);
+    state = await run(cashier, "mergeBills", {
+      billIds: even.map((row) => row.id),
+      reason: "Paying by item instead",
+    });
+    const merged = state.bills.find((row) => row.sourceBillIds?.includes(even[0]!.id))!;
+    expect(merged).toMatchObject({ total: 1150, status: "OPEN" });
+    state = await run(cashier, "splitBill", {
+      billId: merged.id,
+      splits: [
+        { label: "A", amount: 1, lineIds: [merged.lines.find((row) => row.name === "Pilau")!.id] },
+        {
+          label: "B",
+          amount: 1,
+          lineIds: [merged.lines.find((row) => row.name === "Chips Masala")!.id],
+        },
+      ],
+    });
+    const byItem = state.bills.filter((row) => row.splitFromBillId === merged.id);
+    expect(byItem.map((row) => row.total).sort((a, b) => a - b)).toEqual([350, 800]);
+    expect(
+      byItem.map((row) => billingRecordToPrintOrder(row, [], state.orders).lines[0]!.name).sort(),
+    ).toEqual(["Chips Masala", "Pilau"]);
+    for (const part of byItem) state = await settle(part.id, "cash", part.total);
+    expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
   });
 });

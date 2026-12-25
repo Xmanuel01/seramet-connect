@@ -300,7 +300,9 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     const remainder = sumMinor([value, -assigned, -house]);
     if (remainder)
       add(tenders, provider ? "Marketplace receivable" : "Unallocated difference", remainder);
-    if (b.splitFromBillId && b.splitMethod === "CUSTOM") add(splitTotals, b.splitFromBillId, value);
+    // Parts split by amount (evenly or not) share the parent's items; parts split by item
+    // carry only their own items and count like any bill.
+    if (b.splitFromBillId && b.splitMethod !== "ITEM") add(splitTotals, b.splitFromBillId, value);
     else lines(b);
   }
   // Amount splits copy all parent lines, not a quantity share.

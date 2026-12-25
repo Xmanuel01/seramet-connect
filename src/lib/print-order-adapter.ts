@@ -8,6 +8,7 @@ import type {
 import type { OrderForPrint, ProductionStation } from "@/lib/seramet-print-service";
 import type { InvoiceComponents } from "@/payments/invoice-components";
 import { majorFromMinor } from "@/payments/money";
+import { invoiceDisplayName } from "@/lib/invoice-split";
 import { DEVELOPMENT_TENANT_FALLBACK } from "@/platform/pilot-defaults";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
@@ -35,6 +36,39 @@ function printedSubtotal(components: InvoiceComponents | undefined, subtotal: nu
       : {}),
     ...(components.discountsMinor ? { discount: major(components.discountsMinor) } : {}),
   };
+}
+
+/**
+ * A part of a bill split by amount holds the whole table's items but only a share of the money,
+ * so it prints as one share line rather than items that don't add up to its total.
+ */
+function printLines(bill: BillingRecord | undefined, lines: BillingRecord["lines"]) {
+  if (bill?.splitFromBillId && bill.splitMethod !== "ITEM")
+    return [
+      {
+        id: `${bill.id}-share`,
+        name: `Share of ${invoiceDisplayName(bill.splitFromBillId)} (${bill.customer})`,
+        category: "Bill share",
+        quantity: 1,
+        // Matches the printed subtotal, which shows gross sales before tax and charges.
+        unitPrice: bill.financialComponents
+          ? majorFromMinor(
+              bill.financialComponents.grossSalesMinor,
+              bill.financialComponents.currency,
+            )
+          : bill.subtotal,
+        productionStation: productionStation(),
+      },
+    ];
+  return lines.map((line) => ({
+    id: line.id,
+    name: line.name,
+    category: line.category,
+    quantity: line.quantity,
+    unitPrice: line.unitPrice,
+    productionStation: productionStation(line.productionStation),
+    ...(line.itemNote ? { itemNote: line.itemNote } : {}),
+  }));
 }
 
 function orderTypeFromBilling(row: BillingRecord, orders: TransactionOrder[] = []) {
@@ -95,15 +129,7 @@ export function billingRecordToPrintOrder(
       amount: payment.amount,
       reference: payment.reference,
     })),
-    lines: row.lines.map((line) => ({
-      id: line.id,
-      name: line.name,
-      category: line.category,
-      quantity: line.quantity,
-      unitPrice: line.unitPrice,
-      productionStation: productionStation(line.productionStation),
-      ...(line.itemNote ? { itemNote: line.itemNote } : {}),
-    })),
+    lines: printLines(row, row.lines),
     ...printedSubtotal(row.financialComponents, row.subtotal),
     tax: row.tax,
     total: row.total,
@@ -177,15 +203,7 @@ export function receiptRecordToPrintOrder(
       amount: payment.amount,
       reference: payment.reference,
     })),
-    lines: sourceLines.map((line) => ({
-      id: line.id,
-      name: line.name,
-      category: line.category,
-      quantity: line.quantity,
-      unitPrice: line.unitPrice,
-      productionStation: productionStation(line.productionStation),
-      ...(line.itemNote ? { itemNote: line.itemNote } : {}),
-    })),
+    lines: printLines(bill, sourceLines),
     ...printedSubtotal(bill?.financialComponents ?? order?.financialComponents, subtotal),
     tax,
     total: receipt.total,
