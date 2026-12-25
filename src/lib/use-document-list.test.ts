@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { documentQueryOptions, mergeDocuments, refreshDocumentScope } from "./use-document-list";
+import {
+  documentQueryOptions,
+  mergeDocuments,
+  recentDocumentWindow,
+  refreshDocumentScope,
+} from "./use-document-list";
 
 describe("merging server and till documents", () => {
   it("keeps every record once, preferring the till's copy", () => {
@@ -167,5 +172,50 @@ describe("scoped live document refresh", () => {
       stop();
       client.clear();
     }
+  });
+});
+
+describe("all dates", () => {
+  it("covers the last 90 business days, ending today", () => {
+    expect(recentDocumentWindow("2026-12-25")).toEqual({ from: "2026-09-27", to: "2026-12-25" });
+    expect(recentDocumentWindow("2026-03-01", 2)).toEqual({ from: "2026-02-28", to: "2026-03-01" });
+  });
+
+  it("asks the server for the whole range, not just today", async () => {
+    const fetchPage = vi.fn(async (_path: string) => ({ rows: [], hasMore: false }));
+    const window = recentDocumentWindow("2026-12-25");
+    const observer = new QueryObserver(
+      new QueryClient(),
+      documentQueryOptions(
+        {
+          tenantId: "t",
+          userId: "u",
+          branchId: "ngong",
+          kind: "invoices",
+          date: window.from,
+          to: window.to,
+          status: "all",
+        },
+        fetchPage,
+      ),
+    );
+    await new Promise<void>((resolve) => {
+      const stop = observer.subscribe((result) => {
+        if (result.isSuccess) {
+          stop();
+          resolve();
+        }
+      });
+    });
+    const url = new URL(fetchPage.mock.calls[0]![0], "https://pos.example");
+    expect(url.searchParams.get("from")).toBe("2026-09-27");
+    expect(url.searchParams.get("to")).toBe("2026-12-25");
+  });
+
+  it("keeps a range apart from a single day", () => {
+    const base = { tenantId: "t", userId: "u", branchId: "b", kind: "invoices" as const };
+    const day = documentQueryOptions({ ...base, date: "2026-12-25" }).queryKey;
+    const range = documentQueryOptions({ ...base, date: "2026-09-27", to: "2026-12-25" }).queryKey;
+    expect(JSON.stringify(day)).not.toBe(JSON.stringify(range));
   });
 });

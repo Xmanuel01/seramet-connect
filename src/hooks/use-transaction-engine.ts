@@ -1249,7 +1249,7 @@ export function useTransactionEngine() {
     }) => {
       if (executionModeNow !== "CLOUD_ONLY")
         throw new UserFacingError(
-          "On this till a supervisor approves from Payment Control, signed in as themselves.",
+          "On this till, someone who can approve pay-outs does it from Payment Control, signed in as themselves.",
         );
       const requestScope = scopeKey;
       const send = (expectedRevision: number) =>
@@ -1285,7 +1285,7 @@ export function useTransactionEngine() {
       if (!response.ok || !body.state) {
         throw new UserFacingError(
           response.status === 401
-            ? "Supervisor code or PIN is incorrect."
+            ? "Approver code or PIN is incorrect."
             : response.status === 429
               ? "Too many tries. Wait a few minutes, or approve from Payment Control."
               : response.status === 403
