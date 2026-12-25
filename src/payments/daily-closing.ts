@@ -618,12 +618,22 @@ export function closeBusinessDay(
         throw new DailyClosingError("Finalized cash variance requires an explanation");
     }
   }
-  if (
-    next.paymentOperations!.drawerSessions.some(
-      (d) => d.branchId === actor.branchId && ["OPEN", "REVIEW_REQUIRED"].includes(d.status),
-    )
-  )
-    throw new DailyClosingError("Another active cashier session must be resolved before closing");
+  const stillActive = next.paymentOperations!.drawerSessions.find(
+    (d) => d.branchId === actor.branchId && ["OPEN", "REVIEW_REQUIRED"].includes(d.status),
+  );
+  if (stillActive)
+    throw new DailyClosingError(
+      stillActive.status === "OPEN"
+        ? `Drawer ${stillActive.id}, opened on ${
+            stillActive.businessDate ??
+            businessDateForTimestamp(
+              stillActive.openedAt,
+              accounting.timeZone,
+              accounting.businessDayCutoffMinutes,
+            )
+          }, is still open. A supervisor must count and end it on Period Close before this day can close`
+        : `Drawer ${stillActive.id} is waiting for a supervisor to approve its count before this day can close`,
+    );
   const readiness = financialCloseReadiness(next, {
     tenantId: actor.tenantId,
     branchId: actor.branchId,

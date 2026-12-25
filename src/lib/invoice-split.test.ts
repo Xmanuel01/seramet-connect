@@ -65,3 +65,19 @@ describe("custom invoice allocations", () => {
     expect(invoiceDisplayName(id)).toBe(expected);
   });
 });
+
+describe("even and by-item split previews", () => {
+  it("shares the total evenly and gives the odd cents to the first people", async () => {
+    const { evenSplitMinor } = await import("./invoice-split");
+    expect(evenSplitMinor(115_000, 3)).toEqual([38_334, 38_333, 38_333]);
+  });
+  it("adds each person's items and leaves unassigned items to nobody", async () => {
+    const { itemSplitPreviewMinor } = await import("./invoice-split");
+    expect(itemSplitPreviewMinor(180_000, [80_000, 70_000, 30_000], [0, 1, 0], 2)).toEqual([
+      110_000, 70_000,
+    ]);
+    expect(itemSplitPreviewMinor(180_000, [80_000, 70_000, 30_000], [0, null, 0], 2)).toEqual([
+      110_000, 0,
+    ]);
+  });
+});

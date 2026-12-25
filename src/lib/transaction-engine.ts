@@ -105,6 +105,9 @@ export type TransactionOrder = {
   branchId?: string;
   branch: string;
   table?: string;
+  /** Set when staff free the table by hand; the order and its invoice are left as they are. */
+  tableReleasedAt?: string;
+  tableRelease?: { by: string; reason: string };
   customer: string;
   customerId?: string;
   customerCode?: string;
@@ -3549,15 +3552,26 @@ export const TransactionEngine = {
     if (bills.length !== billIds.length || bills.length < 2) {
       throw new Error("Every invoice selected for merge must exist");
     }
-    if (bills.some((bill) => bill.paymentStatus !== "UNPAID" || bill.status !== "OPEN")) {
-      throw new Error("Only open unpaid invoices can be merged");
+    const blocked = bills.find((bill) => bill.paymentStatus !== "UNPAID" || bill.status !== "OPEN");
+    if (blocked) {
+      throw new Error(
+        blocked.paid > 0 || ["PARTIAL", "PAID"].includes(blocked.paymentStatus)
+          ? `Invoice ${blocked.id} already has a payment, so it can't be merged. Take the rest as payments on each invoice instead`
+          : blocked.status === "PENDING"
+            ? `Invoice ${blocked.id} is waiting for a payment to confirm. Finish or cancel that payment, then merge`
+            : `Only open unpaid invoices can be merged; ${blocked.id} is ${blocked.status.toLowerCase()}`,
+      );
     }
     const tenantIds = new Set(bills.map((bill) => bill.tenantId ?? next.tenantId));
     const branchIds = new Set(bills.map((bill) => bill.branchId ?? bill.branch));
     if (tenantIds.size !== 1 || branchIds.size !== 1) {
       throw new Error("Invoices from different tenants or branches cannot be merged");
     }
-    const allLines = bills.flatMap((bill) => bill.lines);
+    // Parts of one split bill each carry the original lines, so merging them back must list each
+    // line once (the invoice line rows are keyed by line id, and a repeat was refused).
+    const allLines = [
+      ...new Map(bills.flatMap((bill) => bill.lines).map((line) => [line.id, line])).values(),
+    ];
     const firstBill = bills[0]!;
     const customerIds = [...new Set(bills.map((bill) => bill.customerId).filter(Boolean))];
     const customerCodes = [...new Set(bills.map((bill) => bill.customerCode).filter(Boolean))];
@@ -3648,24 +3662,71 @@ export const TransactionEngine = {
   splitBill(
     state: TransactionState,
     billId: string,
-    splits: { label: string; amount: number }[],
+    splits: { label: string; amount: number; lineIds?: string[] }[],
     user: string,
   ) {
     const next = clone(state);
     const bill = next.bills.find((item) => item.id === billId);
     if (!bill) throw new Error(`Invoice ${billId} was not found`);
     if (bill.paymentStatus !== "UNPAID" || bill.status !== "OPEN") {
-      throw new Error("Only an open unpaid invoice can be split");
+      throw new Error(
+        bill.status === "PENDING"
+          ? `Invoice ${bill.id} is waiting for a payment to confirm. Finish or cancel that payment, then split it`
+          : "Only an open unpaid invoice can be split",
+      );
     }
-    if (splits.length < 2 || splits.some((split) => !split.label.trim() || split.amount <= 0)) {
-      throw new Error("A split requires at least two positive, labelled allocations");
-    }
+    if (!Array.isArray(splits) || splits.length < 2)
+      throw new Error("A split needs at least two people");
+    if (splits.some((split) => typeof split.label !== "string" || !split.label.trim()))
+      throw new Error("Give every part of the split a name");
     const currency = configurationRepository.getTenant(
       bill.tenantId ?? next.tenantId!,
     ).defaultCurrency;
-    const splitAmounts = splits.map((split) => parseMajorAmount(split.amount, currency));
-    if (sumMinor(splitAmounts) !== parseMajorAmount(bill.total, currency))
-      throw new Error("Split allocations must equal the invoice total");
+    const totalMinor = parseMajorAmount(bill.total, currency);
+    // By item: each person takes whole items, and their share of tax, discounts and charges
+    // follows the items, so the server works out the amounts rather than trusting the till.
+    const byItem = splits.some((split) => split.lineIds !== undefined);
+    let splitAmounts: number[];
+    let partLines: TransactionLine[][] | undefined;
+    if (byItem) {
+      const billLineIds = bill.lines.map((line) => line.id);
+      const chosen = splits.flatMap((split) => split.lineIds ?? []);
+      if (
+        splits.some((split) => !Array.isArray(split.lineIds) || !split.lineIds.length) ||
+        new Set(chosen).size !== chosen.length ||
+        chosen.length !== billLineIds.length ||
+        chosen.some((lineId) => !billLineIds.includes(lineId))
+      )
+        throw new Error(
+          "Give every item on the bill to exactly one person, and each person at least one item",
+        );
+      const weights = bill.lines.map((line) =>
+        quantityCostMinor(
+          Math.round(line.quantity * QUANTITY_SCALE),
+          parseMajorAmount(line.unitPrice, currency),
+        ),
+      );
+      if (!weights.some((weight) => weight > 0))
+        throw new Error("A bill with no priced items can only be split by amount");
+      const perLine = allocateInvoiceMinor(totalMinor, weights);
+      partLines = splits.map((split) =>
+        bill.lines.filter((line) => split.lineIds!.includes(line.id)),
+      );
+      splitAmounts = splits.map((split) =>
+        sumMinor(
+          bill.lines.map((line, index) => (split.lineIds!.includes(line.id) ? perLine[index]! : 0)),
+        ),
+      );
+      if (splitAmounts.some((amount) => amount <= 0))
+        throw new Error("Every person's items must add up to more than zero");
+    } else {
+      if (splits.some((split) => !Number.isFinite(split.amount) || split.amount <= 0))
+        throw new Error("Every amount must be greater than zero");
+      splitAmounts = splits.map((split) => parseMajorAmount(split.amount, currency));
+      if (sumMinor(splitAmounts) !== totalMinor)
+        throw new Error("Split allocations must equal the invoice total");
+    }
+    const evenly = !byItem && Math.max(...splitAmounts) - Math.min(...splitAmounts) <= 1;
     bill.status = "SPLIT";
     const splitTaxes = allocateInvoiceMinor(parseMajorAmount(bill.tax, currency), splitAmounts);
     const components = bill.financialComponents
@@ -3681,12 +3742,15 @@ export const TransactionEngine = {
         ...bill,
         id: id("BILL", next, "bills"),
         splitFromBillId: bill.id,
-        splitMethod: "CUSTOM",
-        customer: split.label,
+        splitMethod: byItem ? "ITEM" : evenly ? "EQUAL" : "CUSTOM",
+        customer: split.label.trim(),
         status: "OPEN",
+        // An item split part lists only its own items. An amount split part keeps the whole
+        // order's items (so the parts can be merged back), and prints as a share of the bill.
+        lines: partLines ? partLines[index]! : bill.lines,
         subtotal,
         tax,
-        total: split.amount,
+        total: majorFromMinor(splitAmounts[index]!, currency),
         paid: 0,
         paymentStatus: "UNPAID",
         financialComponents: components?.[index],
@@ -3700,7 +3764,9 @@ export const TransactionEngine = {
       action: "Split bill",
       record: bill.id,
       before: `${bill.total}`,
-      after: splits.map((split) => `${split.label}:${split.amount}`).join(", "),
+      after: splits
+        .map((split, index) => `${split.label}:${majorFromMinor(splitAmounts[index]!, currency)}`)
+        .join(", "),
     });
     return next;
   },

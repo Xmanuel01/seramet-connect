@@ -1545,6 +1545,7 @@ function Invoices() {
           invoiceId={splitInvoice.id}
           total={splitInvoice.total}
           currency={currency}
+          lines={splitInvoice.lines}
           close={() => {
             if (scopeRef.current === scope)
               setSplitInvoice((current) => (current?.id === splitInvoice.id ? null : current));
