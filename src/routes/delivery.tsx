@@ -334,6 +334,31 @@ function DeliveryWorkspace() {
     row.orderRecord.branchId === branchId &&
     backendStatus === "synced" &&
     !actionLock.current;
+  // Why the next delivery step can't be taken yet, so a greyed-out button never goes unexplained.
+  const nextStepBlocker = (row: DeliveryTask) => {
+    if (isAllBranches) return "Switch to this delivery's branch to update it.";
+    if (row.orderRecord.branchId !== branchId)
+      return "Switch to this delivery's branch to update it.";
+    if (backendStatus !== "synced")
+      return "Waiting for this till to reconnect before delivery updates.";
+    if (["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) && row.riderCollected === 0) {
+      if (!availableRiders.some((rider) => rider.branch === row.branch))
+        return "No rider is clocked in at this branch today, so no rider can be assigned. The rider clocks in from Attendance on their own phone.";
+    }
+    if (row.rider === "Unassigned") return "Assign a rider first.";
+    if (row.deliveryState === "ASSIGNED" && row.status !== "Ready for pickup")
+      return "The kitchen hasn't marked this order ready yet, so it can't be picked up.";
+    return "";
+  };
+  const dispatchBlocker =
+    ownActive.length === 0
+      ? "No restaurant deliveries are waiting."
+      : availableRiders.length === 0
+        ? "No rider is clocked in today, so no rider can be assigned. The rider clocks in from Attendance on their own phone."
+        : dispatchQueue.length === 0
+          ? "No delivery is ready for a rider yet. The kitchen marks orders ready first."
+          : "";
+
   const assign = async (row: DeliveryTask, riderOverride?: string) => {
     if (
       !canDispatch ||
@@ -729,79 +754,86 @@ function DeliveryWorkspace() {
           </div>
         </dl>
         {currentTab !== "History" && canDispatch && (
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedRiders[row.orderId] ?? (row.rider === "Unassigned" ? "" : row.rider)}
-              onChange={(event) =>
-                setSelectedRiders((current) => ({
-                  ...current,
-                  [row.orderId]: event.target.value,
-                }))
-              }
-              className="h-9 rounded-md border border-border bg-card px-2 text-[12px]"
-            >
-              <option value="">Select rider</option>
-              {availableRiders
-                .filter((rider) => rider.branch === row.branch)
-                .map((rider) => (
-                  <option key={rider.id} value={rider.name}>
-                    {rider.name}
-                  </option>
-                ))}
-            </select>
-            <Btn
-              onClick={() => void assign(row)}
-              disabled={
-                busy ||
-                isAllBranches ||
-                row.orderRecord.branchId !== branchId ||
-                backendStatus !== "synced" ||
-                !["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) ||
-                row.riderCollected > 0 ||
-                !availableRiders.some((rider) => rider.branch === row.branch)
-              }
-            >
-              {row.rider === "Unassigned" ? "Assign rider" : "Reassign"}
-            </Btn>
-            <Btn
-              onClick={() => void move(row, "PICKED_UP")}
-              disabled={
-                busy ||
-                isAllBranches ||
-                row.orderRecord.branchId !== branchId ||
-                backendStatus !== "synced" ||
-                row.rider === "Unassigned" ||
-                row.deliveryState !== "ASSIGNED" ||
-                row.status !== "Ready for pickup"
-              }
-            >
-              Picked up
-            </Btn>
-            <Btn
-              onClick={() => void move(row, "OUT_FOR_DELIVERY")}
-              disabled={
-                busy ||
-                isAllBranches ||
-                row.orderRecord.branchId !== branchId ||
-                backendStatus !== "synced" ||
-                row.deliveryState !== "PICKED_UP"
-              }
-            >
-              Out for delivery
-            </Btn>
-            <Btn
-              variant="primary"
-              onClick={() => void move(row, "DELIVERED")}
-              disabled={
-                busy ||
-                isAllBranches ||
-                row.orderRecord.branchId !== branchId ||
-                backendStatus !== "synced" ||
-                row.deliveryState !== "OUT_FOR_DELIVERY"
-              }
-            >
-              Delivered
-            </Btn>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedRiders[row.orderId] ?? (row.rider === "Unassigned" ? "" : row.rider)}
+                onChange={(event) =>
+                  setSelectedRiders((current) => ({
+                    ...current,
+                    [row.orderId]: event.target.value,
+                  }))
+                }
+                className="h-9 rounded-md border border-border bg-card px-2 text-[12px]"
+              >
+                <option value="">Select rider</option>
+                {availableRiders
+                  .filter((rider) => rider.branch === row.branch)
+                  .map((rider) => (
+                    <option key={rider.id} value={rider.name}>
+                      {rider.name}
+                    </option>
+                  ))}
+              </select>
+              <Btn
+                onClick={() => void assign(row)}
+                disabled={
+                  busy ||
+                  isAllBranches ||
+                  row.orderRecord.branchId !== branchId ||
+                  backendStatus !== "synced" ||
+                  !["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) ||
+                  row.riderCollected > 0 ||
+                  !availableRiders.some((rider) => rider.branch === row.branch)
+                }
+              >
+                {row.rider === "Unassigned" ? "Assign rider" : "Reassign"}
+              </Btn>
+              <Btn
+                onClick={() => void move(row, "PICKED_UP")}
+                disabled={
+                  busy ||
+                  isAllBranches ||
+                  row.orderRecord.branchId !== branchId ||
+                  backendStatus !== "synced" ||
+                  row.rider === "Unassigned" ||
+                  row.deliveryState !== "ASSIGNED" ||
+                  row.status !== "Ready for pickup"
+                }
+              >
+                Picked up
+              </Btn>
+              <Btn
+                onClick={() => void move(row, "OUT_FOR_DELIVERY")}
+                disabled={
+                  busy ||
+                  isAllBranches ||
+                  row.orderRecord.branchId !== branchId ||
+                  backendStatus !== "synced" ||
+                  row.deliveryState !== "PICKED_UP"
+                }
+              >
+                Out for delivery
+              </Btn>
+              <Btn
+                variant="primary"
+                onClick={() => void move(row, "DELIVERED")}
+                disabled={
+                  busy ||
+                  isAllBranches ||
+                  row.orderRecord.branchId !== branchId ||
+                  backendStatus !== "synced" ||
+                  row.deliveryState !== "OUT_FOR_DELIVERY"
+                }
+              >
+                Delivered
+              </Btn>
+            </div>
+            {nextStepBlocker(row) && (
+              <p className="text-[12px] text-warning" role="status">
+                {nextStepBlocker(row)}
+              </p>
+            )}
           </div>
         )}
 
@@ -857,7 +889,8 @@ function DeliveryWorkspace() {
           {canDispatch && (
             <Btn
               variant="primary"
-              disabled={dispatchQueue.length === 0 || availableRiders.length === 0}
+              disabled={Boolean(dispatchBlocker)}
+              title={dispatchBlocker || undefined}
               onClick={() => {
                 setView("OWN");
                 if (dispatchQueue[0]) setTab("Active Deliveries", dispatchQueue[0].orderId);
@@ -882,6 +915,11 @@ function DeliveryWorkspace() {
           <Metric label="Awaiting dispatch" value={dispatchQueue.length} invert />
           <Metric label="Rider cash due" value={dueTotal} />
         </div>
+      )}
+      {canDispatch && ownActive.length > 0 && dispatchBlocker && (
+        <p className="mt-3 text-[12px] text-warning" role="status">
+          {dispatchBlocker}
+        </p>
       )}
       <div className="my-4 flex flex-wrap gap-1 border-b border-border pb-2">
         {visibleTabs.map((item) => (

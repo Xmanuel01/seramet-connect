@@ -3,7 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { permissions } from "@/platform/permissions";
-import { mergeDocuments, useDocumentList } from "@/lib/use-document-list";
+import { useBusinessToday } from "@/hooks/use-business-today";
+import { mergeDocuments, RECENT_DOCUMENT_DAYS, useDocumentList } from "@/lib/use-document-list";
 import { appOrderBalance } from "@/payments/app-order-balance";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
@@ -81,7 +82,11 @@ function PendingInvoices() {
     setReceiptPrompt(null);
     setWarning("");
   }, [scope]);
-  const server = useDocumentList("invoices", periodDate, { status: "all" });
+  const businessToday = useBusinessToday(
+    branchRecords.find((branch) => branch.id === branchId)?.metadata["businessDayCutoffMinutes"],
+    timeZone,
+  );
+  const server = useDocumentList("invoices", periodDate, { status: "all", today: businessToday });
   const settlementService = new SettlementService();
   const settlementMethods = settlementService.listMethods(activeTenantId, branchId);
   const selectedSettlementMethod = settlementMethods.find(
@@ -366,8 +371,10 @@ function PendingInvoices() {
       {(server.hasMore || !periodDate) && (
         <p className="mt-3 text-xs text-muted-foreground">
           {server.hasMore
-            ? "This date exceeds the document retrieval limit. Totals may be incomplete."
-            : "All dates shows records currently loaded on this terminal. Select a date to retrieve server history."}
+            ? periodDate
+              ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+              : "These are the newest records only. Pick a date to see the rest."
+            : `All dates shows the last ${RECENT_DOCUMENT_DAYS} days of invoices. Pick a date to see older ones.`}
         </p>
       )}
       <Panel className="mt-4">
