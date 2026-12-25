@@ -55,7 +55,12 @@ import {
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { RequestError, UserFacingError, reportError, userMessage } from "@/lib/user-facing-error";
-import { mergeDocuments, useDocumentList, type InvoiceListStatus } from "@/lib/use-document-list";
+import {
+  mergeDocuments,
+  RECENT_DOCUMENT_DAYS,
+  useDocumentList,
+  type InvoiceListStatus,
+} from "@/lib/use-document-list";
 
 export const Route = createFileRoute("/invoices")({
   head: () => ({
@@ -328,6 +333,7 @@ function Invoices() {
   // loaded its full copy; the till's own bills (including offline ones) win by id.
   const server = useDocumentList("invoices", periodDate, {
     status: statusFilter.toLowerCase() as InvoiceListStatus,
+    today: businessToday,
   });
   const rows = mergeDocuments(server.rows, state.bills).filter((bill) =>
     matchesBranch(bill.branchId ?? bill.branch),
@@ -918,8 +924,10 @@ function Invoices() {
       {(server.hasMore || !periodDate) && (
         <p className="mt-3 text-xs text-muted-foreground">
           {server.hasMore
-            ? "This date exceeds the document retrieval limit. Totals may be incomplete."
-            : "All dates shows currently loaded records. Select a date for server history."}
+            ? periodDate
+              ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+              : "These are the newest records only. Pick a date to see the rest."
+            : `All dates shows the last ${RECENT_DOCUMENT_DAYS} days of invoices. Pick a date to see older ones.`}
         </p>
       )}
       <Panel className="mt-4">
