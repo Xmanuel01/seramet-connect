@@ -1743,7 +1743,7 @@ export function applyServerMutation(
             d.tenantId === actor.tenantId,
         )
       )
-        throw new Error("Supervisor variance approval is required in the active branch");
+        throw new Error("Approving a cash difference needs the right permission in this branch");
       return paymentOrchestrator.approveDrawerVariance(state, {
         ...requested,
         approvedBy: actor.id,

@@ -525,7 +525,7 @@ export function DailyClosingPanel({
               : `${earlierOpenDrawers.length} drawers from earlier days are still open.`}{" "}
             No day can close until it is counted and ended.
             {!hasPermission(permissions.reconciliationApprove) &&
-              " Ask a supervisor to count and end it here."}
+              " Ask someone who can close the day to count and end it here."}
           </p>
           {hasPermission(permissions.reconciliationApprove) &&
             earlierOpenDrawers.map((d) => (
@@ -591,7 +591,7 @@ export function DailyClosingPanel({
                 }}
                 className="rounded-md border p-2"
               >
-                <option value="SUPERVISOR_DAILY_CLOSE">Supervisor-led daily closing</option>
+                <option value="SUPERVISOR_DAILY_CLOSE">One person closes the day</option>
                 <option value="MULTI_CASHIER_SHIFTS">Multiple cashier shifts</option>
               </select>
             </label>
@@ -634,7 +634,7 @@ export function DailyClosingPanel({
                 </span>
               </label>
               <label className="grid gap-1 text-sm">
-                Pay-outs a cashier may make without a supervisor, up to ({currency})
+                Pay-outs a cashier may make without approval, up to ({currency})
                 <input
                   type="number"
                   min="0"
@@ -650,7 +650,8 @@ export function DailyClosingPanel({
                   placeholder="Not set: every pay-out is approved"
                 />
                 <span className="text-xs text-muted-foreground">
-                  Paid out and petty cash above this need a supervisor. Safe drops never do.
+                  Paid out and petty cash above this need approval from someone who can approve
+                  pay-outs. Safe drops never do.
                 </span>
               </label>
               <label className="flex items-center gap-2 text-sm">

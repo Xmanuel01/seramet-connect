@@ -504,7 +504,9 @@ describe("the end of the day when things go wrong", () => {
       /2 cashiers still have open drawers/,
     );
     // A cashier still cannot sign off their own count in a supervisor-led branch.
-    await expect(run(second, "closeCashierShift", count(other))).rejects.toThrow(/supervisor-led/);
+    await expect(run(second, "closeCashierShift", count(other))).rejects.toThrow(
+      /one person closes the day/,
+    );
 
     state = await run(supervisor, "closeCashierShift", count(other));
     expect(

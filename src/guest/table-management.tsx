@@ -269,7 +269,8 @@ export function TableManagement({
                   </Btn>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Ask a supervisor to clear this table, or settle its open orders.
+                    Ask someone who can manage orders to clear this table, or settle its open
+                    orders.
                   </p>
                 ))}
               {clearNotice && <p className="text-xs text-muted-foreground">{clearNotice}</p>}

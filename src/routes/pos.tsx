@@ -2514,7 +2514,7 @@ function POS() {
                               : activeOrder && billedOrderIds.has(activeOrder.id)
                                 ? "Already billed: void items from Invoices"
                                 : !hasPermission(permissions.ordersCancel)
-                                  ? "A supervisor can remove sent items"
+                                  ? "Someone allowed to cancel orders can remove sent items"
                                   : "Wait for the till to finish saving, then try again"
                         }
                         disabled={orderActionBusy || (!removesUnsent && !removableSentLines.length)}

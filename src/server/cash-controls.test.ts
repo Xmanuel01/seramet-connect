@@ -319,7 +319,7 @@ describe("pay-outs a supervisor approves", () => {
         drawerCounts: [{ drawerSessionId: drawer.id, countedByCurrency: { KES: 500_000 } }],
         confirmed: true,
       }),
-    ).rejects.toThrow(/waiting for a supervisor/);
+    ).rejects.toThrow(/waiting for approval/);
   });
 });
 

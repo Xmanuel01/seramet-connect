@@ -85,7 +85,7 @@ export function requestPayout(
     )
   )
     throw new Error(
-      "You already have a pay-out waiting for a supervisor. Wait for it, or cancel it first.",
+      "You already have a pay-out waiting for approval. Wait for it, or cancel it first.",
     );
   const stamp = new Date().toISOString();
   requests.unshift({
@@ -118,7 +118,8 @@ export function decidePayout(
   actor: Actor,
   input: Record<string, unknown>,
 ) {
-  if (!isSupervisor(actor)) throw new Error("Only a supervisor can approve a pay-out");
+  if (!isSupervisor(actor))
+    throw new Error("Only someone allowed to approve pay-outs can approve this");
   const decision = input["decision"];
   if (decision !== "APPROVE" && decision !== "REJECT") throw new Error("Choose approve or reject");
   const reason = typeof input["reason"] === "string" ? input["reason"].trim() : "";

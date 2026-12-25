@@ -1731,7 +1731,7 @@ async function approverAtTill(
   body: MutationRequest,
 ): Promise<ServerActor> {
   if (body.action !== "decideDrawerPayout")
-    throw new SerametHttpError(400, "A supervisor PIN is only accepted to approve a pay-out");
+    throw new SerametHttpError(400, "An approver PIN is only accepted to approve a pay-out");
   const identifier = body.approver?.identifier;
   const pin = body.approver?.pin;
   if (
@@ -1741,7 +1741,7 @@ async function approverAtTill(
     typeof pin !== "string" ||
     !/^\d{4,6}$/.test(pin)
   )
-    throw new SerametHttpError(400, "Enter the supervisor's code and PIN");
+    throw new SerametHttpError(400, "Enter the approver's code and PIN");
   if (!env.SERAMET_DB)
     throw new ServerOperationError("DATABASE_UNAVAILABLE", 503, "Identity store unavailable");
   await consumeRateLimit(env, `${till.tenantId}:${till.id}`, sensitiveRateLimits.approverPin);
