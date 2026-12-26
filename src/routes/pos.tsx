@@ -28,6 +28,7 @@ import { branchLocalTimeToIso } from "@/orders/scheduled-orders";
 import {
   linkedOrderCustomer,
   resolvePosCustomer,
+  type PosCustomerIdentity,
   type PosCustomerSelection,
 } from "@/crm/pos-customer-link";
 import { Btn, Status } from "@/components/app/ui";
@@ -226,7 +227,7 @@ function POS() {
   const orderBaseline = useRef(recoveredDraft?.orderBaseline);
   const [baselineEpoch, setBaselineEpoch] = useState(0);
   const [recoverCustomerId, setRecoverCustomerId] = useState(recoveredDraft?.customerId ?? null);
-  const { request: customerRequest } = useCrmApi();
+  const { request: customerRequest, command: customerCommand } = useCrmApi();
   useEffect(() => {
     const id = lifetime.current;
     tracePos("POS_MOUNT", id);
@@ -569,6 +570,47 @@ function POS() {
     doorNumber,
   ]);
   const selectedOrderUnavailable = Boolean(activeOrderId && !activeOrder);
+  /** A picked customer fills in the delivery details staff haven't typed yet. */
+  const fillDeliveryFrom = (customer: PosCustomerIdentity) => {
+    if (channelLocked) return;
+    if (!recipientName.trim()) setRecipientName(customer.displayName);
+    if (customer.phone && !deliveryPhone.trim()) setDeliveryPhone(customer.phone);
+    const saved = customer.delivery;
+    if (!saved) return;
+    if (saved.address && !deliveryAddress.trim()) setDeliveryAddress(saved.address);
+    if (saved.doorNumber && !doorNumber.trim()) setDoorNumber(saved.doorNumber);
+    const settings = deliverySettings(selectedChannel);
+    if (
+      saved.deliveryAmountMinor !== undefined &&
+      !deliveryCharge &&
+      settings?.allowOrderAmount &&
+      !activeOrder?.externalSource
+    )
+      setDeliveryCharge({
+        source: "ORDER",
+        amountMinor: saved.deliveryAmountMinor,
+        beneficiary: settings.beneficiary,
+      });
+  };
+  /**
+   * Keeps a delivery customer's details once their order is placed, so the next order can be
+   * filled in from a search. Saved only with a phone or a picked customer; a failure (for
+   * example, no permission to manage customers) never affects the order.
+   */
+  const rememberDeliveryCustomer = () => {
+    const name = recipientName.trim() || linkedCustomer?.displayName || "";
+    const phone = deliveryPhone.trim();
+    if (!name || (!phone && !linkedCustomer)) return;
+    if (!deliveryAddress.trim() && !doorNumber.trim() && !phone) return;
+    void customerCommand("/api/seramet/crm/customers/delivery-details", {
+      ...(linkedCustomer ? { customerId: linkedCustomer.id } : {}),
+      displayName: name,
+      ...(phone ? { phone } : {}),
+      ...(deliveryAddress.trim() ? { address: deliveryAddress.trim() } : {}),
+      ...(doorNumber.trim() ? { doorNumber: doorNumber.trim() } : {}),
+      ...(deliveryCharge ? { deliveryAmountMinor: deliveryCharge.amountMinor } : {}),
+    }).catch(() => undefined);
+  };
   const mutateTransaction: typeof mutateBackendTransaction = async (
     action,
     payload,
@@ -1560,6 +1602,7 @@ function POS() {
           return;
         }
         const dispatched = kitchenDispatchHasDelivery(result);
+        rememberDeliveryCustomer();
         clearCurrentOrder(IDLE_PRINT_NOTICE);
         if (dispatched) {
           showOrderIsland("placed", result.order.id);
@@ -2162,6 +2205,7 @@ function POS() {
                     orderId: activeOrder?.id ?? null,
                     customer,
                   });
+                  if (customer) fillDeliveryFrom(customer);
                 }}
               />
             </div>

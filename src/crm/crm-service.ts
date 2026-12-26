@@ -11,6 +11,7 @@ import type {
   ConsentChannel,
   ConsentStatus,
   CustomerCreateInput,
+  CustomerDeliveryDetails,
   CustomerIdentifierType,
   CustomerProfile,
   CustomerSummary,
@@ -239,7 +240,7 @@ export class CrmService extends CrmServiceBase {
     const rows = await this.db
       .prepare(
         `SELECT c.id,c.customer_code,c.account_type,c.display_name,c.phone_display,c.email_display,
-                c.preferred_branch_id,c.status,c.last_activity_at,
+                c.preferred_branch_id,c.status,c.last_activity_at,c.payload_json,
                 COALESCE((SELECT SUM(m.order_count) FROM customer_metric_snapshots m
                   WHERE m.tenant_id=c.tenant_id AND m.customer_id=c.id AND m.period_key='LIFETIME'
                     AND (?='' OR m.branch_id=?)),0) AS order_count,
@@ -308,6 +309,7 @@ export class CrmService extends CrmServiceBase {
         loyalty_points: number;
         tier_name: string | null;
         quality: DataQuality;
+        payload_json: string | null;
       }>();
     const all = rows.results ?? [];
     const hasMore = all.length > limit;
@@ -334,10 +336,79 @@ export class CrmService extends CrmServiceBase {
           loyaltyPoints: row.loyalty_points,
           ...(row.tier_name ? { tierName: row.tier_name } : {}),
           quality: row.quality,
+          ...deliveryDetailsOf(row.payload_json, canViewContacts),
         };
       }),
       nextCursor: hasMore ? all[limit - 1]?.id : undefined,
     };
+  }
+
+  /**
+   * Keeps a delivery customer's details after the till places their order, so the next order
+   * can be filled in from a search. A customer is found by the linked id or their phone, and
+   * added when neither matches; without a phone or a linked customer nothing is saved, so
+   * one-off names never pile up as duplicates.
+   */
+  async saveDeliveryDetails(input: {
+    customerId?: string;
+    displayName: string;
+    phone?: string;
+    address?: string;
+    doorNumber?: string;
+    deliveryAmountMinor?: number;
+  }) {
+    this.require(permissions.crmCustomerManage);
+    let customerId = input.customerId ? await this.resolveCanonicalId(input.customerId) : undefined;
+    if (!customerId && input.phone?.trim()) {
+      const match = await this.resolveIdentity({ type: "PHONE", value: input.phone });
+      customerId = match?.customerId;
+      if (!customerId) {
+        const created = await this.createCustomer({
+          displayName: input.displayName,
+          phone: input.phone,
+          ...(this.actor.branchId ? { preferredBranchId: this.actor.branchId } : {}),
+          ...(input.address?.trim() ? { location: input.address.trim() } : {}),
+          createdSource: "POS_DELIVERY",
+        });
+        customerId = created.id;
+      }
+    }
+    if (!customerId) return { saved: false as const };
+    await this.assertCustomerVisible(customerId);
+    const row = await this.db
+      .prepare("SELECT payload_json FROM customers WHERE tenant_id=? AND id=?")
+      .bind(this.actor.tenantId, customerId)
+      .first<{ payload_json: string | null }>();
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(row?.payload_json ?? "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+        payload = parsed as Record<string, unknown>;
+    } catch {
+      payload = {};
+    }
+    const delivery: CustomerDeliveryDetails = {
+      ...(input.address?.trim() ? { address: input.address.trim() } : {}),
+      ...(input.doorNumber?.trim() ? { doorNumber: input.doorNumber.trim() } : {}),
+      ...(input.deliveryAmountMinor !== undefined
+        ? { deliveryAmountMinor: input.deliveryAmountMinor }
+        : {}),
+    };
+    const stamp = new Date().toISOString();
+    await this.db
+      .prepare("UPDATE customers SET payload_json=?,updated_at=? WHERE tenant_id=? AND id=?")
+      .bind(
+        JSON.stringify({
+          ...payload,
+          ...(delivery.address && !payload["location"] ? { location: delivery.address } : {}),
+          delivery,
+        }),
+        stamp,
+        this.actor.tenantId,
+        customerId,
+      )
+      .run();
+    return { saved: true as const, customerId };
   }
 
   async customerProfile(customerId: string): Promise<CustomerProfile> {
@@ -1969,4 +2040,35 @@ function marketingChannel(channel: ConsentChannel) {
 
 function escapeSearch(value: string) {
   return value.replaceAll("!", "!!").replaceAll("%", "!%").replaceAll("_", "!_");
+}
+
+/** Delivery details kept on a customer, shown only to staff who may see contact details. */
+function deliveryDetailsOf(
+  payloadJson: string | null,
+  canViewContacts: boolean,
+): { delivery?: CustomerDeliveryDetails } {
+  if (!canViewContacts || !payloadJson) return {};
+  try {
+    const payload = JSON.parse(payloadJson) as Record<string, unknown>;
+    const saved = payload["delivery"] as Record<string, unknown> | undefined;
+    const text = (value: unknown) =>
+      typeof value === "string" && value.trim() ? value.trim() : undefined;
+    const address = text(saved?.["address"]) ?? text(payload["location"]);
+    const doorNumber = text(saved?.["doorNumber"]);
+    const amount = saved?.["deliveryAmountMinor"];
+    const deliveryAmountMinor =
+      typeof amount === "number" && Number.isSafeInteger(amount) && amount >= 0
+        ? amount
+        : undefined;
+    if (!address && !doorNumber && deliveryAmountMinor === undefined) return {};
+    return {
+      delivery: {
+        ...(address ? { address } : {}),
+        ...(doorNumber ? { doorNumber } : {}),
+        ...(deliveryAmountMinor !== undefined ? { deliveryAmountMinor } : {}),
+      },
+    };
+  } catch {
+    return {};
+  }
 }

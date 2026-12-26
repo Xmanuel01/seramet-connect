@@ -1,0 +1,106 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import { CrmService } from "@/crm/crm-service";
+import type { ServerActor } from "@/lib/seramet-auth";
+import { allPermissionCodes, permissions } from "@/platform/permissions";
+import { createDefaultDemoPlatformState } from "@/platform/demo/default-demo-data";
+import {
+  ConfigurationRepository,
+  setConfigurationRepositoryForTests,
+} from "@/platform/repositories/configuration-repository";
+import {
+  createMigratedTestDatabase,
+  type SqliteD1TestDatabase,
+} from "@/server/database/sqlite-test-adapter";
+
+const tenantId = "tenant-demo-mona";
+const branchId = "branch-demo-westlands";
+const phonePolicy = {
+  defaultCallingCode: "254",
+  nationalPrefix: "0",
+  minNationalDigits: 10,
+  maxNationalDigits: 15,
+};
+
+function actor(codes: readonly string[] = allPermissionCodes): ServerActor {
+  return {
+    id: "user-demo-emmanuel-obiambo",
+    name: "Cashier",
+    tenantId,
+    roleIds: ["manager"],
+    permissions: [...codes],
+    assignedBranchIds: [branchId],
+    assignedBranches: [{ id: branchId, name: branchId }],
+    branchScope: { type: "BRANCH", branchId },
+    branchId,
+    branch: branchId,
+    role: "Manager",
+  };
+}
+
+describe("delivery customers kept for the next order", () => {
+  let db: SqliteD1TestDatabase;
+  let crm: CrmService;
+
+  beforeEach(() => {
+    setConfigurationRepositoryForTests(
+      new ConfigurationRepository(createDefaultDemoPlatformState()),
+    );
+    db = createMigratedTestDatabase();
+    db.sqlite.exec(readFileSync(resolve(process.cwd(), "migrations", "seed", "demo.sql"), "utf8"));
+    crm = new CrmService(db, actor(), phonePolicy);
+  });
+
+  it("adds a new delivery customer by phone and finds them with their details", async () => {
+    const saved = await crm.saveDeliveryDetails({
+      displayName: "Amina Otieno",
+      phone: "0712 345 678",
+      address: "Kipro Centre, Westlands",
+      doorNumber: "4B",
+      deliveryAmountMinor: 10_000,
+    });
+    expect(saved.saved).toBe(true);
+    const found = await crm.searchCustomers({ query: "0712345678", branchId });
+    expect(found.customers).toHaveLength(1);
+    expect(found.customers[0]).toMatchObject({
+      displayName: "Amina Otieno",
+      delivery: {
+        address: "Kipro Centre, Westlands",
+        doorNumber: "4B",
+        deliveryAmountMinor: 10_000,
+      },
+    });
+  });
+
+  it("updates the same customer on their next order instead of adding another", async () => {
+    await crm.saveDeliveryDetails({ displayName: "Amina", phone: "0712345678", doorNumber: "4B" });
+    await crm.saveDeliveryDetails({
+      displayName: "Amina",
+      phone: "+254712345678",
+      address: "Piedmont Plaza",
+      doorNumber: "9",
+    });
+    const found = await crm.searchCustomers({ query: "Amina", branchId });
+    expect(found.customers).toHaveLength(1);
+    expect(found.customers[0]?.delivery).toEqual({ address: "Piedmont Plaza", doorNumber: "9" });
+  });
+
+  it("saves nothing without a phone or a picked customer", async () => {
+    expect(await crm.saveDeliveryDetails({ displayName: "Walk-in", address: "Gate" })).toEqual({
+      saved: false,
+    });
+    expect((await crm.searchCustomers({ query: "Walk-in", branchId })).customers).toHaveLength(0);
+  });
+
+  it("keeps delivery details from staff who may not see contact details", async () => {
+    await crm.saveDeliveryDetails({ displayName: "Amina", phone: "0712345678", doorNumber: "4B" });
+    const limited = new CrmService(
+      db,
+      actor(allPermissionCodes.filter((code) => code !== permissions.crmCustomerContactView)),
+      phonePolicy,
+    );
+    const found = await limited.searchCustomers({ query: "Amina", branchId });
+    expect(found.customers[0]?.delivery).toBeUndefined();
+  });
+});
