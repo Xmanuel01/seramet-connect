@@ -969,8 +969,9 @@ function Invoices() {
               },
             ]}
             onClear={() => {
+              // Clear all goes back to today's invoices; older days show only when picked.
               setStatusFilter("All");
-              setPeriodDate("");
+              setPeriodDate(null);
               setSelectedIds([]);
             }}
           />

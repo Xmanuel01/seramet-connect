@@ -104,7 +104,7 @@ export function OrderListFilters({
         <button
           type="button"
           className="font-semibold text-primary"
-          onClick={() => onChange({ ...initialOrderFilters(today), from: "", to: "" })}
+          onClick={() => onChange(initialOrderFilters(today))}
         >
           Clear all
         </button>
