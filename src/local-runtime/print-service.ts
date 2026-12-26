@@ -385,13 +385,17 @@ export class LocalPrintService {
         let outcome: DeliveryOutcome;
         try {
           const document = JSON.parse(job.document_json) as PrintedDocument;
-          const bytes = encodeEscPos(document.content, {
-            paperWidth: printer.printing.paperWidth,
-            encoding: "ascii",
-            cutter: printer.printing.cutter,
-            emphasis: printer.printing.emphasis,
-            ...(printer.printing.ruleStyle ? { ruleStyle: printer.printing.ruleStyle } : {}),
-          });
+          const bytes = encodeEscPos(
+            document.content,
+            {
+              paperWidth: printer.printing.paperWidth,
+              encoding: "ascii",
+              cutter: printer.printing.cutter,
+              emphasis: printer.printing.emphasis,
+              ...(printer.printing.ruleStyle ? { ruleStyle: printer.printing.ruleStyle } : {}),
+            },
+            document.kind,
+          );
           outcome = await this.transport(bytes, printer.printing, job.id);
         } catch {
           outcome = { stage: "UNCERTAIN", code: "TRANSPORT_UNCONFIRMED" };

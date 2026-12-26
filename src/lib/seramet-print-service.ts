@@ -399,8 +399,13 @@ type RouteResolution = {
 };
 
 export const SerametPrintService = {
-  formatDuplicateCopy(content: string, paperWidth: "58mm" | "80mm" | "A4", operator?: string) {
-    const width = paperWidth === "58mm" ? 32 : paperWidth === "80mm" ? 42 : 78;
+  formatDuplicateCopy(
+    content: string,
+    paperWidth: "58mm" | "80mm" | "A4",
+    operator?: string,
+    textColumns?: number,
+  ) {
+    const width = paperWidth === "58mm" ? 32 : paperWidth === "80mm" ? (textColumns ?? 42) : 78;
     return joinThermalSections([
       ...centeredLines("DUPLICATE COPY", width),
       operator?.trim() ? thermalBox("", [`Reprinted by: ${operator}`], width) : "",
@@ -523,6 +528,7 @@ export const SerametPrintService = {
     profile: BranchHardwareProfile,
     order: OrderForPrint,
     documentType: "BILL" | "RECEIPT" | "INVOICE",
+    textColumns?: number,
   ): PrintJob {
     const resolution = this.resolvePrinter(profile, documentType);
     const job = createJob({
@@ -530,11 +536,13 @@ export const SerametPrintService = {
       order,
       documentType,
       resolution,
+      textColumns,
       content: renderCustomerDocument(
         documentType,
         order,
         profile.templateSettings[documentType],
         profile,
+        textColumns,
       ),
     });
     return {
@@ -1056,6 +1064,7 @@ function createJob({
   documentType,
   resolution,
   content: rendered,
+  textColumns,
   productionStation,
   kitchenTicketId,
   kitchenTicketRecordId,
@@ -1069,6 +1078,7 @@ function createJob({
   resolution: RouteResolution;
   /** Ruled text, or a rendered document carrying its typeset form too. */
   content: string | PrintedDocument;
+  textColumns?: number;
   productionStation?: ProductionStation;
   kitchenTicketId?: string;
   kitchenTicketRecordId?: string;
@@ -1101,7 +1111,7 @@ function createJob({
         : paper === "58mm"
           ? 32
           : paper === "80mm"
-            ? 42
+            ? (textColumns ?? 42)
             : productionTicketWidth(profile, documentType);
     const values = {
       Branch: profile.printIdentity.branchName,
@@ -1389,6 +1399,7 @@ function renderApprovedCustomerDocument(
   template: PrintTemplateSettings,
   profile: BranchHardwareProfile,
   paper: "58mm" | "80mm",
+  textColumns?: number,
 ) {
   const identity = profile.printIdentity;
   const set = (value: string | undefined) => {
@@ -1455,7 +1466,7 @@ function renderApprovedCustomerDocument(
     total: order.total,
     ...(totalExclVat !== undefined ? { totalExclVat } : {}),
   };
-  const ctx = { paper, currency: identity.currency ?? activeCurrency() } as const;
+  const ctx = { paper, currency: identity.currency ?? activeCurrency(), textColumns } as const;
   const customer = ticketCustomer(order);
   const table = set(order.table);
   // Order details from the till's records. Stand-ins that adapters use when a
@@ -1683,6 +1694,7 @@ function renderCustomerDocument(
   order: OrderForPrint,
   template: PrintTemplateSettings,
   profile: BranchHardwareProfile,
+  textColumns?: number,
 ) {
   // The shared templates print two-decimal amounts; other currencies keep the
   // legacy layout until the templates format by currency.
@@ -1690,14 +1702,21 @@ function renderCustomerDocument(
   if (minorDigits(currency) === 2) {
     // Thermal paper prints the approved invoice and receipt; A4 keeps the tax invoice.
     if (template.width !== "A4")
-      return renderApprovedCustomerDocument(documentType, order, template, profile, template.width);
+      return renderApprovedCustomerDocument(
+        documentType,
+        order,
+        template,
+        profile,
+        template.width,
+        textColumns,
+      );
     return renderTableDocument(documentType, order, template, profile, template.width);
   }
   if (template.width === "A4") {
     return renderA4Invoice(order, template, profile);
   }
 
-  const width = template.width === "58mm" ? 32 : 42;
+  const width = template.width === "58mm" ? 32 : (textColumns ?? 42);
   const title = documentType === "INVOICE" ? "TAX INVOICE" : documentType;
   const identity = profile.printIdentity;
   const money = (amount: number) => formatMoney(amount, identity.currency, identity.locale);

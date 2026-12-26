@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   clearEdgeLines,
   inkBounds,
+  normalizeReceiptLogoOptions,
   packLogo,
   prepareReceiptLogo,
   unpackLogo,
@@ -85,5 +86,59 @@ describe("receipt logo as printed", () => {
     const printed = prepareReceiptLogo(packLogo(dots, 32, 16), "80mm")!;
     expect(printed).toMatchObject({ width: 48, height: 24 });
     expect(unpackLogo(printed).every((dot) => dot === 1)).toBe(true);
+  });
+});
+
+describe("logo print options", () => {
+  it("preserves the original size for legacy logos and allows compact and large prints", () => {
+    const logo = framedLogo();
+    expect(prepareReceiptLogo(logo, "80mm")).toEqual(
+      prepareReceiptLogo(logo, "80mm", { size: "standard", ink: "balanced" }),
+    );
+    expect(normalizeReceiptLogoOptions(undefined)).toEqual({
+      size: "standard",
+      ink: "balanced",
+    });
+    expect(normalizeReceiptLogoOptions({ size: "invalid", ink: "invalid" })).toEqual({
+      size: "standard",
+      ink: "balanced",
+    });
+    for (const paper of ["58mm", "80mm"] as const) {
+      for (const [size, height] of [
+        ["compact", 120],
+        ["standard", 160],
+        ["large", 180],
+      ] as const) {
+        const printed = prepareReceiptLogo(logo, paper, { size, ink: "balanced" })!;
+        expect(printed.height).toBe(height);
+        expect(() => validateLogo(printed)).not.toThrow();
+      }
+    }
+    const wide = packLogo(new Uint8Array(384 * 20).fill(1), 384, 20);
+    expect(prepareReceiptLogo(wide, "58mm", { size: "large", ink: "enhanced" })!.width).toBe(256);
+    expect(prepareReceiptLogo(wide, "58mm", { size: "compact", ink: "balanced" })!.width).toBe(192);
+    const tiny = packLogo(new Uint8Array(16 * 8).fill(1), 16, 8);
+    expect(prepareReceiptLogo(tiny, "80mm", { size: "compact", ink: "balanced" })!.width).toBe(36);
+    expect(prepareReceiptLogo(tiny, "80mm")!.width).toBe(48);
+  });
+
+  it("enhanced ink reconnects isolated gaps in fine strokes without growing the logo", () => {
+    const width = 100;
+    const height = 80;
+    const dots = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) {
+      if (y !== 35 && (y < 45 || y > 48)) dots[y * width + 10] = 1;
+      dots[y * width + 90] = 1;
+    }
+    const logo = packLogo(dots, width, height);
+    const balanced = prepareReceiptLogo(logo, "80mm", { size: "standard", ink: "balanced" })!;
+    const enhanced = prepareReceiptLogo(logo, "80mm", { size: "standard", ink: "enhanced" })!;
+    expect(enhanced).toMatchObject({ width: balanced.width, height: balanced.height });
+    const countInk = (image: typeof logo) => unpackLogo(image).reduce((sum, dot) => sum + dot, 0);
+    expect(countInk(enhanced)).toBeGreaterThan(countInk(balanced));
+    const rendered = unpackLogo(enhanced);
+    // The separate vertical mark stays clear of the first, and the wider break stays open.
+    expect(rendered[94 * enhanced.width + 1]).toBe(0);
+    expect(rendered[70 * enhanced.width + 30]).toBe(0);
   });
 });

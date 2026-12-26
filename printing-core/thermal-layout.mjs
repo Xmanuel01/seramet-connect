@@ -79,6 +79,14 @@ export function validateRenderProfile(profile, transport = "TCP") {
     ![undefined, "SOLID", "ASCII"].includes(profile.ruleStyle)
   )
     throw new Error("UNSUPPORTED_RENDER_PROFILE");
+  if (
+    profile.textColumns !== undefined &&
+    (profile.paperWidth !== "80mm" ||
+      !Number.isInteger(profile.textColumns) ||
+      profile.textColumns < 42 ||
+      profile.textColumns > 46)
+  )
+    throw new Error("UNSUPPORTED_TEXT_COLUMNS");
   if (profile.renderingMode !== "RASTER_ESC_POS") return;
   const r = profile.raster;
   if (

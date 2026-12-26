@@ -48,7 +48,9 @@ export function isStrongText(line, index) {
     /^(ORDER #|GRAND TOTAL\s|BALANCE DUE\s|(INV|RCPT) #)/.test(text) ||
     // How to pay and how much, printed under the grand total: the branch's
     // M-Pesa till, paybill or Pochi line, and the amount to pay or paid.
-    /^(Buy Goods Till|M-Pesa Paybill|Pochi la Biashara|Account|Amount|Amount Paid): /.test(text) ||
+    /^(Buy Goods Till|M-Pesa Paybill|Paybill|Pochi la Biashara|Account|Amount|Amount Paid): /.test(
+      text,
+    ) ||
     /^Till No\. \S/.test(text) ||
     /^TABLE: /.test(text) ||
     /^\d+(\.\d+)? x \S/.test(line) ||
@@ -65,6 +67,7 @@ export function isStrongText(line, index) {
 // image layout prints them larger than the body.
 const TITLES = /^(INVOICE|BILL|TAX INVOICE|RECEIPT|KITCHEN ORDER|BAR ORDER)$/;
 const DOUBLE = [GS, 0x21, 0x11];
+const DOUBLE_HEIGHT = [GS, 0x21, 0x01];
 const SINGLE = [GS, 0x21, 0x00];
 
 /**
@@ -82,6 +85,39 @@ export function titleLine(line, columns) {
   const centred = line.startsWith(" ");
   const before = centred ? " ".repeat(Math.floor((columns - text.length * 2) / 2)) : "";
   return { before, title: text, after: "" };
+}
+
+const FINANCIAL_DOCUMENTS = new Set(["INVOICE", "TAX_INVOICE", "BILL", "RECEIPT", "TEST"]);
+const FINANCIAL_TITLE = /^(INVOICE|TAX INVOICE|BILL|RECEIPT(?:\s+\[ PAID \])?)$/;
+
+/** Find the restaurant heading before an approved financial document's title, not its copy banner. */
+function financialHeaderIndex(lines, documentType) {
+  if (!FINANCIAL_DOCUMENTS.has(documentType)) return -1;
+  const title = lines.findIndex((line) => FINANCIAL_TITLE.test(line.ascii.trim()));
+  if (title <= 0) return -1;
+  return lines.findIndex((line, index) => {
+    const name = line.ascii.trim();
+    return (
+      index < title &&
+      name &&
+      !line.ruled &&
+      !/^[+|=\-]/.test(name) &&
+      !/^(DUPLICATE COPY|PRINTER TEST|TEST PRINT|REPRINTED BY:)/i.test(name)
+    );
+  });
+}
+
+/** Never wrap or clip a restaurant name just to make it larger. */
+function businessTitleLine(line, columns) {
+  const title = line.trim();
+  const doubleWidth = title.length * 2 <= columns;
+  const width = title.length * (doubleWidth ? 2 : 1);
+  return {
+    before: " ".repeat(Math.max(0, Math.floor((columns - width) / 2))),
+    title,
+    after: "",
+    size: doubleWidth ? DOUBLE : DOUBLE_HEIGHT,
+  };
 }
 
 /** Upper-case field labels ("CUSTOMER:", "| DATE:") as separate runs, so they print bold. */
@@ -124,17 +160,24 @@ export function logoCommands(logo) {
   ]);
 }
 
-export function encodeEscPos(content, profile) {
+export function encodeEscPos(content, profile, documentType) {
   if (!["58mm", "80mm"].includes(profile.paperWidth) || profile.encoding !== "ascii") {
     throw new Error("UNSUPPORTED_PRINTER_PROFILE");
   }
   if (![undefined, "SOLID", "ASCII"].includes(profile.ruleStyle))
     throw new Error("UNSUPPORTED_RULE_STYLE");
-  const columns = profile.paperWidth === "58mm" ? 32 : 42;
-  // Font A fits 48 characters on 80mm paper; templates use 42, so indent by 3
-  // to sit the document in the middle instead of leaving the gap on the right.
-  // 58mm paper fits exactly 32.
-  const indent = profile.paperWidth === "80mm" ? "   " : "";
+  if (
+    profile.textColumns !== undefined &&
+    (profile.paperWidth !== "80mm" ||
+      !Number.isInteger(profile.textColumns) ||
+      profile.textColumns < 42 ||
+      profile.textColumns > 46)
+  )
+    throw new Error("UNSUPPORTED_TEXT_COLUMNS");
+  const columns = profile.paperWidth === "58mm" ? 32 : (profile.textColumns ?? 42);
+  // Font A fits 48 characters on standard 80mm paper. Use balanced safe
+  // margins within the printable area; legacy 42-column jobs keep their indent.
+  const indent = profile.paperWidth === "80mm" ? " ".repeat(Math.floor((48 - columns) / 2)) : "";
   const solid = profile.ruleStyle !== "ASCII";
   // User-controlled strings never become device commands. Unsupported glyphs
   // are visible replacement characters, not silently dropped control bytes.
@@ -159,6 +202,7 @@ export function encodeEscPos(content, profile) {
     Buffer.from([ESC, 0x40, ...(solid ? [FS, 0x2e, ESC, 0x74, 0] : []), ESC, 0x61, 0]),
   ];
   let spacing = "default";
+  const businessHeader = profile.emphasis ? financialHeaderIndex(lines, documentType) : -1;
   for (const [index, line] of lines.entries()) {
     const wanted = line.ruled && lines[index + 1]?.ruled ? "none" : "default";
     if (wanted !== spacing) {
@@ -168,11 +212,16 @@ export function encodeEscPos(content, profile) {
     // Emphasis is chosen from the sanitized ASCII, never from embedded control
     // codes, and covers text only so bold rows keep the same thin borders.
     const strong = profile.emphasis && isStrongText(line.ascii, index);
-    const title = profile.emphasis && !line.ruled ? titleLine(line.ascii, columns) : null;
+    const title =
+      index === businessHeader
+        ? businessTitleLine(line.ascii, columns)
+        : profile.emphasis && !line.ruled
+          ? titleLine(line.ascii, columns)
+          : null;
     if (title) {
       buffers.push(
         Buffer.from(indent + title.before, "ascii"),
-        Buffer.from([...DOUBLE, ESC, 0x45, 1]),
+        Buffer.from([...(title.size ?? DOUBLE), ESC, 0x45, 1]),
         Buffer.from(title.title, "ascii"),
         Buffer.from([ESC, 0x45, 0, ...SINGLE]),
       );

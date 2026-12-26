@@ -126,4 +126,15 @@ test("dark logo upload and saved-logo correction require explicit approval", asy
   await expect(preview).not.toBeVisible();
   await page.reload();
   expect((await readSaved()).data).toBe(corrected.data);
+  await page.getByRole("button", { name: "Edit logo size & ink", exact: true }).click();
+  await page.getByLabel("Logo print size").selectOption("compact");
+  await page.getByLabel("Logo ink strength").selectOption("enhanced");
+  await page.getByLabel("Preview paper").selectOption("58mm");
+  expect((await readSaved()).printOptions).toEqual({ size: "standard", ink: "balanced" });
+  await page.getByRole("button", { name: "Save logo", exact: true }).click();
+  await expect(preview).not.toBeVisible();
+  await page.reload();
+  const tuned = await readSaved();
+  expect(tuned.data).toBe(corrected.data);
+  expect(tuned.printOptions).toEqual({ size: "compact", ink: "enhanced" });
 });
