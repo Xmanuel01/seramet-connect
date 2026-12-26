@@ -158,35 +158,20 @@ export async function applyStaffDevicePolicy(
       ...(actor.deviceId ? { deviceId: actor.deviceId } : {}),
       branchId: actor.branchId,
     }));
-  // Only a trusted, unrevoked and lifecycle-active device enrolled at this branch is a terminal.
-  const device = actor.deviceId && facts.device?.active ? facts.device : null;
-  const enrolledTerminal =
-    !!device && device.branch_id === actor.branchId && device.device_type === "POS_TERMINAL";
-  // The active account owner may sell from any signed-in browser (owner decision, 30 Oct 2026).
-  // Ownership is read from the authoritative record, never from role names or permissions,
-  // so email-invited staff (e.g. cashier phones) still need an enrolled terminal.
-  // A device-less employee PIN is not a full owner sign-in.
-  const accountOwner = actor.authLevel === "FULL" && facts.accountOwner;
-  const salesTerminal = enrolledTerminal || accountOwner;
+  // Anyone who signs in may take orders and payments from the device they signed in on (owner
+  // decision, 26 Dec 2026: "Told you to remove this"). Their role's permissions still decide what
+  // they may do; the device no longer narrows them. Sales stay tied to the active branch (see
+  // authorizeSerametMutation), and an enrolled till is still what the local print bridge and the
+  // branch hub trust.
+  const salesTerminal = true;
   const stationIds = facts.stationAccess.get(actor.branchId) ?? [];
   const active = facts.activeStations.filter((station) => station.branch_id === actor.branchId);
   const kitchenStationIds = actor.permissions.includes(permissions.settingsBranchManage)
     ? active.map((s) => s.id)
     : stationIds.filter((id) => active.some((s) => s.id === id));
-  const management = actor.permissions.includes(permissions.reconciliationView);
   return {
     ...actor,
     salesTerminal,
     kitchenStationIds,
-    permissions: salesTerminal
-      ? actor.permissions
-      : actor.permissions.filter(
-          (p) =>
-            !terminalPermissions.has(p) &&
-            (management ||
-              ![permissions.invoicesView, permissions.paymentsView].includes(
-                p as typeof permissions.invoicesView,
-              )),
-        ),
   };
 }

@@ -186,10 +186,7 @@ export function authorizeSerametMutation(
     terminalPermissions.has(requiredPermission) &&
     branchId !== actor.branchId
   ) {
-    throw new SerametHttpError(
-      403,
-      "Sales commands must use the enrolled terminal's active branch",
-    );
+    throw new SerametHttpError(403, "Sales commands must use your active branch");
   }
   if (branchId === actor.branchId) return;
   const canSwitchBranch = actor.permissions.includes(permissions.branchSwitch);

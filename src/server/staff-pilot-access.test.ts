@@ -181,7 +181,7 @@ describe("staff role/device HTTP boundaries", () => {
       "PREPARING",
     );
   });
-  it("projects phone cashier reads without invoices, payments, journals, other employees or other branches", async () => {
+  it("gives a phone cashier the till's reads for their own branch only", async () => {
     actor = await applyStaffDevicePolicy(
       { ...actor, permissions: staffRolePresets.cashier!.permissions },
       db,
@@ -231,12 +231,13 @@ describe("staff role/device HTTP boundaries", () => {
         status: "OPEN",
       },
     ];
+    // Any signed-in device may sell, so a phone cashier reads what the till reads, and
+    // still only for their own branch.
     const projected = filterStateForActor(state, actor);
+    expect(actor.salesTerminal).toBe(true);
+    expect(actor.permissions).toContain(permissions.posAccess);
     expect(projected.orders.map((row) => row.id)).toEqual([order.id]);
-    expect(projected.orders[0]?.delivery).toBeUndefined();
-    for (const key of ["bills", "payments", "journalEntries", "employees", "cashDrawers"] as const)
-      expect(projected[key]).toEqual([]);
-    expect(actor.permissions).not.toContain(permissions.posAccess);
+    expect(projected.orders[0]?.delivery?.address).toBe("Private destination");
     const attendanceSupervisor = filterStateForActor(state, {
       ...actor,
       permissions: staffRolePresets.supervisor!.permissions,
