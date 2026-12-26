@@ -436,13 +436,6 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
                         ? table.booked_at
                         : null
                     }
-                    orders={
-                      dayClosed
-                        ? []
-                        : activeTableOrders(state.orders, branchId, table.code).filter((order) =>
-                            isCurrentServiceDay(order.createdAt, today, zone, cutoff),
-                          )
-                    }
                   />
                   {table.opened_at && (
                     <p className="mt-1 text-[11px] text-muted-foreground">

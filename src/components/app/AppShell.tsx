@@ -1,3 +1,4 @@
+import { NewVersionNotice } from "@/components/app/NewVersionNotice";
 import { GuestOrderReview } from "@/components/app/GuestOrderReview";
 import { HubSignInDialog } from "@/components/app/HubSignInDialog";
 import { clearInteractiveSignIn, revokeAllBrowserSessions } from "@/lib/auth-client";
@@ -1323,6 +1324,7 @@ export function AppShell({
 
         <GuestOrderReview />
         <HubSignInDialog />
+        <NewVersionNotice />
         {bare ? (
           <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>
         ) : (

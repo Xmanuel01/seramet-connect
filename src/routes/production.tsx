@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import { toMajor } from "@/lib/currency";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type ReactNode } from "react";
@@ -738,7 +739,7 @@ function printProductionSheet(
         <td>${escapeHtml(row.output_item_name)}</td>
         <td>${escapeHtml(formatQuantity(row.planned_quantity_minor))} ${escapeHtml(row.unit_symbol ?? "")}</td>
         <td>${row.actual_output_quantity_minor === null ? "—" : escapeHtml(formatQuantity(row.actual_output_quantity_minor))}</td>
-        <td>${escapeHtml(row.status.replaceAll("_", " "))}</td>
+        <td>${escapeHtml(plainStatus(row.status))}</td>
         <td>${escapeHtml(row.business_date)}</td>
       </tr>`,
     )

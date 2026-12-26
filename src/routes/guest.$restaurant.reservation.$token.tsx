@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { CalendarCheck, CalendarClock, CalendarX, CreditCard, Users } from "lucide-react";
 import { useState } from "react";
@@ -131,7 +132,7 @@ function ManageReservation() {
               <p className="mt-1 text-sm text-black/55">Reservation for {reservation.guestName}</p>
             </div>
             <span className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700">
-              {reservation.status.replaceAll("_", " ")}
+              {plainStatus(reservation.status)}
             </span>
           </div>
           <dl className="mt-6 grid gap-4 border-y border-black/10 py-5 text-sm sm:grid-cols-2">
@@ -152,9 +153,7 @@ function ManageReservation() {
             </div>
             <div>
               <dt className="text-black/50">Confirmation</dt>
-              <dd className="mt-1 font-bold">
-                {reservation.confirmationState.replaceAll("_", " ")}
-              </dd>
+              <dd className="mt-1 font-bold">{plainStatus(reservation.confirmationState)}</dd>
             </div>
           </dl>
           {reservation.deposit && (

@@ -38,7 +38,7 @@ export function compareBuildIds(current: string | null, latest: unknown): BuildS
   return current === latest ? "current" : "updated";
 }
 
-/** An on-demand probe only: never poll or reload a working terminal. */
+/** Asks which version is live. Callers may check now and then, but never reload by themselves. */
 export async function checkBuildStatus(signal: AbortSignal): Promise<BuildStatus> {
   try {
     const current = document

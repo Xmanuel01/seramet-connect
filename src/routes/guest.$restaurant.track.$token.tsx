@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import {
   CheckCircle2,
@@ -216,7 +217,7 @@ function TrackOrder() {
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs font-bold uppercase text-white/60">Order {order.reference}</p>
               <span className="rounded-md bg-white/10 px-2 py-1 text-xs font-bold">
-                {order.status.replaceAll("_", " ")}
+                {plainStatus(order.status)}
               </span>
             </div>
             <h1 className="mt-3 flex items-center gap-2 text-3xl font-extrabold">
@@ -255,7 +256,7 @@ function TrackOrder() {
             <div className="mt-5 rounded-md bg-black/[0.04] p-4 text-sm">
               <div className="flex justify-between gap-3">
                 <span>Payment</span>
-                <strong>{order.paymentStatus.replaceAll("_", " ")}</strong>
+                <strong>{plainStatus(order.paymentStatus)}</strong>
               </div>
             </div>
             {notice && (
