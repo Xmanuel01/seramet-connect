@@ -87,6 +87,8 @@ export function validateRenderProfile(profile, transport = "TCP") {
       profile.textColumns > 46)
   )
     throw new Error("UNSUPPORTED_TEXT_COLUMNS");
+  if (![undefined, "STANDARD", "TALL", "LARGE"].includes(profile.headingSize))
+    throw new Error("UNSUPPORTED_HEADING_SIZE");
   if (profile.renderingMode !== "RASTER_ESC_POS") return;
   const r = profile.raster;
   if (

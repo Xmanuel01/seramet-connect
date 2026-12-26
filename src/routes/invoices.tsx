@@ -7,8 +7,7 @@ import { recordBusinessDate, resolvePosTimeZone } from "@/lib/pos-workflow";
 import { useBusinessToday } from "@/hooks/use-business-today";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DocumentEmailDialog } from "@/components/app/DocumentEmailDialog";
-import { DocumentTextPreview } from "@/components/app/DocumentTextPreview";
-import type { RichDocument } from "@/printing/documents";
+import { DevicePrintPreview } from "@/components/app/DevicePrintPreview";
 import { InvoiceSplitDialog } from "@/components/app/InvoiceSplitDialog";
 import { invoiceDisplayName } from "@/lib/invoice-split";
 import { AppOrderCollect } from "@/components/app/AppOrderCollect";
@@ -39,7 +38,7 @@ import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useAppContext } from "@/lib/app-context";
 import { formatFilterDate } from "@/lib/date-filters";
 import { TransactionEngine, type BillingRecord } from "@/lib/transaction-engine";
-import { SerametPrintService } from "@/lib/seramet-print-service";
+import { SerametPrintService, type PrintJob } from "@/lib/seramet-print-service";
 import { billingDocumentToPrintOrder } from "@/lib/print-order-adapter";
 import {
   createInvoicePdfBlob,
@@ -110,9 +109,7 @@ type PrintPreviewState = {
   billingId: string;
   title: string;
   documentType: "BILL" | "RECEIPT" | "INVOICE";
-  template: string;
-  content: string;
-  rich?: RichDocument;
+  job: PrintJob;
 };
 
 function InvoiceDeliveryActions({
@@ -245,7 +242,7 @@ function Invoices() {
   }, [scope]);
   const currency = getConfigurationRepository().getTenant(activeTenantId).defaultCurrency;
   const { state, mutate, syncFromBackend } = useTransactionEngine();
-  const { printCustomerDocument } = useSerametPrintQueue(branchId);
+  const { printCustomerDocument, bridgeConfig } = useSerametPrintQueue(branchId);
   useEffect(() => {
     setAcceptedCurrencies([]);
     if (!canCollect || !settleInvoice) return;
@@ -477,7 +474,10 @@ function Invoices() {
   ) => {
     if (!loadedLocally(invoice)) return;
     try {
-      const profile = SerametPrintService.getBranchHardwareProfile(invoice.branch);
+      const profile = SerametPrintService.getBranchHardwareProfile(
+        invoice.branchId ?? invoice.branch,
+        activeTenantId,
+      );
       const source = billingDocumentToPrintOrder(invoice, state, documentType);
       if (!source) throw new UserFacingError("This invoice has no payment receipt yet.");
       const job = SerametPrintService.createDocumentJob(profile, source, documentType);
@@ -485,9 +485,7 @@ function Invoices() {
         billingId: invoice.id,
         title: `${documentType === "RECEIPT" ? "Receipt for" : "Invoice"} ${invoiceDisplayName(invoice.id)}`,
         documentType,
-        template: job.template,
-        content: job.content,
-        ...(job.rich ? { rich: job.rich } : {}),
+        job,
       });
     } catch (error) {
       setWarning(reportError(error, "Couldn't prepare this document for printing. Try again."));
@@ -1491,7 +1489,7 @@ function Invoices() {
           </DialogHeader>
           {printPreview && (
             <div className="space-y-4">
-              <DocumentTextPreview content={printPreview.content} rich={printPreview.rich} />
+              <DevicePrintPreview job={printPreview.job} endpoint={bridgeConfig.endpoint} />
               <div className="flex flex-wrap justify-end gap-2">
                 <Btn onClick={() => setPrintPreview(null)}>Close</Btn>
                 <Btn

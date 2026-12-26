@@ -3,9 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { permissions } from "@/platform/permissions";
 import { DocumentEmailDialog } from "@/components/app/DocumentEmailDialog";
-import { DocumentTextPreview } from "@/components/app/DocumentTextPreview";
-import type { RichDocument } from "@/printing/documents";
-import { SerametPrintService } from "@/lib/seramet-print-service";
+import { DevicePrintPreview } from "@/components/app/DevicePrintPreview";
+import { SerametPrintService, type PrintJob } from "@/lib/seramet-print-service";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
@@ -53,8 +52,7 @@ function Receipts() {
   const [preview, setPreview] = useState<{
     id: string;
     scope: string;
-    content: string;
-    rich?: RichDocument;
+    job: PrintJob;
   } | null>(null);
   const {
     activeTenantId,
@@ -80,7 +78,8 @@ function Receipts() {
   scopeRef.current = scope;
   const canReprint = hasPermission(permissions.receiptsReprint);
   const printingRef = useRef(false);
-  const { configurationError, printCustomerDocument } = useSerametPrintQueue(branchId);
+  const { configurationError, printCustomerDocument, bridgeConfig } =
+    useSerametPrintQueue(branchId);
   const configuration = getConfigurationRepository();
   const businessName = configuration.getTenant(activeTenantId).tradingName;
   // Email receipts go out from the business email and WhatsApp links name the business, so
@@ -204,7 +203,10 @@ function Receipts() {
     if (!order)
       throw new UserFacingError("This receipt isn't available yet. Refresh and try again.");
     return SerametPrintService.createDocumentJob(
-      SerametPrintService.getBranchHardwareProfile(receipt.branch),
+      SerametPrintService.getBranchHardwareProfile(
+        receipt.branchId ?? receipt.branch,
+        activeTenantId,
+      ),
       order,
       "RECEIPT",
     );
@@ -357,8 +359,7 @@ function Receipts() {
                         setPreview({
                           id: receipt.id,
                           scope,
-                          content: job.content,
-                          ...(job.rich ? { rich: job.rich } : {}),
+                          job,
                         });
                       } catch (error) {
                         setPrintNotice(reportError(error, "Couldn't open the preview. Try again."));
@@ -393,7 +394,10 @@ function Receipts() {
             <DialogHeader>
               <DialogTitle>Receipt - {preview.id}</DialogTitle>
             </DialogHeader>
-            <DocumentTextPreview content={preview.content} rich={preview.rich} />
+            <DevicePrintPreview job={preview.job} endpoint={bridgeConfig.endpoint} />
+            <p className="text-center text-xs text-muted-foreground">
+              This shows the original receipt. A printed copy includes a duplicate label.
+            </p>
             <Btn onClick={() => setPreview(null)}>Close</Btn>
           </DialogContent>
         </Dialog>

@@ -36,6 +36,8 @@ export const printerConfigurationSchema = z
     renderingMode: z.enum(["TEXT_ESC_POS", "RASTER_ESC_POS"]).optional(),
     /** Width in Font A columns for 80mm financial text printing. */
     textColumns: z.number().int().min(TEXT_COLUMN_MIN).max(TEXT_COLUMN_MAX).optional(),
+    /** Independent financial heading size for compatible text-mode bridges. */
+    headingSize: z.enum(["STANDARD", "TALL", "LARGE"]).optional(),
     raster: rasterCapabilities.optional(),
     /** Text mode table borders: printer box-drawing glyphs (default) or plain +-| for printers without CP437. */
     ruleStyle: z.enum(["SOLID", "ASCII"]).optional(),
@@ -99,6 +101,7 @@ export function printerRenderingProfile(
   config: PrinterConfiguration,
   mode = config.renderingMode,
   textColumns?: number,
+  features?: readonly string[],
 ) {
   return {
     paperWidth: config.paperWidth,
@@ -108,6 +111,9 @@ export function printerRenderingProfile(
     ...(config.ruleStyle ? { ruleStyle: config.ruleStyle } : {}),
     ...(mode ? { renderingMode: mode } : {}),
     ...(textColumns !== undefined ? { textColumns } : {}),
+    ...(mode !== "RASTER_ESC_POS" && features?.includes("HEADING_SIZE") && config.headingSize
+      ? { headingSize: config.headingSize }
+      : {}),
     ...(mode === "RASTER_ESC_POS" ? { raster: config.raster } : {}),
   };
 }

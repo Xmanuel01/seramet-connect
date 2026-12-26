@@ -303,8 +303,8 @@ export function ReceiptLogoPanel({
             </div>
           )}
           <p className="text-[12px] text-muted-foreground">
-            Logo size and ink are prepared by Seramet. For larger text-mode headings, update each
-            till to Print Bridge {latestPrintBridgeVersion} or newer.
+            Logo size and ink are prepared by Seramet. For text-mode heading size, update each till
+            to Print Bridge {latestPrintBridgeVersion} or newer.
           </p>
         </div>
         {mayManage ? (

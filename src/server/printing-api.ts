@@ -19,7 +19,13 @@ import { loadStateRecords, type TransactionRepository } from "@/lib/seramet-repo
 import { SerametPrintService, type OrderForPrint } from "@/lib/seramet-print-service";
 import { PlatformConfigurationError } from "@/platform/repositories/configuration-repository";
 import { printablePaymentQr, type PrintPaymentQrInput } from "@/server/print-payment-qr";
-import { EtimsError, fiscalizeReceipt } from "@/server/etims/etims-service";
+import {
+  EtimsError,
+  fiscalizeReceipt,
+  previewReceiptFiscalization,
+} from "@/server/etims/etims-service";
+// @ts-expect-error The bridge renderer is plain JavaScript shared with the installed bridge.
+import { encodePrintDocument } from "../../local-print-bridge/raster-renderer.mjs";
 import {
   renderApprovedInvoice,
   renderApprovedReceipt,
@@ -1060,11 +1066,24 @@ export async function handlePrintingApi(
       request.method === "POST" ? 201 : 200,
     );
   }
-  if (url.pathname !== "/api/seramet/printing/authorize" || request.method !== "POST")
+  const isPreview = url.pathname === "/api/seramet/printing/preview" && request.method === "POST";
+  if (
+    !isPreview &&
+    (url.pathname !== "/api/seramet/printing/authorize" || request.method !== "POST")
+  )
     return respond({ code: "NOT_FOUND" }, 404);
   const parsed = authorizationSchema.safeParse(await parse(request));
   if (!parsed.success) throw new SerametHttpError(400, "Invalid print authorization request");
   const input = parsed.data;
+  if (
+    isPreview &&
+    (!["BILL", "INVOICE", "RECEIPT", "TEST"].includes(input.documentType) ||
+      input.claimToken ||
+      input.reprintId ||
+      input.reprintReason ||
+      input.copyIndex !== 0)
+  )
+    throw new SerametHttpError(400, "Invalid read-only print preview request");
   const row = await db
     .prepare(
       "SELECT payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=? AND device_type='PRINTER' AND trust_status<>'REVOKED'",
@@ -1122,6 +1141,7 @@ export async function handlePrintingApi(
   let rich: RichDocument | undefined;
   let id: string;
   let recoveryId: string | undefined;
+  const previewNotes: string[] = [];
   if (["FOOD_KOT", "BAR_TICKET", "DISPATCH_TICKET"].includes(input.documentType)) {
     requirePermission(actor, permissions.ordersUpdate);
     const obligation = state.kitchenPrintObligations?.find(
@@ -1219,7 +1239,19 @@ export async function handlePrintingApi(
     printOrder.taxRatesBps = await activeVatRatesBps(db, actor.tenantId, actor.branchId);
     // KRA eTIMS: a receipt is signed by the OSCU before it prints (TIS
     // specification, Article 10). Reprints reuse the stored signature.
-    if (receipt) {
+    if (receipt && isPreview) {
+      const fiscal = await previewReceiptFiscalization(
+        db,
+        actor.tenantId,
+        actor.branchId,
+        receipt.id,
+      );
+      if (fiscal.fiscal) printOrder.etims = fiscal.fiscal;
+      if (fiscal.pending)
+        previewNotes.push(
+          "eTIMS verification is added when printing; this preview has not sent a sale.",
+        );
+    } else if (receipt) {
       const source = state.bills.find((item) => item.id === receipt.invoiceId);
       const order = state.orders.find((item) => item.id === receipt.orderId);
       const lines = source?.lines ?? order?.lines ?? [];
@@ -1253,13 +1285,18 @@ export async function handlePrintingApi(
     }
     // Image printers print a real M-Pesa scan-to-pay QR on bills with an amount due.
     if (bill && input.documentType !== "RECEIPT" && printer.renderingMode === "RASTER_ESC_POS") {
-      const modules = await billPaymentQr(env, repository, db, actor, {
+      const qrInput = {
         billId: bill.id,
         branchId: actor.branchId,
         amountDue: printOrder.total - (printOrder.paid ?? 0),
         currency: profile.printIdentity.currency ?? "KES",
-      });
+      };
+      const modules = isPreview
+        ? await storedBillPaymentQr(db, actor, qrInput).catch(() => undefined)
+        : await billPaymentQr(env, repository, db, actor, qrInput);
       if (modules) printOrder.mpesaQrModules = modules;
+      else if (isPreview && qrInput.amountDue > 0)
+        previewNotes.push("A live payment QR may be added when printing.");
     }
     const job = SerametPrintService.createDocumentJob(
       profile,
@@ -1305,14 +1342,11 @@ export async function handlePrintingApi(
       if (rich) rich = duplicateRich(rich);
     }
   }
-  const signingMaster = await printSigningMaster(env);
-  if (signingMaster.length < 32)
-    throw new SerametHttpError(503, "Protected print signing is not configured");
   if (input.testRenderingMode && input.documentType !== "TEST")
     throw new SerametHttpError(400, "Rendering overrides are diagnostic-only");
-  const profile = printerRenderingProfile(printer, mode, textColumns);
+  const profile = printerRenderingProfile(printer, mode, textColumns, input.bridgeFeatures);
   const fallbackProfile = fallback
-    ? printerRenderingProfile(fallback, fallback.renderingMode, textColumns)
+    ? printerRenderingProfile(fallback, fallback.renderingMode, textColumns, input.bridgeFeatures)
     : undefined;
   const hasRaster = [profile, fallbackProfile].some((p) => p?.renderingMode === "RASTER_ESC_POS");
   // Raster printers print the approved typeset layout when the document has one.
@@ -1363,9 +1397,56 @@ export async function handlePrintingApi(
       }
     }
     validateRenderJob(renderJob);
+    if (isPreview) {
+      // Use the actual print encoder, but return only preview bytes and public layout metadata.
+      // 3.8 and earlier did not enlarge the restaurant heading (no WIDE_TEXT capability).
+      const legacyText =
+        !input.bridgeFeatures?.includes("WIDE_TEXT") &&
+        !input.bridgeFeatures?.includes("HEADING_SIZE") &&
+        mode !== "RASTER_ESC_POS";
+      const bytes = encodePrintDocument({
+        ...renderJob,
+        ...(logo ? { logo } : {}),
+        documentType: legacyText ? undefined : input.documentType,
+      });
+      if (bytes.length > 1048576) throw new Error("PREVIEW_SIZE_LIMIT");
+      if (legacyText && LOGO_DOCUMENT_TYPES.includes(logoKind))
+        previewNotes.push(
+          "Legacy bridge layout. Connect or update the bridge to preview wider text and enlarged headings.",
+        );
+      if (
+        printer.headingSize &&
+        mode !== "RASTER_ESC_POS" &&
+        !input.bridgeFeatures?.includes("HEADING_SIZE")
+      )
+        previewNotes.push("The saved heading size requires Print Bridge 3.10.0 or newer.");
+      if (fallback)
+        previewNotes.push(
+          "This shows the selected printer; a backup printer may have a different layout.",
+        );
+      return respond({
+        bytes: bytes.toString("base64"),
+        widthDots:
+          mode === "RASTER_ESC_POS"
+            ? printer.raster!.printableWidthDots
+            : printer.paperWidth === "58mm"
+              ? 384
+              : 576,
+        printerName: printer.name,
+        paper: printer.paperWidth,
+        mode: mode === "RASTER_ESC_POS" ? "Image" : "Text",
+        ...(mode !== "RASTER_ESC_POS"
+          ? { columns: printer.paperWidth === "58mm" ? 32 : (textColumns ?? 42) }
+          : {}),
+        notes: previewNotes,
+      });
+    }
   } catch {
     throw new SerametHttpError(400, "Unsupported or oversized document rendering profile");
   }
+  const signingMaster = await printSigningMaster(env);
+  if (signingMaster.length < 32)
+    throw new SerametHttpError(503, "Protected print signing is not configured");
   const delivery = await authorizeDelivery(db, actor, {
     v: version,
     id,
@@ -1431,6 +1512,24 @@ function diagnosticContent(
  * reprint or a retried delivery prints the identical code (and the signed
  * print identity does not change).
  */
+async function storedBillPaymentQr(
+  db: D1Database,
+  actor: ServerActor,
+  input: PrintPaymentQrInput,
+): Promise<string[] | undefined> {
+  const id = `PRINT-QR:${input.billId}:${Math.round(input.amountDue * 100)}`;
+  const row = await db
+    .prepare("SELECT metadata_json FROM audit_events WHERE tenant_id=? AND branch_id=? AND id=?")
+    .bind(actor.tenantId, actor.branchId, id)
+    .first<{ metadata_json: string }>();
+  const modules = row
+    ? (JSON.parse(row.metadata_json) as { modules?: unknown }).modules
+    : undefined;
+  return Array.isArray(modules) && modules.every((r) => typeof r === "string")
+    ? (modules as string[])
+    : undefined;
+}
+
 async function billPaymentQr(
   env: SerametEnv,
   repository: TransactionRepository,
@@ -1439,20 +1538,8 @@ async function billPaymentQr(
   input: PrintPaymentQrInput,
 ): Promise<string[] | undefined> {
   const id = `PRINT-QR:${input.billId}:${Math.round(input.amountDue * 100)}`;
-  const stored = async () => {
-    const row = await db
-      .prepare("SELECT metadata_json FROM audit_events WHERE tenant_id=? AND branch_id=? AND id=?")
-      .bind(actor.tenantId, actor.branchId, id)
-      .first<{ metadata_json: string }>();
-    const modules = row
-      ? (JSON.parse(row.metadata_json) as { modules?: unknown }).modules
-      : undefined;
-    return Array.isArray(modules) && modules.every((r) => typeof r === "string")
-      ? (modules as string[])
-      : undefined;
-  };
   try {
-    const existing = await stored();
+    const existing = await storedBillPaymentQr(db, actor, input);
     if (existing) return existing;
     const issued = await printablePaymentQr(env, repository, actor, input);
     if (!issued.ok) return undefined;
@@ -1460,7 +1547,7 @@ async function billPaymentQr(
       modules: issued.modules,
       paymentMethodId: issued.paymentMethodId,
     }).run();
-    return await stored();
+    return await storedBillPaymentQr(db, actor, input);
   } catch {
     // The bill still prints, with the till and amount and no QR.
     return undefined;

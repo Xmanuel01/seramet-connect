@@ -293,6 +293,16 @@ export type BridgeSubmitResult = {
   message: string;
 };
 
+export type DevicePreview = {
+  bytes: string;
+  widthDots: number;
+  printerName: string;
+  paper: "58mm" | "80mm";
+  mode: "Text" | "Image";
+  columns?: number;
+  notes: string[];
+};
+
 export type InstalledBridgeHealth = {
   id: string;
   ok: boolean;
@@ -929,6 +939,61 @@ export const SerametLocalPrintBridge = {
     return payload.printers ?? [];
   },
 
+  async previewDeviceDocument(
+    job: PrintJob,
+    endpoint: string,
+    signal: AbortSignal,
+  ): Promise<DevicePreview> {
+    if (job.printerId === "UNASSIGNED" || job.printerId === "KDS-DISPLAY")
+      throw new Error("No thermal printer is assigned to this document.");
+    let bridgeFeatures: string[] = [];
+    try {
+      const url = new URL(endpoint);
+      if (
+        url.protocol === "http:" &&
+        ["127.0.0.1", "localhost"].includes(url.hostname) &&
+        !url.username &&
+        !url.password &&
+        url.pathname === "/" &&
+        !url.search &&
+        !url.hash
+      )
+        bridgeFeatures = await installedBridgeFeatures(endpoint);
+    } catch {
+      // No connected bridge: preview the compatible baseline instead.
+    }
+    const token = getSerametAccessToken();
+    const diagnostic = job.orderId === "#PRINT-TEST";
+    const testKind =
+      job.documentType === "RECEIPT"
+        ? "RECEIPT"
+        : ["BILL", "INVOICE"].includes(job.documentType)
+          ? "BILL"
+          : "FOOD_KOT";
+    const response = await authenticatedFetch("/api/seramet/printing/preview", {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(job.branchId ? { "x-seramet-branch-id": job.branchId } : {}),
+        ...(job.tenantId ? { "x-seramet-tenant-id": job.tenantId } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        printerId: job.printerId,
+        documentType: diagnostic ? "TEST" : job.documentType,
+        recordId: diagnostic ? job.id : (job.recordId ?? job.orderId),
+        ...(diagnostic ? { testKind } : {}),
+        ...(bridgeFeatures.length ? { bridgeFeatures } : {}),
+      }),
+    });
+    if (!response.ok)
+      throw new Error(
+        "Couldn't load the configured printer preview. Check the printer assignment and try again.",
+      );
+    return response.json() as Promise<DevicePreview>;
+  },
+
   async submitToInstalledBridge(
     job: PrintJob,
     token: string,
@@ -966,7 +1031,9 @@ export const SerametLocalPrintBridge = {
               testKind:
                 job.documentType === "FOOD_KOT" || job.documentType === "BAR_TICKET"
                   ? "FOOD_KOT"
-                  : job.documentType,
+                  : job.documentType === "INVOICE"
+                    ? "BILL"
+                    : job.documentType,
               recordId: job.id,
               ...(job.diagnosticRenderingMode
                 ? { testRenderingMode: job.diagnosticRenderingMode }
