@@ -1,5 +1,6 @@
 import { TransactionEngine, type TransactionState } from "@/lib/transaction-engine";
 import { custodyLedger } from "@/payments/custody-ledger";
+import { verifyInvoiceComponents } from "@/payments/invoice-components";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
 import type { OrderChannelDefinition, PaymentMethodDefinition } from "@/platform/types";
 
@@ -55,6 +56,67 @@ export function appReceivableAccount(
   return account;
 }
 
+/** The name of the line that holds cash due above an app order's total, e.g. "Uber Eats extra". */
+export function appExtraName(channel: Pick<OrderChannelDefinition, "displayName">) {
+  return `${channel.displayName} extra`;
+}
+
+/**
+ * Apps often ask the customer for more cash than the order's own total. That money is the
+ * restaurant's, so it is added to the order as its own untaxed line, named after the app, and
+ * counted as sales; the whole cash due then clears the invoice.
+ */
+function addAppExtra(
+  order: TransactionState["orders"][number],
+  extraMinor: number,
+  context: { channel: OrderChannelDefinition; currency: string },
+) {
+  if (extraMinor <= 0) return;
+  const extra = majorFromMinor(extraMinor, context.currency);
+  const components = order.financialComponents;
+  if (components) {
+    order.financialComponents = verifyInvoiceComponents(
+      {
+        ...components,
+        grossSalesMinor: components.grossSalesMinor + extraMinor,
+        netSalesMinor: components.netSalesMinor + extraMinor,
+        totalMinor: components.totalMinor + extraMinor,
+      },
+      {
+        subtotal: majorFromMinor(
+          parseMajorAmount(order.subtotal, context.currency) + extraMinor,
+          context.currency,
+        ),
+        tax: order.tax,
+        total: majorFromMinor(
+          parseMajorAmount(order.total, context.currency) + extraMinor,
+          context.currency,
+        ),
+      },
+      context.currency,
+    );
+  }
+  order.subtotal = majorFromMinor(
+    parseMajorAmount(order.subtotal, context.currency) + extraMinor,
+    context.currency,
+  );
+  order.total = majorFromMinor(
+    parseMajorAmount(order.total, context.currency) + extraMinor,
+    context.currency,
+  );
+  const stamp = new Date().toISOString();
+  order.lines.push({
+    id: `app-extra-${context.channel.id}`,
+    name: appExtraName(context.channel),
+    category: "Extras",
+    quantity: 1,
+    unitPrice: extra,
+    productionStation: "NONE",
+    sentAt: stamp,
+    sentQuantity: 1,
+  });
+}
+
 /**
  * Books a hand-typed delivery-app order as owed by the app instead of a till sale: its invoice
  * waits for the app's payout, and any pay-on-delivery part waits to be collected. Amendments
@@ -86,10 +148,12 @@ export function recordManualAppOrder(
     throw new Error(
       `${context.channel.displayName} order ${input.externalOrderId} is already ${duplicate.id}`,
     );
-  const totalMinor = parseMajorAmount(order.total, context.currency);
   const dueMinor = input.dueOnDeliveryMinor ?? 0;
-  if (dueMinor > totalMinor)
-    throw new Error("The amount due on delivery is more than the order total");
+  addAppExtra(order, dueMinor - parseMajorAmount(order.total, context.currency), {
+    channel: context.channel,
+    currency: context.currency,
+  });
+  const totalMinor = parseMajorAmount(order.total, context.currency);
   const paidInApp = majorFromMinor(totalMinor - dueMinor, context.currency);
   order.externalSource = {
     connectionId,
