@@ -183,7 +183,9 @@ for (const multiple of [false, true]) {
     if (!multiple) {
       // Recombine the two disposable children; the same success banner is used for cash collection.
       for (const child of children)
-        await page.getByRole("checkbox", { name: `Select ${invoiceDisplayName(child.id)}` }).check();
+        await page
+          .getByRole("checkbox", { name: `Select ${invoiceDisplayName(child.id)}` })
+          .check();
       await page.getByRole("button", { name: "Merge selected", exact: true }).click();
       const merge = page.getByRole("dialog", { name: "Merge 2 invoices into one" });
       await merge.getByRole("button", { name: "Customer asked for one bill" }).click();
