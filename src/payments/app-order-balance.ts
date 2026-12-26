@@ -50,13 +50,13 @@ export function appOrderBalance(
 
 /**
  * One short line for lists: what is still open on a delivery-app invoice and who pays it,
- * with amounts, e.g. "Collect Ksh 544 · app pays Ksh 256".
+ * with amounts, e.g. "Collect Ksh 544 · Uber Eats pays Ksh 256".
  */
-export function appOrderBalanceLabel(balance: AppOrderBalance) {
+export function appOrderBalanceLabel(balance: AppOrderBalance, appName = "App") {
   const money = (amount: number) => formatMoney(amount, balance.currency);
   if (balance.toCollect > 0 && balance.appOwes > 0)
-    return `Collect ${money(balance.toCollect)} · app pays ${money(balance.appOwes)}`;
+    return `Collect ${money(balance.toCollect)} · ${appName} pays ${money(balance.appOwes)}`;
   if (balance.toCollect > 0) return `Collect ${money(balance.toCollect)}`;
-  if (balance.appOwes > 0) return `App pays ${money(balance.appOwes)}`;
+  if (balance.appOwes > 0) return `${appName} pays ${money(balance.appOwes)}`;
   return "Settled";
 }

@@ -1,4 +1,6 @@
 import { plainStatus } from "@/lib/plain-status";
+import { useChannelNames } from "@/hooks/use-channel-names";
+import { paymentStatusLabel } from "@/lib/channel-names";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { createFileRoute } from "@tanstack/react-router";
@@ -409,10 +411,21 @@ function Invoices() {
     );
   };
 
+  const nameOfChannel = useChannelNames();
+  /** The delivery app behind an invoice, by its order's channel ("Uber Eats"). */
+  const appNameFor = (invoice: BillingRecord) => {
+    const order = state.orders.find((row) => invoice.orderIds.includes(row.id));
+    return nameOfChannel(order?.channel ?? appOrderBalance(state, invoice.id)?.providerId);
+  };
+  const statusLabel = (invoice: BillingRecord) =>
+    invoice.status === "PROVIDER_RECEIVABLE"
+      ? paymentStatusLabel(invoice.status, appNameFor(invoice))
+      : invoice.status;
   const settlementLabel = (invoice: BillingRecord) => {
     if (invoice.paymentStatus === "PROVIDER_RECEIVABLE") {
       const balance = appOrderBalance(state, invoice.id);
-      return balance ? appOrderBalanceLabel(balance) : "App pays";
+      const app = appNameFor(invoice) || "App";
+      return balance ? appOrderBalanceLabel(balance, app) : `${app} pays`;
     }
     if (invoice.status === "PENDING") return "Pending";
     const methods = state.payments
@@ -1019,7 +1032,7 @@ function Invoices() {
                 <TD className="num text-right">{formatMoney(row.total)}</TD>
                 <TD className="num text-right font-semibold">{formatMoney(rowOutstanding(row))}</TD>
                 <TD>
-                  <Status>{row.status}</Status>
+                  <Status>{statusLabel(row)}</Status>
                 </TD>
                 <TD>
                   <Status>{settlementLabel(row)}</Status>
@@ -1091,7 +1104,7 @@ function Invoices() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <Status>{row.status}</Status>
+                <Status>{statusLabel(row)}</Status>
                 <div className="flex items-center gap-1.5">
                   {showSettleColumn &&
                     row.status !== "VOID" &&

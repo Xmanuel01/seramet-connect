@@ -35,7 +35,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     const state = appOrder({ total: 950, paidInApp: 350, payOnDelivery: 600 });
     const balance = appOrderBalance(state, state.bills[0]!.id)!;
     expect(balance).toMatchObject({ appOwes: 350, toCollect: 600, collected: 0 });
-    expect(appOrderBalanceLabel(balance)).toMatch(/^Collect \D*600 · app pays \D*350$/);
+    expect(appOrderBalanceLabel(balance)).toMatch(/^Collect \D*600 · App pays \D*350$/);
   });
 
   it("is cleared at the counter in cash with no rider and no reference", () => {

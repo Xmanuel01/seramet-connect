@@ -17,7 +17,7 @@ const words: Record<string, string> = {
   PAID: "Paid",
   UNPAID: "Not paid",
   PENDING: "Waiting to confirm",
-  PROVIDER_RECEIVABLE: "App payout due",
+  PROVIDER_RECEIVABLE: "App receivable",
   CANCELLED: "Cancelled",
   REFUNDED: "Refunded",
   VOID: "Voided",
