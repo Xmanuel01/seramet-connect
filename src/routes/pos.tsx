@@ -965,6 +965,20 @@ function POS() {
     subtotalMinor + taxTotals.added + serviceTotals.added + deliveryAmountMinor,
     tenant.defaultCurrency,
   );
+  const typedDue = Number(dueOnDelivery.trim() || 0);
+  // Apps often ask for more cash than the order's total; the difference is the restaurant's.
+  const appExtraAmount = (() => {
+    if (!Number.isFinite(typedDue) || typedDue <= total) return 0;
+    try {
+      return majorFromMinor(
+        parseMajorAmount(typedDue, tenant.defaultCurrency) -
+          parseMajorAmount(total, tenant.defaultCurrency),
+        tenant.defaultCurrency,
+      );
+    } catch {
+      return 0;
+    }
+  })();
   const predictedNextOrderId = () => nextTransactionRecordId("ORD", transactionState.orders);
   const predictedNextInvoiceId = () => nextTransactionRecordId("INV", transactionState.bills);
   const predictedNextReceiptId = () => nextTransactionRecordId("RCP", transactionState.receipts);
@@ -1264,8 +1278,8 @@ function POS() {
       const due = dueOnDelivery.trim() ? Number(dueOnDelivery) : 0;
       if (!appOrderNumber.trim())
         throw new Error(`Enter the ${selectedChannel?.displayName} order number first.`);
-      if (!Number.isFinite(due) || due < 0 || due > total)
-        throw new Error("The amount due on delivery must be between 0 and the order total.");
+      if (!Number.isFinite(due) || due < 0)
+        throw new Error("The amount due on delivery must be zero or more.");
       // Typed in the branch's time, whatever time zone this device is set to.
       const readyBy = appReadyBy
         ? new Date(branchLocalTimeToIso(appReadyBy, clockTimeZone))
@@ -2269,7 +2283,9 @@ function POS() {
                   />
                 </label>
                 <p className="text-[11px] text-muted-foreground sm:col-span-2">
-                  The app pays the rest. Anything due on delivery is collected on Invoices.
+                  {appExtraAmount > 0
+                    ? `${formatMoney(appExtraAmount, tenant.defaultCurrency)} more than the order. It's added to the invoice as ${selectedChannel?.displayName ?? "app"} extra.`
+                    : "The app pays the rest. Anything due on delivery is collected on Invoices."}
                 </p>
               </div>
             )}
