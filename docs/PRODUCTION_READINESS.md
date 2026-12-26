@@ -499,3 +499,12 @@ Owner follow-up: the same candidate also removes only the transient Invoices
 Delivery log panel and its local state. Preserve all four invoice delivery actions
 and durable server-side audit records. Disposable desktop/phone E2E assertions
 are added; exact updated-head CI and browser acceptance remain required.
+
+
+## PRR-426 — Invoice success banner (2026-12-26, verification pending)
+
+Tracking [#426](https://github.com/Xmanuel01/seramet-connect/issues/426) / KI-426-INVOICE-SUCCESS-NOTICE. UI-only
+change: success notices auto-dismiss after four seconds; manual Dismiss remains.
+No schema, transaction, payment or receipt prompt changes. Isolated timer probe
+passed; full exact-head CI and disposable browser acceptance pending. Revert the
+UI commit to roll back. No production deploy authorized.
