@@ -103,4 +103,35 @@ describe("delivery customers kept for the next order", () => {
     const found = await limited.searchCustomers({ query: "Amina", branchId });
     expect(found.customers[0]?.delivery).toBeUndefined();
   });
+  it("keeps a phone typed for a picked customer who had none, and records who saved it", async () => {
+    const created = await crm.createCustomer({ displayName: "Baraka", createdSource: "POS" });
+    await crm.saveDeliveryDetails({
+      customerId: created.id,
+      displayName: "Baraka",
+      phone: "0722 000 111",
+      doorNumber: "12",
+    });
+    const found = await crm.searchCustomers({ query: "0722000111", branchId });
+    expect(found.customers.map((row) => row.id)).toEqual([created.id]);
+    const audit = db.sqlite
+      .prepare(
+        "SELECT actor_id FROM audit_events WHERE tenant_id=? AND action='CUSTOMER_DELIVERY_DETAILS_SAVED' AND entity_id=?",
+      )
+      .all(tenantId, created.id) as { actor_id: string }[];
+    expect(audit).toEqual([{ actor_id: "user-demo-emmanuel-obiambo" }]);
+  });
+
+  it("leaves a phone that already belongs to another customer where it is", async () => {
+    await crm.saveDeliveryDetails({ displayName: "Amina", phone: "0712345678" });
+    const other = await crm.createCustomer({ displayName: "Baraka", createdSource: "POS" });
+    const saved = await crm.saveDeliveryDetails({
+      customerId: other.id,
+      displayName: "Baraka",
+      phone: "0712345678",
+      doorNumber: "12",
+    });
+    expect(saved.saved).toBe(true);
+    const found = await crm.searchCustomers({ query: "0712345678", branchId });
+    expect(found.customers.map((row) => row.displayName)).toEqual(["Amina"]);
+  });
 });

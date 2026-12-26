@@ -395,20 +395,70 @@ export class CrmService extends CrmServiceBase {
         : {}),
     };
     const stamp = new Date().toISOString();
-    await this.db
-      .prepare("UPDATE customers SET payload_json=?,updated_at=? WHERE tenant_id=? AND id=?")
-      .bind(
-        JSON.stringify({
-          ...payload,
-          ...(delivery.address && !payload["location"] ? { location: delivery.address } : {}),
-          delivery,
-        }),
-        stamp,
-        this.actor.tenantId,
-        customerId,
-      )
-      .run();
+    const phoneStatements = await this.newPhoneForCustomer(customerId, input.phone);
+    await this.db.batch([
+      this.db
+        .prepare("UPDATE customers SET payload_json=?,updated_at=? WHERE tenant_id=? AND id=?")
+        .bind(
+          JSON.stringify({
+            ...payload,
+            ...(delivery.address && !payload["location"] ? { location: delivery.address } : {}),
+            delivery,
+          }),
+          stamp,
+          this.actor.tenantId,
+          customerId,
+        ),
+      ...phoneStatements,
+      this.auditStatement({
+        action: "CUSTOMER_DELIVERY_DETAILS_SAVED",
+        entityType: "CUSTOMER",
+        entityId: customerId,
+        ...(this.actor.branchId ? { branchId: this.actor.branchId } : {}),
+        at: stamp,
+        metadata: { phoneAdded: phoneStatements.length > 0 },
+      }),
+    ]);
     return { saved: true as const, customerId };
+  }
+
+  /**
+   * A phone typed for a customer who has none yet is kept, so the next search by that phone
+   * finds them. A phone that already belongs to another customer is left where it is.
+   */
+  private async newPhoneForCustomer(customerId: string, phone?: string) {
+    if (!phone?.trim()) return [];
+    let normalized: string;
+    try {
+      normalized = normalizePhone(phone, this.phonePolicy);
+    } catch {
+      return [];
+    }
+    const taken = await this.db
+      .prepare(
+        `SELECT customer_id FROM customer_identifiers
+         WHERE tenant_id=? AND identifier_type='PHONE' AND provider_scope='' AND normalized_value=?
+           AND status='ACTIVE'`,
+      )
+      .bind(this.actor.tenantId, normalized)
+      .first<{ customer_id: string }>();
+    if (taken) return [];
+    const existing = await this.db
+      .prepare(
+        `SELECT 1 AS present FROM customer_identifiers
+         WHERE tenant_id=? AND customer_id=? AND identifier_type='PHONE' AND status='ACTIVE'`,
+      )
+      .bind(this.actor.tenantId, customerId)
+      .first<{ present: number }>();
+    if (existing) return [];
+    return [
+      this.identifierStatement(customerId, "PHONE", normalized, phone),
+      this.db
+        .prepare(
+          "UPDATE customers SET phone_display=? WHERE tenant_id=? AND id=? AND phone_display IS NULL",
+        )
+        .bind(phone.trim(), this.actor.tenantId, customerId),
+    ];
   }
 
   async customerProfile(customerId: string): Promise<CustomerProfile> {

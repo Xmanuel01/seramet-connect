@@ -1596,13 +1596,14 @@ function POS() {
       try {
         const result = await queueKitchenTicketsForTable();
         if (!result) return;
+        // The order is accepted, whatever happens with its ticket.
+        rememberDeliveryCustomer();
         if ("bypassed" in result && result.bypassed) {
           clearCurrentOrder(IDLE_PRINT_NOTICE);
           showOrderIsland("saved", `${result.order.id} · printer bypass is on`);
           return;
         }
         const dispatched = kitchenDispatchHasDelivery(result);
-        rememberDeliveryCustomer();
         clearCurrentOrder(IDLE_PRINT_NOTICE);
         if (dispatched) {
           showOrderIsland("placed", result.order.id);
@@ -1612,6 +1613,7 @@ function POS() {
         }
       } catch (error) {
         if (kitchenOrderAcceptedRef.current) {
+          rememberDeliveryCustomer();
           // Keep the authoritative saved outcome; a second warning notice would replace it.
           clearCurrentOrder(IDLE_PRINT_NOTICE);
           showOrderIsland("saved", "In Orders · notify the kitchen and check Printers");
