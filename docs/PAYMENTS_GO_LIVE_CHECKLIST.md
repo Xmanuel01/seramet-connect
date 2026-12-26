@@ -60,3 +60,16 @@
 - [ ] Desktop, tablet and mobile QA covers POS payment, split payment, drawers, refunds, settlement, reconciliation and EOD.
 - [ ] No console errors, sensitive logs, page overflow or test-provider production connections exist.
 - [ ] Operations team has provider outage, duplicate callback, settlement shortfall and rollback runbooks.
+
+## #404 direct merchant organization operations
+
+- [ ] Obtain official current Pull Transactions, settlement, reversal/refund, Account Balance,
+      B2C and B2B contracts and merchant entitlement confirmation.
+- [ ] Complete source-linked hybrid payment allocation and approved financial-operation
+      workflows (idempotency, result correlation, reconciliation and ledger integrity).
+- [ ] Validate sandbox credential encryption, scoped callback routes, duplicate deliveries,
+      timeouts/ambiguous outcomes, branch isolation, permissions, PostgreSQL concurrency and
+      financial period integrity. Simulated HTTP tests are not Safaricom certification.
+- [ ] Obtain separate approval for live certification and any actual funds movement.
+- [ ] Certify merchant-specific shortcodes, callback ownership, settlement destinations and
+      a controlled full-day end-to-end test before protected promotion.

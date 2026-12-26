@@ -20,6 +20,8 @@ import { createSecretStore } from "@/local-runtime/secret-store";
 import { SyncClient } from "@/local-runtime/sync-client";
 import { commandDelegator, UploadClient } from "@/local-runtime/upload-client";
 import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
+import { PaymentOrchestrator } from "@/payments/payment-orchestrator";
+import { hydrateTenantConfiguration } from "@/server/database/authoritative-configuration";
 import { hybridClosingBlockers } from "@/server/hybrid-operations-store";
 import { summariseBranchDay } from "@/hybrid/reconciliation";
 import {
@@ -1127,6 +1129,145 @@ describe("a 72-hour outage", () => {
 });
 
 describe("payment references taken offline", () => {
+  it("allocates an existing cloud-confirmed M-Pesa collection once on the offline till", async () => {
+    const connectionId = "merchant-specific-mpesa";
+    const stamp = new Date().toISOString();
+    const sql =
+      "INSERT INTO provider_connections (tenant_id,id,branch_id,provider_id,environment,status,payload_json,created_at,updated_at) VALUES (?,?,?,?,'SANDBOX','ACTIVE',?,?,?)";
+    const args = [
+      cloud.tenantId,
+      connectionId,
+      cloud.branchId,
+      "provider-daraja",
+      JSON.stringify({
+        displayName: "M-Pesa",
+        configuration: { shortcode: "600100", accountType: "PAYBILL" },
+        metadata: {},
+        consecutiveFailures: 0,
+      }),
+      stamp,
+      stamp,
+    ];
+    await cloud.db
+      .prepare(sql)
+      .bind(...args)
+      .run();
+    core.database.run(sql, ...args);
+    const link =
+      "UPDATE payment_methods SET provider_connection_id=?, clearing_account_id=?, payload_json=json_set(payload_json,'$.providerConnectionId',?,'$.clearingAccountId',?) WHERE tenant_id=? AND id='mpesa'";
+    const linkArgs = [connectionId, "clearing", connectionId, "clearing", cloud.tenantId];
+    await cloud.db
+      .prepare(link)
+      .bind(...linkArgs)
+      .run();
+    core.database.run(link, ...linkArgs);
+    await hydrateTenantConfiguration(cloud.db, cloud.env, cloud.tenantId, true);
+    await core.transactions.loadConfiguration(true);
+    expect((await grant()).status).toBe(201);
+    await uploader().runOnce();
+    cloud.network.offline = true;
+    const { token } = await signIn();
+    const run = runner();
+    const placed = await run(token, "upsertAndSendKitchen", {
+      draft: draft("DINE_IN", "user-amina", basket(sequence(17), "direct-mpesa")),
+    });
+    const order = placed.state.orders.find((o) => o.id === placed.orderId)!;
+    const billed = await run(token, "requestBillWithDraft", {
+      orderId: order.id,
+      draft: draft(order.channel, "user-amina", order.lines as never),
+    });
+    const bill = billed.state.bills.find((b) => b.orderIds.includes(order.id))!;
+    const reference = "QFT4K2L9XC";
+    await core.transactions.recordPaymentReference({
+      actor: core.auth.authenticate(token),
+      invoiceId: bill.id,
+      paymentMethodId: "mpesa",
+      reference,
+      amountMinor: Math.round(bill.total * 100),
+    });
+    cloud.network.offline = false;
+    await uploader().runOnce();
+    const configuration = await hydrateTenantConfiguration(
+      cloud.db,
+      cloud.env,
+      cloud.tenantId,
+      true,
+    );
+    const received = new PaymentOrchestrator(configuration).confirmProviderCollection(
+      await cloudState(),
+      {
+        tenantId: cloud.tenantId,
+        branchId: cloud.branchId,
+        paymentMethodId: "mpesa",
+        providerConnectionId: connectionId,
+        providerTransactionId: reference,
+        merchantReference: reference,
+        amountMinor: Math.round(bill.total * 100),
+        currency: "KES",
+        allocations: [],
+        actor: "M-Pesa notification",
+        occurredAt: new Date().toISOString(),
+        metadata: { directPayment: true },
+      },
+    );
+    const collection = received.paymentOperations!.transactions.find(
+      (t) => t.providerTransactionId === reference,
+    )!;
+    await cloud.cloudRepository.saveState(
+      received,
+      cloud.manager,
+      "Verified provider collection fixture",
+    );
+    for (let i = 0; i < 10; i++) if (!("hasMore" in (await syncer().syncOnce()))) break;
+    await uploader().runOnce();
+    expect(
+      (await localState()).paymentOperations!.transactions.some((t) => t.id === collection.id),
+    ).toBe(true);
+    expect(
+      core.database.get<{ status: string }>(
+        "SELECT status FROM local_payment_references WHERE reference_normalized=?",
+        reference,
+      )?.status,
+    ).toBe("EXTERNALLY_VERIFIED");
+    await run(token, "settleInvoice", {
+      input: {
+        tenantId: cloud.tenantId,
+        invoiceId: bill.id,
+        paymentMethodId: "mpesa",
+        amount: bill.total,
+        reference,
+      },
+    });
+    await uploader().runOnce();
+    expect(await openConflicts()).toEqual([]);
+    const remote = await cloudState();
+    expect(remote.bills.find((b) => b.id === bill.id)?.paymentStatus).toBe("PAID");
+    expect(
+      remote
+        .paymentOperations!.transactions.filter((t) => t.providerTransactionId === reference)
+        .map((t) => t.id),
+    ).toEqual([collection.id]);
+    expect(
+      remote.paymentOperations!.allocations.filter((a) => a.paymentTransactionId === collection.id),
+    ).toHaveLength(1);
+    expect(
+      remote.paymentOperations!.transactions.find((t) => t.id === collection.id)
+        ?.unallocatedAmountMinor,
+    ).toBe(0);
+    expect(remote.paymentOperations!.journals.filter((j) => j.sourceId === collection.id)).toEqual(
+      received.paymentOperations!.journals.filter((j) => j.sourceId === collection.id),
+    );
+    expect(
+      (
+        await cloud.db
+          .prepare(
+            "SELECT payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='payments:transactions' AND entity_id=?",
+          )
+          .bind(cloud.tenantId, collection.id)
+          .first<{ payload_json: string }>()
+      )?.payload_json,
+    ).toBe(JSON.stringify(collection));
+  }, 120_000);
   it("settles an M-Pesa bill only after the cloud matched the reference to provider evidence", async () => {
     expect((await grant()).status).toBe(201);
     await uploader().runOnce();
@@ -1212,7 +1353,56 @@ describe("payment references taken offline", () => {
     ).toBe(2);
 
     // Safaricom's statement line arrives in the cloud for the first code, for the exact amount.
+    // An unlinked wallet requires an explicitly mapped account.
+    await cloud.db
+      .prepare("UPDATE payment_methods SET clearing_account_id=? WHERE tenant_id=? AND id=?")
+      .bind("clearing", cloud.tenantId, "mpesa")
+      .run();
     const stamp = new Date().toISOString();
+    for (const invalid of [
+      { id: "wrong-branch", branchId: cloud.otherBranchId, currency: "KES", accountId: "clearing" },
+      { id: "wrong-currency", branchId: cloud.branchId, currency: "USD", accountId: "clearing" },
+      { id: "wrong-account", branchId: cloud.branchId, currency: "KES", accountId: "receivable" },
+    ]) {
+      await cloud.db
+        .prepare(
+          `INSERT INTO authoritative_records (tenant_id,entity_type,entity_id,branch_id,payload_json,version,created_at,updated_at)
+         VALUES (?,?,?,?,?,1,?,?)`,
+        )
+        .bind(
+          cloud.tenantId,
+          "payments:bankTransactions",
+          invalid.id,
+          invalid.branchId,
+          JSON.stringify({
+            ...invalid,
+            status: "IMPORTED",
+            reference: "QFT4K2L9XA",
+            amountMinor: Math.round(proven.total * 100),
+          }),
+          stamp,
+          stamp,
+        )
+        .run();
+    }
+    await uploader().runOnce();
+    expect(
+      core.database.get<{ status: string }>(
+        "SELECT status FROM local_payment_references WHERE reference_normalized='QFT4K2L9XA'",
+      )?.status,
+    ).toBe("MANUALLY_RECORDED_UNVERIFIED");
+    const pendingId = await scalar(
+      "SELECT id FROM hybrid_payment_references WHERE tenant_id=? AND reference_normalized='QFT4K2L9XA'",
+      cloud.tenantId,
+    );
+    expect(
+      (
+        await admin(`payment-references/${String(pendingId)}/decide`, "POST", {
+          decision: "VERIFY",
+          reason: "Customer showed receipt",
+        })
+      ).status,
+    ).toBe(409);
     await cloud.db
       .prepare(
         `INSERT INTO authoritative_records (tenant_id,entity_type,entity_id,branch_id,payload_json,version,created_at,updated_at)
@@ -1225,6 +1415,9 @@ describe("payment references taken offline", () => {
         cloud.branchId,
         JSON.stringify({
           id: "stmt-line-1",
+          currency: "KES",
+          status: "IMPORTED",
+          accountId: "clearing",
           reference: "QFT4K2L9XA",
           amountMinor: Math.round(proven.total * 100),
         }),

@@ -450,6 +450,7 @@ export class PaymentOrchestrator {
       input.allocations,
     );
     const method = this.method(input.tenantId, transaction.paymentMethodId);
+    const priorLegacyIds = new Set(next.payments.map((p) => p.id));
     const legacy = this.applyLegacyAllocations(
       next,
       {
@@ -499,6 +500,10 @@ export class PaymentOrchestrator {
           currency: transaction.currency,
           createdAt: new Date().toISOString(),
           createdBy: input.actor,
+          matchedBy: input.matchedBy,
+          legacyPaymentId: next.payments.find(
+            (p) => !priorLegacyIds.has(p.id) && p.invoiceId === allocation.invoiceId,
+          )?.id,
         }),
       ),
     );

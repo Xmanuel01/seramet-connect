@@ -1,6 +1,10 @@
 import type { TransactionState } from "@/lib/transaction-engine";
 import { parseMajorAmount } from "@/payments/money";
-import type { PaymentOperationsState, PaymentTransaction } from "@/payments/types";
+import type {
+  PaymentOperationsState,
+  PaymentTransaction,
+  PaymentAllocation,
+} from "@/payments/types";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
 export function emptyPaymentOperationsState(): PaymentOperationsState {
@@ -33,6 +37,48 @@ export function emptyPaymentOperationsState(): PaymentOperationsState {
     customerAccountEntries: [],
     auditEvents: [],
     fraudFlags: [],
+  };
+}
+
+/** A direct collection remains immutable on disk. Its outstanding amount and match metadata
+ * are projections of append-only allocation records. */
+export function projectDirectCollection(
+  transaction: PaymentTransaction,
+  allocations: readonly PaymentAllocation[],
+): PaymentTransaction {
+  if (
+    transaction.status !== "CONFIRMED" ||
+    transaction.direction !== "COLLECTION" ||
+    transaction.metadata["directPayment"] !== true
+  )
+    return transaction;
+  const linked = allocations.filter(
+    (a) =>
+      a.paymentTransactionId === transaction.id &&
+      a.tenantId === transaction.tenantId &&
+      a.branchId === transaction.branchId &&
+      a.currency === transaction.currency,
+  );
+  const matches = linked
+    .filter((a) => a.matchedBy)
+    .sort(
+      (a, b) =>
+        b.createdAt.localeCompare(a.createdAt) ||
+        b.id.localeCompare(a.id, undefined, { numeric: true }),
+    );
+  if (!matches.length) return transaction;
+  const allocated = linked.reduce((sum, a) => sum + a.amountMinor, 0);
+  if (allocated < 0 || allocated > transaction.amountMinor)
+    throw new Error("Direct collection allocation exceeds capacity");
+  const latest = matches[0]!;
+  return {
+    ...transaction,
+    unallocatedAmountMinor: transaction.amountMinor - allocated,
+    metadata: {
+      ...transaction.metadata,
+      matchedBy: latest.matchedBy,
+      ...(latest.legacyPaymentId ? { legacyPaymentId: latest.legacyPaymentId } : {}),
+    },
   };
 }
 
@@ -114,12 +160,17 @@ export function normalizePaymentOperations(
     });
   }
 
+  normalized.transactions = normalized.transactions.map((t) =>
+    projectDirectCollection(t, normalized.allocations),
+  );
   const migratedIds = new Set(normalized.transactions.map((item) => item.id));
   const projectedLegacyIds = new Set(
     normalized.transactions
       .map((item) => item.metadata["legacyPaymentId"])
       .filter((value): value is string => typeof value === "string"),
   );
+  for (const allocation of normalized.allocations)
+    if (allocation.legacyPaymentId) projectedLegacyIds.add(allocation.legacyPaymentId);
   for (const legacy of state.payments ?? []) {
     const migratedId = `MIGRATED-${legacy.id}`;
     if (migratedIds.has(migratedId) || projectedLegacyIds.has(legacy.id)) continue;

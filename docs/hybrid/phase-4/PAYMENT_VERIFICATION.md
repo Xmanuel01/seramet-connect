@@ -17,11 +17,12 @@ stateDiagram-v2
 - **Recording** (`LocalTransactionService.recordPaymentReference`): needs `payments.collect`;
   code 6–40 characters, normalised; positive amount not above what the invoice still owes minus
   other unverified references; non-cash method; one use per code and method on the till.
-- **Evidence** (`hybrid-operations-store.ts`): provider statement lines
-  (`state:externalTransactions`, inbound only), confirmed inbound payment transactions
-  (`payments:transactions` with status CONFIRMED/SETTLED/SUCCEEDED/COMPLETED — written by the
-  existing M-Pesa STK and gateway callbacks) and imported bank lines (`payments:bankTransactions`).
-  A match needs the same code and exactly the same amount, and exactly one candidate.
+- **Evidence** (`hybrid-operations-store.ts`): eligible unmatched inbound provider statement
+  lines (`state:externalTransactions`) and bank lines (`payments:bankTransactions`) scoped to
+  the branch, currency and configured connection/account. A match needs the same normalized
+  code and exact positive amount, no contradictory candidate and no previous use. Reason-only
+  manual verification is refused; managers can reject. Already-posted cloud collections
+  are deliberately left pending until source-linked allocation avoids double-counting.
 - **Re-checking**: on every upload of references and on every inbox read by that till, so
   evidence that arrives later (a statement imported in the afternoon) still verifies the code.
   This was a gap found by the test and fixed.

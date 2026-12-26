@@ -16,7 +16,7 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import type { ServerActor } from "@/lib/seramet-auth";
-import { emptyPaymentOperationsState } from "@/payments/payment-state";
+import { emptyPaymentOperationsState, projectDirectCollection } from "@/payments/payment-state";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
 import {
@@ -664,7 +664,24 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const currentByKey = new Map(
       currentDomainRows.map((row) => [`${row.entity_type}:${row.entity_id}`, row]),
     );
-    const nextEntities = flattenState(input.state);
+    const nextEntities = flattenState(input.state).map((entity) => {
+      if (entity.entityType !== "payments:transactions") return entity;
+      const current = currentByKey.get(`${entity.entityType}:${entity.entityId}`);
+      if (!current || current.status !== "CONFIRMED") return entity;
+      const original = JSON.parse(
+        current.payload_json,
+      ) as import("@/payments/types").PaymentTransaction;
+      if (original.metadata["directPayment"] !== true) return entity;
+      const projected = projectDirectCollection(
+        original,
+        input.state.paymentOperations?.allocations ?? [],
+      );
+      // Only discard a change if it is precisely the balance/metadata projected from
+      // allocations. All other edits still reach the immutable database guard.
+      if (JSON.stringify(projected) === entity.payloadJson)
+        return { ...entity, payloadJson: current.payload_json };
+      return entity;
+    });
     const nextKeys = new Set(nextEntities.map((item) => `${item.entityType}:${item.entityId}`));
     const stamp = new Date().toISOString();
     const newRevision = baseRevision + 1;
@@ -1293,7 +1310,27 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       );
       if (posting) statements.push(...posting.statements);
     }
-    for (const entity of changed.filter((item) => item.entityType === "payments:transactions")) {
+    const changedPaymentIds = new Set(
+      changed.filter((e) => e.entityType === "payments:transactions").map((e) => e.entityId),
+    );
+    const newlyAllocatedPaymentIds = new Set(
+      changed
+        .filter((e) => e.entityType === "payments:allocations")
+        .map((e) => stringValue(parseObject(e.payloadJson)["paymentTransactionId"])),
+    );
+    // An inbound hybrid record may be present in authoritative_records but not the legacy
+    // relational mirror. Insert the original confirmed collection before its first local
+    // allocation, without ever updating any existing confirmed payment row.
+    for (const entity of nextEntities.filter(
+      (e) =>
+        e.entityType === "payments:transactions" &&
+        (changedPaymentIds.has(e.entityId) ||
+          (newlyAllocatedPaymentIds.has(e.entityId) &&
+            e.status === "CONFIRMED" &&
+            (parseObject(e.payloadJson)["metadata"] as Record<string, unknown>)?.[
+              "directPayment"
+            ] === true)),
+    )) {
       const payload = parseObject(entity.payloadJson);
       const branchId = stringValue(payload["branchId"]);
       const amountMinor = numberValue(payload["amountMinor"]);
@@ -1320,10 +1357,14 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
                merchant_reference,original_transaction_id,correlation_id,payload_json,occurred_at,
                confirmed_at,created_at)
              VALUES (?,?,?,NULL,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)
-             ON CONFLICT(tenant_id,id) DO UPDATE SET
+             ON CONFLICT(tenant_id,id) ${
+               changedPaymentIds.has(entity.entityId)
+                 ? `DO UPDATE SET
                status=excluded.status,unallocated_amount_minor=excluded.unallocated_amount_minor,
                provider_transaction_id=excluded.provider_transaction_id,
-               payload_json=excluded.payload_json,confirmed_at=excluded.confirmed_at`,
+               payload_json=excluded.payload_json,confirmed_at=excluded.confirmed_at`
+                 : "DO NOTHING"
+             }`,
           )
           .bind(
             tenantId,

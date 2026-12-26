@@ -24,19 +24,25 @@ afterEach(() => setConfigurationRepositoryForTests(undefined));
 
 describe("M-Pesa callback addresses", () => {
   it("accepts a notification only when the address carries the connection's key", async () => {
-    const accepted = await handleSerametApiRequest(post(`${base}/route-key-123`, c2b("RKR1")), env);
+    const accepted = await handleSerametApiRequest(
+      post(`${base}/route-key-123`, c2b("RKR0000001")),
+      env,
+    );
     expect(accepted.status).toBe(200);
     expect(await accepted.json()).toMatchObject({ ok: true, result: { status: "UNALLOCATED" } });
 
-    const wrongKey = await handleSerametApiRequest(post(`${base}/not-the-key`, c2b("RKR2")), env);
+    const wrongKey = await handleSerametApiRequest(
+      post(`${base}/not-the-key`, c2b("RKR0000002")),
+      env,
+    );
     expect(wrongKey.status).toBeGreaterThanOrEqual(400);
-    const noKey = await handleSerametApiRequest(post(base, c2b("RKR3")), env);
+    const noKey = await handleSerametApiRequest(post(base, c2b("RKR0000003")), env);
     expect(noKey.status).toBeGreaterThanOrEqual(400);
   });
 
   it("answers M-Pesa's validation check without recording a payment", async () => {
     const response = await handleSerametApiRequest(
-      post(`${base}/route-key-123/validate`, c2b("RKR4")),
+      post(`${base}/route-key-123/validate`, c2b("RKR0000004")),
       env,
     );
     expect(response.status).toBe(200);

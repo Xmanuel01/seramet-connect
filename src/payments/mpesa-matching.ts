@@ -43,6 +43,40 @@ export function directPaymentByReceipt(
   );
 }
 
+/** A wholly unallocated direct collection may be allocated once, never recreated by a till. */
+export function exactDirectCollection(
+  state: TransactionState,
+  scope: {
+    tenantId: string;
+    branchId: string;
+    methodId: string;
+    connectionId: string;
+    reference: string;
+    currency: string;
+    amountMinor: number;
+  },
+) {
+  const matches = (state.paymentOperations?.transactions ?? []).filter(
+    (item) =>
+      item.tenantId === scope.tenantId &&
+      item.providerConnectionId === scope.connectionId &&
+      normalizedCode(item.providerTransactionId) === normalizedCode(scope.reference),
+  );
+  if (matches.length !== 1) return undefined;
+  const item = matches[0]!;
+  return item.branchId === scope.branchId &&
+    item.paymentMethodId === scope.methodId &&
+    item.currency === scope.currency &&
+    item.direction === "COLLECTION" &&
+    item.status === "CONFIRMED" &&
+    item.metadata["directPayment"] === true &&
+    item.amountMinor === scope.amountMinor &&
+    item.unallocatedAmountMinor === scope.amountMinor &&
+    !(state.paymentOperations?.allocations ?? []).some((a) => a.paymentTransactionId === item.id)
+    ? item
+    : undefined;
+}
+
 /** A typed code waiting for M-Pesa's notification of the same receipt. */
 export function unverifiedByReceipt(
   state: TransactionState,

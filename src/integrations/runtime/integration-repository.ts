@@ -23,11 +23,15 @@ type RecordByKind = {
 
 /** Statuses an inbound order event can be left in when it still needs an attempt. */
 export const INBOUND_RECOVERY_STATUSES: string[] = ["RETRY_PENDING", "RECEIVED", "PROCESSING"];
-/** Marketplace order webhooks; the only inbound events the runtime retries itself. */
+/** Marketplace orders and verified Daraja payment callbacks eligible for bounded recovery. */
 export const INBOUND_RECOVERY_EVENT_TYPES: string[] = [
   "ORDER_CREATED",
   "ORDER_UPDATED",
   "ORDER_CANCELLED",
+  "PAYMENT_CONFIRMED",
+  "PAYMENT_FAILED",
+  "ACCOUNT_BALANCE_RESULT",
+  "MPESA_ORGANIZATION_RESULT",
 ];
 
 export type IntegrationRepository = {
@@ -42,6 +46,12 @@ export type IntegrationRepository = {
         "connectionId" | "branchId" | "providerId" | "direction" | "eventType" | "status"
       >
     >,
+  ): Promise<IntegrationEvent[]>;
+  findMpesaOrganizationRequests(
+    tenantId: string,
+    connectionId: string,
+    conversationId: string,
+    originatorId: string,
   ): Promise<IntegrationEvent[]>;
   updateEvent(
     tenantId: string,
@@ -168,6 +178,19 @@ class MemoryIntegrationRepository implements IntegrationRepository {
       .filter((row) => matches(row, filters))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
+  async findMpesaOrganizationRequests(
+    tenantId: string,
+    connectionId: string,
+    conversationId: string,
+    originatorId: string,
+  ) {
+    return (await this.listEvents(tenantId, { connectionId, direction: "OUTBOUND" })).filter(
+      (row) =>
+        ["ACCOUNT_BALANCE_REQUEST", "MPESA_ORGANIZATION_REQUEST"].includes(row.eventType) &&
+        row.externalResourceId === conversationId &&
+        row.responseMetadata?.["originatorConversationId"] === originatorId,
+    );
+  }
   async updateEvent(tenantId: string, id: string, update: Partial<IntegrationEvent>) {
     const current = await this.getEvent(tenantId, id);
     if (!current) throw new Error("EVENT record not found");
@@ -189,6 +212,11 @@ class MemoryIntegrationRepository implements IntegrationRepository {
           row.direction === "INBOUND" &&
           INBOUND_RECOVERY_STATUSES.includes(row.status) &&
           INBOUND_RECOVERY_EVENT_TYPES.includes(row.eventType) &&
+          (!(
+            row.eventType.startsWith("PAYMENT_") ||
+            ["ACCOUNT_BALANCE_RESULT", "MPESA_ORGANIZATION_RESULT"].includes(row.eventType)
+          ) ||
+            row.providerId === "provider-daraja") &&
           !row.responseMetadata?.["replayOf"] &&
           row.receivedAt >= since,
       )
@@ -532,6 +560,23 @@ class D1IntegrationRepository implements IntegrationRepository {
       .filter((row) => matches(row, filters))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
+  async findMpesaOrganizationRequests(
+    tenantId: string,
+    connectionId: string,
+    conversationId: string,
+    originatorId: string,
+  ) {
+    await this.migrate();
+    const result = await this.db
+      .prepare(
+        `SELECT payload_json FROM provider_events WHERE tenant_id=? AND connection_id=?
+       AND direction='OUTBOUND' AND event_type IN ('ACCOUNT_BALANCE_REQUEST','MPESA_ORGANIZATION_REQUEST')
+       AND json_extract(payload_json,'$.externalResourceId')=? AND json_extract(payload_json,'$.responseMetadata.originatorConversationId')=? LIMIT 2`,
+      )
+      .bind(tenantId, connectionId, conversationId, originatorId)
+      .all<{ payload_json: string }>();
+    return (result.results ?? []).map((row) => JSON.parse(row.payload_json) as IntegrationEvent);
+  }
   async updateEvent(tenantId: string, id: string, update: Partial<IntegrationEvent>) {
     const current = await this.getEvent(tenantId, id);
     if (!current) throw new Error("EVENT record not found");
@@ -569,6 +614,7 @@ class D1IntegrationRepository implements IntegrationRepository {
         `SELECT payload_json FROM provider_events
          WHERE tenant_id = ? AND direction = 'INBOUND' AND status IN (${statuses})
            AND event_type IN (${types}) AND received_at >= ?
+           AND (event_type NOT IN ('PAYMENT_CONFIRMED','PAYMENT_FAILED','ACCOUNT_BALANCE_RESULT','MPESA_ORGANIZATION_RESULT') OR provider_id = 'provider-daraja')
            AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL
          ORDER BY received_at ASC LIMIT ?`,
       )

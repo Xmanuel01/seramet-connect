@@ -116,3 +116,26 @@ code signing when funded (KI-P5-INSTALLER-UNSIGNED); hub database encryption.
 - Deferred from the approved mockup (not shown in the app until built): Android back button/gesture closing the panel or top sheet before navigating; pinning a page to the tab bar itself; order details as a half-height sheet; settings for fingerprint/Face ID, change PIN, auto-lock, signed-in devices, text size, sounds and vibration, start page, keep screen on at POS, offline and sync status; record-level Recent items (e.g. a specific order) — Recent currently lists pages.
 - Step 2 (open): phone layouts for Home dashboard cards, POS photo grid with floating order bar, Orders card list and grouped Settings. Acceptance: mobile-all-pages suite at 320/390/430px, representative cashier and owner flows on a real iPhone and Android phone.
 - Step 3 (open), ROADMAP-367-BIOMETRIC: owner approved fingerprint/Face ID unlock after a first PIN sign-in on a device. Requires a server-verified WebAuthn platform-credential design bound to employee, tenant and device, revocation with PIN reset/device revoke, lockout parity with PIN, audit events and a security review before release. Not started; no biometric control is shown until it works.
+
+## ROADMAP-404 — Direct merchant M-Pesa completion
+
+[#404](https://github.com/Xmanuel01/seramet-connect/issues/404), 2026-12-24.
+The candidate implements source-linked hybrid verification/allocation, received callback
+replay, sandbox history registration and bounded page recovery, exact imported-bank-credit
+settlement matching, and gated sandbox balances, reversal and maker/checker B2B/B2C
+operations. No new migration; no live movement. Remaining release gates:
+
+1. Verify cloud-to-till allocation and concurrent/closed-period scenarios on the exact
+   candidate in the disposable PostgreSQL and local-runtime environments.
+2. Confirm the actual merchant Pull Transactions transport/response contract and entitlement;
+   add approved scheduling, durable checkpoints with overlap and gap recovery; validate real
+   sandbox response and older merchant statement recovery.
+3. Obtain official M-Pesa/NCBA settlement feed and account mappings. Certify gross, charges,
+   net and batch/transfer identities, automated ingestion, reconciliation exceptions, and
+   no duplicate journals. The current exact imported-credit matcher does not infer aggregates.
+4. Certify permitted merchant-specific reversal and payout contracts, full and partial refund
+   requirements, timeouts, callbacks, ledger postings and recovery. Booking a refund liability
+   does not prove that money left; no induced retry after uncertain acknowledgement.
+5. Verify actual Safaricom sandbox and live merchant credentials and entitlements; separately
+   approve controlled live transactions and protected production release with exact candidate
+   checks, verified backups and recovery.

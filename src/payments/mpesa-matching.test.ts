@@ -24,9 +24,11 @@ import {
 } from "@/lib/transaction-engine";
 import {
   billNamedByReference,
+  exactDirectCollection,
   normalizedCode,
   unmatchedDirectPayments,
 } from "@/payments/mpesa-matching";
+import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { PaymentOrchestrator } from "@/payments/payment-orchestrator";
 import {
   createDefaultDemoPlatformState,
@@ -52,6 +54,82 @@ beforeEach(() => {
 afterEach(() => setConfigurationRepositoryForTests(undefined));
 
 describe("applying money already received to a bill", () => {
+  it("accepts only an exact, available direct collection from the linked merchant", () => {
+    const state = directPayment(withBills(bill("INV-A", 1500)), "RKA1", 1500);
+    const scope = {
+      tenantId,
+      branchId,
+      methodId: "payment-demo-mpesa-till",
+      connectionId,
+      reference: "RKA1",
+      currency: "KES",
+      amountMinor: 150000,
+    };
+    expect(exactDirectCollection(state, scope)?.id).toBe(paymentId(state, "RKA1"));
+    expect(exactDirectCollection(state, { ...scope, amountMinor: 149999 })).toBeUndefined();
+    expect(
+      exactDirectCollection(state, { ...scope, branchId: "different-branch" }),
+    ).toBeUndefined();
+    expect(
+      exactDirectCollection(state, { ...scope, connectionId: "different-merchant" }),
+    ).toBeUndefined();
+    const allocated = orchestrator.applyUnallocatedCollection(state, {
+      tenantId,
+      transactionId: paymentId(state, "RKA1"),
+      allocations: [{ invoiceId: "INV-A", amountMinor: 150000 }],
+      actor: "Cashier",
+      matchedBy: "RECEIPT_CODE",
+    });
+    expect(exactDirectCollection(allocated, scope)).toBeUndefined();
+  });
+  it("auto reconciles only the exact scoped imported bank credit and never posts twice", () => {
+    const platform = createDefaultDemoPlatformState();
+    const method = platform.paymentMethods.find((m) => m.id === "payment-demo-mpesa-till")!;
+    method.settlementAccountId = "account-demo-bank";
+    const config = new ConfigurationRepository(platform);
+    setConfigurationRepositoryForTests(config);
+    const state = directPayment(withBills(bill("INV-A", 1500)), "RKA1", 1500);
+    const stamp = "2026-10-30T12:00:00.000Z";
+    state.paymentOperations!.accounts.push({
+      id: "account-demo-bank",
+      tenantId,
+      branchId,
+      code: "BANK",
+      name: "Bank",
+      type: "BANK",
+      currency: "KES",
+      active: true,
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+    const engine = new ReconciliationEngine(config);
+    const imported = engine.importBankTransactions(state, {
+      tenantId,
+      branchId,
+      accountId: "account-demo-bank",
+      providerConnectionId: connectionId,
+      adapterCode: "BANK_STATEMENT",
+      rows: [
+        {
+          externalTransactionId: "bank-row-1",
+          date: stamp,
+          amountMinor: 150000,
+          currency: "KES",
+          description: "M-Pesa settlement",
+          reference: "RKA1",
+        },
+      ],
+    });
+    const result = engine.syncExactMpesaSettlements(imported, { tenantId, branchId, connectionId });
+    expect(result.matches).toHaveLength(1);
+    expect(result.state.paymentOperations!.journals).toHaveLength(
+      imported.paymentOperations!.journals.length + 1,
+    );
+    expect(
+      engine.syncExactMpesaSettlements(result.state, { tenantId, branchId, connectionId }).matches,
+    ).toHaveLength(0);
+  });
+
   it("pays the bill without posting the money a second time", () => {
     const received = directPayment(withBills(bill("INV-A", 1_500)), "RKA1", 1_500);
     const journalsBefore = received.paymentOperations!.journals.length;
@@ -226,14 +304,14 @@ describe("M-Pesa notifications", () => {
     transactions.state = applyServerMutation(
       withBills(bill("INV-A", 1_500)),
       "applyConfiguredPayment",
-      posPayment("RKE1", 150_000),
+      posPayment("RKE0000001", 150_000),
       cashier(),
     );
-    const result = await runtime.handleWebhook(envelope(c2b("RKE1", "1500", "")));
+    const result = await runtime.handleWebhook(envelope(c2b("RKE0000001", "1500", "")));
     expect(result.result).toMatchObject({ status: "VERIFIED_TYPED_CODE" });
     const payments = transactions.state.paymentOperations!.transactions;
     expect(payments).toHaveLength(1);
-    expect(payments[0]).toMatchObject({ status: "CONFIRMED", providerTransactionId: "RKE1" });
+    expect(payments[0]).toMatchObject({ status: "CONFIRMED", providerTransactionId: "RKE0000001" });
     expect(transactions.state.bills[0]!.paymentStatus).toBe("PAID");
   });
 
@@ -242,10 +320,10 @@ describe("M-Pesa notifications", () => {
     transactions.state = applyServerMutation(
       withBills(bill("INV-A", 1_500)),
       "applyConfiguredPayment",
-      posPayment("RKE2", 150_000),
+      posPayment("RKE0000002", 150_000),
       cashier(),
     );
-    const result = await runtime.handleWebhook(envelope(c2b("RKE2", "1000", "")));
+    const result = await runtime.handleWebhook(envelope(c2b("RKE0000002", "1000", "")));
     expect(result.result).toMatchObject({ status: "AMOUNT_MISMATCH" });
     expect(transactions.state.bills[0]!.paymentStatus).not.toBe("PAID");
   });
@@ -253,13 +331,15 @@ describe("M-Pesa notifications", () => {
   it("apply a Paybill payment whose account number names a bill with the exact balance", async () => {
     const { runtime, transactions } = runtimeFixture();
     transactions.state = withBills(bill("INV-KE-000555", 2_000));
-    const result = await runtime.handleWebhook(envelope(c2b("RKE3", "2000", "INVKE000555")));
+    const result = await runtime.handleWebhook(envelope(c2b("RKE0000003", "2000", "INVKE000555")));
     expect(result.result).toMatchObject({
       status: "APPLIED_BY_ACCOUNT_REFERENCE",
       invoiceId: "INV-KE-000555",
     });
     expect(transactions.state.bills[0]!.paymentStatus).toBe("PAID");
-    expect(transaction(transactions.state, "RKE3").metadata["matchedBy"]).toBe("ACCOUNT_REFERENCE");
+    expect(transaction(transactions.state, "RKE0000003").metadata["matchedBy"]).toBe(
+      "ACCOUNT_REFERENCE",
+    );
   });
 });
 

@@ -29,6 +29,7 @@ export function payOutRefund(
   state: TransactionState,
   actor: ServerActor,
   input: RefundPayoutInput,
+  providerEvidence?: { originalTransactionId: string; receipt: string },
 ) {
   const next = normalizeTransactionState(state);
   if (next.tenantId !== actor.tenantId) throw new Error("Cross-tenant refund payout denied");
@@ -46,6 +47,18 @@ export function payOutRefund(
     .listPaymentMethods(actor.tenantId, true)
     .find((candidate) => candidate.code === refund.method || candidate.id === refund.method);
   if (!method) throw new Error("The refund's payment method is no longer active");
+  const linkedDaraja =
+    method.providerConnectionId &&
+    repository
+      .listConnections(actor.tenantId)
+      .some(
+        (c) =>
+          c.id === method.providerConnectionId &&
+          c.providerId === "provider-daraja" &&
+          c.environment === "SANDBOX",
+      );
+  if (linkedDaraja && !providerEvidence)
+    throw new Error("Use the verified M-Pesa reversal operation for this provider-linked refund");
   const isCash = method.category === "CASH";
   const reference = input.reference?.trim().toUpperCase();
   if (!isCash && !reference)
@@ -90,6 +103,13 @@ export function payOutRefund(
       `This invoice has no ${method.displayName} payment left to refund against; check the refund amount`,
     );
 
+  if (
+    providerEvidence &&
+    (pieces.length !== 1 ||
+      pieces[0]?.transactionId !== providerEvidence.originalTransactionId ||
+      reference !== providerEvidence.receipt)
+  )
+    throw new Error("Provider-confirmed reversal does not match the original refund");
   const drawer = isCash
     ? drawerForCashSale(next, {
         tenantId: actor.tenantId,
