@@ -544,6 +544,13 @@ function POS() {
   }, [activeOrder, activeOrderId, activeTenantId, branchId, draftKey]);
   // Runs after the effect above, so switching orders never carries one order's details to another.
   useEffect(() => {
+    // Until a saved order's details have loaded, the fields are blank placeholders, not edits:
+    // keeping them would hide the order's real details after a reload.
+    if (
+      activeOrderId &&
+      deliveryHydratedOrderRef.current !== `${activeTenantId}:${branchId}:${activeOrderId}`
+    )
+      return;
     writePosDeliveryContact(draftKey, {
       orderId: activeOrderId,
       recipientName,
@@ -551,7 +558,16 @@ function POS() {
       phone: deliveryPhone,
       doorNumber,
     });
-  }, [draftKey, activeOrderId, recipientName, deliveryAddress, deliveryPhone, doorNumber]);
+  }, [
+    draftKey,
+    activeTenantId,
+    branchId,
+    activeOrderId,
+    recipientName,
+    deliveryAddress,
+    deliveryPhone,
+    doorNumber,
+  ]);
   const selectedOrderUnavailable = Boolean(activeOrderId && !activeOrder);
   const mutateTransaction: typeof mutateBackendTransaction = async (
     action,
