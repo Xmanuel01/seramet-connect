@@ -730,3 +730,21 @@ panel and its page-local, eight-entry history from both layouts. The invoice
 preview, A4 PDF, email and WhatsApp actions remain. Server-side delivery and audit
 records are out of scope and untouched. The desktop/phone invoice browser test
 now checks that this panel is absent and all four actions remain visible.
+
+
+### KI-426-INVOICE-SUCCESS-NOTICE — 2026-12-26, low, candidate / browser acceptance pending
+
+Owner photo and request [#426](https://github.com/Xmanuel01/seramet-connect/issues/426): the green confirmed invoice
+collection banner stays on the Invoices page until manually dismissed. Verified
+on main `d68981dd7bc33817298516b41b66f892ec353eaa`: `src/routes/invoices.tsx:200,924-934`
+stores a string notice and clears it only through Dismiss. No payment or financial
+data is affected. The candidate uses a four-second timer per success occurrence
+(including identical repeated messages) with cancellation on replacement, manual
+dismissal and unmount. Warnings, uncertain-payment messages and receipt/change
+dialogs remain unchanged.
+
+Isolated Node probe of the exact timer block with mocked hooks/clock passed
+expiry, repeated identical message, manual dismissal and cleanup. Added
+disposable Playwright acceptance to `tests/e2e/invoice-split.spec.ts` exercising
+the shared confirmation banner and verifying it disappears while the warning
+remains. Full CI/browser result pending; no production test or deployment.

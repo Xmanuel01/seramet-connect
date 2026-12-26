@@ -5,7 +5,7 @@ import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { createFileRoute } from "@tanstack/react-router";
 import { recordBusinessDate, resolvePosTimeZone } from "@/lib/pos-workflow";
 import { useBusinessToday } from "@/hooks/use-business-today";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DocumentEmailDialog } from "@/components/app/DocumentEmailDialog";
 import { DocumentTextPreview } from "@/components/app/DocumentTextPreview";
 import type { RichDocument } from "@/printing/documents";
@@ -197,7 +197,18 @@ function Invoices() {
   const [warning, setWarning] = useState("");
   const [search, setSearch] = useState("");
   const [askReason, reasonDialog] = useReasonPrompt();
-  const [notice, setNotice] = useState("");
+  const [notice, setNoticeState] = useState<{ message: string } | null>(null);
+  const setNotice = useCallback((message: string) => {
+    // Each confirmation gets its own timer, even if its text matches the last one.
+    setNoticeState(message ? { message } : null);
+  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => {
+      setNoticeState((current) => (current === notice ? null : current));
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [statusFilter, setStatusFilter] = useState<"All" | "Paid" | "Unpaid" | "Pending">("Unpaid");
   const {
     activeTenantId,
@@ -926,7 +937,7 @@ function Invoices() {
           role="status"
           className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-success/30 bg-success-soft px-4 py-3 text-[13px] font-semibold text-success"
         >
-          <span>{notice}</span>
+          <span>{notice.message}</span>
           <button type="button" className="underline" onClick={() => setNotice("")}>
             Dismiss
           </button>

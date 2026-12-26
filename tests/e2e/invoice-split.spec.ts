@@ -179,6 +179,28 @@ for (const multiple of [false, true]) {
       await expect(
         page.getByRole("button", { name: invoiceDisplayName(child.id), exact: true }),
       ).toBeVisible();
+
+    if (!multiple) {
+      // Recombine the two disposable children; the same success banner is used for cash collection.
+      for (const child of children)
+        await page
+          .getByRole("checkbox", { name: `Select ${invoiceDisplayName(child.id)}` })
+          .check();
+      await page.getByRole("button", { name: "Merge selected", exact: true }).click();
+      const merge = page.getByRole("dialog", { name: "Merge 2 invoices into one" });
+      await merge.getByRole("button", { name: "Customer asked for one bill" }).click();
+      await merge.getByRole("button", { name: "Merge invoices", exact: true }).click();
+      const notice = page.locator('[role="status"]').filter({ hasText: "Merged 2 invoices." });
+      await expect(notice).toBeVisible();
+
+      // A warning opened during the success timer must not disappear with the green banner.
+      await page.getByRole("button", { name: "Merge selected", exact: true }).click();
+      const warning = page.getByRole("dialog", { name: "Selection required" });
+      await expect(warning).toContainText("Select at least two invoices before merging.");
+      await expect(notice).toHaveCount(0, { timeout: 7000 });
+      await expect(warning).toBeVisible();
+      await warning.getByRole("button", { name: "OK", exact: true }).click();
+    }
   });
 }
 
