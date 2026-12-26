@@ -192,7 +192,7 @@ describe("authoritative invoice recognition", () => {
     const state = createEmptyTransactionState(tenantId);
     state.bills.push(bill);
     await expect(repo.saveState(state, actor, "Unmapped test fee")).rejects.toThrow(
-      /DELIVERY_PAYABLE/,
+      /no approved rider delivery payable account/,
     );
     expect(await movements()).toEqual([]);
     expect((await repo.loadState(tenantId)).bills).toHaveLength(0);
@@ -543,7 +543,7 @@ describe("authoritative invoice recognition", () => {
         )
         .bind(signoff)
         .run();
-      await expect(issued()).rejects.toThrow(/approved, active SALES_REVENUE/);
+      await expect(issued()).rejects.toThrow(/no approved sales income account/);
       expect(await db.prepare("SELECT COUNT(*) AS count FROM invoices").first("count")).toBe(0);
       expect(
         await db.prepare("SELECT COUNT(*) AS count FROM mutation_commits").first("count"),
@@ -560,7 +560,7 @@ describe("authoritative invoice recognition", () => {
         await db.prepare("UPDATE accounts SET currency='USD' WHERE id='revenue'").run();
       if (fault === "classification")
         await db.prepare("UPDATE accounts SET account_type='ASSET' WHERE id='revenue'").run();
-      await expect(issued()).rejects.toThrow(/approved, active SALES_REVENUE/);
+      await expect(issued()).rejects.toThrow(/no approved sales income account/);
       expect(await db.prepare("SELECT COUNT(*) AS count FROM journal_entries").first("count")).toBe(
         0,
       );
@@ -582,7 +582,7 @@ describe("authoritative invoice recognition", () => {
     state.bills[0]!.status = "OPEN";
     await expect(
       repo.saveState(state, actor, "Approval withdrawn before issuance"),
-    ).rejects.toThrow(/approved, active SALES_REVENUE/);
+    ).rejects.toThrow(/no approved sales income account/);
     expect(await db.prepare("SELECT COUNT(*) AS count FROM journal_entries").first("count")).toBe(
       0,
     );
@@ -596,7 +596,7 @@ describe("authoritative invoice recognition", () => {
       .bind(tenantId)
       .run();
     await db.prepare("UPDATE accounts SET branch_id='other' WHERE id='revenue'").run();
-    await expect(issued()).rejects.toThrow(/approved, active SALES_REVENUE/);
+    await expect(issued()).rejects.toThrow(/no approved sales income account/);
     await db.prepare("UPDATE accounts SET branch_id=NULL WHERE id='revenue'").run();
     await db
       .prepare(
@@ -604,7 +604,7 @@ describe("authoritative invoice recognition", () => {
       )
       .bind(tenantId, branchId, `BRANCH:${branchId}`, actor.id, new Date().toISOString())
       .run();
-    await expect(issued()).rejects.toThrow(/approved, active SALES_REVENUE/);
+    await expect(issued()).rejects.toThrow(/no approved sales income account/);
   });
 
   it("keeps house-account credit control without a second revenue posting", async () => {
@@ -686,7 +686,7 @@ describe("authoritative invoice recognition", () => {
           actor,
           "Missing financial setup",
         ),
-      ).rejects.toThrow(/approved, active CUSTOMER_RECEIVABLE/);
+      ).rejects.toThrow(/no approved customer receivables account/);
     },
   );
 });

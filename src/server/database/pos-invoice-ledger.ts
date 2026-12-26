@@ -4,6 +4,15 @@ import type { D1Database, D1PreparedStatement } from "./d1";
 
 const keys = ["CUSTOMER_RECEIVABLE", "SALES_REVENUE", "TAX_PAYABLE", "SERVICE_CHARGE"] as const;
 type MappingKey = (typeof keys)[number] | "DELIVERY_PAYABLE" | "DELIVERY_FEES";
+/** Plain names for the till's error message; the mapping keys are internal codes. */
+const accountLabels: Record<MappingKey, string> = {
+  CUSTOMER_RECEIVABLE: "customer receivables",
+  SALES_REVENUE: "sales income",
+  TAX_PAYABLE: "tax payable",
+  SERVICE_CHARGE: "service charge income",
+  DELIVERY_PAYABLE: "rider delivery payable",
+  DELIVERY_FEES: "delivery fee income",
+};
 type Accounts = Record<(typeof keys)[number], string> & {
   DELIVERY_PAYABLE?: string;
   DELIVERY_FEES?: string;
@@ -205,7 +214,7 @@ export class PosInvoiceLedger {
         !types.includes(mapping.account_type)
       ) {
         reject(
-          `An approved, active ${key} account mapping is required for this branch and currency`,
+          `Order not saved: this branch's books have no approved ${accountLabels[key]} account in ${input.currency}. Add one in Finance setup, then try again.`,
         );
       }
       return [key, mapping.id] as const;

@@ -275,7 +275,7 @@ describe.sequential("guided onboarding over the HTTP API", () => {
   async function expectBillRejected(provisioned: RestaurantRegistrationResult) {
     await expect(
       new PosInvoiceLedger(db).prepare(invoice(provisioned, "invoice-before")),
-    ).rejects.toThrow(/account mapping is required/);
+    ).rejects.toThrow(/books have no approved .* account/);
   }
 
   async function expectBillPosts(provisioned: RestaurantRegistrationResult) {
