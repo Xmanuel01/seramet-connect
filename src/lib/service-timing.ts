@@ -28,7 +28,7 @@ export function orderTiming(order: TransactionOrder, now: number, lateMinutes = 
     start,
     due,
     late: now >= due,
-    label: future ? "Order starts in" : sent.length ? "Order waiting" : "Order opened",
+    label: future ? "Starts in" : sent.length ? "Waiting" : "Opened",
     elapsed: future
       ? elapsedTime(new Date(now).toISOString(), Date.parse(start))
       : elapsedTime(start, now),

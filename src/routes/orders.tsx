@@ -351,7 +351,7 @@ function Orders() {
                   <Status>{order.paymentStatus}</Status>
                 </div>
               </div>
-              <div className="mt-3 flex items-center justify-between">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <Status>{order.status}</Status>
                 {showLiveTimer(order) ? (
                   <ServiceTimer orders={[order]} />
