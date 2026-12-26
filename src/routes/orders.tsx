@@ -310,7 +310,7 @@ function Orders() {
           {rows.map((order) => (
             <article
               key={order.id}
-              className="rounded-lg border border-border bg-card p-3 shadow-card"
+              className="min-w-0 rounded-lg border border-border bg-card p-3 shadow-card [overflow-wrap:anywhere]"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -351,7 +351,7 @@ function Orders() {
                   <Status>{order.paymentStatus}</Status>
                 </div>
               </div>
-              <div className="mt-3 flex items-center justify-between">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <Status>{order.status}</Status>
                 {showLiveTimer(order) ? (
                   <ServiceTimer orders={[order]} />

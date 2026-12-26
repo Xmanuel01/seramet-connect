@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import type { TransactionOrder } from "@/lib/transaction-engine";
 import { initialOrderFilters, type OrderFilters } from "@/lib/order-list-filters";
 
@@ -34,7 +35,7 @@ export function OrderListFilters({
         <option value="">All</option>
         {options(values).map((value) => (
           <option key={value} value={value}>
-            {value.replaceAll("_", " ")}
+            {plainStatus(value)}
           </option>
         ))}
       </select>
@@ -81,11 +82,13 @@ export function OrderListFilters({
           "Payment status",
           orders.map((order) => order.paymentStatus),
         )}
-        <label className="grid min-w-32 flex-1 gap-1 text-[11px] font-medium text-muted-foreground">
+        {/* On a phone the search box takes its own full-width row, so it can't push the
+            filter row past the screen edge; from tablet width it shares the row again. */}
+        <label className="grid min-w-32 flex-1 basis-full gap-1 text-[11px] font-medium text-muted-foreground sm:basis-0">
           Search orders
           <input
             type="search"
-            className={fieldClass}
+            className={`${fieldClass} w-full`}
             placeholder="Order, customer, phone, table"
             value={filters.search}
             onChange={(event) => onChange({ ...filters, search: event.target.value })}

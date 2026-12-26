@@ -81,7 +81,7 @@ test("employee reports a delay away from work and another supervisor decides wit
     supervisor.page.getByText("Decision recorded. Actual attendance is unchanged."),
   ).toBeVisible();
   await employee.page.reload();
-  await expect(employee.page.getByText("APPROVED", { exact: true })).toBeVisible();
+  await expect(employee.page.getByText("Approved", { exact: true })).toBeVisible();
   const attendance = await employee.context.request.get(
     `/api/seramet/attendance?branchId=${fixture.firstBranchId}`,
     { headers: headers(fixture.staff.chef!) },

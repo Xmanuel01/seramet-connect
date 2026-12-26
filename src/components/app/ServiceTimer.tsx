@@ -39,11 +39,10 @@ export function ServiceTimer({
       {waiting.map(
         ({ order, timing }) =>
           timing && (
-            <p
-              key={order.id}
-              className={timing.late ? "font-bold text-danger" : "text-muted-foreground"}
-            >
-              {timing.late ? "Late order" : timing.label} · {timing.elapsed} · {order.id}
+            // Late-order flagging is switched off for now (owner, 26 Dec 2026): the timer
+            // still shows how long an order has waited, without marking it late.
+            <p key={order.id} className="text-muted-foreground">
+              {timing.label} · {timing.elapsed} · {order.id}
               {order.externalSource?.scheduledReadyAt && (
                 <span>
                   {" "}
@@ -56,11 +55,6 @@ export function ServiceTimer({
               )}
             </p>
           ),
-      )}
-      {waiting.some((row) => row.timing?.late) && (
-        <span role="status" className="sr-only">
-          Late order needs attention
-        </span>
       )}
     </div>
   );

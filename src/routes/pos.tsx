@@ -998,7 +998,11 @@ function POS() {
                 name: line.p.name,
                 category: line.p.category,
                 quantity: remainingQuantity,
-                unitPrice: line.p.price,
+                // A delivery-app order keeps the app's price for the items it came with.
+                unitPrice:
+                  activeOrder.externalSource && existingUnsent
+                    ? existingUnsent.unitPrice
+                    : line.p.price,
                 productionStation: line.p.productionStation ?? "NONE",
                 ...(itemNotes[line.p.id]?.trim() ? { itemNote: itemNotes[line.p.id]!.trim() } : {}),
               },
@@ -1016,6 +1020,19 @@ function POS() {
           ...(itemNotes[line.p.id]?.trim() ? { itemNote: itemNotes[line.p.id]!.trim() } : {}),
         }));
 
+    // A delivery-app order sent unchanged keeps the app's own totals; a changed one is
+    // priced from its lines, which keep the app's prices for the items it came with.
+    const appOrderUnchanged =
+      !!activeOrder?.externalSource &&
+      draftLines.length === activeOrder.lines.length &&
+      draftLines.every((line) =>
+        activeOrder.lines.some(
+          (existing) =>
+            existing.productId === line.productId &&
+            existing.quantity === line.quantity &&
+            existing.unitPrice === line.unitPrice,
+        ),
+      );
     return {
       tenantId: activeTenantId,
       branchId,
@@ -1053,10 +1070,25 @@ function POS() {
       cashier: currentUser.name,
       waiter: currentUser.name,
       ...(kitchenNote.trim() ? { kitchenNote: kitchenNote.trim() } : {}),
-      financialOverride:
-        activeOrder && !activeOrder.financialComponents
-          ? { subtotal: invoicePricing.subtotal, tax: invoicePricing.tax, total }
-          : invoicePricing,
+      ...(activeOrder?.externalSource
+        ? appOrderUnchanged
+          ? {
+              financialOverride: {
+                subtotal: activeOrder.subtotal,
+                tax: activeOrder.tax,
+                total: activeOrder.total,
+                ...(activeOrder.financialComponents
+                  ? { financialComponents: activeOrder.financialComponents }
+                  : {}),
+              },
+            }
+          : {}
+        : {
+            financialOverride:
+              activeOrder && !activeOrder.financialComponents
+                ? { subtotal: invoicePricing.subtotal, tax: invoicePricing.tax, total }
+                : invoicePricing,
+          }),
       lines: draftLines,
     };
   };

@@ -19,10 +19,26 @@ async function overflowDetails(page: Page) {
   return page.evaluate(() => {
     const main = document.querySelector("main.seramet-mobile-main");
     if (!main) return [];
-    return [...main.querySelectorAll<HTMLElement>("*")]
+    // Overflow can be past the window, or only past the main area's content box: a grid or
+    // flex main counts its end padding in scrollWidth, so a child 2px into it still overflows.
+    const mainStyle = getComputedStyle(main);
+    const limit = Math.min(
+      innerWidth,
+      main.getBoundingClientRect().left +
+        main.clientLeft +
+        main.clientWidth -
+        parseFloat(mainStyle.paddingRight || "0"),
+    );
+    const sizes = {
+      tag: "SIZES",
+      classes: `page ${document.documentElement.scrollWidth}/${innerWidth} main ${main.scrollWidth}/${main.clientWidth} ${mainStyle.display} limit ${Math.round(limit)}`,
+      width: 0,
+      right: 0,
+    };
+    const found = [...main.querySelectorAll<HTMLElement>("*")]
       .filter((element) => {
         const bounds = element.getBoundingClientRect();
-        if (bounds.width === 0 || bounds.right <= innerWidth + 1) return false;
+        if (bounds.width === 0 || bounds.right <= limit + 1) return false;
         // Deliberately scrollable tables/previews/navs are not page-level overflow.
         for (
           let parent = element.parentElement;
@@ -36,10 +52,37 @@ async function overflowDetails(page: Page) {
       .slice(0, 12)
       .map((element) => ({
         tag: element.tagName,
-        classes: element.getAttribute("class"),
+        classes: `${element.getAttribute("class") ?? ""} ${element.textContent?.slice(0, 40) ?? ""}`,
         width: Math.round(element.getBoundingClientRect().width),
         right: Math.round(element.getBoundingClientRect().right),
       }));
+    // Text can spill past a box whose own edges fit, so check text runs as well.
+    const clipped = (node: Node) => {
+      for (
+        let parent = node.parentElement;
+        parent && parent !== main;
+        parent = parent.parentElement
+      ) {
+        if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(parent).overflowX)) return true;
+      }
+      return false;
+    };
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const text: { tag: string; classes: string; width: number; right: number }[] = [];
+    for (let node = walker.nextNode(); node && text.length < 8; node = walker.nextNode()) {
+      if (!node.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const bounds = range.getBoundingClientRect();
+      if (bounds.width === 0 || bounds.right <= limit + 1 || clipped(node)) continue;
+      text.push({
+        tag: `TEXT in ${node.parentElement?.tagName ?? ""}`,
+        classes: `${node.parentElement?.getAttribute("class") ?? ""} ${node.textContent.slice(0, 40)}`,
+        width: Math.round(bounds.width),
+        right: Math.round(bounds.right),
+      });
+    }
+    return [sizes, ...found, ...text];
   });
 }
 
