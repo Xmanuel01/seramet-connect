@@ -15,6 +15,15 @@
 - Fix: 3.8.0 also bolds the pay-to line (Buy Goods Till, M-Pesa Paybill, Account, Pochi la Biashara), Till No., Amount and Amount Paid. Typeset documents use the bold pay style for the same lines.
 - Acceptance: after Update on the Printers page, the cashier PC reports 3.8.0 and a bill shows these lines bold.
 
+## KI-402-CONCURRENT-INVOICE-TEST — timing-dependent invoice concurrency test
+
+- 2026-12-23, medium, open, [#402](https://github.com/Xmanuel01/seramet-connect/issues/402).
+- **Seen:** `validate` on PR #403 head `21c1bc44` (run 51272501193) failed in `src/server/database/pos-invoice-ledger.test.ts` "serializes concurrent invoice issuance without duplicate revenue". The assertion was `expected [...] to have a length of 1 but got 2`: both concurrent `saveState` calls were fulfilled.
+- **Not caused by #403:** that PR does not touch invoice saving. The same test passed on `main` (`a3dbce3c`), six times out of six locally, and on the one allowed CI re-run.
+- **Cause, verified locally on 2026-12-23:** the test assumes the second of two concurrent saves is always refused. With the two saves forced one after the other, both succeed. The second applies the same state again as a no-op, and `invoices` and `journal_entries` still hold 1 row each. So revenue is not doubled; only the test's "exactly one fulfilled" assertion depends on timing. CI's run stopped at that first assertion, so its counts were not reported.
+- **Next (owner decision):** either accept an identical repeat save as a no-op and assert 1 or 2 fulfilled with counts of 1, or make the second save of an already-issued invoice fail. Do not loosen the journal and invoice count assertions.
+- **Acceptance:** the test is deterministic under both orderings, and the journal and invoice counts stay 1.
+
 ## KI-390-controls: Inaccessible actions and incomplete payment lists
 
 - 2026-12-21, P1, candidate under test. UI and payments owners, [#390](https://github.com/Xmanuel01/seramet-connect/issues/390), [PR #391](https://github.com/Xmanuel01/seramet-connect/pull/391) stacked on [#388](https://github.com/Xmanuel01/seramet-connect/pull/388).

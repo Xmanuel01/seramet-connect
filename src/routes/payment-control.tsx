@@ -474,7 +474,7 @@ function PaymentControlWorkspace() {
         );
         setNotice(
           held
-            ? "Waiting for a supervisor to approve. Don't hand over the cash yet."
+            ? "Waiting for approval. Don't hand over the cash yet."
             : `${cashMoveLabels[cashMoveType]} recorded.`,
         );
         setCashMoveAmount("");
@@ -1121,7 +1121,7 @@ function PaymentControlWorkspace() {
                             })
                           }
                           disabled={
-                            !hasPermission(permissions.reconciliationApprove) ||
+                            !hasPermission(permissions.cashPayoutApprove) ||
                             request.requestedById === currentUser.id
                           }
                         >
@@ -1137,7 +1137,7 @@ function PaymentControlWorkspace() {
                             })
                           }
                           disabled={
-                            !hasPermission(permissions.reconciliationApprove) ||
+                            !hasPermission(permissions.cashPayoutApprove) ||
                             manualReason.trim().length < 3
                           }
                           title="Write the reason in the reason box first"

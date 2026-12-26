@@ -122,6 +122,11 @@ export const accessSections: readonly AccessSection[] = [
       },
       { key: "refunds", label: "Approve refunds", permissions: [p.paymentsRefundApprove] },
       { key: "cash-adjust", label: "Adjust cash in the drawer", permissions: [p.cashAdjust] },
+      {
+        key: "approve-payouts",
+        label: "Approve till pay-outs",
+        permissions: [p.cashPayoutApprove],
+      },
     ],
   },
   {
