@@ -1,3 +1,5 @@
+import { clearEdgeLines, inkBounds } from "../../printing-core/receipt-logo.mjs";
+
 export type LogoScope = "Company" | "Branch";
 
 /** Matches MAX_LOGO_WIDTH and MAX_LOGO_HEIGHT in printing-core/thermal-layout.mjs. */
@@ -36,17 +38,23 @@ function paperLuminance(data: Uint8ClampedArray, index: number) {
   return ink * alpha + 255 * (1 - alpha);
 }
 
-/** Only a consistently dark perimeter is evidence of a reverse-colour logo. */
+/**
+ * Only a consistently dark perimeter is evidence of a reverse-colour logo.
+ * The outermost two dots are skipped on larger pictures: scaling blends them
+ * with the white canvas, which hid dark backgrounds and, once the colours
+ * were inverted by hand, printed as black lines down both sides.
+ */
 export function hasDarkLogoBackground(data: Uint8ClampedArray, width: number, height: number) {
   if (width < 8 || height < 8) return false;
+  const inset = width >= 16 && height >= 16 ? 2 : 0;
   const sides: number[][] = [[], [], [], []];
-  for (let x = 0; x < width; x++) {
-    sides[0].push(paperLuminance(data, x));
-    sides[1].push(paperLuminance(data, (height - 1) * width + x));
+  for (let x = inset; x < width - inset; x++) {
+    sides[0].push(paperLuminance(data, inset * width + x));
+    sides[1].push(paperLuminance(data, (height - 1 - inset) * width + x));
   }
-  for (let y = 0; y < height; y++) {
-    sides[2].push(paperLuminance(data, y * width));
-    sides[3].push(paperLuminance(data, y * width + width - 1));
+  for (let y = inset; y < height - inset; y++) {
+    sides[2].push(paperLuminance(data, y * width + inset));
+    sides[3].push(paperLuminance(data, y * width + width - 1 - inset));
   }
   return sides.every((side) => side.filter((value) => value < 100).length / side.length >= 0.9);
 }
@@ -66,9 +74,12 @@ export function convertRgbaToMonochrome(
   for (let index = 0; index < width * height; index += 1) {
     const value = paperLuminance(data, index);
     const luminance = invert ? 255 - value : value;
-    const black = luminance < threshold ? 1 : 0;
-    pixels[index] = black;
-    if (black) {
+    pixels[index] = luminance < threshold ? 1 : 0;
+  }
+  // A solid line along the picture's own border is a scaling rim, not artwork.
+  pixels.set(clearEdgeLines(pixels, width, height));
+  for (let index = 0; index < width * height; index += 1) {
+    if (pixels[index]) {
       const x = index % width;
       const y = Math.floor(index / width);
       const packedIndex = y * rowBytes + Math.floor(x / 8);
@@ -94,14 +105,17 @@ export async function processReceiptLogoFile(
 ): Promise<ReceiptLogoAsset> {
   const originalDataUrl = await fileToDataUrl(file);
   const image = await createImageBitmap(file);
+  // Find the artwork first, at a working size, so blank margins around it don't
+  // shrink the mark itself when it is scaled down to printer dots.
+  const { crop, polarity } = artworkBox(image, threshold);
   // Fits 58mm paper and every 80mm printer, and about 25mm tall at 203 dpi.
   const scale = Math.min(
     1,
-    RECEIPT_LOGO_MAX_WIDTH / image.width,
-    RECEIPT_LOGO_MAX_HEIGHT / image.height,
+    RECEIPT_LOGO_MAX_WIDTH / crop.width,
+    RECEIPT_LOGO_MAX_HEIGHT / crop.height,
   );
-  const width = Math.max(8, Math.round(image.width * scale));
-  const height = Math.max(1, Math.round(image.height * scale));
+  const width = Math.max(8, Math.round(crop.width * scale));
+  const height = Math.max(1, Math.round(crop.height * scale));
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -109,10 +123,12 @@ export async function processReceiptLogoFile(
   if (!context) throw new Error("Could not process receipt logo");
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, width, height);
-  context.drawImage(image, 0, 0, width, height);
+  context.drawImage(image, crop.left, crop.top, crop.width, crop.height, 0, 0, width, height);
   image.close();
   const imageData = context.getImageData(0, 0, width, height);
-  const mono = convertRgbaToMonochrome(imageData.data, width, height, threshold);
+  // Polarity comes from the whole picture: a tight crop of a solid mark would
+  // otherwise look like a dark background and print inverted.
+  const mono = convertRgbaToMonochrome(imageData.data, width, height, threshold, polarity);
   for (let index = 0; index < mono.pixels.length; index += 1) {
     const value = mono.pixels[index] ? 0 : 255;
     const source = index * 4;
@@ -136,6 +152,81 @@ export async function processReceiptLogoFile(
   };
   if (branch) asset.branch = branch;
   return asset;
+}
+
+/** Largest side of the working copy used to find the artwork. */
+const ARTWORK_SCAN_SIZE = 1200;
+
+/**
+ * The part of the picture that holds the artwork, in the picture's own pixels,
+ * with a small border (the whole picture when nothing prints), and whether the
+ * whole picture is a light mark on a dark background.
+ */
+function artworkBox(
+  image: ImageBitmap,
+  threshold: number,
+): { crop: ReturnType<typeof cropToImage>; polarity: "normal" | "inverted" } {
+  const whole = {
+    crop: { left: 0, top: 0, width: image.width, height: image.height },
+    polarity: "normal" as const,
+  };
+  const scale = Math.min(1, ARTWORK_SCAN_SIZE / Math.max(image.width, image.height));
+  const width = Math.max(8, Math.round(image.width * scale));
+  const height = Math.max(8, Math.round(image.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return whole;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, width, height);
+  context.drawImage(image, 0, 0, width, height);
+  const { box, polarity } = findArtwork(
+    context.getImageData(0, 0, width, height).data,
+    width,
+    height,
+    threshold,
+  );
+  if (!box) return { ...whole, polarity };
+  return { crop: cropToImage(box, width, height, image.width, image.height), polarity };
+}
+
+/** Where the artwork is in a picture, and whether it is light on a dark background. */
+export function findArtwork(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  threshold = 150,
+) {
+  const polarity: "normal" | "inverted" = hasDarkLogoBackground(data, width, height)
+    ? "inverted"
+    : "normal";
+  const { pixels } = convertRgbaToMonochrome(data, width, height, threshold, polarity);
+  return { box: inkBounds(pixels, width, height), polarity };
+}
+
+/** A box found on the working copy, padded by a dot and mapped back to the picture. */
+export function cropToImage(
+  box: { left: number; top: number; width: number; height: number },
+  scanWidth: number,
+  scanHeight: number,
+  imageWidth: number,
+  imageHeight: number,
+) {
+  const left = Math.max(0, box.left - 1);
+  const top = Math.max(0, box.top - 1);
+  const right = Math.min(scanWidth, box.left + box.width + 1);
+  const bottom = Math.min(scanHeight, box.top + box.height + 1);
+  const sx = imageWidth / scanWidth;
+  const sy = imageHeight / scanHeight;
+  const x0 = Math.floor(left * sx);
+  const y0 = Math.floor(top * sy);
+  return {
+    left: x0,
+    top: y0,
+    width: Math.max(1, Math.min(imageWidth, Math.ceil(right * sx)) - x0),
+    height: Math.max(1, Math.min(imageHeight, Math.ceil(bottom * sy)) - y0),
+  };
 }
 
 function fileToDataUrl(file: File) {

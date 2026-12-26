@@ -46,6 +46,10 @@ export function isStrongText(line, index) {
     index === 0 ||
     APPROVED_HEADINGS.test(text) ||
     /^(ORDER #|GRAND TOTAL\s|BALANCE DUE\s|(INV|RCPT) #)/.test(text) ||
+    // How to pay and how much, printed under the grand total: the branch's
+    // M-Pesa till, paybill or Pochi line, and the amount to pay or paid.
+    /^(Buy Goods Till|M-Pesa Paybill|Pochi la Biashara|Account|Amount|Amount Paid): /.test(text) ||
+    /^Till No\. \S/.test(text) ||
     /^TABLE: /.test(text) ||
     /^\d+(\.\d+)? x \S/.test(line) ||
     // The item table's column headings.
