@@ -482,6 +482,26 @@ describe("the end of the day when things go wrong", () => {
     ]);
   });
 
+  it("requests and pays a manually confirmed M-Pesa refund without removing cash from the drawer", async () => {
+    await openDrawer(cashier);
+    const receipt = await paidOrder("mpesa", "QHT4K2LMRA");
+    const refundId = await approvedRefund(receipt, receipt.paymentBreakdown[0]!.method, 800);
+    await expect(run(supervisor, "payOutRefund", { refundId, branchId })).rejects.toThrow(
+      /reversal reference/,
+    );
+    let state = await run(supervisor, "payOutRefund", {
+      refundId,
+      branchId,
+      reference: "REV-QHT4K2LMRA",
+    });
+    expect(state.refunds.find((row) => row.id === refundId)).toMatchObject({ status: "COMPLETED" });
+    expect(drawerOf(state).expectedCashMinor).toBe(100_000);
+    state = await closeWith([drawerOf(state)]);
+    expect(
+      state.paymentOperations!.dayCloses.find((row) => row.businessDate === businessDate)?.snapshot,
+    ).toMatchObject({ refundsMinor: 80_000, cashVarianceMinor: 0 });
+  });
+
   it("lets a supervisor close a day where two cashiers each took cash", async () => {
     const second: ServerActor = {
       ...cashier,
