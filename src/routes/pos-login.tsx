@@ -321,7 +321,7 @@ function PosLoginPage() {
                   <span className="text-xl font-bold text-foreground">SERAMET</span>
                 </div>
                 <h1 className="seramet-pin-title mt-7 text-3xl font-bold">Employee sign in</h1>
-                {!deviceReady && (
+                {!deviceReady && !anyDevice && (
                   <div
                     role="status"
                     className="mt-4 border-l-2 border-border pl-3 text-sm leading-6 text-muted-foreground"
@@ -329,12 +329,10 @@ function PosLoginPage() {
                     <p>
                       {startupPending
                         ? "Connecting to Seramet..."
-                        : anyDevice
-                          ? ANY_DEVICE_NOTE
-                          : message ||
-                            (startup
-                              ? deviceMessage(startup.state)
-                              : "Sign in is temporarily unavailable.")}
+                        : message ||
+                          (startup
+                            ? deviceMessage(startup.state)
+                            : "Sign in is temporarily unavailable.")}
                     </p>
                     <button
                       type="button"
@@ -536,13 +534,10 @@ function ScreenMessage({
   );
 }
 
-const ANY_DEVICE_NOTE =
-  "This device isn't a till. You can still sign in with your email or employee code and PIN. Taking orders and payments needs the restaurant's till.";
-
 function deviceMessage(state: DeviceStartup["state"]) {
   if (state === "LOCKED") return "Device locked. Contact your administrator.";
   if (state === "REVOKED") return "Device access revoked.";
   if (state === "RETIRED") return "Device retired.";
   if (state === "ACTIVATION_PENDING") return "Waiting for device activation.";
-  return ANY_DEVICE_NOTE;
+  return "Sign in with your email or employee code and PIN.";
 }

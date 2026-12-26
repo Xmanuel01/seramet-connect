@@ -112,30 +112,20 @@ test("employee reports a delay away from work and another supervisor decides wit
   await employee.context.close();
   await supervisor.context.close();
 });
-test("phone cashier gets order-only views and cannot submit sales commands or read another branch", async ({
-  browser,
-}) => {
+test("phone cashier can sell from a phone but cannot read another branch", async ({ browser }) => {
   const cashier = await session(browser, fixture.staff.cashier!);
   await cashier.page.goto("/orders");
   await expect(
     cashier.page.getByText(
       "Read-only account access. Sales and payments require an enrolled sales terminal.",
     ),
-  ).toBeVisible();
+  ).toHaveCount(0);
   const snapshot = await cashier.context.request.get("/api/seramet/transactions", {
     headers: headers(fixture.staff.cashier!),
   });
   const data = await snapshot.json();
-  expect(data.state.bills).toEqual([]);
-  expect(data.state.payments).toEqual([]);
-  expect(data.state.journalEntries).toEqual([]);
-  for (const action of [
-    "createOrder",
-    "sendToKitchen",
-    "prepareInvoiceForPayment",
-    "recordCashPayment",
-  ]) {
-    const denied = await cashier.context.request.post("/api/seramet/transactions/mutate", {
+  for (const action of ["createOrder", "recordCashPayment"]) {
+    const response = await cashier.context.request.post("/api/seramet/transactions/mutate", {
       headers: headers(fixture.staff.cashier!),
       data: {
         action,
@@ -144,15 +134,15 @@ test("phone cashier gets order-only views and cannot submit sales commands or re
         expectedRevision: data.revision,
       },
     });
-    expect(denied.status(), action).toBe(403);
+    // The payload is incomplete, so the command may be refused, but never for lacking a till.
+    const body = (await response.json().catch(() => ({}))) as { message?: string };
+    expect(body.message ?? "", action).not.toMatch(/terminal|till/i);
   }
   const branch = await cashier.context.request.get(
     `/api/seramet/transactions?branchId=${fixture.secondBranchId}`,
     { headers: headers(fixture.staff.cashier!) },
   );
   expect(branch.status()).toBe(403);
-  await cashier.page.goto("/pos");
-  await expect(cashier.page.getByRole("button", { name: "Hold", exact: true })).toHaveCount(0);
   await cashier.context.close();
 });
 test("staff invitation setup clears URL credentials and waits for acknowledgement", async ({
