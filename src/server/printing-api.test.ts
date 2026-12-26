@@ -940,7 +940,11 @@ it("saves company and branch receipt logos, prints the branch one on bills and r
     env(),
     repository,
   ))!.json();
-  expect(saved.company).toMatchObject({ ...sampleLogo, updatedBy: actor.id });
+  expect(saved.company).toMatchObject({
+    ...sampleLogo,
+    printOptions: { size: "standard", ink: "balanced" },
+    updatedBy: actor.id,
+  });
   expect(saved.branch).toBeUndefined();
   const printer = (
     await (await handlePrintingApi(request("printers", configuration()), env(), repository))!.json()
@@ -965,13 +969,18 @@ it("saves company and branch receipt logos, prints the branch one on bills and r
     );
   expect((await authorize("RECEIPT")).logo).toEqual(printed(sampleLogo));
   expect((await authorize("FOOD_KOT")).logo).toBeUndefined();
-  const branchLogo = { ...sampleLogo, data: Buffer.from([1, 2, 3, 4]).toString("base64") };
-  await handlePrintingApi(
-    logoRequest("PUT", { scope: "BRANCH", logo: branchLogo }),
+  const branchLogo = { width: 120, height: 80, data: Buffer.alloc(1200, 255).toString("base64") };
+  const printOptions = { size: "compact", ink: "enhanced" } as const;
+  const branchSaved = await (await handlePrintingApi(
+    logoRequest("PUT", { scope: "BRANCH", logo: branchLogo, printOptions }),
     env(),
     repository,
-  );
-  expect((await authorize("BILL")).logo).toEqual(printed(branchLogo));
+  ))!.json();
+  expect(branchSaved.branch).toMatchObject({ ...branchLogo, printOptions });
+  const resized = (await authorize("BILL")).logo;
+  expect(resized).toEqual(prepareReceiptLogo(branchLogo, "80mm", printOptions));
+  expect(resized.height).toBeLessThan(printed(branchLogo)!.height);
+  expect(resized.printOptions).toBeUndefined();
   const afterRemoval = await (await handlePrintingApi(
     logoRequest("DELETE", undefined, "?scope=BRANCH"),
     env(),
@@ -1055,6 +1064,17 @@ it("keeps logos out of settings snapshots and refuses bad images and missing rig
   await expect(
     handlePrintingApi(
       logoRequest("PUT", { scope: "BRANCH", logo: { ...sampleLogo, data: "AAAA" } }),
+      env(),
+      repository,
+    ),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    handlePrintingApi(
+      logoRequest("PUT", {
+        scope: "BRANCH",
+        logo: sampleLogo,
+        printOptions: { size: "oversized", ink: "enhanced" },
+      }),
       env(),
       repository,
     ),

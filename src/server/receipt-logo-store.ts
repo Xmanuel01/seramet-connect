@@ -1,5 +1,9 @@
 import type { D1Database } from "@/server/database/d1";
 import { validateLogo, type ReceiptLogo } from "../../printing-core/thermal-layout.mjs";
+import {
+  normalizeReceiptLogoOptions,
+  type ReceiptLogoOptions,
+} from "../../printing-core/receipt-logo.mjs";
 
 /**
  * Receipt logos are 1-bit images printed above bills, receipts and invoices.
@@ -12,7 +16,11 @@ export const RECEIPT_LOGO_DOCUMENT_TYPE = "RECEIPT_LOGO";
 const LAYOUT_VERSION = "logo-v1";
 
 export type ReceiptLogoScope = "COMPANY" | "BRANCH";
-export type StoredReceiptLogo = ReceiptLogo & { updatedAt: string; updatedBy: string };
+export type StoredReceiptLogo = ReceiptLogo & {
+  printOptions: ReceiptLogoOptions;
+  updatedAt: string;
+  updatedBy: string;
+};
 
 export function receiptLogoId(scope: ReceiptLogoScope, branchId: string) {
   return scope === "BRANCH" ? `receipt-logo:branch:${branchId}` : "receipt-logo:company";
@@ -26,6 +34,7 @@ function parseStored(payload: string | undefined): StoredReceiptLogo | undefined
     validateLogo(logo);
     return {
       ...logo,
+      printOptions: normalizeReceiptLogoOptions(value.printOptions),
       updatedAt: String(value.updatedAt ?? ""),
       updatedBy: String(value.updatedBy ?? ""),
     };
@@ -58,10 +67,17 @@ export async function effectiveReceiptLogo(
   db: D1Database,
   tenantId: string,
   branchId: string,
-): Promise<ReceiptLogo | undefined> {
+): Promise<(ReceiptLogo & { printOptions: ReceiptLogoOptions }) | undefined> {
   const { company, branch } = await readReceiptLogos(db, tenantId, branchId);
   const chosen = branch ?? company;
-  return chosen ? { width: chosen.width, height: chosen.height, data: chosen.data } : undefined;
+  return chosen
+    ? {
+        width: chosen.width,
+        height: chosen.height,
+        data: chosen.data,
+        printOptions: chosen.printOptions,
+      }
+    : undefined;
 }
 
 export function saveReceiptLogoStatement(
@@ -71,6 +87,7 @@ export function saveReceiptLogoStatement(
     branchId: string;
     scope: ReceiptLogoScope;
     logo: ReceiptLogo;
+    printOptions?: ReceiptLogoOptions;
     actorId: string;
     now: string;
   },
@@ -79,6 +96,7 @@ export function saveReceiptLogoStatement(
     width: input.logo.width,
     height: input.logo.height,
     data: input.logo.data,
+    printOptions: normalizeReceiptLogoOptions(input.printOptions),
     updatedAt: input.now,
     updatedBy: input.actorId,
   };

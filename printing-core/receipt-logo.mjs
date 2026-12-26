@@ -11,6 +11,18 @@ import { IMAGE_MAX_HEIGHT, LOGO_PAPER_MAX_WIDTH } from "./rich-render.mjs";
 
 /** The printed logo's largest size, in dots at 203 dpi (about 20mm tall). */
 export const PRINTED_LOGO_MAX_HEIGHT = 160;
+export const DEFAULT_RECEIPT_LOGO_OPTIONS = { size: "standard", ink: "balanced" };
+const SIZE_FACTORS = { compact: 0.75, standard: 1, large: 1.25 };
+
+/** Legacy logo records have no settings; invalid stored metadata uses the safe default. */
+export function normalizeReceiptLogoOptions(value) {
+  return {
+    size: ["compact", "standard", "large"].includes(value?.size)
+      ? value.size
+      : DEFAULT_RECEIPT_LOGO_OPTIONS.size,
+    ink: value?.ink === "enhanced" ? "enhanced" : DEFAULT_RECEIPT_LOGO_OPTIONS.ink,
+  };
+}
 /** Never enlarge more than this, so a tiny upload doesn't print as blocks. */
 const MAX_ENLARGE = 3;
 /** An edge line this dense (share of its dots) is a frame, not artwork. */
@@ -163,6 +175,18 @@ function resample(dots, width, box, outWidth, outHeight) {
   return out;
 }
 
+/** Join isolated one-dot breaks in thin strokes, without filling larger gaps. */
+function repairThinStrokes(dots, width, height) {
+  const out = dots.slice();
+  for (let y = 1; y + 1 < height; y++)
+    for (let x = 1; x + 1 < width; x++) {
+      const i = y * width + x;
+      if (!dots[i] && ((dots[i - 1] && dots[i + 1]) || (dots[i - width] && dots[i + width])))
+        out[i] = 1;
+    }
+  return out;
+}
+
 /** Each black dot also blackens the dot to its right and the one below. */
 function thicken(dots, width, height) {
   const out = dots.slice();
@@ -182,20 +206,29 @@ function thicken(dots, width, height) {
  * PRINTED_LOGO_MAX_HEIGHT, and one-dot strokes thickened. A blank logo
  * returns undefined, so the document prints without one.
  */
-export function prepareReceiptLogo(logo, paper = "80mm") {
-  const maxWidth = LOGO_PAPER_MAX_WIDTH[paper] ?? LOGO_PAPER_MAX_WIDTH["80mm"];
+export function prepareReceiptLogo(logo, paper = "80mm", options) {
+  const { size, ink } = normalizeReceiptLogoOptions(options);
+  const factor = SIZE_FACTORS[size];
+  const paperWidth = LOGO_PAPER_MAX_WIDTH[paper] ?? LOGO_PAPER_MAX_WIDTH["80mm"];
+  const maxWidth = Math.min(paperWidth, Math.round(paperWidth * factor));
+  const maxHeight = Math.min(IMAGE_MAX_HEIGHT, Math.round(PRINTED_LOGO_MAX_HEIGHT * factor));
   const cleared = clearEdgeLines(unpackLogo(logo), logo.width, logo.height);
-  const box = inkBounds(cleared, logo.width, logo.height);
+  const source =
+    ink === "enhanced" && typicalStroke(cleared, logo.width, logo.height) < THIN_STROKE
+      ? repairThinStrokes(cleared, logo.width, logo.height)
+      : cleared;
+  const box = inkBounds(source, logo.width, logo.height);
   if (!box) return undefined;
   const scale = Math.min(
-    MAX_ENLARGE,
+    MAX_ENLARGE * Math.min(factor, 1),
     maxWidth / box.width,
-    Math.min(PRINTED_LOGO_MAX_HEIGHT, IMAGE_MAX_HEIGHT) / box.height,
+    maxHeight / box.height,
   );
   // A one-byte-wide image is the narrowest a printer takes.
   const width = Math.min(maxWidth, Math.max(8, Math.round(box.width * scale)));
-  const height = Math.max(1, Math.min(IMAGE_MAX_HEIGHT, Math.round(box.height * scale)));
-  let dots = resample(cleared, logo.width, box, width, height);
-  if (typicalStroke(dots, width, height) < THIN_STROKE) dots = thicken(dots, width, height);
+  const height = Math.max(1, Math.min(maxHeight, Math.round(box.height * scale)));
+  let dots = resample(source, logo.width, box, width, height);
+  if (typicalStroke(dots, width, height) < THIN_STROKE + (ink === "enhanced" ? 1 : 0))
+    dots = thicken(dots, width, height);
   return packLogo(dots, width, height);
 }

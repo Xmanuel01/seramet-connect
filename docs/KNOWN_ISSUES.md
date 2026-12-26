@@ -639,3 +639,38 @@ Inspected at `a3dbce3c`. Severity high: the branch could not print from Seramet.
 - **Till cart:** sent items could only come off while no unsent items were in the cart, only before the kitchen started them, and never the last item. Now any sent item can be removed with a reason. Removing the last one cancels the order and keeps unsent additions as a new cart. **Clear cart** (two taps) empties a new cart, or drops unsent additions from a saved order.
 - **Open:** a drawer that holds cash from a later day (Ngong's Dec 15 drawer holds a Dec 24 sale) still can't let its own opening day close ("drawer spans accounting periods").
 - **Split:** the only way to split was typing amounts by hand. Each part copied every item on the table, so a guest's bill listed everything at a smaller total. Split now offers **Split evenly** (odd cents to the first people), **By item** (each person takes whole items; tax and charges follow the items; the server works out the amounts), and **By amount**. Item parts list only their own items. Amount parts print as one "Share of INV-…" line and still keep the items so they can be merged back. A bill waiting for a payment to confirm says so when a split is refused. The day report counts item parts like any bill.
+
+### KI-424-THERMAL-HEADER-AND-LOGO — 2026-12-26, medium, candidate / physical acceptance pending
+
+Owner photo and request: [#424](https://github.com/Xmanuel01/seramet-connect/issues/424),
+follow-up to KI-413-RECEIPT-LOGO-EDGES / KI-413-TEXT-MODE-BOLD-PAY-LINES. The duplicate
+receipt has broken fine logo lettering and a small restaurant heading, title, total,
+till and footer. The photo appears consistent with text mode; the active printer
+configuration, installed bridge version and deployment were not inspected. Main
+`5e8c0632ea961edf6ffc9bdd6f1a3dba8bbc9fda`: `printing-core/receipt-logo.mjs:185-200` had a fixed
+160-dot height; `local-print-bridge/escpos-encoder.mjs:45-77,168-190` enlarged document
+titles and bolded totals/till/thank-you when emphasis is enabled, but only bolded the
+first line, so a duplicate banner took that treatment instead of the restaurant
+name. The image-mode styles already use large bold name/title and bold totals/pay
+and thanks; they remain unchanged for backward-compatible rendering.
+
+Candidate: compact/standard/large print size plus balanced/enhanced thin-stroke ink,
+saved with branch/company logo metadata under the existing authorized logo API; old
+logos retain their prior standard dimensions/pixels until settings are saved. Preview
+uses the same prepared bitmap and 58/80mm paper caps. Enhanced mode connects isolated
+one-dot gaps and modestly reinforces fine strokes; it cannot recover missing original
+artwork or guarantee a physical thermal head's output. Text-mode bridge 3.9.0 enlarges
+the restaurant heading before the financial title, including duplicate copies, using
+double height when double width would wrap; body, financial content, and explicit
+emphasis opt-out remain unchanged. Local runtime shares that encoder. No database
+migration or financial change.
+
+Acceptance: 51 local Node bridge tests passed, including actual ESC/POS/emulator
+heading and payment/thanks assertions at both widths; exact logo helper probe passed
+legacy defaults, compact/standard/large, thin-stroke repair and paper/size caps.
+Full app typecheck/lint/Vitest, settings E2E, bridge installer build/publication and
+physical test on Westlands 80mm are pending. Scope and authorization remain unchanged.
+Check installed bridge version, enable bold headings on the actual printer, save
+desired size/ink, and print a non-financial test bill and a duplicate receipt with the
+operator. If fine logo parts are absent from the stored 1-bit bitmap, re-upload a
+clean high-contrast source; TD-330-LOGO-ASSET remains open. See PRR-424.

@@ -23,6 +23,7 @@ export type BridgeRenderProfile = {
 export const encodeEscPos = bridgeEncodeEscPos as (
   content: string,
   profile: BridgeRenderProfile,
+  documentType?: string,
 ) => Buffer;
 
 export const sendTcp = bridgeSendTcp as (

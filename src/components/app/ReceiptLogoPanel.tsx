@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Contrast, ImageIcon, Save, Trash2, Upload } from "lucide-react";
 import { useAppContext } from "@/lib/app-context";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
@@ -12,12 +12,50 @@ import {
   toPrintableLogo,
   type PrintableReceiptLogo,
 } from "@/lib/receipt-logo";
-import { prepareReceiptLogo } from "../../../printing-core/receipt-logo.mjs";
+import {
+  normalizeReceiptLogoOptions,
+  prepareReceiptLogo,
+  type ReceiptLogoOptions,
+  type ReceiptLogoPreview,
+} from "../../../printing-core/receipt-logo.mjs";
+import type { RichPaper } from "../../../printing-core/rich-render.mjs";
 import { Btn, InfoTip, Panel, PanelHead, Status } from "@/components/app/ui";
 
 type Scope = "COMPANY" | "BRANCH";
-type SavedLogo = PrintableReceiptLogo & { updatedAt: string };
+type SavedLogo = ReceiptLogoPreview & { updatedAt: string };
+type LogoDraft = { scope: Scope; logo: PrintableReceiptLogo; printOptions: ReceiptLogoOptions };
 type SavedLogos = { company?: SavedLogo; branch?: SavedLogo };
+const PAPER_DOTS = { "80mm": 576, "58mm": 384 } as const;
+
+function logoPreview(logo: ReceiptLogoPreview, paper: RichPaper) {
+  const printed = prepareReceiptLogo(logo, paper, logo.printOptions);
+  return printed ? { src: printableLogoToDataUrl(printed), width: printed.width } : undefined;
+}
+
+function LogoPreview({
+  image,
+  paper,
+  alt,
+}: {
+  image: ReturnType<typeof logoPreview>;
+  paper: RichPaper;
+  alt: string;
+}) {
+  return (
+    <div className="mx-auto flex min-h-28 w-full max-w-[400px] items-center justify-center rounded-md border border-border bg-white py-3">
+      {image ? (
+        <img
+          src={image.src}
+          alt={alt}
+          className="h-auto [image-rendering:pixelated]"
+          style={{ width: `${(image.width / PAPER_DOTS[paper]) * 100}%` }}
+        />
+      ) : (
+        <span className="text-xs text-neutral-600">No printable ink</span>
+      )}
+    </div>
+  );
+}
 
 /**
  * The logo printed at the top of bills, receipts and invoices. A branch logo,
@@ -29,16 +67,20 @@ export function ReceiptLogoPanel({
 }: {
   businessName: string;
   /** The logo this branch prints now, for receipt previews elsewhere on the page. */
-  onInUseChange?: (logo: PrintableReceiptLogo | undefined) => void;
+  onInUseChange?: (logo: ReceiptLogoPreview | undefined) => void;
 }) {
   const { activeTenantId, branch, branchId, hasPermission } = useAppContext();
   const mayManage = hasPermission(permissions.settingsHardwareManage);
   const mayManageCompany = mayManage && hasPermission(permissions.settingsOrganisationManage);
   const [saved, setSaved] = useState<SavedLogos>({});
   const [loaded, setLoaded] = useState(false);
-  const [draft, setDraft] = useState<{ scope: Scope; logo: PrintableReceiptLogo } | null>(null);
+  const [draft, setDraft] = useState<LogoDraft | null>(null);
+  const [paper, setPaper] = useState<RichPaper>("80mm");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const scopeKey = `${activeTenantId}:${branchId}`;
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
 
   const headers = useCallback(
     () => ({
@@ -68,7 +110,10 @@ export function ReceiptLogoPanel({
   useEffect(() => {
     let current = true;
     setLoaded(false);
+    setSaved({});
     setDraft(null);
+    setBusy(false);
+    setNotice("");
     void call("GET")
       .then((logos) => current && setSaved(logos))
       .catch(() => current && setNotice("Couldn't load the saved logo."))
@@ -81,17 +126,33 @@ export function ReceiptLogoPanel({
   const inUse = saved.branch ?? saved.company;
   useEffect(() => {
     onInUseChange?.(
-      inUse ? { width: inUse.width, height: inUse.height, data: inUse.data } : undefined,
+      inUse
+        ? {
+            width: inUse.width,
+            height: inUse.height,
+            data: inUse.data,
+            printOptions: normalizeReceiptLogoOptions(inUse.printOptions),
+          }
+        : undefined,
     );
   }, [inUse, onInUseChange]);
   const inUseLabel = saved.branch ? `${branch} logo` : saved.company ? "Company logo" : "No logo";
-  // Shown as the printer gets it: edge lines and blank margins trimmed, strokes thickened.
-  const asPrinted = (logo: PrintableReceiptLogo) => {
-    const printed = prepareReceiptLogo(logo, "80mm");
-    return printed ? printableLogoToDataUrl(printed) : "";
+  // Show the logo in proportion to the selected paper, not stretched to fill a fixed box.
+  const inUseImage = useMemo(() => (inUse ? logoPreview(inUse, paper) : undefined), [inUse, paper]);
+  const draftImage = useMemo(
+    () =>
+      draft ? logoPreview({ ...draft.logo, printOptions: draft.printOptions }, paper) : undefined,
+    [draft, paper],
+  );
+  const edit = (scope: Scope, savedLogo: SavedLogo, invert = false) => {
+    const logo = { width: savedLogo.width, height: savedLogo.height, data: savedLogo.data };
+    setDraft({
+      scope,
+      logo: invert ? invertPrintableLogo(logo) : logo,
+      printOptions: normalizeReceiptLogoOptions(savedLogo.printOptions),
+    });
+    setNotice("");
   };
-  const inUseImage = useMemo(() => (inUse ? asPrinted(inUse) : ""), [inUse]);
-  const draftImage = useMemo(() => (draft ? asPrinted(draft.logo) : ""), [draft]);
 
   const choose = async (event: ChangeEvent<HTMLInputElement>, scope: Scope) => {
     const file = event.target.files?.[0];
@@ -105,17 +166,30 @@ export function ReceiptLogoPanel({
         150,
         businessName,
       );
-      setDraft({ scope, logo: toPrintableLogo(asset) });
+      if (scopeRef.current !== scopeKey) return;
+      setDraft({
+        scope,
+        logo: toPrintableLogo(asset),
+        printOptions: normalizeReceiptLogoOptions(
+          (scope === "BRANCH" ? saved.branch : saved.company)?.printOptions,
+        ),
+      });
       setNotice("");
     } catch {
-      setNotice("Couldn't read this image. Try a PNG or JPG.");
+      if (scopeRef.current === scopeKey) setNotice("Couldn't read this image. Try a PNG or JPG.");
     }
   };
   const save = async () => {
     if (!draft) return;
     setBusy(true);
     try {
-      setSaved(await call("PUT", { scope: draft.scope, logo: draft.logo }));
+      const result = await call("PUT", {
+        scope: draft.scope,
+        logo: draft.logo,
+        printOptions: draft.printOptions,
+      });
+      if (scopeRef.current !== scopeKey) return;
+      setSaved(result);
       setNotice(
         draft.scope === "BRANCH"
           ? `Saved. ${branch} now prints this logo. Print a test receipt to check it.`
@@ -123,20 +197,25 @@ export function ReceiptLogoPanel({
       );
       setDraft(null);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Couldn't save the logo.");
+      if (scopeRef.current === scopeKey)
+        setNotice(error instanceof Error ? error.message : "Couldn't save the logo.");
     } finally {
-      setBusy(false);
+      if (scopeRef.current === scopeKey) setBusy(false);
     }
   };
   const remove = async (scope: Scope) => {
     setBusy(true);
     try {
-      setSaved(await call("DELETE", undefined, `?scope=${scope}`));
+      const result = await call("DELETE", undefined, `?scope=${scope}`);
+      if (scopeRef.current !== scopeKey) return;
+      setSaved(result);
+      setDraft(null);
       setNotice(scope === "BRANCH" ? `${branch} logo removed.` : "Company logo removed.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Couldn't remove the logo.");
+      if (scopeRef.current === scopeKey)
+        setNotice(error instanceof Error ? error.message : "Couldn't remove the logo.");
     } finally {
-      setBusy(false);
+      if (scopeRef.current === scopeKey) setBusy(false);
     }
   };
 
@@ -149,7 +228,7 @@ export function ReceiptLogoPanel({
         accept="image/*"
         onChange={(event) => void choose(event, scope)}
         className="hidden"
-        disabled={busy}
+        disabled={busy || !loaded}
       />
     </label>
   );
@@ -167,12 +246,19 @@ export function ReceiptLogoPanel({
             <span className="font-semibold">Printing now in {branch}</span>
             <Status>{loaded ? inUseLabel : "Loading"}</Status>
           </div>
+          <label className="flex items-center justify-between gap-2 text-xs">
+            Preview paper
+            <select
+              className="rounded-md border border-border bg-card px-2 py-1"
+              value={paper}
+              onChange={(event) => setPaper(event.target.value as RichPaper)}
+            >
+              <option value="80mm">80mm</option>
+              <option value="58mm">58mm</option>
+            </select>
+          </label>
           {inUse ? (
-            <img
-              src={inUseImage}
-              alt={`${inUseLabel} as it prints`}
-              className="h-32 w-full rounded-md border border-border bg-white object-contain p-3 [image-rendering:pixelated]"
-            />
+            <LogoPreview image={inUseImage} paper={paper} alt={`${inUseLabel} as it prints`} />
           ) : (
             <p className="rounded-md border border-dashed border-border p-4 text-muted-foreground">
               No logo yet. Receipts print your business name, {businessName}, at the top.
@@ -181,28 +267,35 @@ export function ReceiptLogoPanel({
           {mayManage && (
             <div className="flex flex-wrap gap-2">
               {inUse && (saved.branch || mayManageCompany) && (
-                <Btn
-                  disabled={busy || !loaded}
-                  onClick={() => {
-                    setDraft({
-                      scope: saved.branch ? "BRANCH" : "COMPANY",
-                      logo: invertPrintableLogo(inUse),
-                    });
-                    setNotice("");
-                  }}
-                >
-                  <Contrast className="h-4 w-4" />
-                  Invert colours
+                <>
+                  <Btn
+                    disabled={busy || !loaded}
+                    onClick={() => edit(saved.branch ? "BRANCH" : "COMPANY", inUse)}
+                  >
+                    Edit logo size &amp; ink
+                  </Btn>
+                  <Btn
+                    disabled={busy || !loaded}
+                    onClick={() => edit(saved.branch ? "BRANCH" : "COMPANY", inUse, true)}
+                  >
+                    <Contrast className="h-4 w-4" />
+                    Invert colours
+                  </Btn>
+                </>
+              )}
+              {saved.branch && saved.company && mayManageCompany && (
+                <Btn disabled={busy || !loaded} onClick={() => edit("COMPANY", saved.company!)}>
+                  Edit company logo
                 </Btn>
               )}
               {saved.branch && (
-                <Btn disabled={busy} onClick={() => void remove("BRANCH")}>
+                <Btn disabled={busy || !loaded} onClick={() => void remove("BRANCH")}>
                   <Trash2 className="h-4 w-4" />
                   Remove {branch} logo
                 </Btn>
               )}
               {saved.company && mayManageCompany && (
-                <Btn disabled={busy} onClick={() => void remove("COMPANY")}>
+                <Btn disabled={busy || !loaded} onClick={() => void remove("COMPANY")}>
                   <Trash2 className="h-4 w-4" />
                   Remove company logo
                 </Btn>
@@ -210,9 +303,8 @@ export function ReceiptLogoPanel({
             </div>
           )}
           <p className="text-[12px] text-muted-foreground">
-            Each till PC needs Seramet Print Bridge {latestPrintBridgeVersion} or newer to print the
-            logo. If Your printers shows an Update button, use it first. Older bridges print
-            receipts without the logo.
+            Logo size and ink are prepared by Seramet. For larger text-mode headings, update each
+            till to Print Bridge {latestPrintBridgeVersion} or newer.
           </p>
         </div>
         {mayManage ? (
@@ -230,12 +322,50 @@ export function ReceiptLogoPanel({
                     Thermal printers print black only. Simple, high-contrast logos print best.
                   </InfoTip>
                 </div>
-                <img
-                  src={draftImage}
-                  alt="New logo in black and white"
-                  className="h-32 w-full rounded-md border border-border bg-white object-contain p-3 [image-rendering:pixelated]"
-                />
-
+                <LogoPreview image={draftImage} paper={paper} alt="New logo in black and white" />
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="grid gap-1 text-xs font-medium">
+                    Logo print size
+                    <select
+                      className="rounded-md border border-border bg-card px-2 py-2"
+                      value={draft.printOptions.size}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          printOptions: {
+                            ...draft.printOptions,
+                            size: event.target.value as ReceiptLogoOptions["size"],
+                          },
+                        })
+                      }
+                    >
+                      <option value="compact">Compact</option>
+                      <option value="standard">Standard</option>
+                      <option value="large">Large (paper limits apply)</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-1 text-xs font-medium">
+                    Logo ink strength
+                    <select
+                      className="rounded-md border border-border bg-card px-2 py-2"
+                      value={draft.printOptions.ink}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          printOptions: {
+                            ...draft.printOptions,
+                            ink: event.target.value as ReceiptLogoOptions["ink"],
+                          },
+                        })
+                      }
+                    >
+                      <option value="balanced">Balanced</option>
+                      <option value="enhanced">Enhanced thin strokes</option>
+                    </select>
+                  </label>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <Btn
                     disabled={busy}

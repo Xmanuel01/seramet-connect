@@ -630,3 +630,48 @@ test("text mode prints document titles large and the main invoice and receipt pa
   const normal = emulateEscPos(plain);
   assert.ok(sheet.heightDots > normal.heightDots);
 });
+
+test("financial restaurant heading is large and bold on originals and duplicate copies", () => {
+  const on = Buffer.from([27, 69, 1]);
+  const off = Buffer.from([27, 69, 0]);
+  const big = Buffer.from([29, 33, 0x11]);
+  const tall = Buffer.from([29, 33, 0x01]);
+  const reset = Buffer.from([29, 33, 0]);
+  for (const paperWidth of ["80mm", "58mm"]) {
+    const columns = paperWidth === "80mm" ? 42 : 32;
+    const centre = (text) => " ".repeat(Math.floor((columns - text.length) / 2)) + text;
+    const name = "MONA SWAHILI RESTAURANT";
+    for (const duplicate of [false, true]) {
+      const content = [
+        ...(duplicate ? [centre("DUPLICATE COPY"), ""] : []),
+        centre(name),
+        centre("Kipro Center G10"),
+        "-".repeat(columns),
+        "RECEIPT" + " ".repeat(columns - 15) + "[ PAID ]",
+        "GRAND TOTAL       KES 200.00",
+        "Buy Goods Till: 4235484",
+        centre("THANK YOU FOR YOUR BUSINESS"),
+      ].join("\n");
+      const options = { ...profile, paperWidth, emphasis: true };
+      const bytes = encodeEscPos(content, options, "RECEIPT");
+      assert.ok(bytes.includes(Buffer.concat([tall, on, Buffer.from(name), off, reset])));
+      assert.ok(bytes.includes(Buffer.concat([big, on, Buffer.from("RECEIPT")])));
+      assert.ok(!bytes.includes(Buffer.concat([tall, on, Buffer.from("Kipro Center G10")])));
+      for (const label of ["GRAND TOTAL", "Buy Goods Till:", "THANK YOU FOR YOUR BUSINESS"]) {
+        const text = Buffer.from(label);
+        const start = bytes.indexOf(text);
+        assert.ok(start >= 0);
+        assert.ok(bytes.lastIndexOf(on, start) > bytes.lastIndexOf(off, start), label);
+      }
+      const plain = encodeEscPos(content, { ...options, emphasis: false }, "RECEIPT");
+      assert.ok(!plain.includes(tall) && !plain.includes(big) && !plain.includes(on));
+      assert.ok(emulateEscPos(bytes).heightDots > emulateEscPos(plain).heightDots);
+      const kitchen = encodeEscPos(content, options, "FOOD_KOT");
+      assert.ok(!kitchen.includes(Buffer.concat([tall, on, Buffer.from(name)])));
+    }
+    const shortName = "MONA";
+    const invoice = [centre(shortName), "-".repeat(columns), centre("INVOICE")].join("\n");
+    const bytes = encodeEscPos(invoice, { ...profile, paperWidth }, "INVOICE");
+    assert.ok(bytes.includes(Buffer.concat([big, on, Buffer.from(shortName)])));
+  }
+});

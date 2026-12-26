@@ -14,7 +14,7 @@ import { encodePrintDocument } from "./raster-renderer.mjs";
 import { sendTcp, sendWindows, sendWindowsRaw, deliverWithFallback } from "./transports.mjs";
 import { createPrinterDiscovery } from "./printer-discovery.mjs";
 
-export const BRIDGE_VERSION = "3.8.0";
+export const BRIDGE_VERSION = "3.9.0";
 /**
  * Optional abilities the Seramet server may use, reported on /health so the
  * POS can tell the server what this bridge accepts. RICH_LOGO: the receipt

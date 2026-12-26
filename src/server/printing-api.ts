@@ -50,7 +50,10 @@ import {
   validateLogo,
   validateRenderJob,
 } from "../../printing-core/thermal-layout.mjs";
-import { prepareReceiptLogo } from "../../printing-core/receipt-logo.mjs";
+import {
+  normalizeReceiptLogoOptions,
+  prepareReceiptLogo,
+} from "../../printing-core/receipt-logo.mjs";
 import {
   deleteReceiptLogoStatement,
   effectiveReceiptLogo,
@@ -253,6 +256,13 @@ async function digest(value: unknown) {
 const receiptLogoSchema = z
   .object({
     scope: z.enum(["COMPANY", "BRANCH"]),
+    printOptions: z
+      .object({
+        size: z.enum(["compact", "standard", "large"]),
+        ink: z.enum(["balanced", "enhanced"]),
+      })
+      .strict()
+      .optional(),
     logo: z
       .object({
         width: z.number().int(),
@@ -768,12 +778,20 @@ export async function handlePrintingApi(
         "This image can't be printed as a receipt logo. Try another.",
       );
     }
+    const existing = put!.data!.printOptions
+      ? undefined
+      : await readReceiptLogos(db, actor.tenantId, actor.branchId);
+    const printOptions = normalizeReceiptLogoOptions(
+      put!.data!.printOptions ??
+        (scope === "BRANCH" ? existing?.branch?.printOptions : existing?.company?.printOptions),
+    );
     await db.batch([
       saveReceiptLogoStatement(db, {
         tenantId: actor.tenantId,
         branchId: actor.branchId,
         scope,
         logo,
+        printOptions,
         actorId: actor.id,
         now: new Date().toISOString(),
       }),
@@ -783,7 +801,7 @@ export async function handlePrintingApi(
         `RECEIPT-LOGO:${crypto.randomUUID()}`,
         "RECEIPT_LOGO_SAVED",
         scope === "BRANCH" ? `Branch ${actor.branchId} logo saved` : "Company logo saved",
-        { width: logo.width, height: logo.height },
+        { width: logo.width, height: logo.height, printOptions },
       ),
     ]);
     return respond(await readReceiptLogos(db, actor.tenantId, actor.branchId));
@@ -1307,7 +1325,9 @@ export async function handlePrintingApi(
       ? await effectiveReceiptLogo(db, actor.tenantId, actor.branchId)
       : undefined;
   // Sized and cleaned for this paper here, so every installed bridge prints it the same.
-  let logo = storedLogo ? prepareReceiptLogo(storedLogo, printer.paperWidth) : undefined;
+  let logo = storedLogo
+    ? prepareReceiptLogo(storedLogo, printer.paperWidth, storedLogo.printOptions)
+    : undefined;
   try {
     document = hasRaster && !typeset ? buildThermalLayout(content, printer.paperWidth) : undefined;
     const renderJob = {

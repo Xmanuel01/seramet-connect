@@ -480,3 +480,21 @@ passed; two cloud/local hybrid payment-reference scenarios passed (including imm
 source-linked allocation of a provider-confirmed collection); the sandbox full-refund
 reversal callback test passed separately. These are simulated-provider and local fixtures,
 not externally certified Safaricom results. Final exact-head CI remains required.
+
+## PRR-424 — Thermal logo and heading controls (2026-12-26, verification pending)
+
+Tracking [#424](https://github.com/Xmanuel01/seramet-connect/issues/424), KI-424. Bridge
+3.8.0 release published 2026-12-26; installed cashier version and the live site were
+not verified. Candidate increments bridge to 3.9.0 for a larger financial restaurant
+header in text mode. The new installer must be built, signed/published through the
+normal release workflow and checked before the Printers page Update is relied upon.
+Logo size/ink are backward-compatible optional metadata in existing
+`document_templates`, not a schema migration. Signed print payload still receives
+only the prepared 1-bit image, and image-mode document styles are unchanged. No
+production writes or prints performed. Rollback: revert the site/bridge release
+candidate; older sites ignore the optional logo metadata when printing and the
+installed newer bridge accepts the existing signed job shape. Physical output must
+be verified with the target printer, paper and driver, not inferred from screenshots
+or emulator. Local 51 bridge tests and logo probe passed; full exact-head CI,
+permission/persistence tests, browser preview and Windows installer acceptance
+required before protected deployment.
