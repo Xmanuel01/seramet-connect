@@ -1,9 +1,14 @@
+import type { CustomerDeliveryDetails } from "@/crm/types";
 import type { OrderDraft, TransactionOrder } from "@/lib/transaction-engine";
 
 export type PosCustomerIdentity = {
   id: string;
   customerCode: string;
   displayName: string;
+  /** Unmasked phone, when this user may see contact details. */
+  phone?: string;
+  /** Saved from the customer's last delivery order, to fill the next one in. */
+  delivery?: CustomerDeliveryDetails;
 };
 
 export type PosCustomerSelection = {

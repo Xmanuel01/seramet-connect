@@ -56,6 +56,18 @@ export const customerCreateSchema = z
   })
   .strict();
 
+/** What the till saves about a delivery customer after an order is placed. */
+export const customerDeliveryDetailsSchema = z
+  .object({
+    customerId: optionalId,
+    displayName: z.string().trim().min(1).max(160),
+    phone: z.string().trim().max(64).optional(),
+    address: z.string().trim().max(500).optional(),
+    doorNumber: z.string().trim().max(40).optional(),
+    deliveryAmountMinor: z.number().int().nonnegative().safe().optional(),
+  })
+  .strict();
+
 export const identityResolveSchema = z
   .object({
     type: z.enum([
