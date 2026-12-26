@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import { createFileRoute } from "@tanstack/react-router";
 import { Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -57,11 +58,9 @@ function OnlineOrders() {
         (candidate) => candidate.orderId === order.id,
       );
       const settlement = receivable
-        ? receivable.status.replaceAll("_", " ")
+        ? plainStatus(receivable.status)
         : payments.length
-          ? Array.from(
-              new Set(payments.map((payment) => payment.method.replaceAll("_", " "))),
-            ).join(" + ")
+          ? Array.from(new Set(payments.map((payment) => plainStatus(payment.method)))).join(" + ")
           : channel.isExternallyPaid
             ? "Provider receivable pending"
             : "Pending";

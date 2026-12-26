@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { createFileRoute } from "@tanstack/react-router";
@@ -411,12 +412,12 @@ function Invoices() {
   const settlementLabel = (invoice: BillingRecord) => {
     if (invoice.paymentStatus === "PROVIDER_RECEIVABLE") {
       const balance = appOrderBalance(state, invoice.id);
-      return balance ? appOrderBalanceLabel(balance) : "Owed by app";
+      return balance ? appOrderBalanceLabel(balance) : "App pays";
     }
     if (invoice.status === "PENDING") return "Pending";
     const methods = state.payments
       .filter((payment) => payment.invoiceId === invoice.id)
-      .map((payment) => payment.method.replaceAll("_", " "));
+      .map((payment) => plainStatus(payment.method));
     if (methods.length === 0) return invoice.paymentStatus === "PAID" ? "Settled" : "Not settled";
     return Array.from(new Set(methods)).join(" + ");
   };

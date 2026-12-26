@@ -1,4 +1,5 @@
 import type { TransactionState } from "@/lib/transaction-engine";
+import { formatMoney } from "@/lib/currency";
 import { majorFromMinor } from "@/payments/money";
 
 /**
@@ -47,10 +48,15 @@ export function appOrderBalance(
   };
 }
 
-/** One short status for lists: what is still open on a delivery-app invoice. */
+/**
+ * One short line for lists: what is still open on a delivery-app invoice and who pays it,
+ * with amounts, e.g. "Collect Ksh 544 · app pays Ksh 256".
+ */
 export function appOrderBalanceLabel(balance: AppOrderBalance) {
-  if (balance.toCollect > 0 && balance.appOwes > 0) return "To collect + owed by app";
-  if (balance.toCollect > 0) return "To collect";
-  if (balance.appOwes > 0) return "Owed by app";
+  const money = (amount: number) => formatMoney(amount, balance.currency);
+  if (balance.toCollect > 0 && balance.appOwes > 0)
+    return `Collect ${money(balance.toCollect)} · app pays ${money(balance.appOwes)}`;
+  if (balance.toCollect > 0) return `Collect ${money(balance.toCollect)}`;
+  if (balance.appOwes > 0) return `App pays ${money(balance.appOwes)}`;
   return "Settled";
 }

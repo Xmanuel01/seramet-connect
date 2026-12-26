@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charge";
@@ -976,7 +977,7 @@ function POS() {
     tenant.defaultCurrency,
   );
   const orderContextLabel = activeOrder
-    ? `${activeOrder.status.replaceAll("_", " ")} - ${activeOrder.customer}`
+    ? `${plainStatus(activeOrder.status)} - ${activeOrder.customer}`
     : isOnlineSource
       ? `${selectedChannel?.displayName ?? "Online"} channel order`
       : selectedChannel?.channelType === "TAKEAWAY"
@@ -2918,7 +2919,7 @@ function POS() {
                           <div className="flex justify-between gap-2">
                             <span>Status</span>
                             <span className="font-semibold text-foreground">
-                              {table.orderStatus.replaceAll("_", " ")}
+                              {plainStatus(table.orderStatus)}
                             </span>
                           </div>
                         )}

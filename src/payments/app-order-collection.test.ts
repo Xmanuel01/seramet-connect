@@ -35,7 +35,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     const state = appOrder({ total: 950, paidInApp: 350, payOnDelivery: 600 });
     const balance = appOrderBalance(state, state.bills[0]!.id)!;
     expect(balance).toMatchObject({ appOwes: 350, toCollect: 600, collected: 0 });
-    expect(appOrderBalanceLabel(balance)).toBe("To collect + owed by app");
+    expect(appOrderBalanceLabel(balance)).toMatch(/^Collect \D*600 · app pays \D*350$/);
   });
 
   it("is cleared at the counter in cash with no rider and no reference", () => {
@@ -52,7 +52,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       toCollect: 0,
       collected: 600,
     });
-    expect(appOrderBalanceLabel(appOrderBalance(next, invoiceId)!)).toBe("Owed by app");
+    expect(appOrderBalanceLabel(appOrderBalance(next, invoiceId)!)).toMatch(/^App pays \D*350$/);
     const obligation = next.paymentOperations!.custodyObligations[0]!;
     expect(obligation).toMatchObject({ status: "REMITTED", remittedMinor: 60_000 });
     expect(obligation.riderName).toBeUndefined();
@@ -221,7 +221,7 @@ describe("a fully prepaid delivery-app order", () => {
     const balance = appOrderBalance(state, state.bills[0]!.id)!;
     expect(balance).toMatchObject({ appOwes: 950, toCollect: 0 });
     expect(balance.obligationId).toBeUndefined();
-    expect(appOrderBalanceLabel(balance)).toBe("Owed by app");
+    expect(appOrderBalanceLabel(balance)).toMatch(/^App pays \D*950$/);
   });
 });
 
