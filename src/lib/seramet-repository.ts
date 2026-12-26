@@ -1,4 +1,5 @@
 import { clearTable } from "@/lib/clear-table";
+import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import { payOutRefund } from "@/payments/refund-payout";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { custodyObligationForOrder, resolveDeliveryFulfilment } from "@/delivery/delivery-model";
@@ -478,7 +479,11 @@ export function applyServerMutation(
               bufferMinutes: 0,
             })
           : undefined;
-      if (!schedule?.hold) next = TransactionEngine.sendToKitchen(next, createdOrderId, actor.name);
+      if (!schedule?.hold) {
+        next = TransactionEngine.sendToKitchen(next, createdOrderId, actor.name);
+        // An accepted delivery-app order from the cart: book the app's invoice now.
+        next = bookMarketplaceOrderSentFromCart(next, createdOrderId);
+      }
       if (!appOrder || !channel) return next;
       const tenant = configuration.getTenant(actor.tenantId);
       next = recordManualAppOrder(next, createdOrderId, appOrder, {
@@ -608,7 +613,10 @@ export function applyServerMutation(
       return TransactionEngine.prepareInvoiceForPayment(state, orderId, actor.name);
     }
     case "sendToKitchen":
-      return TransactionEngine.sendToKitchen(state, String(input["orderId"]), actor.name);
+      return bookMarketplaceOrderSentFromCart(
+        TransactionEngine.sendToKitchen(state, String(input["orderId"]), actor.name),
+        String(input["orderId"]),
+      );
     case "setProductionStationStatus":
       return TransactionEngine.setProductionStationStatus(
         state,

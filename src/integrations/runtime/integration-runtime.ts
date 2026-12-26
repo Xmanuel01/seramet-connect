@@ -77,6 +77,10 @@ import type { MenuCatalogReader } from "@/integrations/marketplace/menu-catalog-
 import { invoiceBalanceMinor, PaymentOrchestrator } from "@/payments/payment-orchestrator";
 import { billNamedByReference, unverifiedByReceipt } from "@/payments/mpesa-matching";
 import { custodyLedger } from "@/payments/custody-ledger";
+import {
+  BOOKING_KEY,
+  type MarketplaceBooking,
+} from "@/integrations/marketplace/accepted-order-booking";
 import { parseMajorAmount } from "@/payments/money";
 import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charge";
 import {
@@ -3368,8 +3372,8 @@ export class IntegrationRuntime {
         new Date(order.externalSource.scheduledReleaseAt).getTime() > at.getTime()
       )
         continue;
+      // Into the till's cart at prep time; staff send it to the kitchen from there.
       next = TransactionEngine.releaseHeldOrder(next, order.id, "Scheduled Order Release");
-      next = TransactionEngine.sendToKitchen(next, order.id, "Scheduled Order Release");
       released.push(order.id);
     }
     if (released.length) {
@@ -4964,90 +4968,38 @@ export class IntegrationRuntime {
             }
           | undefined;
         if (pending) {
+          // Booked when staff send the order from the cart to the kitchen (see
+          // accepted-order-booking), so they can still change its items first.
           const connection = this.requireTenantConnection(record.tenantId, record.connectionId);
           const config = parseMarketplaceConnectionConfig(connection.configuration);
-          const currency = this.dependencies.configuration.getTenant(
-            record.tenantId,
-          ).defaultCurrency;
-          if (pending.externallyPaid || pending.cashAmountDue > 0) {
-            next = TransactionEngine.recordMarketplaceReceivable(next, order.id, {
-              connectionId: record.connectionId,
-              providerId: record.providerId,
-              externalOrderId: record.resourceId,
-              currency,
-              externallyCollectedAmount: pending.platformExpectedAmount,
-              receivableAccount: this.marketplaceReceivableAccount(
-                record.tenantId,
-                config.settlementAccountId,
-                config.externalPaymentMethodId,
-              ),
-              metadata: {
-                ...pending,
-                charges: undefined,
-                externalPaymentReference: pending.providerPaymentReference,
-              },
-            });
-          }
-          if (pending.cashAmountDue > 0) {
-            const accounts = (connection.configuration["cashDueAccounts"] ?? {}) as Record<
+          const booking: MarketplaceBooking = {
+            connectionId: record.connectionId,
+            providerId: record.providerId,
+            externalOrderId: record.resourceId,
+            currency: this.dependencies.configuration.getTenant(record.tenantId).defaultCurrency,
+            receivableAccount:
+              pending.externallyPaid || pending.cashAmountDue > 0
+                ? this.marketplaceReceivableAccount(
+                    record.tenantId,
+                    config.settlementAccountId,
+                    config.externalPaymentMethodId,
+                  )
+                : "",
+            cashDueAccounts: (connection.configuration["cashDueAccounts"] ?? {}) as Record<
               string,
               string
-            >;
-            const receivable = next.marketplaceReceivables.find(
-              (row) => row.orderId === order.id && row.connectionId === record.connectionId,
-            );
-            next = custodyLedger.createObligation(next, {
-              tenantId: record.tenantId,
-              branchId: order.branchId!,
-              orderId: order.id,
-              ...(receivable?.invoiceId ? { invoiceId: receivable.invoiceId } : {}),
-              connectionId: record.connectionId,
-              providerId: record.providerId,
-              externalOrderId: record.resourceId,
-              currency,
-              collectionMode: pending.collectionMode === "MIXED" ? "MIXED" : "CASH_DUE",
-              amountDueMinor: parseMajorAmount(pending.cashAmountDue, currency),
-              merchantAmountDueMinor: parseMajorAmount(pending.merchantCashPortion, currency),
-              marketplaceFeeDueMinor: parseMajorAmount(pending.marketplaceFeeDue, currency),
-              unclassifiedDueMinor: parseMajorAmount(pending.unclassifiedCashDue, currency),
-              ...(accounts["riderCustodyAccountId"]
-                ? { custodyAccountId: accounts["riderCustodyAccountId"] }
-                : {}),
-              ...(accounts["marketplacePayableAccountId"]
-                ? { marketplacePayableAccountId: accounts["marketplacePayableAccountId"] }
-                : {}),
-              ...(accounts["suspenseAccountId"]
-                ? { suspenseAccountId: accounts["suspenseAccountId"] }
-                : {}),
-            });
-            const obligation = next.paymentOperations?.custodyObligations.find(
-              (row) => row.orderId === order.id,
-            );
-            const current = next.orders.find((row) => row.id === order.id);
-            if (obligation && current?.externalSource)
-              current.externalSource.custodyObligationId = obligation.id;
-          }
-          if (pending.charges.length)
-            next = TransactionEngine.recordMarketplaceCharges(
-              next,
-              order.id,
-              pending.charges.map((charge) => ({ ...charge, connectionId: record.connectionId })),
-            );
-          delete next.orders.find((row) => row.id === order.id)!.externalSource!.metadata[
-            "pendingMarketplaceFinancials"
-          ];
+            >,
+          };
+          const waiting = next.orders.find((row) => row.id === order.id);
+          if (waiting?.externalSource) waiting.externalSource.metadata[BOOKING_KEY] = booking;
         }
         if (
           order.status === "HELD" &&
           (!order.externalSource.scheduledReleaseAt ||
             Date.parse(order.externalSource.scheduledReleaseAt) <= Date.now())
         ) {
+          // Into the till's cart, not the kitchen: staff send it once any change is made.
           next = TransactionEngine.releaseHeldOrder(
-            next,
-            order.id,
-            String(payload["actorId"] ?? "Marketplace"),
-          );
-          next = TransactionEngine.sendToKitchen(
             next,
             order.id,
             String(payload["actorId"] ?? "Marketplace"),

@@ -28,6 +28,7 @@ import { RetryService } from "@/integrations/runtime/retry-service";
 import type { NormalizedExternalOrder } from "@/integrations/types";
 import type { ServerActor } from "@/lib/seramet-auth";
 import type { TransactionRepository } from "@/lib/seramet-repository";
+import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import {
   createEmptyTransactionState,
   TransactionEngine,
@@ -290,6 +291,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Staff send an accepted app order from the till's cart, as the till's send-to-kitchen does. */
+function sendFromCart(f: { transactions: { state: TransactionState } }, index = 0) {
+  const id = f.transactions.state.orders[index]!.id;
+  f.transactions.state = bookMarketplaceOrderSentFromCart(
+    TransactionEngine.sendToKitchen(f.transactions.state, id, "Cashier"),
+    id,
+  );
+}
+
 describe("Pass 2 acceptance A-V", () => {
   it("A. valid webhook creates exactly one immutable event", async () => {
     const f = fixture();
@@ -400,6 +410,9 @@ describe("Pass 2 acceptance A-V", () => {
     expect(acceptance).toBeTruthy();
     await f.runtime.processOutboxRecord(DEMO_TENANT_ID, acceptance!.id);
     expect(controls.acceptedOrders).toEqual(["external-order-001"]);
+    // Accepted orders wait in the till's cart until staff send them to the kitchen.
+    expect(f.transactions.state.orders[0]?.status).toBe("OPEN");
+    sendFromCart(f);
     expect(f.transactions.state.orders[0]?.status).toBe("SENT_TO_KITCHEN");
     resetIntegrationMemoryForTests();
     const invalid = fixture({ acceptedOrders: [] }, { itemMapping: false });
@@ -827,6 +840,9 @@ describe("Pass 3 marketplace acceptance", () => {
       "manager",
     );
     expect(controls.acceptedOrders).toEqual([]);
+    expect(f.transactions.state.marketplaceReceivables).toHaveLength(0);
+    expect(f.transactions.state.orders[0]?.status).toBe("OPEN");
+    sendFromCart(f);
     expect(f.transactions.state.marketplaceReceivables).toHaveLength(1);
     expect(f.transactions.state.orders[0]?.status).toBe("SENT_TO_KITCHEN");
     expect(
@@ -1314,6 +1330,9 @@ describe("Pass 3 marketplace acceptance", () => {
     await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first.record.id);
     await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first.record.id);
     expect(controls.acceptedOrders).toHaveLength(1);
+    expect(f.transactions.state.orders[0]?.status).toBe("OPEN");
+    expect(f.transactions.state.marketplaceReceivables).toHaveLength(0);
+    sendFromCart(f);
     expect(f.transactions.state.orders[0]?.status).toBe("SENT_TO_KITCHEN");
     expect(
       f.transactions.state.orders[0]?.externalSource?.metadata["acceptanceConfirmedAt"],
@@ -1497,6 +1516,41 @@ describe("Pass 3 marketplace acceptance", () => {
     ).rejects.toThrow("non-negative integer");
   });
 
+  it("lets staff change an accepted app order in the cart before it goes to the kitchen", async () => {
+    const f = fixture();
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    const accepted = f.transactions.state.orders[0]!;
+    expect(accepted.status).toBe("OPEN");
+    expect(f.transactions.state.bills).toHaveLength(0);
+    // The customer asks for one more of the first item before the kitchen starts.
+    const [first, ...rest] = accepted.lines;
+    f.transactions.state = TransactionEngine.updateOrderDraft(
+      f.transactions.state,
+      accepted.id,
+      {
+        tenantId: accepted.tenantId,
+        branchId: accepted.branchId,
+        branch: accepted.branch,
+        customer: accepted.customer,
+        channel: accepted.channel,
+        cashier: "Cashier",
+        lines: [{ ...first!, quantity: first!.quantity + 1 }, ...rest],
+        ...(accepted.delivery ? { delivery: accepted.delivery } : {}),
+      },
+      "Cashier",
+    );
+    expect(f.transactions.state.orders[0]!.lines[0]!.quantity).toBe(first!.quantity + 1);
+    sendFromCart(f);
+    expect(f.transactions.state.orders[0]?.status).toBe("SENT_TO_KITCHEN");
+    expect(f.transactions.state.bills).toHaveLength(1);
+    expect(f.transactions.state.marketplaceReceivables).toHaveLength(1);
+    // Booked once: sending again doesn't book a second invoice.
+    sendFromCart(f);
+    expect(f.transactions.state.marketplaceReceivables).toHaveLength(1);
+  });
+
   it("AA. posts marketplace-paid orders to a provider receivable without cash settlement", async () => {
     const f = fixture();
     await f.ready;
@@ -1504,6 +1558,8 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(f.transactions.state.orders[0]?.status).toBe("HELD");
     expect(f.transactions.state.marketplaceReceivables).toHaveLength(0);
     await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(f.transactions.state.bills).toHaveLength(0);
+    sendFromCart(f);
 
     expect(f.transactions.state.orders[0]).toMatchObject({
       total: 1000,
@@ -1556,6 +1612,7 @@ describe("Pass 3 marketplace acceptance", () => {
       ),
     );
     await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    sendFromCart(f);
     expect(f.transactions.state.orders[0]?.total).toBe(1000);
     expect(f.transactions.state.marketplaceReceivables[0]).toMatchObject({
       grossAmount: 1000,
@@ -1709,6 +1766,7 @@ describe("Pass 3 marketplace acceptance", () => {
     await f.ready;
     await f.runtime.handleWebhook(webhook());
     await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    sendFromCart(f);
     await f.runtime.handleWebhook(
       webhook(
         order({
@@ -1796,6 +1854,9 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(f.transactions.state.orders[0]?.status).toBe("HELD");
     await f.runtime.processDueOutbox(DEMO_TENANT_ID);
     await f.runtime.releaseDueScheduledOrders(DEMO_TENANT_ID, new Date(Date.now() + 61 * 60_000));
+    // Released into the till's cart at prep time; staff send it on from there.
+    expect(f.transactions.state.orders[0]?.status).toBe("OPEN");
+    sendFromCart(f);
     expect(f.transactions.state.orders[0]?.status).toBe("SENT_TO_KITCHEN");
 
     const queued = await f.runtime.queueStoreStatus(DEMO_TENANT_ID, connectionId, "PAUSED");

@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import type { TransactionOrder } from "@/lib/transaction-engine";
 import { initialOrderFilters, type OrderFilters } from "@/lib/order-list-filters";
 
@@ -34,7 +35,7 @@ export function OrderListFilters({
         <option value="">All</option>
         {options(values).map((value) => (
           <option key={value} value={value}>
-            {value.replaceAll("_", " ")}
+            {plainStatus(value)}
           </option>
         ))}
       </select>

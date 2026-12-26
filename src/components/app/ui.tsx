@@ -1,4 +1,5 @@
 import { buttonClass, type ButtonVariant } from "./button-class";
+import { plainStatus } from "@/lib/plain-status";
 import { Children, isValidElement, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight, Info } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -148,7 +149,7 @@ export function Status({ children, className }: { children: ReactNode; className
       )}
     >
       <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
-      {children}
+      {typeof children === "string" ? plainStatus(children) : children}
     </span>
   );
 }
