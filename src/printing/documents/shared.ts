@@ -27,7 +27,7 @@ import type {
 } from "./types";
 
 export function widthOf(ctx: PrintContext) {
-  return columnsFor(ctx.paper);
+  return columnsFor(ctx.paper === "80mm" ? (ctx.textColumns ?? ctx.paper) : ctx.paper);
 }
 
 export function currency(ctx: PrintContext) {

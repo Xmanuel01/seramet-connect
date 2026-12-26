@@ -166,11 +166,18 @@ export function encodeEscPos(content, profile, documentType) {
   }
   if (![undefined, "SOLID", "ASCII"].includes(profile.ruleStyle))
     throw new Error("UNSUPPORTED_RULE_STYLE");
-  const columns = profile.paperWidth === "58mm" ? 32 : 42;
-  // Font A fits 48 characters on 80mm paper; templates use 42, so indent by 3
-  // to sit the document in the middle instead of leaving the gap on the right.
-  // 58mm paper fits exactly 32.
-  const indent = profile.paperWidth === "80mm" ? "   " : "";
+  if (
+    profile.textColumns !== undefined &&
+    (profile.paperWidth !== "80mm" ||
+      !Number.isInteger(profile.textColumns) ||
+      profile.textColumns < 42 ||
+      profile.textColumns > 46)
+  )
+    throw new Error("UNSUPPORTED_TEXT_COLUMNS");
+  const columns = profile.paperWidth === "58mm" ? 32 : (profile.textColumns ?? 42);
+  // Font A fits 48 characters on standard 80mm paper. Use balanced safe
+  // margins within the printable area; legacy 42-column jobs keep their indent.
+  const indent = profile.paperWidth === "80mm" ? " ".repeat(Math.floor((48 - columns) / 2)) : "";
   const solid = profile.ruleStyle !== "ASCII";
   // User-controlled strings never become device commands. Unsupported glyphs
   // are visible replacement characters, not silently dropped control bytes.

@@ -12,6 +12,7 @@ import {
   printerConfigurationSchema,
   printerTarget,
   printerRenderingProfile,
+  financialTextColumns,
   type PrinterConfiguration,
 } from "@/printing/printer-configuration";
 import { loadStateRecords, type TransactionRepository } from "@/lib/seramet-repository";
@@ -1111,6 +1112,11 @@ export async function handlePrintingApi(
           },
         ],
   );
+  const logoKind = input.documentType === "TEST" ? (input.testKind ?? "BILL") : input.documentType;
+  const mode = input.testRenderingMode ?? printer.renderingMode;
+  const textColumns = LOGO_DOCUMENT_TYPES.includes(logoKind)
+    ? financialTextColumns(printer, fallback, mode, input.bridgeFeatures)
+    : undefined;
   let content: string;
   // The typeset approved document, printed by raster (image) printers.
   let rich: RichDocument | undefined;
@@ -1179,8 +1185,13 @@ export async function handlePrintingApi(
     if (obligation.reviewReason) recoveryId = obligation.claimToken;
   } else if (input.documentType === "TEST") {
     manage(actor);
-    content = diagnosticContent(actor, input.testKind ?? "BILL", printer.paperWidth);
-    const sample = diagnosticDocument(actor, input.testKind ?? "BILL", printer.paperWidth).rich;
+    content = diagnosticContent(actor, input.testKind ?? "BILL", printer.paperWidth, textColumns);
+    const sample = diagnosticDocument(
+      actor,
+      input.testKind ?? "BILL",
+      printer.paperWidth,
+      textColumns,
+    ).rich;
     if (sample) rich = bannerRich(sample, "PRINTER TEST - NOT A SALE");
     id = `TEST:${actor.id}:${input.recordId}:${input.copyIndex}`;
   } else {
@@ -1254,6 +1265,7 @@ export async function handlePrintingApi(
       profile,
       printOrder,
       input.documentType as "BILL" | "RECEIPT" | "INVOICE",
+      textColumns,
     );
     content = job.content;
     rich = job.rich;
@@ -1284,7 +1296,12 @@ export async function handlePrintingApi(
         });
       }
       await auditStatement(db, actor, id, "PRINT_REPRINT_AUTHORIZED", input.reprintReason).run();
-      content = SerametPrintService.formatDuplicateCopy(content, printer.paperWidth);
+      content = SerametPrintService.formatDuplicateCopy(
+        content,
+        printer.paperWidth,
+        undefined,
+        textColumns,
+      );
       if (rich) rich = duplicateRich(rich);
     }
   }
@@ -1293,11 +1310,10 @@ export async function handlePrintingApi(
     throw new SerametHttpError(503, "Protected print signing is not configured");
   if (input.testRenderingMode && input.documentType !== "TEST")
     throw new SerametHttpError(400, "Rendering overrides are diagnostic-only");
-  const profile = printerRenderingProfile(
-    printer,
-    input.testRenderingMode ?? printer.renderingMode,
-  );
-  const fallbackProfile = fallback ? printerRenderingProfile(fallback) : undefined;
+  const profile = printerRenderingProfile(printer, mode, textColumns);
+  const fallbackProfile = fallback
+    ? printerRenderingProfile(fallback, fallback.renderingMode, textColumns)
+    : undefined;
   const hasRaster = [profile, fallbackProfile].some((p) => p?.renderingMode === "RASTER_ESC_POS");
   // Raster printers print the approved typeset layout when the document has one.
   const typeset = hasRaster && rich?.paper === printer.paperWidth ? rich : undefined;
@@ -1316,7 +1332,6 @@ export async function handlePrintingApi(
     throw new SerametHttpError(400, "Raster fallback requires the same paper profile");
   let document: ReturnType<typeof buildThermalLayout> | undefined;
   // Bills, receipts and invoices (and their test prints) carry the branch's logo.
-  const logoKind = input.documentType === "TEST" ? (input.testKind ?? "BILL") : input.documentType;
   // A typeset (v3) document draws the logo above its header. Bridges before
   // 3.6.0 refuse a v3 logo, so those still print the document without it.
   const logoFits = !typeset || input.bridgeFeatures?.includes("RICH_LOGO") === true;
@@ -1399,12 +1414,13 @@ function diagnosticContent(
   actor: ServerActor,
   kind: "BILL" | "RECEIPT" | "FOOD_KOT",
   paperWidth: "58mm" | "80mm",
+  textColumns?: number,
 ) {
-  const width = paperWidth === "58mm" ? 32 : 42;
+  const width = paperWidth === "58mm" ? 32 : (textColumns ?? 42);
   const banner = "PRINTER TEST - NOT A SALE";
   return [
     " ".repeat(Math.floor((width - banner.length) / 2)) + banner,
-    diagnosticDocument(actor, kind, paperWidth).content,
+    diagnosticDocument(actor, kind, paperWidth, textColumns).content,
   ]
     .join("\n")
     .trimEnd();
@@ -1486,6 +1502,7 @@ function diagnosticDocument(
   actor: ServerActor,
   kind: "BILL" | "RECEIPT" | "FOOD_KOT",
   paperWidth: "58mm" | "80mm",
+  textColumns?: number,
 ): { content: string; rich?: RichDocument } {
   let profile: ReturnType<typeof SerametPrintService.getBranchHardwareProfile> | undefined;
   try {
@@ -1494,10 +1511,10 @@ function diagnosticDocument(
     if (!(error instanceof PlatformConfigurationError)) throw error;
   }
   if (profile) {
-    const job = diagnosticJob(actor, kind, paperWidth, profile);
+    const job = diagnosticJob(actor, kind, paperWidth, profile, textColumns);
     return { content: job?.content ?? "", ...(job?.rich ? { rich: job.rich } : {}) };
   }
-  const ctx = { paper: paperWidth, currency: "KES" };
+  const ctx = { paper: paperWidth, currency: "KES", textColumns };
   const now = new Date().toISOString();
   const date = now.slice(0, 10);
   const time = now.slice(11, 16);
@@ -1547,6 +1564,7 @@ function diagnosticJob(
   kind: "BILL" | "RECEIPT" | "FOOD_KOT",
   paperWidth: "58mm" | "80mm",
   profile = SerametPrintService.getBranchHardwareProfile(actor.branchId, actor.tenantId),
+  textColumns?: number,
 ) {
   for (const template of Object.values(profile.templateSettings)) template.width = paperWidth;
   for (const route of Object.values(profile.documentRoutes)) route.template = paperWidth;
@@ -1582,5 +1600,5 @@ function diagnosticJob(
     ? SerametPrintService.createProductionTicketJobs(profile, order, []).jobs.find(
         (job) => job.kitchenDelivery !== "KDS_DISPLAY",
       )
-    : SerametPrintService.createDocumentJob(profile, order, kind);
+    : SerametPrintService.createDocumentJob(profile, order, kind, textColumns);
 }

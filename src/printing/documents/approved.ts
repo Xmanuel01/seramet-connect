@@ -1,7 +1,7 @@
 // The approved Seramet thermal layouts: kitchen order (KOT), bar order (BOT),
 // invoice and receipt. They print on the same ruled text grid as every other
-// template (32 columns on 58mm, 42 on 80mm), so the bridge, raster renderer,
-// previews and reprint flow need no changes.
+// template (32 columns on 58mm, 42 by default on 80mm). Capable 80mm text
+// printers can negotiate a wider grid; raster and previews keep the standard.
 //
 // Separators follow the approved design:
 //   - a thin solid line is a full-width run of "-" (printing-core draws it solid)

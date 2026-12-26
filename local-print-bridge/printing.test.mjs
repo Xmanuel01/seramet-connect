@@ -675,3 +675,21 @@ test("financial restaurant heading is large and bold on originals and duplicate 
     assert.ok(bytes.includes(Buffer.concat([big, on, Buffer.from(shortName)])));
   }
 });
+
+test("80mm wide text keeps ruled edges intact and centers the negotiated width", () => {
+  const base = { ...profile, paperWidth: "80mm", cutter: "none", emphasis: false };
+  for (const width of [42, 43, 44, 45, 46]) {
+    const rule = "+" + "-".repeat(width - 2) + "+";
+    const row = "|" + "Long item".padEnd(width - 2) + "|";
+    const bytes = encodeEscPos([rule, row, rule].join("\n"), { ...base, textColumns: width }, "RECEIPT");
+    const indent = " ".repeat(Math.floor((48 - width) / 2));
+    // Solid CP437 corners and horizontal strokes are one physical glyph each.
+    assert.ok(bytes.includes(Buffer.concat([Buffer.from(indent), Buffer.from([0xda]), Buffer.alloc(width - 2, 0xc4), Buffer.from([0xbf])])));
+    assert.ok(bytes.includes(Buffer.concat([Buffer.from(indent), Buffer.from([0xb3]), Buffer.from("Long item".padEnd(width - 2)), Buffer.from([0xb3])])));
+    assert.ok(emulateEscPos(bytes, { widthDots: 576 }).heightDots > 0);
+  }
+  assert.deepEqual(encodeEscPos("Receipt", base), encodeEscPos("Receipt", { ...base, textColumns: 42 }));
+  for (const textColumns of [41, 47, 45.5])
+    assert.throws(() => encodeEscPos("Receipt", { ...base, textColumns }), /UNSUPPORTED_TEXT_COLUMNS/);
+  assert.throws(() => encodeEscPos("Receipt", { ...profile, textColumns: 45 }), /UNSUPPORTED_TEXT_COLUMNS/);
+});

@@ -13,7 +13,7 @@ import {
 } from "@/server/database/sqlite-test-adapter";
 import { MemoryTransactionRepository } from "@/lib/seramet-repository";
 import { permissions } from "@/platform/permissions";
-import { printerConfigurationSchema } from "@/printing/printer-configuration";
+import { financialTextColumns, printerConfigurationSchema } from "@/printing/printer-configuration";
 import { createEmptyTransactionState } from "@/lib/transaction-engine";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import { loadTenantConfigurationState } from "@/server/database/authoritative-configuration";
@@ -1230,4 +1230,46 @@ it("saves how kitchen orders reach the kitchen for the manager's branch, with an
   actor.permissions = [permissions.setupManage];
   await expect(put(bar)).rejects.toMatchObject({ status: 403 });
   expect((await put({ kitchenMode: "PRINTER_ONLY" }))!.status).toBe(200);
+});
+
+it("negotiates wider financial text only with capable 80mm bridges and persists the width", async () => {
+  const saved = async (patch: Partial<ReturnType<typeof configuration>> = {}) =>
+    (await (await handlePrintingApi(request("printers", { ...configuration(), ...patch }), env(), repository))!.json()).printer;
+  const authorize = async (printerId: string, testKind: string, bridgeFeatures?: string[]) =>
+    JSON.parse(Buffer.from((await (await handlePrintingApi(request("authorize", {
+      printerId, documentType: "TEST", testKind, recordId: crypto.randomUUID(), bridgeFeatures,
+    }), env(), repository))!.json()).authorization.payload, "base64url").toString("utf8"));
+  const width = (payload: { content: string }) =>
+    Math.max(...payload.content.split("\n").map((line) => line.length));
+  const standard = await saved();
+  const legacy = await authorize(standard.id, "RECEIPT");
+  expect(legacy.profile.textColumns).toBeUndefined();
+  expect(width(legacy)).toBe(42);
+  const wide = await authorize(standard.id, "RECEIPT", ["WIDE_TEXT"]);
+  expect(wide.profile.textColumns).toBe(45);
+  expect(width(wide)).toBe(45);
+  const custom = await saved({ id: standard.id, textColumns: 46 });
+  expect(custom.textColumns).toBe(46);
+  const bill = await authorize(custom.id, "BILL", ["WIDE_TEXT"]);
+  expect(bill.profile.textColumns).toBe(46);
+  expect(width(bill)).toBe(46);
+  const kot = await authorize(custom.id, "FOOD_KOT", ["WIDE_TEXT"]);
+  expect(kot.profile.textColumns).toBeUndefined();
+  expect(width(kot)).toBeLessThanOrEqual(42);
+  const narrow = await saved({ id: standard.id, paperWidth: "58mm" });
+  const receipt = await authorize(narrow.id, "RECEIPT", ["WIDE_TEXT"]);
+  expect(receipt.profile.textColumns).toBeUndefined();
+  expect(width(receipt)).toBe(32);
+});
+
+it("negotiates the smaller fallback width and does not widen raster or 58mm jobs", () => {
+  const primary = { ...configuration(), textColumns: 46 };
+  expect(financialTextColumns(primary, undefined, undefined, ["WIDE_TEXT"])).toBe(46);
+  expect(financialTextColumns(primary, { ...configuration(), textColumns: 43 }, undefined, ["WIDE_TEXT"])).toBe(43);
+  expect(financialTextColumns(primary, { ...configuration(), paperWidth: "58mm" }, undefined, ["WIDE_TEXT"])).toBeUndefined();
+  expect(financialTextColumns(primary, undefined, "RASTER_ESC_POS", ["WIDE_TEXT"])).toBeUndefined();
+  expect(financialTextColumns(primary, undefined, undefined, [])).toBeUndefined();
+  for (const textColumns of [41, 47, 44.5]) {
+    expect(printerConfigurationSchema.safeParse({ ...primary, textColumns }).success).toBe(false);
+  }
 });

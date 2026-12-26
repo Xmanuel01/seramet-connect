@@ -674,3 +674,31 @@ Check installed bridge version, enable bold headings on the actual printer, save
 desired size/ink, and print a non-financial test bill and a duplicate receipt with the
 operator. If fine logo parts are absent from the stored 1-bit bitmap, re-upload a
 clean high-contrast source; TD-330-LOGO-ASSET remains open. See PRR-424.
+
+
+### KI-424-TEXT-WIDTH — 2026-12-26, medium, candidate / physical acceptance pending
+
+Owner follow-up to #424: the 80mm receipt has excessive side margins and long item
+names need more room. Inspected PR #425 head `a62fdbfe5e20d0de0396beeb70467c9c64c4fff0`:
+`src/printing/documents/shared.ts:29-31` used 42 columns; the 48-column Font A encoder
+`local-print-bridge/escpos-encoder.mjs:169-173` indented three characters. The item cell
+was flexible but constrained to 13 columns. Candidate negotiates a 42–46 column
+per-printer setting (45 recommended, 16 item columns); the server renders the whole
+bill, invoice, receipt, test and duplicate to that width, and the signed bridge
+profile derives the matching indent. 45 has one blank column on the left and two on
+the right inside the 48-column printable area. A reported WIDE_TEXT feature is
+required; older bridges, raster paths, 58mm and kitchen tickets retain their
+existing layouts. Compatible 80mm fallback routes use the smaller selected width.
+Saved width uses existing branch printer JSON and authorization, no migration.
+Existing offline/local-runtime receipt templates and queued jobs are not changed;
+evaluate a separate local-runtime rollout with queue compatibility if needed.
+
+Validation: 52/52 bridge Node tests passed, including CP437 edges and each width;
+isolated actual approved template probe passed 15 bill/invoice/receipt renders,
+unchanged rich layouts and 58mm, longer names and aligned amounts. The non-QR
+probe used extension-resolved TypeScript and an unused fail-fast QR dependency
+placeholder; no full app environment was available. Added app render and API
+negotiation/persistence regression tests, pending CI. Physical acceptance: save
+45, print a test receipt with a long product and verify neither side clips; select
+42–44 if the driver/printer has a smaller printable area. Verify old bridge fallback,
+duplicate receipt and settings save/reload before release. See PRR-424.

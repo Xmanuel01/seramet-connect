@@ -12,6 +12,10 @@ const rasterCapabilities = z
   })
   .strict();
 
+export const TEXT_COLUMN_MIN = 42;
+export const TEXT_COLUMN_DEFAULT = 45;
+export const TEXT_COLUMN_MAX = 46;
+
 export const printerConfigurationSchema = z
   .object({
     id: z.string().uuid().optional(),
@@ -30,6 +34,8 @@ export const printerConfigurationSchema = z
     cutter: z.enum(["none", "partial", "full"]).default("none"),
     emphasis: z.boolean().default(true),
     renderingMode: z.enum(["TEXT_ESC_POS", "RASTER_ESC_POS"]).optional(),
+    /** Width in Font A columns for 80mm financial text printing. */
+    textColumns: z.number().int().min(TEXT_COLUMN_MIN).max(TEXT_COLUMN_MAX).optional(),
     raster: rasterCapabilities.optional(),
     /** Text mode table borders: printer box-drawing glyphs (default) or plain +-| for printers without CP437. */
     ruleStyle: z.enum(["SOLID", "ASCII"]).optional(),
@@ -69,7 +75,29 @@ export const printerConfigurationSchema = z
   });
 export type PrinterConfiguration = z.infer<typeof printerConfigurationSchema>;
 
-export function printerRenderingProfile(config: PrinterConfiguration, mode = config.renderingMode) {
+/** One width for both primary and fallback; legacy or incompatible routes retain the standard layout. */
+export function financialTextColumns(
+  config: PrinterConfiguration,
+  fallback: PrinterConfiguration | undefined,
+  mode: PrinterConfiguration["renderingMode"],
+  features: readonly string[] | undefined,
+) {
+  if (
+    !features?.includes("WIDE_TEXT") ||
+    config.paperWidth !== "80mm" ||
+    mode === "RASTER_ESC_POS" ||
+    (fallback && (fallback.paperWidth !== "80mm" || fallback.renderingMode === "RASTER_ESC_POS"))
+  )
+    return undefined;
+  const primaryWidth = config.textColumns ?? TEXT_COLUMN_DEFAULT;
+  return fallback ? Math.min(primaryWidth, fallback.textColumns ?? TEXT_COLUMN_DEFAULT) : primaryWidth;
+}
+
+export function printerRenderingProfile(
+  config: PrinterConfiguration,
+  mode = config.renderingMode,
+  textColumns?: number,
+) {
   return {
     paperWidth: config.paperWidth,
     encoding: config.encoding,
@@ -77,6 +105,7 @@ export function printerRenderingProfile(config: PrinterConfiguration, mode = con
     emphasis: config.emphasis,
     ...(config.ruleStyle ? { ruleStyle: config.ruleStyle } : {}),
     ...(mode ? { renderingMode: mode } : {}),
+    ...(textColumns !== undefined ? { textColumns } : {}),
     ...(mode === "RASTER_ESC_POS" ? { raster: config.raster } : {}),
   };
 }

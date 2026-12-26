@@ -778,3 +778,50 @@ describe("M-Pesa details below the grand total", () => {
     expect(text).not.toContain("4235484");
   });
 });
+
+it("widens customer tables, wraps longer names and leaves prices aligned on 80mm text", () => {
+  const profile = profileFor("80mm");
+  const order = baseOrder({
+    lines: [
+      line("l1", "Chicken Biryani", 2, 1150, "MAIN KITCHEN"),
+      line("l2", "Extra Long Grilled Chicken Platter", 3, 150, "MAIN KITCHEN"),
+    ],
+    paid: 2850,
+  });
+  for (const kind of ["BILL", "INVOICE", "RECEIPT"] as const) {
+    const original = SerametPrintService.createDocumentJob(profile, order, kind).content;
+    expect(original).not.toContain("Chicken Biryani");
+    for (const width of [42, 43, 44, 45, 46]) {
+      const content = SerametPrintService.createDocumentJob(profile, order, kind, width).content;
+      for (const row of content.split("\n")) {
+        expect(row.length).toBeLessThanOrEqual(width);
+        if (/^[+|]/.test(row)) expect(row.length).toBe(width);
+      }
+      if (width >= 45) expect(content).toContain("Chicken Biryani");
+      expect(content).toContain("1,150.00");
+      expect(content).toContain("2,300.00");
+      expect(content).toContain("2,850.00");
+      const items = content
+        .split("\n")
+        .filter((row) => row.startsWith("|"))
+        .map((row) => row.split("|")[2]?.trim())
+        .join(" ")
+        .replace(/\s+/g, " ");
+      expect(items).toContain("Extra Long Grilled Chicken Platter");
+      const duplicate = SerametPrintService.formatDuplicateCopy(content, "80mm", undefined, width);
+      expect(duplicate).toContain("DUPLICATE COPY");
+      expect(duplicate.endsWith(content)).toBe(true);
+      expect(() =>
+        encodeEscPos(
+          duplicate,
+          { paperWidth: "80mm", encoding: "ascii", cutter: "partial", emphasis: true, textColumns: width },
+          kind,
+        ),
+      ).not.toThrow();
+    }
+  }
+  const narrow = profileFor("58mm");
+  expect(SerametPrintService.createDocumentJob(narrow, order, "BILL", 46).content).toBe(
+    SerametPrintService.createDocumentJob(narrow, order, "BILL").content,
+  );
+});
