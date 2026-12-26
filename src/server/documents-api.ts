@@ -8,7 +8,8 @@ import {
 import { permissions } from "@/platform/permissions";
 import { ServerOperationError } from "@/server/errors";
 import type { D1Database } from "@/server/database/d1";
-import type { BillingRecord, ReceiptRecord } from "@/lib/transaction-engine";
+import type { ReceiptRecord } from "@/lib/transaction-engine";
+import type { InvoiceCollectionStatus, InvoiceListRow } from "@/lib/invoice-settlement-display";
 
 // Invoice and receipt history by date, a page at a time, read from the
 // relational tables the transaction repository keeps beside its snapshot.
@@ -40,7 +41,11 @@ function isoDate(value: string, label: string) {
   return value;
 }
 
-type DocumentRow = { payload_json: string; business_date: string };
+type DocumentRow = {
+  payload_json: string;
+  business_date: string;
+  collection_status?: InvoiceCollectionStatus;
+};
 
 function parsePayload<T>(json: string): T | null {
   try {
@@ -104,35 +109,71 @@ export class DocumentListService {
 
   async invoices(
     input: DocumentWindow & { status?: InvoiceStatusFilter },
-  ): Promise<DocumentPage<BillingRecord>> {
+  ): Promise<DocumentPage<InvoiceListRow>> {
     this.require(permissions.invoicesView);
     const scope = await this.window(input);
     const status = input.status ?? "all";
     if (!INVOICE_STATUS_FILTERS.includes(status))
       throw new SerametHttpError(400, "Unsupported invoice filter.");
-    // Same meaning as the Invoices page filters; merged and split bills are replaced by others.
-    const statusCondition = {
-      all: "",
-      unpaid: "AND paid_minor<total_minor",
-      paid: "AND paid_minor>=total_minor",
-      pending: "AND (status='PENDING' OR paid_minor=0)",
-    }[status];
+    // Filter before OFFSET/LIMIT, using the authoritative record-level receivables and
+    // collection obligations (including old/terminal rows outside the till working set).
+    // Rank unresolved cash above ambiguous evidence above confirmed credit.
+    const due = "CAST(json_extract(c.payload_json, '$.amountDueMinor') AS NUMERIC)";
+    const collected = "CAST(json_extract(c.payload_json, '$.collectedMinor') AS NUMERIC)";
     const result = await this.db
       .prepare(
-        [
-          "SELECT payload_json, business_date FROM invoices WHERE tenant_id=? AND business_date BETWEEN ? AND ?",
-          "AND",
-          scope.branches,
-          "AND status NOT IN ('MERGED','SPLIT')",
-          statusCondition,
-          "ORDER BY business_date DESC, created_at DESC, id DESC LIMIT ? OFFSET ?",
-        ].join(" "),
+        `WITH scoped AS (
+          SELECT * FROM invoices WHERE tenant_id=? AND business_date BETWEEN ? AND ?
+            AND ${scope.branches} AND status NOT IN ('MERGED','SPLIT')
+        ), marketplace AS (
+          SELECT i.id, MAX(CASE
+            WHEN c.status <> 'CANCELLED' AND ${due} > ${collected} THEN 3
+            WHEN r.status='DISPUTED' OR c.status IN ('DISPUTED','CANCELLED')
+              OR (c.entity_id IS NOT NULL AND
+                  (${due} IS NULL OR ${collected} IS NULL OR ${due}<=0 OR ${collected}<0))
+              OR (c.entity_id IS NULL AND (
+                CAST(json_extract(r.payload_json, '$.metadata.cashAmountDue') AS NUMERIC)>0
+                OR CAST(json_extract(o.payload_json, '$.externalSource.cashAmountDue') AS NUMERIC)>0
+              )) THEN 2
+            WHEN CAST(COALESCE(json_extract(r.payload_json, '$.platformExpectedAmount'),
+                       json_extract(r.payload_json, '$.externallyCollectedAmount')) AS NUMERIC)>0
+              OR r.status='SETTLED' OR (${due}>0 AND ${collected}>=${due}) THEN 1
+            ELSE 2 END) AS rank
+          FROM scoped i
+          JOIN authoritative_records r ON r.tenant_id=i.tenant_id AND r.branch_id=i.branch_id
+            AND r.entity_type='state:marketplaceReceivables' AND r.status<>'CANCELLED'
+            AND json_extract(r.payload_json, '$.invoiceId')=i.id
+          LEFT JOIN authoritative_records c ON c.tenant_id=r.tenant_id AND c.branch_id=r.branch_id
+            AND c.entity_type='payments:custodyObligations'
+            AND json_extract(c.payload_json, '$.orderId')=json_extract(r.payload_json, '$.orderId')
+          LEFT JOIN authoritative_records o ON o.tenant_id=r.tenant_id AND o.branch_id=r.branch_id
+            AND o.entity_type='state:orders' AND o.entity_id=json_extract(r.payload_json, '$.orderId')
+          WHERE i.status='PROVIDER_RECEIVABLE'
+          GROUP BY i.id
+        ), classified AS (
+          SELECT i.payload_json, i.business_date, i.created_at, i.id, CASE
+            WHEN i.status='VOID' THEN 'other'
+            WHEN i.status='PENDING' THEN 'pending'
+            WHEN i.status='PROVIDER_RECEIVABLE' THEN CASE m.rank
+              WHEN 1 THEN 'paid' WHEN 3 THEN 'unpaid' ELSE 'pending' END
+            WHEN COALESCE(json_extract(i.payload_json, '$.paymentStatus'), i.status)='PAID'
+              THEN 'paid'
+            WHEN i.paid_minor<i.total_minor THEN 'unpaid'
+            ELSE 'other'
+          END AS collection_status
+          FROM scoped i LEFT JOIN marketplace m ON m.id=i.id
+        )
+        SELECT payload_json, business_date, collection_status FROM classified
+        WHERE (?='all' OR collection_status=?)
+        ORDER BY business_date DESC, created_at DESC, id DESC LIMIT ? OFFSET ?`,
       )
       .bind(
         this.actor.tenantId,
         scope.from,
         scope.to,
         ...scope.branchIds,
+        status,
+        status,
         scope.limit + 1,
         scope.offset,
       )
@@ -174,7 +215,13 @@ export class DocumentListService {
         // Older payloads lack the business date; the column holds the
         // cutoff-adjusted day the record was selected by.
         return payload
-          ? [{ ...payload, businessDate: payload.businessDate || row.business_date }]
+          ? [
+              {
+                ...payload,
+                businessDate: payload.businessDate || row.business_date,
+                ...(row.collection_status ? { collectionStatus: row.collection_status } : {}),
+              },
+            ]
           : [];
       }),
       hasMore: rows.length > scope.limit,

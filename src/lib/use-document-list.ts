@@ -4,14 +4,15 @@ import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanst
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { useAppContext } from "@/lib/app-context";
 import { isAbort, RequestError, userMessage } from "@/lib/user-facing-error";
-import type { BillingRecord, ReceiptRecord } from "@/lib/transaction-engine";
+import type { ReceiptRecord } from "@/lib/transaction-engine";
+import type { InvoiceListRow } from "@/lib/invoice-settlement-display";
 
 // Invoice and receipt history for one date range, straight from the server, so
 // a list can show before the till's full local copy has loaded.
 
 export type DocumentKind = "invoices" | "receipts";
 export type InvoiceListStatus = "all" | "unpaid" | "paid" | "pending";
-type Row<K extends DocumentKind> = K extends "invoices" ? BillingRecord : ReceiptRecord;
+type Row<K extends DocumentKind> = K extends "invoices" ? InvoiceListRow : ReceiptRecord;
 
 export type DocumentListRequest = {
   tenantId: string;

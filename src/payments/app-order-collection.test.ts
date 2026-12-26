@@ -13,6 +13,7 @@ import {
 } from "@/delivery/delivery-model";
 import { appOrderBalance, appOrderBalanceLabel } from "@/payments/app-order-balance";
 import {
+  invoiceCollectionStatus,
   invoiceDisplayStatus,
   marketplaceSettlementPresentation,
 } from "@/lib/invoice-settlement-display";
@@ -39,6 +40,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     const state = appOrder({ total: 950, paidInApp: 350, payOnDelivery: 600 });
     const balance = appOrderBalance(state, state.bills[0]!.id)!;
     expect(balance).toMatchObject({ appOwes: 350, toCollect: 600, collected: 0 });
+    expect(invoiceCollectionStatus(state.bills[0]!, state)).toBe("unpaid");
     expect(invoiceDisplayStatus(state.bills[0]!.status, balance, false)).toBe("Cash Due");
     expect(appOrderBalanceLabel(balance)).toMatch(/^Collect \D*600 · App pays \D*350$/);
   });
@@ -73,6 +75,8 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       accountId: "account-demo-cash",
       amountMinor: 60_000,
     });
+    expect(invoiceCollectionStatus(next.bills[0]!, next)).toBe("paid");
+    expect(next.bills[0]!.paymentStatus).toBe("PROVIDER_RECEIVABLE");
     const displayBalance = appOrderBalance(next, invoiceId)!;
     expect(invoiceDisplayStatus(next.bills[0]!.status, displayBalance, false)).toBe("Receivable");
     expect(marketplaceSettlementPresentation(displayBalance, "Glovo", false)).toEqual({
@@ -97,6 +101,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       cashier(),
     );
     expect(appOrderBalance(state, invoiceId)!.toCollect).toBe(200);
+    expect(invoiceCollectionStatus(state.bills[0]!, state)).toBe("unpaid");
     expect(
       invoiceDisplayStatus(state.bills[0]!.status, appOrderBalance(state, invoiceId), false),
     ).toBe("Cash Due");
@@ -115,6 +120,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       cashier(),
     );
     expect(appOrderBalance(state, invoiceId)!.toCollect).toBe(0);
+    expect(invoiceCollectionStatus(state.bills[0]!, state)).toBe("paid");
     expect(state.paymentOperations!.custodyMovements[0]).toMatchObject({
       tender: "MOBILE_MONEY",
       toHolder: "MOBILE_MONEY_TILL",
@@ -256,6 +262,8 @@ describe("a fully prepaid delivery-app order", () => {
     const state = appOrder({ total: 950, paidInApp: 950, payOnDelivery: 0 });
     const balance = appOrderBalance(state, state.bills[0]!.id)!;
     expect(balance).toMatchObject({ appOwes: 950, toCollect: 0 });
+    expect(invoiceCollectionStatus(state.bills[0]!, state)).toBe("paid");
+    expect(state.bills[0]!.paymentStatus).toBe("PROVIDER_RECEIVABLE");
     expect(balance.obligationId).toBeUndefined();
     expect(appOrderBalanceLabel(balance)).toMatch(/^App pays \D*950$/);
   });

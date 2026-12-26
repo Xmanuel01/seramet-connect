@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DocumentListService } from "@/server/documents-api";
+import { invoiceCollectionStatus } from "@/lib/invoice-settlement-display";
+import type {
+  BillingRecord,
+  MarketplaceReceivable,
+  TransactionState,
+} from "@/lib/transaction-engine";
+import type { CustodyObligation } from "@/payments/types";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import {
@@ -119,7 +126,188 @@ describe("invoice and receipt lists by date", () => {
       (await service.invoices({ ...today, status })).rows.map((row) => row.id).sort();
     expect(await ids("paid")).toEqual(["INV-1"]);
     expect(await ids("unpaid")).toEqual(["INV-2", "INV-3"]);
-    expect(await ids("pending")).toEqual(["INV-2"]);
+    expect(await ids("pending")).toEqual([]);
+  });
+
+  it("groups marketplace credit under Paid only when customer collection is clear, before paginating", async () => {
+    const complete = { amountDueMinor: 600, collectedMinor: 600, status: "REMITTED" };
+    const due = { amountDueMinor: 600, collectedMinor: 0, status: "AWAITING_COLLECTION" };
+    const partial = { amountDueMinor: 600, collectedMinor: 200, status: "PARTIALLY_COLLECTED" };
+    const cases = [
+      { id: "APP-PREPAID", credit: 10, expected: "paid" },
+      { id: "APP-MIXED", credit: 4, custody: due, expected: "unpaid" },
+      { id: "APP-PARTIAL", credit: 4, custody: partial, expected: "unpaid" },
+      { id: "APP-COLLECTED", credit: 4, custody: complete, expected: "paid" },
+      { id: "APP-CASH", credit: 0, custody: due, expected: "unpaid" },
+      { id: "APP-CASH-COLLECTED", credit: 0, custody: complete, expected: "paid" },
+      {
+        id: "APP-CASH-DISPUTED",
+        credit: 4,
+        custody: { ...due, status: "DISPUTED" },
+        expected: "unpaid",
+      },
+      {
+        id: "APP-CANCELLED-CASH",
+        credit: 4,
+        custody: { ...due, status: "CANCELLED" },
+        expected: "pending",
+      },
+      { id: "APP-PAYOUT", credit: 10, status: "SETTLED", expected: "paid" },
+      { id: "APP-UNKNOWN", credit: 0, expected: "pending" },
+      { id: "APP-MISSING-CASH", credit: 4, originalCash: 6, expected: "pending" },
+      { id: "APP-MISSING", credit: 0, missing: true, expected: "pending" },
+      { id: "APP-VOID", credit: 10, invoiceStatus: "VOID", expected: "other" },
+      { id: "APP-DISPUTED", credit: 10, status: "DISPUTED", expected: "pending" },
+    ] as const;
+    const state = {
+      marketplaceReceivables: [] as MarketplaceReceivable[],
+      paymentOperations: {
+        custodyObligations: [] as CustodyObligation[],
+      } as TransactionState["paymentOperations"],
+      orders: [],
+    };
+    const invoice = db.sqlite.prepare(
+      "INSERT INTO invoices (tenant_id,id,branch_id,invoice_number,status,business_date,currency,total_minor,paid_minor,version,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?, 'KES',1000,0,1,?,?,?)",
+    );
+    const record = db.sqlite.prepare(
+      "INSERT INTO authoritative_records(tenant_id,entity_type,entity_id,branch_id,status,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+    );
+    for (const sample of cases) {
+      const row = {
+        id: sample.id,
+        tenantId: tenant,
+        branchId: "westlands",
+        status: "invoiceStatus" in sample ? sample.invoiceStatus : "PROVIDER_RECEIVABLE",
+        paymentStatus: "PROVIDER_RECEIVABLE",
+        total: 10,
+        paid: 0,
+      } as BillingRecord;
+      invoice.run(
+        tenant,
+        row.id,
+        "westlands",
+        row.id,
+        row.status,
+        today.from,
+        JSON.stringify(row),
+        stamp,
+        stamp,
+      );
+      if (!("missing" in sample)) {
+        const receivable = {
+          id: `REC-${sample.id}`,
+          invoiceId: sample.id,
+          orderId: `ORDER-${sample.id}`,
+          tenantId: tenant,
+          branchId: "westlands",
+          currency: "KES",
+          status: "status" in sample ? sample.status : "OPEN",
+          platformExpectedAmount: sample.credit,
+          externallyCollectedAmount: sample.credit,
+          settledAmount: "status" in sample && sample.status === "SETTLED" ? sample.credit : 0,
+          metadata: "originalCash" in sample ? { cashAmountDue: sample.originalCash } : {},
+        } as MarketplaceReceivable;
+        state.marketplaceReceivables.push(receivable);
+        record.run(
+          tenant,
+          "state:marketplaceReceivables",
+          receivable.id,
+          receivable.branchId,
+          receivable.status,
+          JSON.stringify(receivable),
+          stamp,
+          stamp,
+        );
+        if ("custody" in sample) {
+          const obligation = {
+            id: `CUST-${sample.id}`,
+            tenantId: tenant,
+            branchId: "westlands",
+            orderId: receivable.orderId,
+            ...sample.custody,
+          } as CustodyObligation;
+          state.paymentOperations!.custodyObligations.push(obligation);
+          record.run(
+            tenant,
+            "payments:custodyObligations",
+            obligation.id,
+            obligation.branchId,
+            obligation.status,
+            JSON.stringify(obligation),
+            stamp,
+            stamp,
+          );
+        }
+      }
+      const local = invoiceCollectionStatus(row, state);
+      expect(local ?? "pending", sample.id).toBe(sample.expected);
+    }
+    // Explicitly pending direct invoice is not unpaid; void never masquerades as unpaid.
+    const direct = {
+      id: "DIRECT-PENDING",
+      status: "PENDING",
+      paymentStatus: "UNPAID",
+      total: 10,
+      paid: 0,
+    };
+    invoice.run(
+      tenant,
+      direct.id,
+      "westlands",
+      direct.id,
+      direct.status,
+      today.from,
+      JSON.stringify(direct),
+      stamp,
+      stamp,
+    );
+    // Identical order identifiers in another branch or tenant must not affect grouping.
+    for (const [t, branch] of [
+      [tenant, "ngong"],
+      [other, "elsewhere"],
+    ]) {
+      record.run(
+        t,
+        "payments:custodyObligations",
+        `CUST-ISOLATION-${branch}`,
+        branch,
+        due.status,
+        JSON.stringify({ orderId: "ORDER-APP-PREPAID", ...due }),
+        stamp,
+        stamp,
+      );
+    }
+    const service = new DocumentListService(db, actor());
+    const snapshot = await service.invoices(today);
+    for (const sample of cases) {
+      expect(snapshot.rows.find((row) => row.id === sample.id)?.collectionStatus, sample.id).toBe(
+        sample.expected,
+      );
+    }
+    for (const filter of ["paid", "unpaid", "pending"] as const) {
+      const returned = [];
+      for (let offset = 0; ; offset += 2) {
+        const page = await service.invoices({ ...today, status: filter, limit: 2, offset });
+        returned.push(...page.rows);
+        if (!page.hasMore) break;
+      }
+      const expected = cases
+        .filter((row) => row.expected === filter)
+        .map((row) => row.id)
+        .sort();
+      expect(
+        returned
+          .filter((row) => row.id.startsWith("APP-"))
+          .map((row) => row.id)
+          .sort(),
+      ).toEqual(expected);
+      expect(returned.every((row) => row.collectionStatus === filter)).toBe(true);
+    }
+    // Verify that the operational grouping never changes invoice balances or stored status.
+    const saved = db.sqlite
+      .prepare("SELECT status, paid_minor FROM invoices WHERE tenant_id=? AND id=?")
+      .get(tenant, "APP-PREPAID");
+    expect(saved).toMatchObject({ status: "PROVIDER_RECEIVABLE", paid_minor: 0 });
   });
 
   it("pages through long histories", async () => {
