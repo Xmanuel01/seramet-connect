@@ -90,7 +90,9 @@ export function financialTextColumns(
   )
     return undefined;
   const primaryWidth = config.textColumns ?? TEXT_COLUMN_DEFAULT;
-  return fallback ? Math.min(primaryWidth, fallback.textColumns ?? TEXT_COLUMN_DEFAULT) : primaryWidth;
+  return fallback
+    ? Math.min(primaryWidth, fallback.textColumns ?? TEXT_COLUMN_DEFAULT)
+    : primaryWidth;
 }
 
 export function printerRenderingProfile(

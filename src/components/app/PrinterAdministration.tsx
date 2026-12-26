@@ -35,7 +35,11 @@ import {
   type LocalBridgeProbe,
 } from "@/lib/print-bridge-pairing";
 import { SerametLocalPrintBridge, type PrintJob } from "@/lib/seramet-print-service";
-import { stationConflicts, TEXT_COLUMN_DEFAULT, type PrinterConfiguration } from "@/printing/printer-configuration";
+import {
+  stationConflicts,
+  TEXT_COLUMN_DEFAULT,
+  type PrinterConfiguration,
+} from "@/printing/printer-configuration";
 import { Btn, Panel, PanelHead, TD, TH } from "@/components/app/ui";
 import {
   bridgeStageLabel,
@@ -1007,11 +1011,14 @@ export function PrinterAdministration() {
                       onChange={(event) =>
                         setDraft({
                           ...draft,
-                          textColumns: event.target.value === "" ? undefined : Number(event.target.value),
+                          textColumns:
+                            event.target.value === "" ? undefined : Number(event.target.value),
                         })
                       }
                     >
-                      <option value="">Automatic ({TEXT_COLUMN_DEFAULT} columns, recommended)</option>
+                      <option value="">
+                        Automatic ({TEXT_COLUMN_DEFAULT} columns, recommended)
+                      </option>
                       <option value={42}>42 columns — original margins</option>
                       <option value={43}>43 columns</option>
                       <option value={44}>44 columns</option>

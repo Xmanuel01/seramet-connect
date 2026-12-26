@@ -1234,11 +1234,32 @@ it("saves how kitchen orders reach the kitchen for the manager's branch, with an
 
 it("negotiates wider financial text only with capable 80mm bridges and persists the width", async () => {
   const saved = async (patch: Partial<ReturnType<typeof configuration>> = {}) =>
-    (await (await handlePrintingApi(request("printers", { ...configuration(), ...patch }), env(), repository))!.json()).printer;
+    (
+      await (await handlePrintingApi(
+        request("printers", { ...configuration(), ...patch }),
+        env(),
+        repository,
+      ))!.json()
+    ).printer;
   const authorize = async (printerId: string, testKind: string, bridgeFeatures?: string[]) =>
-    JSON.parse(Buffer.from((await (await handlePrintingApi(request("authorize", {
-      printerId, documentType: "TEST", testKind, recordId: crypto.randomUUID(), bridgeFeatures,
-    }), env(), repository))!.json()).authorization.payload, "base64url").toString("utf8"));
+    JSON.parse(
+      Buffer.from(
+        (
+          await (await handlePrintingApi(
+            request("authorize", {
+              printerId,
+              documentType: "TEST",
+              testKind,
+              recordId: crypto.randomUUID(),
+              bridgeFeatures,
+            }),
+            env(),
+            repository,
+          ))!.json()
+        ).authorization.payload,
+        "base64url",
+      ).toString("utf8"),
+    );
   const width = (payload: { content: string }) =>
     Math.max(...payload.content.split("\n").map((line) => line.length));
   const standard = await saved();
@@ -1265,8 +1286,16 @@ it("negotiates wider financial text only with capable 80mm bridges and persists 
 it("negotiates the smaller fallback width and does not widen raster or 58mm jobs", () => {
   const primary = { ...configuration(), textColumns: 46 };
   expect(financialTextColumns(primary, undefined, undefined, ["WIDE_TEXT"])).toBe(46);
-  expect(financialTextColumns(primary, { ...configuration(), textColumns: 43 }, undefined, ["WIDE_TEXT"])).toBe(43);
-  expect(financialTextColumns(primary, { ...configuration(), paperWidth: "58mm" }, undefined, ["WIDE_TEXT"])).toBeUndefined();
+  expect(
+    financialTextColumns(primary, { ...configuration(), textColumns: 43 }, undefined, [
+      "WIDE_TEXT",
+    ]),
+  ).toBe(43);
+  expect(
+    financialTextColumns(primary, { ...configuration(), paperWidth: "58mm" }, undefined, [
+      "WIDE_TEXT",
+    ]),
+  ).toBeUndefined();
   expect(financialTextColumns(primary, undefined, "RASTER_ESC_POS", ["WIDE_TEXT"])).toBeUndefined();
   expect(financialTextColumns(primary, undefined, undefined, [])).toBeUndefined();
   for (const textColumns of [41, 47, 44.5]) {

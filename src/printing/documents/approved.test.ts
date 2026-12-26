@@ -814,7 +814,13 @@ it("widens customer tables, wraps longer names and leaves prices aligned on 80mm
       expect(() =>
         encodeEscPos(
           duplicate,
-          { paperWidth: "80mm", encoding: "ascii", cutter: "partial", emphasis: true, textColumns: width },
+          {
+            paperWidth: "80mm",
+            encoding: "ascii",
+            cutter: "partial",
+            emphasis: true,
+            textColumns: width,
+          },
           kind,
         ),
       ).not.toThrow();
