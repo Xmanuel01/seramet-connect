@@ -94,7 +94,9 @@ test("two terminals preserve local drafts and enforce one authoritative revision
   // The Orders view defaults to the restaurant-local business date. A held order
   // can legitimately belong to the previous business date near the cutoff;
   // cross-terminal visibility must be checked without that independent filter.
-  await managerPage.getByRole("button", { name: "Clear all" }).click();
+  // Clear all goes back to today, so empty the date range to see every day.
+  await managerPage.getByLabel("From date").fill("");
+  await managerPage.getByLabel("To date").fill("");
   await managerPage.getByRole("button", { name: heldOrder!.id, exact: true }).click();
   await expect(managerPage.getByRole("dialog").getByText("Pilot meal")).toBeVisible();
   await managerPage.reload();
@@ -334,7 +336,8 @@ test("disposable cash shift persists hold, kitchen, invoice, receipt, drawer and
   expect(invoice.paid).toBe(0);
 
   await page.goto("/invoices");
-  await page.getByRole("button", { name: "Clear all", exact: true }).click();
+  // Clear all goes back to today; clearing the period shows recent days too.
+  await page.getByRole("button", { name: "Clear Period", exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: invoiceDisplayName(invoice.id) });
   await row.getByRole("button", { name: "Settle", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settle invoice", exact: true });

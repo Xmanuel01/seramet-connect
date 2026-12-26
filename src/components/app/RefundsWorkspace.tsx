@@ -1,4 +1,5 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
+import { useBusinessToday } from "@/hooks/use-business-today";
 import { useRef, useState } from "react";
 import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
@@ -67,6 +68,10 @@ export function RefundsWorkspace() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [periodDate, setPeriodDate] = useState("");
   const [search, setSearch] = useState("");
+  const businessToday = useBusinessToday(
+    branchRecords.find((branch) => branch.id === branchId)?.metadata["businessDayCutoffMinutes"],
+    timeZone,
+  );
   const canRequest = hasPermission(permissions.paymentsRefundRequest) && !isAllBranches;
   const canApprove = hasPermission(permissions.paymentsRefundApprove) && !isAllBranches;
   const refundDate = (row: (typeof state.refunds)[number]) => {
@@ -342,8 +347,9 @@ export function RefundsWorkspace() {
                 },
               ]}
               onClear={() => {
+                // Clear all goes back to today; older days show only when picked.
                 setStatusFilter("All");
-                setPeriodDate("");
+                setPeriodDate(businessToday);
                 setSearch("");
               }}
             />

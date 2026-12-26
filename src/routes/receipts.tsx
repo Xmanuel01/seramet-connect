@@ -310,7 +310,8 @@ function Receipts() {
               },
             ]}
             onClear={() => {
-              setPeriodDate("");
+              // Clear all goes back to today's receipts; older days show only when picked.
+              setPeriodDate(null);
               setPaymentFilter("All");
               setSearch("");
             }}
