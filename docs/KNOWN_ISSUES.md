@@ -639,3 +639,25 @@ Inspected at `a3dbce3c`. Severity high: the branch could not print from Seramet.
 - **Till cart:** sent items could only come off while no unsent items were in the cart, only before the kitchen started them, and never the last item. Now any sent item can be removed with a reason. Removing the last one cancels the order and keeps unsent additions as a new cart. **Clear cart** (two taps) empties a new cart, or drops unsent additions from a saved order.
 - **Open:** a drawer that holds cash from a later day (Ngong's Dec 15 drawer holds a Dec 24 sale) still can't let its own opening day close ("drawer spans accounting periods").
 - **Split:** the only way to split was typing amounts by hand. Each part copied every item on the table, so a guest's bill listed everything at a smaller total. Split now offers **Split evenly** (odd cents to the first people), **By item** (each person takes whole items; tax and charges follow the items; the server works out the amounts), and **By amount**. Item parts list only their own items. Amount parts print as one "Share of INV-…" line and still keep the items so they can be merged back. A bill waiting for a payment to confirm says so when a split is refused. The day report counts item parts like any bill.
+
+### KI-422-invoice-settlement-display — 2026-12-26, medium, implementation in review
+
+Owner report and tracking: [#422](https://github.com/Xmanuel01/seramet-connect/issues/422).
+Inspected main `5e8c0632ea961edf6ffc9bdd6f1a3dba8bbc9fda`,
+`src/routes/invoices.tsx:422-437,1035-1039,1086-1107` and
+`src/components/app/ui.tsx` (status tones). Marketplace receivables were neutral,
+cash-due invoices had the same badge, and settlement text repeated the provider and
+amounts. This obscured collection priorities. The candidate uses a display-only status
+from the existing marketplace/custody balances, shows unconfirmed or missing evidence
+as pending, and renders a shared compact two-part settlement card on desktop and
+mobile. Paid is shown for a marketplace invoice only when its receivable is confirmed
+settled and neither leg remains due. Stored invoice payment status, status filters,
+outstanding totals, accounting, collection actions and permissions are unchanged;
+the legacy Paid/Unpaid filters still use the stored invoice status (not the display
+label), so filter parity for fully settled marketplace invoices is outside this UI task.
+Acceptance: verify provider-only, cash-only, split and partial/full collection, matched
+payout, missing balance, direct payment, and void; verify both responsive layouts and
+the status tone. The local Node probe of the exact presentation helper passed nine
+marketplace cases and seven ordinary statuses. The repository clone was unavailable
+in this session (TLS certificate-chain error); full lint, typecheck, Vitest, build,
+and visual checks are pending repository CI/staging review. See PRR-422.

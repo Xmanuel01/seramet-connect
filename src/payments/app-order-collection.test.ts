@@ -12,6 +12,10 @@ import {
   riderRemittedForOrder,
 } from "@/delivery/delivery-model";
 import { appOrderBalance, appOrderBalanceLabel } from "@/payments/app-order-balance";
+import {
+  invoiceDisplayStatus,
+  marketplaceSettlementPresentation,
+} from "@/lib/invoice-settlement-display";
 import { custodyLedger } from "@/payments/custody-ledger";
 import {
   createDefaultDemoPlatformState,
@@ -35,6 +39,7 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     const state = appOrder({ total: 950, paidInApp: 350, payOnDelivery: 600 });
     const balance = appOrderBalance(state, state.bills[0]!.id)!;
     expect(balance).toMatchObject({ appOwes: 350, toCollect: 600, collected: 0 });
+    expect(invoiceDisplayStatus(state.bills[0]!.status, balance, false)).toBe("Cash Due");
     expect(appOrderBalanceLabel(balance)).toMatch(/^Collect \D*600 · App pays \D*350$/);
   });
 
@@ -68,6 +73,12 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       accountId: "account-demo-cash",
       amountMinor: 60_000,
     });
+    const displayBalance = appOrderBalance(next, invoiceId)!;
+    expect(invoiceDisplayStatus(next.bills[0]!.status, displayBalance, false)).toBe("Receivable");
+    expect(marketplaceSettlementPresentation(displayBalance, "Glovo", false)).toEqual({
+      kind: "single",
+      label: "Glovo",
+    });
     // The app still owes its own part until its payout is matched.
     expect(next.marketplaceReceivables[0]).toMatchObject({
       status: "PARTIALLY_SETTLED",
@@ -86,6 +97,9 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       cashier(),
     );
     expect(appOrderBalance(state, invoiceId)!.toCollect).toBe(200);
+    expect(
+      invoiceDisplayStatus(state.bills[0]!.status, appOrderBalance(state, invoiceId), false),
+    ).toBe("Cash Due");
     expect(() =>
       applyServerMutation(
         state,
@@ -212,6 +226,28 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       toHolder: "RIDER",
       amountMinor: 95_000,
     });
+  });
+});
+
+describe("a cash-only delivery-app order", () => {
+  it("displays paid only after the collection settles its receivable", () => {
+    const state = appOrder({ total: 600, paidInApp: 0, payOnDelivery: 600 });
+    const invoiceId = state.bills[0]!.id;
+    expect(
+      invoiceDisplayStatus(state.bills[0]!.status, appOrderBalance(state, invoiceId), false),
+    ).toBe("Cash Due");
+    const next = applyServerMutation(
+      state,
+      "recordDirectCompanyCollection",
+      { input: collect(state, 60_000, "payment-demo-cash") },
+      cashier(),
+    );
+    const settled = next.marketplaceReceivables[0]!.status === "SETTLED";
+    expect(settled).toBe(true);
+    expect(
+      invoiceDisplayStatus(next.bills[0]!.status, appOrderBalance(next, invoiceId), settled),
+    ).toBe("PAID");
+    expect(next.marketplaceReceivables[0]!.outstandingAmount).toBe(0);
   });
 });
 

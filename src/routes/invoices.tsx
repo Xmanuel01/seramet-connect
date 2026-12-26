@@ -1,6 +1,5 @@
 import { plainStatus } from "@/lib/plain-status";
 import { useChannelNames } from "@/hooks/use-channel-names";
-import { paymentStatusLabel } from "@/lib/channel-names";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { createFileRoute } from "@tanstack/react-router";
@@ -13,7 +12,13 @@ import type { RichDocument } from "@/printing/documents";
 import { InvoiceSplitDialog } from "@/components/app/InvoiceSplitDialog";
 import { invoiceDisplayName } from "@/lib/invoice-split";
 import { AppOrderCollect } from "@/components/app/AppOrderCollect";
-import { appOrderBalance, appOrderBalanceLabel } from "@/payments/app-order-balance";
+import { appOrderBalance } from "@/payments/app-order-balance";
+import { InvoiceSettlement } from "@/components/app/InvoiceSettlement";
+import {
+  invoiceDisplayStatus,
+  marketplaceSettlementPresentation,
+  type InvoiceSettlementPresentation,
+} from "@/lib/invoice-settlement-display";
 import { permissions } from "@/platform/permissions";
 import { AlertTriangle, CheckCircle2, Download, FileText, Mail, MessageCircle } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
@@ -417,22 +422,39 @@ function Invoices() {
     const order = state.orders.find((row) => invoice.orderIds.includes(row.id));
     return nameOfChannel(order?.channel ?? appOrderBalance(state, invoice.id)?.providerId);
   };
-  const statusLabel = (invoice: BillingRecord) =>
-    invoice.status === "PROVIDER_RECEIVABLE"
-      ? paymentStatusLabel(invoice.status, appNameFor(invoice))
-      : invoice.status;
-  const settlementLabel = (invoice: BillingRecord) => {
+  const providerSettled = (invoice: BillingRecord) =>
+    state.marketplaceReceivables.find(
+      (row) => row.invoiceId === invoice.id && row.status !== "CANCELLED",
+    )?.status === "SETTLED";
+  const statusLabel = (invoice: BillingRecord) => {
+    if (invoice.status !== "PROVIDER_RECEIVABLE") return invoice.status;
+    return invoiceDisplayStatus(
+      invoice.status,
+      appOrderBalance(state, invoice.id),
+      providerSettled(invoice),
+    );
+  };
+  const settlementPresentation = (invoice: BillingRecord): InvoiceSettlementPresentation => {
     if (invoice.paymentStatus === "PROVIDER_RECEIVABLE") {
-      const balance = appOrderBalance(state, invoice.id);
-      const app = appNameFor(invoice) || "App";
-      return balance ? appOrderBalanceLabel(balance, app) : `${app} pays`;
+      return marketplaceSettlementPresentation(
+        appOrderBalance(state, invoice.id),
+        appNameFor(invoice) || "App",
+        providerSettled(invoice),
+      );
     }
-    if (invoice.status === "PENDING") return "Pending";
+    if (invoice.status === "PENDING") return { kind: "single", label: "Pending" };
     const methods = state.payments
       .filter((payment) => payment.invoiceId === invoice.id)
       .map((payment) => plainStatus(payment.method));
-    if (methods.length === 0) return invoice.paymentStatus === "PAID" ? "Settled" : "Not settled";
-    return Array.from(new Set(methods)).join(" + ");
+    return {
+      kind: "single",
+      label:
+        methods.length === 0
+          ? invoice.paymentStatus === "PAID"
+            ? "Settled"
+            : "Not settled"
+          : Array.from(new Set(methods)).join(" + "),
+    };
   };
 
   const downloadPdf = (invoice: BillingRecord) => {
@@ -1035,7 +1057,7 @@ function Invoices() {
                   <Status>{statusLabel(row)}</Status>
                 </TD>
                 <TD>
-                  <Status>{settlementLabel(row)}</Status>
+                  <InvoiceSettlement presentation={settlementPresentation(row)} />
                 </TD>
                 {showSettleColumn && (
                   <TD>
@@ -1083,7 +1105,6 @@ function Invoices() {
                     </span>
                   </span>
                 </div>
-                <Status>{settlementLabel(row)}</Status>
               </div>
               <div className="grid grid-cols-2 gap-3 text-[12px]">
                 <div>
@@ -1093,6 +1114,10 @@ function Invoices() {
                 <div className="text-right">
                   <span className="block text-muted-foreground">Outstanding</span>
                   <span className="num font-bold">{formatMoney(rowOutstanding(row))}</span>
+                </div>
+                <div className="col-span-2 min-w-0">
+                  <span className="mb-1 block text-muted-foreground">Settlement</span>
+                  <InvoiceSettlement presentation={settlementPresentation(row)} />
                 </div>
                 <div className="col-span-2 min-w-0">
                   <span className="block text-muted-foreground">Issued</span>
