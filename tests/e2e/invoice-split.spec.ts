@@ -95,7 +95,22 @@ for (const multiple of [false, true]) {
     expect(amount).toBeGreaterThan(550);
     if (multiple) await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/invoices");
-    await page.getByRole("button", { name: invoiceDisplayName(invoice.id), exact: true }).click();
+    const invoiceButton = page.getByRole("button", {
+      name: invoiceDisplayName(invoice.id),
+      exact: true,
+    });
+    await expect(invoiceButton).toBeVisible();
+    await expect(page.getByText("Delivery log", { exact: true })).toHaveCount(0);
+    const invoiceRow = page.locator(multiple ? "article" : "tr").filter({ has: invoiceButton });
+    for (const title of [
+      "Preview bill",
+      "Download A4 PDF",
+      "Email invoice",
+      "Send WhatsApp invoice",
+    ]) {
+      await expect(invoiceRow.getByTitle(title, { exact: true })).toBeVisible();
+    }
+    await invoiceButton.click();
     const dialog = page.getByRole("dialog", { name: `Split ${invoiceDisplayName(invoice.id)}` });
     await expect(dialog).toBeVisible();
     expect((await snapshot()).state.bills.find((item) => item.id === invoice.id)?.status).toBe(

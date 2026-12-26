@@ -87,6 +87,8 @@ const toneMap: Record<string, string> = {
   healthy: "bg-success-soft text-success",
   success: "bg-success-soft text-success",
   paid: "bg-success-soft text-success",
+  receivable: "bg-success-soft text-success",
+  "cash due": "bg-warning-soft text-warning",
   reconciled: "bg-success-soft text-success",
   matched: "bg-success-soft text-success",
   succeeded: "bg-success-soft text-success",
