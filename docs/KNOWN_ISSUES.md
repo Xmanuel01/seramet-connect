@@ -125,15 +125,15 @@
 
 ### KI-398-NONCASH-REFUND-BLOCKED
 
-- **Status:** high, open, owner decision.
-- **Cause:**
+- **Status:** high; owner requested fix in [#432](https://github.com/Xmanuel01/seramet-connect/issues/432). Candidate implemented; production acceptance pending.
+- **Original cause:**
   - `src/payments/refund-eligibility.ts:12-22` refunds only payments with `settlementStatus` `SETTLED` or `NOT_REQUIRED`.
   - Non-cash payments are created `PENDING`, for example at `src/payments/payment-orchestrator.ts:1851` and `src/lib/transaction-engine.ts:3343,3408,3444`.
   - A repository search at `47967d91` found no code that sets a payment's `settlementStatus` to `SETTLED`.
 - **Reproduction:** settle an invoice by M-Pesa with a reference, then request a refund of any amount by M-Pesa. It fails with "Refund exceeds the remaining confirmed collection for this method".
 - **Impact:** M-Pesa, card and bank sales cannot be refunded in Seramet; only cash can. The day still closes.
 - **What was tried:** the simulation's M-Pesa refund was replaced with a cash refund. Nothing in the code was changed.
-- **Owner decision needed:** either mark payments `SETTLED` when settlement or bank matching confirms them (`postSettlement` / reconciliation), or allow refunds of payments that carry a verified provider reference. Refunding money that may not have arrived is a payment-control risk.
+- **Fix:** distinguish confirmed, invoice-allocated collections from provider settlement. Pending legacy records alone, submitted references, unallocated transactions and synthetic migration evidence do not qualify. Keep receipt/method caps, refund reservations, independent approval and reversal evidence requirements.
 - **Acceptance:** a test where an M-Pesa sale is confirmed, refunded by M-Pesa and the day closes, with the refund on the closing record.
 
 ### KI-398-VOID-VAT-ROUNDING
@@ -263,7 +263,7 @@ Found at 1f326aa by running a whole trading day through the server mutation path
 
 Still open, not fixed in #305:
 
-- **FIN-305a, medium: non-cash refunds cannot be requested.** Settled M-Pesa and card
+- **FIN-305a, medium: non-cash refunds cannot be requested (candidate fix #432; see KI-398-NONCASH-REFUND-BLOCKED).** Settled M-Pesa and card
   payments keep `settlementStatus: PENDING`; `refundableReceiptMinor`
   (`src/payments/refund-eligibility.ts`) only counts SETTLED/NOT_REQUIRED, so the refundable
   amount is zero. Needs an owner decision on when non-cash money is refundable. The payout
@@ -792,3 +792,10 @@ sample templates are not changed. Physical acceptance and full CI remain require
 read-only assertions). Typecheck and targeted ESLint passed on a locally reconstructed
 current runtime source tree; full exact-head CI and real device acceptance remain pending.
 See PRR-428.
+
+## KI-432-INVOICE-OVERVIEW — 2026-12-26
+
+- **Status:** candidate implemented, production acceptance pending ([#432](https://github.com/Xmanuel01/seramet-connect/issues/432)).
+- **Cause:** Invoices mixed amounts still owed by delivery apps into Outstanding, and summary cards were reduced from filtered/paginated rows. Marketplace collections were omitted from Paid.
+- **Fix:** one scoped server classification for row balances, Receivables filtering, and date/branch summary aggregation. Outstanding is customer/rider money due; Receivables is unsettled marketplace credit; Paid is settled invoice value (marketplace gross before fees). A split invoice may have both types of debt. Unknown amounts are flagged; local-only figures are labelled until the server responds. No ledger changes.
+- **Acceptance:** verify all three buckets with split and partial collections, a provider payout, voids and branch/date isolation; filters/search must not alter summary totals. Production UI and provider evidence remain unverified.

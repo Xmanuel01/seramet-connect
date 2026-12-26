@@ -10,6 +10,7 @@ import {
   DEMO_WESTLANDS_BRANCH_ID,
 } from "@/platform/demo/default-demo-data";
 import { refundableReceiptMinor } from "./refund-eligibility";
+import { paymentOrchestrator } from "./payment-orchestrator";
 beforeEach(() =>
   setConfigurationRepositoryForTests(new ConfigurationRepository(createDefaultDemoPlatformState())),
 );
@@ -158,5 +159,78 @@ describe("selected-source refund reservations", () => {
     expect(() => TransactionEngine.approveRefund(rejected, key, "Manager")).toThrow();
     const approved = TransactionEngine.approveRefund(requested, key, "Manager");
     expect(() => TransactionEngine.rejectRefund(approved, key, "Manager", "Too late")).toThrow();
+  });
+});
+
+describe("confirmed non-cash collections", () => {
+  it("refunds the confirmed M-Pesa allocation before provider settlement without accepting pending evidence", () => {
+    let state = TransactionEngine.createOrder(createEmptyTransactionState(DEMO_TENANT_ID), {
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      branch: DEMO_WESTLANDS_BRANCH_ID,
+      cashier: "Cashier",
+      customer: "Customer",
+      channel: "Dine In",
+      lines: [{ id: "meal", name: "Meal", category: "Food", quantity: 1, unitPrice: 200 }],
+    });
+    state = TransactionEngine.createOpenBill(state, state.orders[0]!.id);
+    const invoice = state.bills[0]!;
+    state = paymentOrchestrator.recordReferencedPayment(state, {
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      paymentMethodId: "payment-demo-mpesa-till",
+      customerReference: "TESTMPESA200",
+      merchantReference: invoice.id,
+      amountMinor: 20000,
+      currency: "KES",
+      allocations: [{ invoiceId: invoice.id, amountMinor: 20000 }],
+      actor: "Cashier",
+      deviceId: "test-pos",
+    });
+    const receipt = state.receipts[0]!;
+    const method = receipt.paymentBreakdown[0]!.method;
+    expect(state.payments[0]!.settlementStatus).toBe("PENDING");
+    expect(refundableReceiptMinor(state, receipt, method, "KES")).toBe(20000);
+    const input = {
+      ...paid().input,
+      receiptId: receipt.id,
+      invoiceId: invoice.id,
+      orderId: receipt.orderId,
+      branch: receipt.branch,
+      method,
+      amount: 50,
+    };
+    const requested = TransactionEngine.requestRefund(state, input);
+    expect(refundableReceiptMinor(requested, receipt, method, "KES")).toBe(15000);
+    const invalid = structuredClone(state);
+    invalid.paymentOperations!.transactions[0] = {
+      ...invalid.paymentOperations!.transactions[0]!,
+      status: "NOT_FOUND",
+    };
+    expect(refundableReceiptMinor(invalid, receipt, method, "KES")).toBe(0);
+    const migrated = structuredClone(state);
+    migrated.paymentOperations!.transactions[0] = {
+      ...migrated.paymentOperations!.transactions[0]!,
+      metadata: { migratedFrom: state.payments[0]!.id },
+    };
+    expect(refundableReceiptMinor(migrated, receipt, method, "KES")).toBe(0);
+    const unallocated = structuredClone(state);
+    unallocated.paymentOperations!.allocations[0] = {
+      ...unallocated.paymentOperations!.allocations[0]!,
+      invoiceId: "other-invoice",
+    };
+    expect(refundableReceiptMinor(unallocated, receipt, method, "KES")).toBe(0);
+    const partial = structuredClone(state);
+    partial.paymentOperations!.allocations[0] = {
+      ...partial.paymentOperations!.allocations[0]!,
+      amountMinor: 12000,
+    };
+    expect(refundableReceiptMinor(partial, receipt, method, "KES")).toBe(12000);
+    const wrongBranch = structuredClone(state);
+    wrongBranch.paymentOperations!.transactions[0] = {
+      ...wrongBranch.paymentOperations!.transactions[0]!,
+      branchId: "other-branch",
+    };
+    expect(refundableReceiptMinor(wrongBranch, receipt, method, "KES")).toBe(0);
   });
 });

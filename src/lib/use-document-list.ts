@@ -6,13 +6,18 @@ import { useAppContext } from "@/lib/app-context";
 import { isAbort, RequestError, userMessage } from "@/lib/user-facing-error";
 import type { ReceiptRecord } from "@/lib/transaction-engine";
 import type { InvoiceListRow } from "@/lib/invoice-settlement-display";
+import type { InvoiceOverview } from "@/lib/invoice-overview";
 
 // Invoice and receipt history for one date range, straight from the server, so
 // a list can show before the till's full local copy has loaded.
 
-export type DocumentKind = "invoices" | "receipts";
-export type InvoiceListStatus = "all" | "unpaid" | "paid" | "pending";
-type Row<K extends DocumentKind> = K extends "invoices" ? InvoiceListRow : ReceiptRecord;
+export type DocumentKind = "invoices" | "receipts" | "invoice-overview";
+export type InvoiceListStatus = "all" | "unpaid" | "paid" | "pending" | "receivables";
+type Row<K extends DocumentKind> = K extends "invoices"
+  ? InvoiceListRow
+  : K extends "invoice-overview"
+    ? InvoiceOverview
+    : ReceiptRecord;
 
 export type DocumentListRequest = {
   tenantId: string;

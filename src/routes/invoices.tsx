@@ -12,6 +12,7 @@ import { InvoiceSplitDialog } from "@/components/app/InvoiceSplitDialog";
 import { invoiceDisplayName } from "@/lib/invoice-split";
 import { AppOrderCollect } from "@/components/app/AppOrderCollect";
 import { appOrderBalance } from "@/payments/app-order-balance";
+import { invoiceBalanceFromState, summarizeInvoiceBalances } from "@/lib/invoice-overview";
 import { InvoiceSettlement } from "@/components/app/InvoiceSettlement";
 import {
   invoiceCollectionStatus,
@@ -64,6 +65,7 @@ import { RequestError, UserFacingError, reportError, userMessage } from "@/lib/u
 import {
   mergeDocuments,
   RECENT_DOCUMENT_DAYS,
+  recentDocumentWindow,
   useDocumentList,
   type InvoiceListStatus,
 } from "@/lib/use-document-list";
@@ -207,7 +209,9 @@ function Invoices() {
     }, 4000);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  const [statusFilter, setStatusFilter] = useState<"All" | "Paid" | "Unpaid" | "Pending">("Unpaid");
+  const [statusFilter, setStatusFilter] = useState<
+    "All" | "Paid" | "Unpaid" | "Pending" | "Receivables"
+  >("Unpaid");
   const {
     activeTenantId,
     branchId,
@@ -348,12 +352,23 @@ function Invoices() {
     status: statusFilter.toLowerCase() as InvoiceListStatus,
     today: businessToday,
   });
+  const overview = useDocumentList("invoice-overview", periodDate, { today: businessToday });
+  const serverBalances = new Map(server.rows?.map((row) => [row.id, row.balance]));
   const serverCollections = new Map(server.rows?.map((row) => [row.id, row.collectionStatus]));
   const localInvoiceIds = new Set(state.bills.map((row) => row.id));
   const collectionStatus = (row: BillingRecord) =>
     (localInvoiceIds.has(row.id) ? invoiceCollectionStatus(row, state) : undefined) ??
     serverCollections.get(row.id) ??
     "other";
+  const rowBalance = (row: BillingRecord) => {
+    const remote = serverBalances.get(row.id);
+    return (
+      (localInvoiceIds.has(row.id) ? invoiceBalanceFromState(row, state, currency) : undefined) ??
+      remote
+    );
+  };
+  const moneyOrUnknown = (amount: number | null | undefined) =>
+    amount == null ? "—" : formatMoney(amount);
   const rows = mergeDocuments<BillingRecord>(server.rows, state.bills).filter((bill) =>
     matchesBranch(bill.branchId ?? bill.branch),
   );
@@ -361,6 +376,7 @@ function Invoices() {
     .filter((row) => row.status !== "MERGED" && row.status !== "SPLIT")
     .filter((row) => !periodDate || invoiceDay(row) === periodDate)
     .filter((row) => {
+      if (statusFilter === "Receivables") return (rowBalance(row)?.receivable ?? 0) > 0;
       return statusFilter === "All" || collectionStatus(row) === statusFilter.toLowerCase();
     })
     .filter((row) => {
@@ -370,24 +386,28 @@ function Invoices() {
         .filter((field): field is string => typeof field === "string" && field.length > 0)
         .some((field) => field.toLowerCase().includes(needle));
     });
-  // A delivery-app invoice is open for what the customer still has to pay plus what the app
-  // still owes; neither counts as an ordinary invoice payment.
-  const rowOutstanding = (row: BillingRecord) => {
-    const balance = appOrderBalance(state, row.id);
-    return balance ? balance.toCollect + balance.appOwes : row.total - row.paid;
-  };
+  const rowOutstanding = (row: BillingRecord) => rowBalance(row)?.customerDue;
   const financialRows = activeRows.filter((row) => row.status !== "VOID");
-  const outstanding = financialRows.reduce((sum, row) => sum + rowOutstanding(row), 0);
-  const paid = financialRows.reduce((sum, row) => sum + row.paid, 0);
-  // Overdue means past its due date and still not fully paid, not merely unpaid.
-  const overdueAt = Date.now();
-  const overdue = financialRows
-    .filter((row) => row.paymentStatus !== "PAID" && row.paid < row.total)
-    .filter((row) => {
-      const due = Date.parse(row.dueAt);
-      return Number.isFinite(due) && due < overdueAt;
-    })
-    .reduce((sum, row) => sum + row.total - row.paid, 0);
+  // Totals cover the selected branch/date, regardless of search, list pagination or status.
+  const overviewWindow = periodDate
+    ? { from: periodDate, to: periodDate }
+    : recentDocumentWindow(businessToday);
+  const localOverview = summarizeInvoiceBalances(
+    state.bills
+      .filter(
+        (row) =>
+          matchesBranch(row.branchId ?? row.branch) &&
+          invoiceDay(row) >= overviewWindow.from &&
+          invoiceDay(row) <= overviewWindow.to,
+      )
+      .map((invoice) => ({ invoice, balance: invoiceBalanceFromState(invoice, state, currency) })),
+    currency,
+  );
+  const figures = overview.rows
+    ? (overview.rows.find((row) => row.currency === currency) ??
+      summarizeInvoiceBalances([], currency))
+    : localOverview;
+  const overdue = figures.overdue;
   const showSettleColumn = financialRows.some(
     (row) =>
       ["UNPAID", "PARTIAL"].includes(row.paymentStatus) ||
@@ -920,19 +940,56 @@ function Invoices() {
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+        <Metric label="Invoiced" value={figures.invoiced} money />
         <Metric
-          label="Invoiced"
-          value={financialRows.reduce((sum, row) => sum + row.total, 0)}
+          label="Outstanding"
+          value={figures.outstanding}
           money
+          invert
+          info="Money still to collect from customers or riders. Excludes marketplace payouts."
         />
-        <Metric label="Outstanding" value={outstanding} money invert />
-        <Metric label="Paid" value={paid} money />
+        <Metric
+          label="Receivables"
+          value={figures.receivables}
+          money
+          info="Outstanding payouts from marketplaces. Select Receivables in the status filter to see the invoices."
+        />
+        <Metric
+          label="Paid"
+          value={figures.paid}
+          money
+          info="Settled invoice value, including matched marketplace amounts before fees. Unsettled marketplace credit is only grouped under the Paid filter."
+        />
         <Metric
           label="Open / partial"
-          value={financialRows.filter((row) => row.paymentStatus !== "PAID").length}
+          value={figures.openCount}
+          info="Invoices with customer or rider money still due."
         />
       </div>
+      {!overview.rows && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {overview.error
+            ? "Overview unavailable. Showing local till records only."
+            : "Showing local till records while the overview loads."}
+          {overview.error && (
+            <button type="button" className="ml-2 underline" onClick={overview.refresh}>
+              Retry
+            </button>
+          )}
+        </p>
+      )}
+      {figures.unknownCount > 0 && (
+        <p role="status" className="mt-2 text-xs text-warning">
+          {figures.unknownCount} invoice(s) have incomplete balance evidence. Totals include known
+          amounts only.
+        </p>
+      )}
+      {overview.rows?.some((row) => row.currency !== currency) && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Overview shows {currency}; other currencies are not combined.
+        </p>
+      )}
       {notice && (
         <div
           role="status"
@@ -956,7 +1013,7 @@ function Invoices() {
         <p className="mt-3 text-xs text-muted-foreground">
           {server.hasMore
             ? periodDate
-              ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+              ? "This date exceeds the document retrieval limit. The invoice list may be incomplete."
               : "These are the newest records only. Pick a date to see the rest."
             : `All dates shows the last ${RECENT_DOCUMENT_DAYS} days of invoices. Pick a date to see older ones.`}
         </p>
@@ -980,7 +1037,7 @@ function Invoices() {
               {
                 label: "Status",
                 value: statusFilter,
-                options: ["Unpaid", "Paid", "Pending", "All"],
+                options: ["Unpaid", "Paid", "Receivables", "Pending", "All"],
                 selectedOption: statusFilter,
                 onOptionChange: (value) => setStatusFilter(value as typeof statusFilter),
                 onClear: () => setStatusFilter("All"),
@@ -1017,6 +1074,7 @@ function Invoices() {
               "Customer",
               { l: "Amount", r: true },
               { l: "Outstanding", r: true },
+              { l: "Receivable", r: true },
               "Status",
               "Settlement",
               ...(showSettleColumn ? ["Settle"] : []),
@@ -1047,7 +1105,10 @@ function Invoices() {
                 <TD className="num text-muted-foreground">{row.orderIds.join(", ")}</TD>
                 <TD>{row.customer}</TD>
                 <TD className="num text-right">{formatMoney(row.total)}</TD>
-                <TD className="num text-right font-semibold">{formatMoney(rowOutstanding(row))}</TD>
+                <TD className="num text-right font-semibold">
+                  {moneyOrUnknown(rowOutstanding(row))}
+                </TD>
+                <TD className="num text-right">{moneyOrUnknown(rowBalance(row)?.receivable)}</TD>
                 <TD>
                   <Status>{statusLabel(row)}</Status>
                 </TD>
@@ -1108,8 +1169,16 @@ function Invoices() {
                 </div>
                 <div className="text-right">
                   <span className="block text-muted-foreground">Outstanding</span>
-                  <span className="num font-bold">{formatMoney(rowOutstanding(row))}</span>
+                  <span className="num font-bold">{moneyOrUnknown(rowOutstanding(row))}</span>
                 </div>
+                {row.status === "PROVIDER_RECEIVABLE" && (
+                  <div className="col-span-2">
+                    <span className="block text-muted-foreground">Receivable</span>
+                    <span className="num font-semibold">
+                      {moneyOrUnknown(rowBalance(row)?.receivable)}
+                    </span>
+                  </div>
+                )}
                 <div className="col-span-2 min-w-0">
                   <span className="mb-1 block text-muted-foreground">Settlement</span>
                   <InvoiceSettlement presentation={settlementPresentation(row)} />

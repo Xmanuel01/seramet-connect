@@ -592,3 +592,11 @@ history beyond the working set, date/branch and paging. Verify representative
 Postgres query plans and latency for long date ranges before production rollout;
 SQLite acceptance is not production performance evidence. Roll back the code
 commit if necessary (no schema or data rollback). No production deploy authorized.
+
+## PRR-432-REFUNDS-AND-INVOICE-OVERVIEW, 2026-12-26
+
+- **Owner and issue:** Xmanuel01, [#432](https://github.com/Xmanuel01/seramet-connect/issues/432).
+- **Candidate:** accept confirmed receipt-linked non-cash collections for refund eligibility without treating bank matching as confirmation. Retain maker-checker approval, source and currency/branch checks, and reversal evidence. Invoice overview separates customer/rider due from unsettled provider receivables, with a Receivables filter; no ledger or schema mutation.
+- **Evidence:** refund eligibility, document list classification and aggregation, invoice query cache, and full-day M-Pesa refund/closing regression tests. The new full-day test checks that the cash drawer is unchanged by a non-cash refund.
+- **Gate:** exact candidate CI and owner-authorized promotion. No migration. Rollback is redeploying the prior Worker version; no live refund or accounting adjustment was executed.
+- **Live acceptance:** verify the reported M-Pesa receipt's confirmed source and remaining refund eligibility (do not pay a test refund in production), compare the day overview with actual customer/rider and provider balances, and check unchanged summary when switching status filters. Browser and live provider reversal unverified.

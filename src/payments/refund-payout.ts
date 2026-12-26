@@ -8,6 +8,7 @@ import { currentBusinessDate } from "@/payments/daily-closing";
 import { drawerForCashSale } from "@/payments/cash-drawer-selection";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
+import { refundCollectionSources } from "@/payments/refund-eligibility";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
 export type RefundPayoutInput = {
@@ -66,16 +67,11 @@ export function payOutRefund(
   if (reference && reference.length > 120) throw new Error("Refund reference is too long");
 
   const operations = next.paymentOperations!;
-  const originals = operations.transactions.filter(
-    (transaction) =>
-      transaction.tenantId === actor.tenantId &&
-      transaction.direction === "COLLECTION" &&
-      ["CONFIRMED", "MANUALLY_CONFIRMED"].includes(transaction.status) &&
-      transaction.paymentMethodId === method.id &&
-      operations.allocations.some(
-        (row) => row.paymentTransactionId === transaction.id && row.invoiceId === refund.invoiceId,
-      ),
+  const receipt = next.receipts.find(
+    (row) => row.id === refund.receiptId && row.invoiceId === refund.invoiceId,
   );
+  if (!receipt) throw new Error("The original refund receipt is unavailable");
+  const originals = refundCollectionSources(next, receipt, refund.method, currency);
   const refundable = (transactionId: string, amountMinor: number) =>
     amountMinor -
     sumMinor(
@@ -90,9 +86,15 @@ export function payOutRefund(
 
   let remaining = parseMajorAmount(refund.amount, currency);
   const pieces: { transactionId: string; amountMinor: number }[] = [];
-  for (const original of originals) {
+  for (const { transaction: original, allocatedMinor } of originals) {
     if (remaining <= 0) break;
-    const available = Math.max(0, refundable(original.id, original.amountMinor));
+    const available = Math.max(
+      0,
+      Math.min(
+        refundable(original.id, allocatedMinor),
+        refundable(original.id, original.amountMinor),
+      ),
+    );
     const amountMinor = Math.min(available, remaining);
     if (amountMinor <= 0) continue;
     pieces.push({ transactionId: original.id, amountMinor });
