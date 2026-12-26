@@ -42,6 +42,14 @@ export const standardRestaurantChart: readonly StandardAccount[] = [
     accountType: "LIABILITY",
   },
   { mappingKey: "TAX_PAYABLE", code: "2100", name: "Tax payable", accountType: "LIABILITY" },
+  // Delivery fees that belong to the rider are owed to them, not earned by the restaurant
+  // (see server/database/pos-invoice-ledger.ts). Without it such orders can't be invoiced.
+  {
+    mappingKey: "DELIVERY_PAYABLE",
+    code: "2300",
+    name: "Rider delivery payable",
+    accountType: "LIABILITY",
+  },
   {
     mappingKey: "OPENING_BALANCE",
     code: "3000",
