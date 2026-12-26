@@ -1,6 +1,5 @@
 import { plainStatus } from "@/lib/plain-status";
 import { useChannelNames } from "@/hooks/use-channel-names";
-import { paymentStatusLabel } from "@/lib/channel-names";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { createFileRoute } from "@tanstack/react-router";
@@ -13,7 +12,13 @@ import type { RichDocument } from "@/printing/documents";
 import { InvoiceSplitDialog } from "@/components/app/InvoiceSplitDialog";
 import { invoiceDisplayName } from "@/lib/invoice-split";
 import { AppOrderCollect } from "@/components/app/AppOrderCollect";
-import { appOrderBalance, appOrderBalanceLabel } from "@/payments/app-order-balance";
+import { appOrderBalance } from "@/payments/app-order-balance";
+import { InvoiceSettlement } from "@/components/app/InvoiceSettlement";
+import {
+  invoiceDisplayStatus,
+  marketplaceSettlementPresentation,
+  type InvoiceSettlementPresentation,
+} from "@/lib/invoice-settlement-display";
 import { permissions } from "@/platform/permissions";
 import { AlertTriangle, CheckCircle2, Download, FileText, Mail, MessageCircle } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
@@ -37,10 +42,8 @@ import { TransactionEngine, type BillingRecord } from "@/lib/transaction-engine"
 import { SerametPrintService } from "@/lib/seramet-print-service";
 import { billingDocumentToPrintOrder } from "@/lib/print-order-adapter";
 import {
-  createDeliveryLog,
   createInvoicePdfBlob,
   invoiceWhatsAppLink,
-  type DeliveryLogEntry,
   type InvoiceDeliveryRecord,
 } from "@/lib/document-delivery";
 import {
@@ -167,7 +170,6 @@ function InvoiceDeliveryActions({
 }
 
 function Invoices() {
-  const [deliveryLog, setDeliveryLog] = useState<DeliveryLogEntry[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [voidInvoice, setVoidInvoice] = useState<BillingRecord | null>(null);
   const [splitInvoice, setSplitInvoice] = useState<BillingRecord | null>(null);
@@ -229,7 +231,6 @@ function Invoices() {
     setSelectedIds([]);
     setVoidInvoice(null);
     setPrintPreview(null);
-    setDeliveryLog([]);
   }, [scope]);
   const currency = getConfigurationRepository().getTenant(activeTenantId).defaultCurrency;
   const { state, mutate, syncFromBackend } = useTransactionEngine();
@@ -397,10 +398,6 @@ function Invoices() {
     ) : null;
   };
 
-  const logDelivery = (entry: DeliveryLogEntry) => {
-    setDeliveryLog((current) => [entry, ...current].slice(0, 8));
-  };
-
   const selectedBills = activeRows.filter((row) => selectedIds.includes(row.id));
 
   const toggleInvoice = (invoiceId: string) => {
@@ -417,22 +414,39 @@ function Invoices() {
     const order = state.orders.find((row) => invoice.orderIds.includes(row.id));
     return nameOfChannel(order?.channel ?? appOrderBalance(state, invoice.id)?.providerId);
   };
-  const statusLabel = (invoice: BillingRecord) =>
-    invoice.status === "PROVIDER_RECEIVABLE"
-      ? paymentStatusLabel(invoice.status, appNameFor(invoice))
-      : invoice.status;
-  const settlementLabel = (invoice: BillingRecord) => {
+  const providerSettled = (invoice: BillingRecord) =>
+    state.marketplaceReceivables.find(
+      (row) => row.invoiceId === invoice.id && row.status !== "CANCELLED",
+    )?.status === "SETTLED";
+  const statusLabel = (invoice: BillingRecord) => {
+    if (invoice.status !== "PROVIDER_RECEIVABLE") return invoice.status;
+    return invoiceDisplayStatus(
+      invoice.status,
+      appOrderBalance(state, invoice.id),
+      providerSettled(invoice),
+    );
+  };
+  const settlementPresentation = (invoice: BillingRecord): InvoiceSettlementPresentation => {
     if (invoice.paymentStatus === "PROVIDER_RECEIVABLE") {
-      const balance = appOrderBalance(state, invoice.id);
-      const app = appNameFor(invoice) || "App";
-      return balance ? appOrderBalanceLabel(balance, app) : `${app} pays`;
+      return marketplaceSettlementPresentation(
+        appOrderBalance(state, invoice.id),
+        appNameFor(invoice) || "App",
+        providerSettled(invoice),
+      );
     }
-    if (invoice.status === "PENDING") return "Pending";
+    if (invoice.status === "PENDING") return { kind: "single", label: "Pending" };
     const methods = state.payments
       .filter((payment) => payment.invoiceId === invoice.id)
       .map((payment) => plainStatus(payment.method));
-    if (methods.length === 0) return invoice.paymentStatus === "PAID" ? "Settled" : "Not settled";
-    return Array.from(new Set(methods)).join(" + ");
+    return {
+      kind: "single",
+      label:
+        methods.length === 0
+          ? invoice.paymentStatus === "PAID"
+            ? "Settled"
+            : "Not settled"
+          : Array.from(new Set(methods)).join(" + "),
+    };
   };
 
   const downloadPdf = (invoice: BillingRecord) => {
@@ -444,7 +458,6 @@ function Invoices() {
     link.download = `${invoice.id}.pdf`;
     link.click();
     URL.revokeObjectURL(url);
-    logDelivery(createDeliveryLog(record, "PDF", "Downloaded"));
   };
 
   const openPrintTemplate = (
@@ -465,13 +478,6 @@ function Invoices() {
         content: job.content,
         ...(job.rich ? { rich: job.rich } : {}),
       });
-      logDelivery(
-        createDeliveryLog(
-          invoiceDeliveryRecord(invoice, invoiceZone(invoice)),
-          "PDF",
-          `Prepared ${job.template}`,
-        ),
-      );
     } catch (error) {
       setWarning(reportError(error, "Couldn't prepare this document for printing. Try again."));
     }
@@ -488,7 +494,6 @@ function Invoices() {
     }
     const record = invoiceDeliveryRecord(invoice, invoiceZone(invoice));
     window.open(invoiceWhatsAppLink(record), "_blank", "noopener,noreferrer");
-    logDelivery(createDeliveryLog(record, "WhatsApp", "Chat chosen in WhatsApp"));
   };
 
   const mergeFirstOpenBills = async () => {
@@ -1035,7 +1040,7 @@ function Invoices() {
                   <Status>{statusLabel(row)}</Status>
                 </TD>
                 <TD>
-                  <Status>{settlementLabel(row)}</Status>
+                  <InvoiceSettlement presentation={settlementPresentation(row)} />
                 </TD>
                 {showSettleColumn && (
                   <TD>
@@ -1083,7 +1088,6 @@ function Invoices() {
                     </span>
                   </span>
                 </div>
-                <Status>{settlementLabel(row)}</Status>
               </div>
               <div className="grid grid-cols-2 gap-3 text-[12px]">
                 <div>
@@ -1093,6 +1097,10 @@ function Invoices() {
                 <div className="text-right">
                   <span className="block text-muted-foreground">Outstanding</span>
                   <span className="num font-bold">{formatMoney(rowOutstanding(row))}</span>
+                </div>
+                <div className="col-span-2 min-w-0">
+                  <span className="mb-1 block text-muted-foreground">Settlement</span>
+                  <InvoiceSettlement presentation={settlementPresentation(row)} />
                 </div>
                 <div className="col-span-2 min-w-0">
                   <span className="block text-muted-foreground">Issued</span>
@@ -1126,54 +1134,6 @@ function Invoices() {
           {activeRows.length === 0 && (
             <div className="px-4 py-8 text-center text-[12px] text-muted-foreground">
               No invoices match the current filters.
-            </div>
-          )}
-        </div>
-      </Panel>
-      <Panel className="mt-4">
-        <PanelHead
-          title="Delivery log"
-          sub="PDFs, previews and WhatsApp chats opened from this screen since it was loaded"
-        />
-        <div className="hidden md:block">
-          <DataTable cols={["Invoice", "Channel", "Destination", "Created", "Status"]}>
-            {deliveryLog.map((entry) => (
-              <tr key={entry.id} className="hover:bg-secondary/50">
-                <TD className="font-semibold">{entry.invoiceId}</TD>
-                <TD>{entry.channel}</TD>
-                <TD className="text-muted-foreground">{entry.destination}</TD>
-                <TD className="text-muted-foreground">{entry.createdAt}</TD>
-                <TD>
-                  <Status>{entry.status}</Status>
-                </TD>
-              </tr>
-            ))}
-            {deliveryLog.length === 0 && (
-              <tr>
-                <TD className="text-muted-foreground" colSpan={5}>
-                  No invoice delivery actions yet.
-                </TD>
-              </tr>
-            )}
-          </DataTable>
-        </div>
-        <div className="divide-y divide-border border-t border-border md:hidden">
-          {deliveryLog.map((entry) => (
-            <article key={entry.id} className="space-y-2 px-4 py-3 text-[12px]">
-              <div className="flex items-center justify-between gap-3">
-                <span className="num font-bold">{entry.invoiceId}</span>
-                <Status>{entry.status}</Status>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-semibold">{entry.channel}</span>
-                <span className="text-right text-muted-foreground">{entry.createdAt}</span>
-              </div>
-              <div className="break-words text-muted-foreground">{entry.destination}</div>
-            </article>
-          ))}
-          {deliveryLog.length === 0 && (
-            <div className="px-4 py-6 text-[12px] text-muted-foreground">
-              No invoice delivery actions yet.
             </div>
           )}
         </div>

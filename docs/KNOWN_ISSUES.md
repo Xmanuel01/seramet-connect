@@ -702,3 +702,31 @@ negotiation/persistence regression tests, pending CI. Physical acceptance: save
 45, print a test receipt with a long product and verify neither side clips; select
 42–44 if the driver/printer has a smaller printable area. Verify old bridge fallback,
 duplicate receipt and settings save/reload before release. See PRR-424.
+
+### KI-422-invoice-settlement-display — 2026-12-26, medium, implementation in review
+
+Owner report and tracking: [#422](https://github.com/Xmanuel01/seramet-connect/issues/422).
+Inspected main `5e8c0632ea961edf6ffc9bdd6f1a3dba8bbc9fda`,
+`src/routes/invoices.tsx:422-437,1035-1039,1086-1107` and
+`src/components/app/ui.tsx` (status tones). Marketplace receivables were neutral,
+cash-due invoices had the same badge, and settlement text repeated the provider and
+amounts. This obscured collection priorities. The candidate uses a display-only status
+from the existing marketplace/custody balances, shows unconfirmed or missing evidence
+as pending, and renders a shared compact two-part settlement card on desktop and
+mobile. Paid is shown for a marketplace invoice only when its receivable is confirmed
+settled and neither leg remains due. Stored invoice payment status, status filters,
+outstanding totals, accounting, collection actions and permissions are unchanged;
+the legacy Paid/Unpaid filters still use the stored invoice status (not the display
+label), so filter parity for fully settled marketplace invoices is outside this UI task.
+Acceptance: verify provider-only, cash-only, split and partial/full collection, matched
+payout, missing balance, direct payment, and void; verify both responsive layouts and
+the status tone. The local Node probe of the exact presentation helper passed nine
+marketplace cases and seven ordinary statuses. The repository clone was unavailable
+in this session (TLS certificate-chain error); full lint, typecheck, Vitest, build,
+and visual checks are pending repository CI/staging review. See PRR-422.
+
+Owner follow-up on the same invoice screen (2026-12-26): remove the Delivery log
+panel and its page-local, eight-entry history from both layouts. The invoice
+preview, A4 PDF, email and WhatsApp actions remain. Server-side delivery and audit
+records are out of scope and untouched. The desktop/phone invoice browser test
+now checks that this panel is absent and all four actions remain visible.

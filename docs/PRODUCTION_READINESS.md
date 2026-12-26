@@ -513,3 +513,22 @@ retained in image mode, switch to text, reset, and restore the image mode before
 reverting. Verify original printer configuration before downgrading bridge/site.
 52 bridge tests and isolated 15-document probe passed, app CI and physical acceptance
 remain pending. Offline/local runtime receipt width remains unchanged.
+
+## PRR-422 — Invoice settlement presentation (2026-12-26, verification pending)
+
+Tracking [#422](https://github.com/Xmanuel01/seramet-connect/issues/422) / KI-422.
+Presentation-only candidate from main `5e8c0632ea961edf6ffc9bdd6f1a3dba8bbc9fda`;
+no schema, mutation, provider, or financial policy changes. The exact updated
+presentation helper passed a local Node assertion probe (nine marketplace scenarios
+and seven ordinary statuses). New Vitest cases cover the helper, server-mutation
+collection transitions, and rendered status/card markup. Full repository validation
+could not run in this workspace because a checkout and installed dependencies were
+unavailable (Git TLS certificate-chain failure). Require green exact-head CI and
+desktop/mobile browser acceptance on non-production fixture data, including cash due
+after partial collection, green receivable after collection, and paid only when
+settlement is confirmed. No production deployment or live financial tests authorized.
+
+Owner follow-up: the same candidate also removes only the transient Invoices
+Delivery log panel and its local state. Preserve all four invoice delivery actions
+and durable server-side audit records. Disposable desktop/phone E2E assertions
+are added; exact updated-head CI and browser acceptance remain required.
