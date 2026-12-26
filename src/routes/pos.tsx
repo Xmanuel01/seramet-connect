@@ -45,7 +45,13 @@ import { activeKitchenPrintBypass } from "@/lib/kitchen-print-bypass";
 import { permissions } from "@/platform/permissions";
 import { connectionPresentation, syncActivityLabel } from "@/lib/pos-sync-status";
 import { shouldHydratePosOrder } from "@/lib/transaction-refresh-coordinator";
-import { posDraftKey, readPosDraft, writePosDraft } from "@/lib/pos-draft";
+import {
+  posDraftKey,
+  readPosDeliveryContact,
+  readPosDraft,
+  writePosDeliveryContact,
+  writePosDraft,
+} from "@/lib/pos-draft";
 import { tracePos } from "@/lib/pos-lifecycle-trace";
 import { useCrmApi } from "@/crm/use-crm";
 import type { CustomerProfile } from "@/crm/types";
@@ -211,6 +217,12 @@ function POS() {
     currentUser.deviceId ?? "account",
   );
   const [recoveredDraft] = useState(() => readPosDraft(draftKey));
+  // Delivery details typed for this cart come back when staff return from another page.
+  const [recoveredContact] = useState(() => {
+    const contact = readPosDeliveryContact(draftKey);
+    return contact && contact.orderId === (recoveredDraft?.activeOrderId ?? null) ? contact : null;
+  });
+  const recoveredApp = recoveredDraft?.appDetails;
   const orderBaseline = useRef(recoveredDraft?.orderBaseline);
   const [baselineEpoch, setBaselineEpoch] = useState(0);
   const [recoverCustomerId, setRecoverCustomerId] = useState(recoveredDraft?.customerId ?? null);
@@ -284,17 +296,19 @@ function POS() {
     scope: string;
   } | null>(null);
   const [lines, setLines] = useState<Record<string, number>>(recoveredDraft?.lines ?? {});
-  const [recipientName, setRecipientName] = useState("");
-  const [deliveryAddress, setDeliveryAddress] = useState("");
-  const [deliveryPhone, setDeliveryPhone] = useState("");
-  const [doorNumber, setDoorNumber] = useState("");
-  const [deliveryCharge, setDeliveryCharge] = useState<DeliveryCharge>();
+  const [recipientName, setRecipientName] = useState(recoveredContact?.recipientName ?? "");
+  const [deliveryAddress, setDeliveryAddress] = useState(recoveredContact?.address ?? "");
+  const [deliveryPhone, setDeliveryPhone] = useState(recoveredContact?.phone ?? "");
+  const [doorNumber, setDoorNumber] = useState(recoveredContact?.doorNumber ?? "");
+  const [deliveryCharge, setDeliveryCharge] = useState<DeliveryCharge | undefined>(
+    recoveredApp?.deliveryCharge,
+  );
   const deliveryAmountInput = useRef<HTMLInputElement>(null);
   // A delivery-app order typed in by hand: the app's number and any part due on delivery.
-  const [appOrderNumber, setAppOrderNumber] = useState("");
-  const [dueOnDelivery, setDueOnDelivery] = useState("");
+  const [appOrderNumber, setAppOrderNumber] = useState(recoveredApp?.appOrderNumber ?? "");
+  const [dueOnDelivery, setDueOnDelivery] = useState(recoveredApp?.dueOnDelivery ?? "");
   // Scheduled app order: when the app's rider collects it (empty: cook now).
-  const [appReadyBy, setAppReadyBy] = useState("");
+  const [appReadyBy, setAppReadyBy] = useState(recoveredApp?.appReadyBy ?? "");
   const deliveryHydratedOrderRef = useRef<string | null>(null);
   const [printNotice, setPrintNotice] = useState(IDLE_PRINT_NOTICE);
   const [printNoticeType, setPrintNoticeType] = useState<"idle" | "success" | "warning">("idle");
@@ -355,8 +369,18 @@ function POS() {
       customerId: customerSelection?.customer?.id ?? recoverCustomerId,
       savedAt: Date.now(),
       ...(orderBaseline.current ? { orderBaseline: orderBaseline.current } : {}),
+      appDetails: {
+        appOrderNumber,
+        dueOnDelivery,
+        appReadyBy,
+        ...(deliveryCharge ? { deliveryCharge } : {}),
+      },
     });
   }, [
+    appOrderNumber,
+    dueOnDelivery,
+    appReadyBy,
+    deliveryCharge,
     draftKey,
     lines,
     itemNotes,
@@ -498,14 +522,36 @@ function POS() {
     if (activeOrder?.id !== activeOrderId) return;
     const key = `${activeTenantId}:${branchId}:${activeOrderId}`;
     if (deliveryHydratedOrderRef.current === key) return;
-    // Contact details come from the saved order, not the browser draft allowlist.
+    // Contact details come from the saved order, unless staff were part-way through changing
+    // this same order on another page visit: then what they typed comes back.
     deliveryHydratedOrderRef.current = key;
+    const kept = readPosDeliveryContact(draftKey);
+    if (kept && kept.orderId === activeOrderId) {
+      setRecipientName(kept.recipientName);
+      setDeliveryAddress(kept.address);
+      setDeliveryPhone(kept.phone);
+      setDoorNumber(kept.doorNumber);
+      setDeliveryCharge(
+        readPosDraft(draftKey)?.appDetails?.deliveryCharge ?? activeOrder.delivery?.charge,
+      );
+      return;
+    }
     setRecipientName(activeOrder.delivery?.recipientName ?? "");
     setDeliveryAddress(activeOrder.delivery?.address ?? "");
     setDeliveryPhone(activeOrder.delivery?.phone ?? "");
     setDoorNumber(activeOrder.delivery?.doorNumber ?? "");
     setDeliveryCharge(activeOrder.delivery?.charge);
-  }, [activeOrder, activeOrderId, activeTenantId, branchId]);
+  }, [activeOrder, activeOrderId, activeTenantId, branchId, draftKey]);
+  // Runs after the effect above, so switching orders never carries one order's details to another.
+  useEffect(() => {
+    writePosDeliveryContact(draftKey, {
+      orderId: activeOrderId,
+      recipientName,
+      address: deliveryAddress,
+      phone: deliveryPhone,
+      doorNumber,
+    });
+  }, [draftKey, activeOrderId, recipientName, deliveryAddress, deliveryPhone, doorNumber]);
   const selectedOrderUnavailable = Boolean(activeOrderId && !activeOrder);
   const mutateTransaction: typeof mutateBackendTransaction = async (
     action,
