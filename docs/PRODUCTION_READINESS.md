@@ -570,3 +570,25 @@ refresh, native font variation, legacy and disconnected bridge, fallback and no
 side effects from a preview. Verify the signed 3.10.0 Windows installer and the
 previous bridge compatibility before a protected deployment. No production changes
 or deployment authorized in this task.
+
+## PRR-430 — Marketplace invoice operational collection filters (2026-12-26, verification pending)
+
+Tracking [#430](https://github.com/Xmanuel01/seramet-connect/issues/430) /
+KI-430-INVOICE-COLLECTION-FILTER. Candidate from `fab89cc68964f3670808379bcb72a80af23dc18a`.
+No migrations or financial mutations; the list's Paid group includes marketplace
+credit only when no customer collection remains. Pending holds unknown evidence;
+some incomplete offline/local records are shown only in All until the server
+can classify them. Direct payments, payout reconciliation, reported financial
+balances, receipt eligibility, and permissions are not altered. Server
+filtering occurs before paging with branch/tenant scope, using current authoritative
+record tables and the existing portable JSON extraction function.
+Local validation: 25/25 tests across documents-api, app-order-collection, money-flow
+and use-document-list; typecheck and targeted ESLint passed. The current runtime
+source tree was reconstructed from the previously verified source and the merged
+#429 changes, with exact current changed test files; unrelated tests were not
+reconstructed. Require exact-head CI and disposable desktop/mobile acceptance for provider-only,
+split/partial/full collection, cash-only, missing evidence, direct payments,
+history beyond the working set, date/branch and paging. Verify representative
+Postgres query plans and latency for long date ranges before production rollout;
+SQLite acceptance is not production performance evidence. Roll back the code
+commit if necessary (no schema or data rollback). No production deploy authorized.

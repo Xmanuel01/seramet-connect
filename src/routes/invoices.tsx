@@ -14,6 +14,7 @@ import { AppOrderCollect } from "@/components/app/AppOrderCollect";
 import { appOrderBalance } from "@/payments/app-order-balance";
 import { InvoiceSettlement } from "@/components/app/InvoiceSettlement";
 import {
+  invoiceCollectionStatus,
   invoiceDisplayStatus,
   marketplaceSettlementPresentation,
   type InvoiceSettlementPresentation,
@@ -347,18 +348,20 @@ function Invoices() {
     status: statusFilter.toLowerCase() as InvoiceListStatus,
     today: businessToday,
   });
-  const rows = mergeDocuments(server.rows, state.bills).filter((bill) =>
+  const serverCollections = new Map(server.rows?.map((row) => [row.id, row.collectionStatus]));
+  const localInvoiceIds = new Set(state.bills.map((row) => row.id));
+  const collectionStatus = (row: BillingRecord) =>
+    (localInvoiceIds.has(row.id) ? invoiceCollectionStatus(row, state) : undefined) ??
+    serverCollections.get(row.id) ??
+    "other";
+  const rows = mergeDocuments<BillingRecord>(server.rows, state.bills).filter((bill) =>
     matchesBranch(bill.branchId ?? bill.branch),
   );
   const activeRows = rows
     .filter((row) => row.status !== "MERGED" && row.status !== "SPLIT")
     .filter((row) => !periodDate || invoiceDay(row) === periodDate)
     .filter((row) => {
-      if (statusFilter === "Paid") return row.paymentStatus === "PAID";
-      if (statusFilter === "Unpaid")
-        return row.paid < row.total && !["PENDING", "VOID"].includes(row.status);
-      if (statusFilter === "Pending") return row.status === "PENDING";
-      return true;
+      return statusFilter === "All" || collectionStatus(row) === statusFilter.toLowerCase();
     })
     .filter((row) => {
       const needle = search.trim().toLowerCase();

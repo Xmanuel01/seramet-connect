@@ -732,6 +732,27 @@ records are out of scope and untouched. The desktop/phone invoice browser test
 now checks that this panel is absent and all four actions remain visible.
 
 
+Owner follow-up [#430](https://github.com/Xmanuel01/seramet-connect/issues/430),
+2026-12-26 — `KI-430-INVOICE-COLLECTION-FILTER` (medium, candidate).
+On main `fab89cc68964f3670808379bcb72a80af23dc18a`, `src/routes/invoices.tsx:345-361`
+and `src/server/documents-api.ts:113-140` still grouped invoices by stored
+payment status/paid amount, so a confirmed marketplace credit appeared under Unpaid.
+The candidate aligns both operational filters: marketplace credit with no
+outstanding customer/courier collection belongs to Paid; split and cash-only
+invoices remain Unpaid during any remaining collection; unresolved or
+disputed evidence without a known remaining collection belongs to Pending.
+The server classifies using tenant/branch/date-scoped authoritative receivable
+and custody records before pagination (including terminal records outside the
+till working set); local complete evidence takes precedence for immediate and
+offline changes, and incomplete local evidence falls back to a server row.
+Voids appear only in All; ordinary direct payments remain governed by their actual
+status/amount. Invoice payment status, paid amount, outstanding, journals,
+provider reconciliation, receipts and collection actions are not changed.
+25 targeted document API, actual marketplace collection, ordinary accounting and
+document query tests passed; typecheck and targeted ESLint passed on the reconstructed
+current runtime source tree. See PRR-430; no production verification or deployment.
+
+
 ### KI-426-INVOICE-SUCCESS-NOTICE — 2026-12-26, low, candidate / browser acceptance pending
 
 Owner photo and request [#426](https://github.com/Xmanuel01/seramet-connect/issues/426): the green confirmed invoice
