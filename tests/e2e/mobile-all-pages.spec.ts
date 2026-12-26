@@ -19,10 +19,18 @@ async function overflowDetails(page: Page) {
   return page.evaluate(() => {
     const main = document.querySelector("main.seramet-mobile-main");
     if (!main) return [];
-    return [...main.querySelectorAll<HTMLElement>("*")]
+    // Overflow can be past the window or only past the main area's own width.
+    const limit = Math.min(innerWidth, main.getBoundingClientRect().left + main.clientWidth);
+    const sizes = {
+      tag: "SIZES",
+      classes: `page ${document.documentElement.scrollWidth}/${innerWidth} main ${main.scrollWidth}/${main.clientWidth}`,
+      width: 0,
+      right: 0,
+    };
+    const found = [...main.querySelectorAll<HTMLElement>("*")]
       .filter((element) => {
         const bounds = element.getBoundingClientRect();
-        if (bounds.width === 0 || bounds.right <= innerWidth + 1) return false;
+        if (bounds.width === 0 || bounds.right <= limit + 1) return false;
         // Deliberately scrollable tables/previews/navs are not page-level overflow.
         for (
           let parent = element.parentElement;
@@ -36,10 +44,11 @@ async function overflowDetails(page: Page) {
       .slice(0, 12)
       .map((element) => ({
         tag: element.tagName,
-        classes: element.getAttribute("class"),
+        classes: `${element.getAttribute("class") ?? ""} ${element.textContent?.slice(0, 40) ?? ""}`,
         width: Math.round(element.getBoundingClientRect().width),
         right: Math.round(element.getBoundingClientRect().right),
       }));
+    return [sizes, ...found];
   });
 }
 
