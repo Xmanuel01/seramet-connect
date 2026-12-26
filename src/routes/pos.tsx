@@ -1,3 +1,4 @@
+import { plainStatus } from "@/lib/plain-status";
 import { ServiceTimer } from "@/components/app/ServiceTimer";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { deliverySettings, type DeliveryCharge } from "@/delivery/delivery-charge";
@@ -28,6 +29,7 @@ import { branchLocalTimeToIso } from "@/orders/scheduled-orders";
 import {
   linkedOrderCustomer,
   resolvePosCustomer,
+  type PosCustomerIdentity,
   type PosCustomerSelection,
 } from "@/crm/pos-customer-link";
 import { Btn, Status } from "@/components/app/ui";
@@ -226,7 +228,7 @@ function POS() {
   const orderBaseline = useRef(recoveredDraft?.orderBaseline);
   const [baselineEpoch, setBaselineEpoch] = useState(0);
   const [recoverCustomerId, setRecoverCustomerId] = useState(recoveredDraft?.customerId ?? null);
-  const { request: customerRequest } = useCrmApi();
+  const { request: customerRequest, command: customerCommand } = useCrmApi();
   useEffect(() => {
     const id = lifetime.current;
     tracePos("POS_MOUNT", id);
@@ -330,6 +332,8 @@ function POS() {
       ) {
         return current;
       }
+      if (printNotice === ORDER_RECEIVED)
+        return { id: (current?.id ?? 0) + 1, kind, title: ORDER_RECEIVED };
       return {
         id: (current?.id ?? 0) + 1,
         kind,
@@ -569,6 +573,47 @@ function POS() {
     doorNumber,
   ]);
   const selectedOrderUnavailable = Boolean(activeOrderId && !activeOrder);
+  /** A picked customer fills in the delivery details staff haven't typed yet. */
+  const fillDeliveryFrom = (customer: PosCustomerIdentity) => {
+    if (channelLocked) return;
+    if (!recipientName.trim()) setRecipientName(customer.displayName);
+    if (customer.phone && !deliveryPhone.trim()) setDeliveryPhone(customer.phone);
+    const saved = customer.delivery;
+    if (!saved) return;
+    if (saved.address && !deliveryAddress.trim()) setDeliveryAddress(saved.address);
+    if (saved.doorNumber && !doorNumber.trim()) setDoorNumber(saved.doorNumber);
+    const settings = deliverySettings(selectedChannel);
+    if (
+      saved.deliveryAmountMinor !== undefined &&
+      !deliveryCharge &&
+      settings?.allowOrderAmount &&
+      !activeOrder?.externalSource
+    )
+      setDeliveryCharge({
+        source: "ORDER",
+        amountMinor: saved.deliveryAmountMinor,
+        beneficiary: settings.beneficiary,
+      });
+  };
+  /**
+   * Keeps a delivery customer's details once their order is placed, so the next order can be
+   * filled in from a search. Saved only with a phone or a picked customer; a failure (for
+   * example, no permission to manage customers) never affects the order.
+   */
+  const rememberDeliveryCustomer = () => {
+    const name = recipientName.trim() || linkedCustomer?.displayName || "";
+    const phone = deliveryPhone.trim();
+    if (!name || (!phone && !linkedCustomer)) return;
+    if (!deliveryAddress.trim() && !doorNumber.trim() && !phone) return;
+    void customerCommand("/api/seramet/crm/customers/delivery-details", {
+      ...(linkedCustomer ? { customerId: linkedCustomer.id } : {}),
+      displayName: name,
+      ...(phone ? { phone } : {}),
+      ...(deliveryAddress.trim() ? { address: deliveryAddress.trim() } : {}),
+      ...(doorNumber.trim() ? { doorNumber: doorNumber.trim() } : {}),
+      ...(deliveryCharge ? { deliveryAmountMinor: deliveryCharge.amountMinor } : {}),
+    }).catch(() => undefined);
+  };
   const mutateTransaction: typeof mutateBackendTransaction = async (
     action,
     payload,
@@ -752,11 +797,8 @@ function POS() {
     }
     const delivered = tracked.every((job) => ["Bridge accepted", "Displayed"].includes(job.status));
     if (delivered) {
-      setPrintNotice(
-        tracked.some((job) => job.status === "Displayed")
-          ? `${trackedPrint.label} accepted by the configured display/print routes. Physical output is not confirmed.`
-          : `${trackedPrint.label} accepted by the bridge. Physical output is not confirmed.`,
-      );
+      // The kitchen's printer or screen has the ticket: staff only need to know it got there.
+      setPrintNotice(ORDER_RECEIVED);
       setPrintNoticeType("success");
       return;
     }
@@ -990,7 +1032,7 @@ function POS() {
     tenant.defaultCurrency,
   );
   const orderContextLabel = activeOrder
-    ? `${activeOrder.status.replaceAll("_", " ")} - ${activeOrder.customer}`
+    ? `${plainStatus(activeOrder.status)} - ${activeOrder.customer}`
     : isOnlineSource
       ? `${selectedChannel?.displayName ?? "Online"} channel order`
       : selectedChannel?.channelType === "TAKEAWAY"
@@ -1568,6 +1610,8 @@ function POS() {
       try {
         const result = await queueKitchenTicketsForTable();
         if (!result) return;
+        // The order is accepted, whatever happens with its ticket.
+        rememberDeliveryCustomer();
         if ("bypassed" in result && result.bypassed) {
           clearCurrentOrder(IDLE_PRINT_NOTICE);
           showOrderIsland("saved", `${result.order.id} · printer bypass is on`);
@@ -1583,6 +1627,7 @@ function POS() {
         }
       } catch (error) {
         if (kitchenOrderAcceptedRef.current) {
+          rememberDeliveryCustomer();
           // Keep the authoritative saved outcome; a second warning notice would replace it.
           clearCurrentOrder(IDLE_PRINT_NOTICE);
           showOrderIsland("saved", "In Orders · notify the kitchen and check Printers");
@@ -1801,72 +1846,76 @@ function POS() {
           </div>
         </div>
 
-        {pendingPosCommand && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center gap-3 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm"
-          >
-            <div className="min-w-0 flex-1">
-              <strong>Previous order awaiting confirmation.</strong>{" "}
-              {recoveryMessage ||
-                "Retry only the identical cart, or check whether it was already saved."}
-            </div>
-            <button
-              type="button"
-              disabled={checkingCommand || orderActionBusy}
-              className="rounded-md border px-3 py-2 font-semibold"
-              onClick={async () => {
-                setCheckingCommand(true);
-                setConfirmedCommand(null);
-                try {
-                  const result = await checkPendingPosCommand();
-                  if (result.outcome === "COMMITTED" && "key" in result && result.key) {
-                    setConfirmedCommand(result.key);
-                    setRecoveryMessage(
-                      `Order ${result.orderId ?? "reference"} is already saved. Review Orders or Invoices; do not recreate it.`,
-                    );
-                  } else {
-                    setRecoveryMessage(
-                      "No committed record confirmed yet. Retry only the identical cart; ask a manager if it has changed.",
-                    );
-                  }
-                } catch (error) {
-                  setRecoveryMessage(
-                    cashierErrorMessage(error, "Unable to check the previous order."),
-                  );
-                } finally {
-                  setCheckingCommand(false);
-                }
-              }}
+        {/* Only when a save truly got no answer, never while an order is still sending. */}
+        {pendingPosCommand &&
+          !orderActionBusy &&
+          activeMutationCount === 0 &&
+          !offlineReplayInProgress && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-3 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm"
             >
-              Check previous order
-            </button>
-            {confirmedCommand === pendingPosCommand.key && (
+              <div className="min-w-0 flex-1">
+                <strong>Previous order awaiting confirmation.</strong>{" "}
+                {recoveryMessage ||
+                  "Retry only the identical cart, or check whether it was already saved."}
+              </div>
               <button
                 type="button"
                 disabled={checkingCommand || orderActionBusy}
-                className="rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground"
+                className="rounded-md border px-3 py-2 font-semibold"
                 onClick={async () => {
                   setCheckingCommand(true);
+                  setConfirmedCommand(null);
                   try {
-                    await acknowledgePendingPosCommand(pendingPosCommand.key);
-                    clearCurrentOrder("Previous order confirmed saved. Cart cleared.", "success");
-                    setRecoveryMessage("");
-                    setConfirmedCommand(null);
+                    const result = await checkPendingPosCommand();
+                    if (result.outcome === "COMMITTED" && "key" in result && result.key) {
+                      setConfirmedCommand(result.key);
+                      setRecoveryMessage(
+                        `Order ${result.orderId ?? "reference"} is already saved. Review Orders or Invoices; do not recreate it.`,
+                      );
+                    } else {
+                      setRecoveryMessage(
+                        "No committed record confirmed yet. Retry only the identical cart; ask a manager if it has changed.",
+                      );
+                    }
                   } catch (error) {
                     setRecoveryMessage(
-                      cashierErrorMessage(error, "Previous order still needs review."),
+                      cashierErrorMessage(error, "Unable to check the previous order."),
                     );
                   } finally {
                     setCheckingCommand(false);
                   }
                 }}
               >
-                Acknowledge saved order and clear cart
+                Check previous order
               </button>
-            )}
-          </div>
-        )}
+              {confirmedCommand === pendingPosCommand.key && (
+                <button
+                  type="button"
+                  disabled={checkingCommand || orderActionBusy}
+                  className="rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground"
+                  onClick={async () => {
+                    setCheckingCommand(true);
+                    try {
+                      await acknowledgePendingPosCommand(pendingPosCommand.key);
+                      clearCurrentOrder("Previous order confirmed saved. Cart cleared.", "success");
+                      setRecoveryMessage("");
+                      setConfirmedCommand(null);
+                    } catch (error) {
+                      setRecoveryMessage(
+                        cashierErrorMessage(error, "Previous order still needs review."),
+                      );
+                    } finally {
+                      setCheckingCommand(false);
+                    }
+                  }}
+                >
+                  Acknowledge saved order and clear cart
+                </button>
+              )}
+            </div>
+          )}
         {printBypass && (
           <div
             role="status"
@@ -2176,6 +2225,7 @@ function POS() {
                     orderId: activeOrder?.id ?? null,
                     customer,
                   });
+                  if (customer) fillDeliveryFrom(customer);
                 }}
               />
             </div>
@@ -2906,9 +2956,6 @@ function POS() {
                             transactionState.orders.find((order) => order.id === table.orderId)
                               ?.createdAt
                           }
-                          orders={transactionState.orders.filter(
-                            (order) => order.id === table.orderId,
-                          )}
                         />
                       </div>
                       <div className="mt-2.5 space-y-1 text-[12px] text-muted-foreground">
@@ -2934,7 +2981,7 @@ function POS() {
                           <div className="flex justify-between gap-2">
                             <span>Status</span>
                             <span className="font-semibold text-foreground">
-                              {table.orderStatus.replaceAll("_", " ")}
+                              {plainStatus(table.orderStatus)}
                             </span>
                           </div>
                         )}
@@ -3075,6 +3122,9 @@ function PosClock({ locale, timeZone }: { locale: string; timeZone: string }) {
 
 // Placeholder shown before any action; the notification pill stays hidden until there is news.
 const IDLE_PRINT_NOTICE = "Print routing is running in the background.";
+
+/** Shown alone once the kitchen printer or screen has the ticket. */
+const ORDER_RECEIVED = "Order received";
 
 const NO_PRINT_ROUTE = "Kitchen dispatch requires a configured printer/KDS route";
 

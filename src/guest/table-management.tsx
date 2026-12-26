@@ -224,7 +224,6 @@ export function TableManagement({
                   <ServiceTimer
                     openedAt={table.openedAt}
                     bookedAt={table.state === "Reserved" ? table.bookedAt : null}
-                    orders={table.orders}
                   />
                 </div>
               </button>
@@ -302,7 +301,6 @@ export function TableManagement({
                 <ServiceTimer
                   openedAt={table.openedAt}
                   bookedAt={table.state === "Reserved" ? table.bookedAt : null}
-                  orders={table.orders}
                 />
               </li>
             ))}

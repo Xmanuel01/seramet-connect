@@ -11,6 +11,8 @@ export interface OrderIslandNotice {
   id: number;
   kind: OrderIslandKind;
   detail?: string;
+  /** Replaces the kind's usual title, for a result that needs no detail ("Order received"). */
+  title?: string;
   /** Link the detail to Printers & Devices (printer and routing problems only). */
   linkToPrinters?: boolean;
 }
@@ -65,7 +67,7 @@ export function OrderIsland({
   }, [notice, onDismiss]);
 
   if (!notice) return null;
-  const { kind, detail, linkToPrinters } = notice;
+  const { kind, detail, title, linkToPrinters } = notice;
   const positive = kind === "placed" || kind === "success";
   const warning = kind === "saved" || kind === "warning" || kind === "uncertain";
   const Icon = positive
@@ -113,7 +115,7 @@ export function OrderIsland({
           )}
         >
           <span className="block whitespace-nowrap text-[14px] font-semibold leading-tight">
-            {TITLES[kind]}
+            {title ?? TITLES[kind]}
           </span>
           {detail ? (
             <span className="line-clamp-2 block max-w-[320px] whitespace-normal text-[11.5px] leading-tight text-white/65">
