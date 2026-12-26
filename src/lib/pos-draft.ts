@@ -86,7 +86,12 @@ export function writePosDraft(key: string, value: PosDraft) {
         customerId: value.customerId,
         savedAt: value.savedAt,
         ...(value.orderBaseline ? { orderBaseline: value.orderBaseline } : {}),
-        ...(value.appDetails
+        // Left out when empty, so a cart with no app details keeps its usual fields.
+        ...(value.appDetails &&
+        (value.appDetails.appOrderNumber ||
+          value.appDetails.dueOnDelivery ||
+          value.appDetails.appReadyBy ||
+          value.appDetails.deliveryCharge)
           ? {
               appDetails: {
                 appOrderNumber: value.appDetails.appOrderNumber,

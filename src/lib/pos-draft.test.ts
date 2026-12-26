@@ -109,6 +109,28 @@ describe("safe cashier draft recovery", () => {
     clearPosDrafts();
     expect(readPosDeliveryContact(key)).toBeNull();
   });
+  it("leaves empty app details out of the saved cart", () => {
+    const data: Record<string, string> = {};
+    vi.stubGlobal("sessionStorage", {
+      getItem: (name: string) => data[name] ?? null,
+      setItem: (name: string, value: string) => {
+        data[name] = value;
+      },
+    });
+    const key = posDraftKey("tenant", "branch", "cashier", "device");
+    writePosDraft(key, {
+      lines: {},
+      itemNotes: {},
+      kitchenNote: "",
+      activeOrderId: null,
+      selectedTableNo: null,
+      orderSource: "dine",
+      customerId: null,
+      savedAt: Date.now(),
+      appDetails: { appOrderNumber: "", dueOnDelivery: "", appReadyBy: "" },
+    });
+    expect(Object.keys(JSON.parse(data[key]!))).not.toContain("appDetails");
+  });
   it("drops malformed app details but keeps the rest of the cart", () => {
     const key = posDraftKey("tenant", "branch", "cashier", "device");
     vi.stubGlobal("sessionStorage", {
