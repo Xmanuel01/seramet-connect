@@ -570,8 +570,12 @@ test("text mode prints document titles large and the main invoice and receipt pa
     "                    SUBTOTAL      2,750.00",
     "GRAND TOTAL                   KES 2,850.00",
     "                 BALANCE DUE      2,850.00",
+    "Buy Goods Till: 4235484",
     "PAY WITH M-PESA",
     "Till No. 4235484",
+    "Amount: KES 2,850.00",
+    "Amount Paid: KES 2,850.00",
+    "Method: M-Pesa",
     "RECEIPT                           [ PAID ]",
   ].join("\n");
   const big = Buffer.from([29, 33, 0x11]);
@@ -606,13 +610,18 @@ test("text mode prints document titles large and the main invoice and receipt pa
     "   GRAND TOTAL",
     "   PAY WITH M-PESA",
     "BALANCE DUE",
+    // The till to pay and the amount print bold.
+    "   Buy Goods Till: 4235484",
+    "   Till No. 4235484",
+    "   Amount: KES 2,850.00",
+    "   Amount Paid: KES 2,850.00",
   ])
     assert.ok(
       bold(text) || bytes.includes(Buffer.concat([on, Buffer.from(`   ${" ".repeat(17)}${text}`)])),
       text,
     );
   assert.ok(bold("CUSTOMER:") && bold("TIME:"));
-  for (const text of ["Till No.", "SUBTOTAL"]) assert.ok(!bold(text) && !bold(`   ${text}`), text);
+  for (const text of ["Method:", "SUBTOTAL"]) assert.ok(!bold(text) && !bold(`   ${text}`), text);
   // With emphasis off, nothing is bold or large.
   const plain = encodeEscPos(content, { ...profile, paperWidth: "80mm", emphasis: false });
   assert.ok(!plain.includes(on) && !plain.includes(big));

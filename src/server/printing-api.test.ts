@@ -18,6 +18,7 @@ import { createEmptyTransactionState } from "@/lib/transaction-engine";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import { loadTenantConfigurationState } from "@/server/database/authoritative-configuration";
 import { validateRenderJob } from "../../printing-core/thermal-layout.mjs";
+import { prepareReceiptLogo } from "../../printing-core/receipt-logo.mjs";
 
 vi.mock("@/lib/seramet-auth", async (original) => ({
   ...(await original<object>()),
@@ -929,6 +930,8 @@ const logoRequest = (method: string, body?: unknown, query = "") =>
   });
 // 16 x 2 dots, solid top row.
 const sampleLogo = { width: 16, height: 2, data: Buffer.from([255, 255, 0, 0]).toString("base64") };
+/** The server sends the stored logo trimmed and sized for the paper (printing-core/receipt-logo). */
+const printed = (logo: typeof sampleLogo) => prepareReceiptLogo(logo, "80mm");
 
 it("saves company and branch receipt logos, prints the branch one on bills and receipts only", async () => {
   actor.permissions.push(permissions.settingsOrganisationManage);
@@ -960,7 +963,7 @@ it("saves company and branch receipt logos, prints the branch one on bills and r
         "base64url",
       ).toString("utf8"),
     );
-  expect((await authorize("RECEIPT")).logo).toEqual(sampleLogo);
+  expect((await authorize("RECEIPT")).logo).toEqual(printed(sampleLogo));
   expect((await authorize("FOOD_KOT")).logo).toBeUndefined();
   const branchLogo = { ...sampleLogo, data: Buffer.from([1, 2, 3, 4]).toString("base64") };
   await handlePrintingApi(
@@ -968,14 +971,14 @@ it("saves company and branch receipt logos, prints the branch one on bills and r
     env(),
     repository,
   );
-  expect((await authorize("BILL")).logo).toEqual(branchLogo);
+  expect((await authorize("BILL")).logo).toEqual(printed(branchLogo));
   const afterRemoval = await (await handlePrintingApi(
     logoRequest("DELETE", undefined, "?scope=BRANCH"),
     env(),
     repository,
   ))!.json();
   expect(afterRemoval.branch).toBeUndefined();
-  expect((await authorize("BILL")).logo).toEqual(sampleLogo);
+  expect((await authorize("BILL")).logo).toEqual(printed(sampleLogo));
   const audits = await db
     .prepare("SELECT action FROM audit_events WHERE tenant_id=? AND action LIKE 'RECEIPT_LOGO_%'")
     .bind(actor.tenantId)
@@ -1030,7 +1033,7 @@ it("prints the logo on typeset (image-mode) receipts for bridges that report RIC
     );
   const current = await authorize("RECEIPT", ["RICH_LOGO"]);
   expect(current.v).toBe(3);
-  expect(current.logo).toEqual(sampleLogo);
+  expect(current.logo).toEqual(printed(sampleLogo));
   // The signed envelope is one the bridge accepts and prints.
   expect(() => validateRenderJob(current)).not.toThrow();
   // Older bridges refuse a v3 logo, so they still get the receipt without it.
