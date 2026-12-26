@@ -17,7 +17,7 @@ const words: Record<string, string> = {
   PAID: "Paid",
   UNPAID: "Not paid",
   PENDING: "Waiting to confirm",
-  PROVIDER_RECEIVABLE: "App to pay",
+  PROVIDER_RECEIVABLE: "App receivable",
   CANCELLED: "Cancelled",
   REFUNDED: "Refunded",
   VOID: "Voided",
@@ -29,14 +29,27 @@ const words: Record<string, string> = {
   OUT_FOR_DELIVERY: "Out for delivery",
   DELIVERED: "Delivered",
   NEW: "New",
+  // Payment methods, shown where an invoice lists how it was paid.
+  CASH: "Cash",
+  CARD: "Card",
+  MPESA: "M-Pesa",
+  STK_PUSH: "M-Pesa prompt",
+  TILL: "M-Pesa till",
+  PAYBILL: "M-Pesa paybill",
+  POCHI: "Pochi la Biashara",
+  MOBILE_MONEY: "Mobile money",
+  BANK: "Bank",
+  BANK_TRANSFER: "Bank transfer",
+  GIFT_CARD: "Gift card",
 };
 
-const CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+// A code, also when a page already swapped its underscores for spaces ("SENT TO KITCHEN").
+const CODE = /^[A-Z][A-Z0-9]*(?:[_ ][A-Z0-9]+)*$/;
 
 /** Plain words for a status code; anything that isn't a code comes back unchanged. */
 export function plainStatus(value: string): string {
-  const trimmed = value.trim();
-  if (!CODE.test(trimmed)) return value;
+  if (!CODE.test(value.trim())) return value;
+  const trimmed = value.trim().replaceAll(" ", "_");
   const known = words[trimmed];
   if (known) return known;
   const spaced = trimmed.replaceAll("_", " ").toLowerCase();

@@ -1,7 +1,8 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { permissions } from "@/platform/permissions";
-import { ServiceTimer } from "@/components/app/ServiceTimer";
+import { useChannelNames } from "@/hooks/use-channel-names";
+import { paymentStatusLabel } from "@/lib/channel-names";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -102,10 +103,7 @@ function Orders() {
       .filter((day) => day.status === "CLOSED")
       .map((day) => `${day.branchId}:${day.businessDate}`),
   );
-  const showLiveTimer = (order: (typeof rows)[number]) => {
-    const date = orderBusinessDate(order, branchTimeZone, cutoffMinutes);
-    return date === currentBusinessDate && !closedDays.has(`${order.branchId ?? branchId}:${date}`);
-  };
+  const nameOfChannel = useChannelNames();
   const exportOrders = () => {
     const cell = (value: unknown) => {
       const text = String(value ?? "");
@@ -316,7 +314,7 @@ function Orders() {
                 <div className="min-w-0">
                   <div className="num text-[13px] font-bold">{order.id}</div>
                   <div className="truncate text-[12px] text-muted-foreground">
-                    {order.customer} - {order.channel}
+                    {order.customer} - {nameOfChannel(order.channel)}
                   </div>
                 </div>
                 <div className="num shrink-0 text-[14px] font-bold">{formatMoney(order.total)}</div>
@@ -341,25 +339,20 @@ function Orders() {
                 </div>
                 <div className="rounded-md bg-secondary/60 px-2 py-1.5">
                   <span className="text-muted-foreground">Source </span>
-                  <span className="font-semibold">{order.channel}</span>
+                  <span className="font-semibold">{nameOfChannel(order.channel)}</span>
                 </div>
                 <div className="rounded-md bg-secondary/60 px-2 py-1.5">
                   <span className="text-muted-foreground">Owner </span>
                   <span className="font-semibold">{order.cashier}</span>
                 </div>
                 <div className="rounded-md bg-secondary/60 px-2 py-1.5">
-                  <Status>{order.paymentStatus}</Status>
+                  <Status>
+                    {paymentStatusLabel(order.paymentStatus, nameOfChannel(order.channel))}
+                  </Status>
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <Status>{order.status}</Status>
-                {showLiveTimer(order) ? (
-                  <ServiceTimer orders={[order]} />
-                ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(order.status) ? (
-                  <span className="block text-[11px] text-muted-foreground">
-                    Unresolved · timer stopped
-                  </span>
-                ) : null}
                 <Btn onClick={() => setDetailsOrderId(order.id)}>Open</Btn>
               </div>
             </article>
@@ -424,24 +417,17 @@ function Orders() {
                     )}
                   </TD>
                   <TD className="font-medium">{order.customer}</TD>
-                  <TD className="text-muted-foreground">{order.channel}</TD>
+                  <TD className="text-muted-foreground">{nameOfChannel(order.channel)}</TD>
                   <TD className="text-muted-foreground">{order.cashier}</TD>
                   <TD className="num text-right">{orderQuantity(order)}</TD>
                   <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
                   <TD>
-                    <Status>{order.paymentStatus}</Status>
+                    <Status>
+                      {paymentStatusLabel(order.paymentStatus, nameOfChannel(order.channel))}
+                    </Status>
                   </TD>
                   <TD>
                     <Status>{order.status}</Status>
-                    {showLiveTimer(order) ? (
-                      <ServiceTimer orders={[order]} />
-                    ) : !["PAID", "CANCELLED", "REFUNDED", "SERVED", "READY"].includes(
-                        order.status,
-                      ) ? (
-                      <span className="block text-[11px] text-muted-foreground">
-                        Unresolved · timer stopped
-                      </span>
-                    ) : null}
                   </TD>
                   <TD className="text-right text-muted-foreground">
                     {order.cancellation ? "Reason given" : ""}
@@ -470,7 +456,12 @@ function Orders() {
             <div className="max-h-[60vh] space-y-3 overflow-y-auto text-[13px]">
               <div className="flex flex-wrap gap-2">
                 <Status>{detailsOrder.status}</Status>
-                <Status>{detailsOrder.paymentStatus}</Status>
+                <Status>
+                  {paymentStatusLabel(
+                    detailsOrder.paymentStatus,
+                    nameOfChannel(detailsOrder.channel),
+                  )}
+                </Status>
               </div>
               <dl className="grid grid-cols-2 gap-2">
                 <div>
