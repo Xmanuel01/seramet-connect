@@ -70,6 +70,7 @@ test("browser recovery restores only permitted cashier draft fields", async ({ c
       .map((key) => JSON.parse(sessionStorage.getItem(key)!)),
   );
   expect(data).toHaveLength(1);
+  // A delivery-app cart may also keep "appDetails" (order number, amounts); this cart has none.
   expect(Object.keys(data[0]).sort()).toEqual(
     [
       "activeOrderId",
