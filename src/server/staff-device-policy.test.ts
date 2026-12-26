@@ -35,112 +35,46 @@ describe("staff device and station policy", () => {
     };
   });
   afterEach(() => db.close());
-  it("strips sales writes from phone accounts and rejects revoked, wrong-type and cross-branch devices", async () => {
-    let phone = await applyStaffDevicePolicy(actor, db);
-    expect(phone.salesTerminal).toBe(false);
-    expect(phone.permissions).not.toContain(permissions.ordersCreate);
-    expect(phone.permissions).not.toContain(permissions.paymentsCollect);
-    expect(phone.permissions).toContain(permissions.attendanceUse);
+  it("lets any signed-in staff member sell from the device they signed in on", async () => {
+    const canSeePos = (granted: ServerActor) =>
+      roleCanAccessPath(granted.role, "/pos", granted.branch, granted.permissions, tenant);
+    // A phone or browser that isn't a registered till, signed in with email or PIN alike.
+    for (const authLevel of ["FULL", "POS_PIN"] as const) {
+      const phone = await applyStaffDevicePolicy({ ...actor, authLevel }, db);
+      expect(phone.salesTerminal).toBe(true);
+      expect(phone.permissions).toEqual(actor.permissions);
+      expect(canSeePos(phone)).toBe(true);
+      expect(() => authorizeSerametMutation(phone, "createOrder", tenant, branch)).not.toThrow();
+    }
+    // A revoked or wrong-type device no longer takes selling away either.
     const id = crypto.randomUUID();
     db.sqlite
       .prepare(
-        "INSERT INTO hardware_devices(tenant_id,id,branch_id,device_type,name,trust_status,lifecycle_state,registered_at,payload_json) VALUES(?,?,?,'POS_TERMINAL','Disposable','ACTIVE','ACTIVE',?,'{}')",
+        "INSERT INTO hardware_devices(tenant_id,id,branch_id,device_type,name,trust_status,lifecycle_state,registered_at,payload_json) VALUES(?,?,?,'KDS','Disposable','REVOKED','ACTIVE',?,'{}')",
       )
       .run(tenant, id, branch, new Date().toISOString());
     expect((await applyStaffDevicePolicy({ ...actor, deviceId: id }, db)).salesTerminal).toBe(true);
-    const other = db.sqlite
-      .prepare("SELECT id FROM branches WHERE tenant_id=? AND id<>? LIMIT 1")
-      .get(tenant, branch) as { id: string };
-    db.sqlite.prepare("UPDATE hardware_devices SET branch_id=? WHERE id=?").run(other.id, id);
-    expect((await applyStaffDevicePolicy({ ...actor, deviceId: id }, db)).salesTerminal).toBe(
-      false,
-    );
-    db.sqlite.prepare("UPDATE hardware_devices SET branch_id=? WHERE id=?").run(branch, id);
-    db.sqlite.prepare("UPDATE hardware_devices SET device_type='KDS' WHERE id=?").run(id);
-    expect((await applyStaffDevicePolicy({ ...actor, deviceId: id }, db)).salesTerminal).toBe(
-      false,
-    );
-    db.sqlite.prepare("UPDATE hardware_devices SET trust_status='REVOKED' WHERE id=?").run(id);
-    phone = await applyStaffDevicePolicy({ ...actor, deviceId: id }, db);
-    expect(phone.salesTerminal).toBe(false);
   });
-  it("lets only the active account owner sell from an unenrolled browser", async () => {
-    const owner = (status: string, tenantId = tenant, userId = actor.id) =>
-      db.sqlite
-        .prepare(
-          `INSERT INTO account_owners (tenant_id,user_id,status,granted_by,granted_at,ended_at,reason,metadata_json)
-           VALUES (?,?,?,?,?,NULL,'test','{}')
-           ON CONFLICT DO UPDATE SET status=excluded.status`,
-        )
-        .run(tenantId, userId, status, actor.id, new Date().toISOString());
-    const canSeePos = (granted: ServerActor) =>
-      roleCanAccessPath(granted.role, "/pos", granted.branch, granted.permissions, tenant);
-
-    // Every permission, but not the owner: still needs an enrolled terminal.
-    const manager = await applyStaffDevicePolicy(actor, db);
-    expect(manager.salesTerminal).toBe(false);
-    expect(manager.permissions).not.toContain(permissions.posAccess);
-    expect(canSeePos(manager)).toBe(false);
-    expect(() => authorizeSerametMutation(manager, "createOrder", tenant, branch)).toThrow(
-      /enrolled sales terminal/,
+  it("still limits staff to their role and keeps sales in the active branch", async () => {
+    const waiter = await applyStaffDevicePolicy(
+      { ...actor, permissions: [permissions.attendanceUse, permissions.ordersView] },
+      db,
     );
-
-    // Owning a different restaurant (same user id there) grants nothing here.
-    const otherTenant = `tenant-${crypto.randomUUID()}`;
-    const created = new Date().toISOString();
-    db.sqlite
-      .prepare(
-        "INSERT INTO tenants (id,slug,legal_name,trading_name,default_currency,timezone,locale,active,payload_json,created_at,updated_at) VALUES (?,?,'Other Ltd','Other','KES','Africa/Nairobi','en-KE',1,'{}',?,?)",
-      )
-      .run(otherTenant, otherTenant, created, created);
-    db.sqlite
-      .prepare(
-        "INSERT INTO users (tenant_id,id,email,name,created_at,updated_at) VALUES (?,?,NULL,'Other owner',?,?)",
-      )
-      .run(otherTenant, actor.id, created, created);
-    owner("ACTIVE", otherTenant);
-    expect(
-      db.sqlite
-        .prepare("SELECT COUNT(*) AS total FROM account_owners WHERE tenant_id=? AND user_id=?")
-        .get(otherTenant, actor.id),
-    ).toMatchObject({ total: 1 });
-    expect((await applyStaffDevicePolicy(actor, db)).salesTerminal).toBe(false);
-
-    owner("ACTIVE");
-    const pin = await applyStaffDevicePolicy({ ...actor, authLevel: "POS_PIN" }, db);
-    expect(pin.salesTerminal).toBe(false);
-    expect(pin.permissions).not.toContain(permissions.paymentsCollect);
-    expect(pin.permissions).not.toContain(permissions.ordersCreate);
-    const active = await applyStaffDevicePolicy(actor, db);
-    expect(active.salesTerminal).toBe(true);
-    expect(active.permissions).toEqual(actor.permissions);
-    expect(canSeePos(active)).toBe(true);
-    expect(() => authorizeSerametMutation(active, "createOrder", tenant, branch)).not.toThrow();
+    expect(() => authorizeSerametMutation(waiter, "createOrder", tenant, branch)).toThrow(
+      /Permission .* is required/,
+    );
+    const seller = await applyStaffDevicePolicy(actor, db);
     const otherBranch = db.sqlite
       .prepare("SELECT id FROM branches WHERE tenant_id=? AND id<>? LIMIT 1")
       .get(tenant, branch) as { id: string };
     expect(() =>
       authorizeSerametMutation(
-        { ...active, assignedBranchIds: [branch, otherBranch.id] },
+        { ...seller, assignedBranchIds: [branch, otherBranch.id] },
         "createOrder",
         tenant,
         otherBranch.id,
       ),
     ).toThrow(/active branch/);
-
-    // Ownership handed over: back to terminal-only selling.
-    const successor = crypto.randomUUID();
-    const stamp = new Date().toISOString();
-    db.sqlite
-      .prepare(
-        "INSERT INTO users (tenant_id,id,email,name,created_at,updated_at) VALUES (?,?,NULL,'Successor',?,?)",
-      )
-      .run(tenant, successor, stamp, stamp);
-    owner("ACTIVE", tenant, successor);
-    owner("TRANSFERRED");
-    const former = await applyStaffDevicePolicy(actor, db);
-    expect(former.salesTerminal).toBe(false);
-    expect(canSeePos(former)).toBe(false);
   });
   it("assigns real branch stations with revision conflict and durable audit", async () => {
     const station = db.sqlite

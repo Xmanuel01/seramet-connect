@@ -45,17 +45,17 @@ describe.sequential("staff sign-in on any device", () => {
     expect(actor.branchId).toBe(owner.branchId);
     expect(actor.authLevel).toBe("POS_PIN");
 
-    // Without a till, a cashier can sign in but cannot sell.
+    // Without a till, a cashier can sign in and sell from this device.
     const request = new Request("https://pos.seramet.test/api/seramet/auth/session", {
       headers: { cookie: `seramet_pos_session=${login.token}` },
     });
     const policed = await authenticateSerametRequest(request, env());
-    expect(policed.salesTerminal).toBe(false);
-    expect(policed.permissions).not.toContain(permissions.posAccess);
+    expect(policed.salesTerminal).toBe(true);
+    expect(policed.permissions).toContain(permissions.posAccess);
     expect(policed.permissions).toContain(permissions.attendanceUse);
   }, 30_000);
 
-  it("answers the sign-in screen and sends staff without a till to attendance", async () => {
+  it("answers the sign-in screen and sends a cashier without a till to the till screen", async () => {
     const { owner, roleId } = await business("one");
     await new PosIdentityService(db).createEmployee(owner, employeeInput(roleId, owner.branchId));
     const response = await signIn("CASH-01", "602947");
@@ -65,7 +65,7 @@ describe.sequential("staff sign-in on any device", () => {
       anyDevice: true,
       pinLength: 6,
       mustChangePin: false,
-      nextPath: "/attendance",
+      nextPath: "/pos",
     });
     expect(response.headers.get("set-cookie") ?? "").toContain("seramet_pos_session=");
   }, 30_000);

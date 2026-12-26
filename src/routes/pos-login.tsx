@@ -536,8 +536,7 @@ function ScreenMessage({
   );
 }
 
-const ANY_DEVICE_NOTE =
-  "This device isn't a till. You can still sign in with your email or employee code and PIN. Taking orders and payments needs the restaurant's till.";
+const ANY_DEVICE_NOTE = "Sign in with your email or employee code and PIN.";
 
 function deviceMessage(state: DeviceStartup["state"]) {
   if (state === "LOCKED") return "Device locked. Contact your administrator.";

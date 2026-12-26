@@ -74,6 +74,16 @@ KITCHEN ORDER / BAR ORDER print double size and centred, RECEIPT keeps
 "[ PAID ]" on the same line, and nothing wraps or clips. Existing printers saved
 with bold off must be switched on per printer by an administrator.
 
+## PRR-413-BRIDGE-3.8.0, 2026-12-25, open
+
+[PR #413](https://github.com/Xmanuel01/seramet-connect/pull/413) bumps the Windows print bridge to 3.8.0 (text-mode bold
+pay lines, KI-413-TEXT-MODE-BOLD-PAY-LINES). Merging to main triggers _Publish Windows Print Bridge_,
+which must succeed before the Printers page download and Update button work. The logo fix
+(KI-413-RECEIPT-LOGO-EDGES) is server-side and needs no bridge update. No migration. Rollback: revert
+the merge; an installed 3.8.0 bridge keeps printing with the previous site. Acceptance: release
+`print-bridge-v3.8.0` exists with its checksum, the Westlands cashier PC updates, and a printed bill
+shows the clean logo and the bold till, amount and grand total lines.
+
 ## PRR-406-BRIDGE-3.7.0, 2026-12-24, open
 
 Update 2026-12-24: merged as `f14a17b1`; Cloudflare build succeeded; `print-bridge-v3.7.0` published

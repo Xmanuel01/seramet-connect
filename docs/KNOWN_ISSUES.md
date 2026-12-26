@@ -1,5 +1,20 @@
 # Known issues and evidence
 
+## KI-413-RECEIPT-LOGO-EDGES: Receipt logo prints faint between two vertical lines
+
+- 2026-12-25, P2, fixed in [PR #413](https://github.com/Xmanuel01/seramet-connect/pull/413) (`4a9fb9e2`), not released; physical print at Westlands pending. Owner: printing.
+- Observed (owner photo, Westlands cashier printer, text mode, 80mm): the Mona Swahili logo prints small and faint with a vertical line down each side, on bills, receipts and invoices.
+- Cause (verified on the live branch logo, saved 2026-12-14): 218 x 200 dots with solid columns at x = 0 and x = 217 and the mark in one- and two-dot strokes, about 188 x 108 dots. `src/lib/receipt-logo.ts` (`processReceiptLogoFile`) scaled the picture onto a white canvas, so the outer pixels blended light; `hasDarkLogoBackground` read the perimeter and missed the dark background, and the later manual "Invert colours" (`invertPrintableLogo`) turned the rim into the two lines. Blank margins were scaled along with the mark.
+- Fix: `printing-core/receipt-logo.mjs` `prepareReceiptLogo` clears border lines, trims margins, scales and thickens the mark; `src/server/printing-api.ts` applies it to every logo it sends, so the stored logo needs no re-upload and every bridge version benefits. Upload now skips the rim, clears rim lines and crops before scaling.
+- Acceptance: a bill and a receipt from the Westlands cashier printer show the logo centred, without side lines, with the palm and lettering solid. A reverse-colour (mostly black) logo still prints as saved.
+
+## KI-413-TEXT-MODE-BOLD-PAY-LINES: Till, amount and totals not bold on text-mode slips
+
+- 2026-12-25, P3, fixed in [PR #413](https://github.com/Xmanuel01/seramet-connect/pull/413), needs Print Bridge 3.8.0 on each till PC. Owner: printing.
+- Observed: owner asked for the Buy Goods till, amount, grand total and invoice lines in bold. On text-mode printers the bridge chooses bold (`local-print-bridge/escpos-encoder.mjs` `isStrongText`). Bridge 3.5.0 bolded none of these; 3.6.0+ bolds GRAND TOTAL, INV # and prints INVOICE large. The owner photo shows KITCHEN ORDER at normal size, which suggests the Westlands cashier PC runs a bridge older than 3.6.0 (hypothesis: the installed version was not read).
+- Fix: 3.8.0 also bolds the pay-to line (Buy Goods Till, M-Pesa Paybill, Account, Pochi la Biashara), Till No., Amount and Amount Paid. Typeset documents use the bold pay style for the same lines.
+- Acceptance: after Update on the Printers page, the cashier PC reports 3.8.0 and a bill shows these lines bold.
+
 ## KI-402-CONCURRENT-INVOICE-TEST — timing-dependent invoice concurrency test
 
 - 2026-12-23, medium, open, [#402](https://github.com/Xmanuel01/seramet-connect/issues/402).

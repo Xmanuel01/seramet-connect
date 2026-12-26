@@ -57,12 +57,12 @@ function inkBands(b: RichBitmap) {
 const GOLDEN: Record<string, string> = {
   "kot-80mm": "7c78ce607aa06bd9",
   "bot-80mm": "6ceb97a37dee6d32",
-  "invoice-80mm": "c5df955c13ad55d0",
-  "receipt-80mm": "f00b879310730df3",
+  "invoice-80mm": "d0e198d440ee05c0",
+  "receipt-80mm": "baeeec154b2be752",
   "kot-58mm": "638fca36b69ec1bc",
   "bot-58mm": "e38ce4303e292fe8",
-  "invoice-58mm": "9939971fb0857605",
-  "receipt-58mm": "2409566f4374c834",
+  "invoice-58mm": "083ab860da9daa53",
+  "receipt-58mm": "801ac5b694615967",
 };
 
 describe("approved documents: visual regression", () => {

@@ -50,6 +50,7 @@ import {
   validateLogo,
   validateRenderJob,
 } from "../../printing-core/thermal-layout.mjs";
+import { prepareReceiptLogo } from "../../printing-core/receipt-logo.mjs";
 import {
   deleteReceiptLogoStatement,
   effectiveReceiptLogo,
@@ -1301,10 +1302,12 @@ export async function handlePrintingApi(
   // A typeset (v3) document draws the logo above its header. Bridges before
   // 3.6.0 refuse a v3 logo, so those still print the document without it.
   const logoFits = !typeset || input.bridgeFeatures?.includes("RICH_LOGO") === true;
-  let logo =
+  const storedLogo =
     logoFits && LOGO_DOCUMENT_TYPES.includes(logoKind)
       ? await effectiveReceiptLogo(db, actor.tenantId, actor.branchId)
       : undefined;
+  // Sized and cleaned for this paper here, so every installed bridge prints it the same.
+  let logo = storedLogo ? prepareReceiptLogo(storedLogo, printer.paperWidth) : undefined;
   try {
     document = hasRaster && !typeset ? buildThermalLayout(content, printer.paperWidth) : undefined;
     const renderJob = {

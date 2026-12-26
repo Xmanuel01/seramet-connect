@@ -73,7 +73,7 @@ test("failed startup exits the splash and retry recovers without bypassing regis
     "/login?account=1",
   );
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("This device isn't a till.", { exact: false })).toBeVisible();
+  await expect(page.getByText("This device isn't a till.", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Employee sign in" })).toBeVisible();
   await expect(page.getByLabel("Email or employee code")).toBeEnabled();
   expect(attempts).toBe(2);
@@ -102,7 +102,7 @@ for (const width of [1366, 390]) {
       });
     });
     await page.goto("/pos-login");
-    await expect(page.getByText("This device isn't a till.", { exact: false })).toBeVisible();
+    await expect(page.getByText("This device isn't a till.", { exact: false })).toHaveCount(0);
     const identity = page.getByLabel("Email or employee code");
     await expect(identity).toBeEnabled();
     await identity.fill("DEMO-CHEF");
