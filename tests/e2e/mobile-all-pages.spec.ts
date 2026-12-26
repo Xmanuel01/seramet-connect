@@ -19,11 +19,19 @@ async function overflowDetails(page: Page) {
   return page.evaluate(() => {
     const main = document.querySelector("main.seramet-mobile-main");
     if (!main) return [];
-    // Overflow can be past the window or only past the main area's own width.
-    const limit = Math.min(innerWidth, main.getBoundingClientRect().left + main.clientWidth);
+    // Overflow can be past the window, or only past the main area's content box: a grid or
+    // flex main counts its end padding in scrollWidth, so a child 2px into it still overflows.
+    const mainStyle = getComputedStyle(main);
+    const limit = Math.min(
+      innerWidth,
+      main.getBoundingClientRect().left +
+        main.clientLeft +
+        main.clientWidth -
+        parseFloat(mainStyle.paddingRight || "0"),
+    );
     const sizes = {
       tag: "SIZES",
-      classes: `page ${document.documentElement.scrollWidth}/${innerWidth} main ${main.scrollWidth}/${main.clientWidth}`,
+      classes: `page ${document.documentElement.scrollWidth}/${innerWidth} main ${main.scrollWidth}/${main.clientWidth} ${mainStyle.display} limit ${Math.round(limit)}`,
       width: 0,
       right: 0,
     };

@@ -310,7 +310,7 @@ function Orders() {
           {rows.map((order) => (
             <article
               key={order.id}
-              className="rounded-lg border border-border bg-card p-3 shadow-card"
+              className="min-w-0 rounded-lg border border-border bg-card p-3 shadow-card"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
