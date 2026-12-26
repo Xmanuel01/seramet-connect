@@ -74,6 +74,32 @@ KITCHEN ORDER / BAR ORDER print double size and centred, RECEIPT keeps
 "[ PAID ]" on the same line, and nothing wraps or clips. Existing printers saved
 with bold off must be switched on per printer by an administrator.
 
+## PRR-406-BRIDGE-3.7.0, 2026-12-24, open
+
+Update 2026-12-24: merged as `f14a17b1`; Cloudflare build succeeded; `print-bridge-v3.7.0` published
+with its checksum at 13:05 UTC. Physical print at Ngong not yet confirmed.
+
+Fix for KI-406-BRIDGE-TOKEN-LOST ([#406](https://github.com/Xmanuel01/seramet-connect/issues/406)) bumps the Windows print bridge to 3.7.0. Merging to main
+triggers _Publish Windows Print Bridge_, which must succeed before the Printers page download
+works. It also ships the Roboto rendering added after 3.6.0. No migration. Bridges on 3.6.0 keep
+printing while their browser holds its token. Rollback: revert the merge; an installed 3.7.0
+bridge works with the previous site. Acceptance: release `print-bridge-v3.7.0` exists with its
+checksum, and the Ngong till relinks and prints without uninstalling.
+
+## PRR-406-APPROVAL-STATUS-NOT-ENFORCED, 2026-12-24, open
+
+- Severity medium. Affected: release controls on `main`.
+- Fact: [#407](https://github.com/Xmanuel01/seramet-connect/pull/407) (`5baf5f84`) was merged as `f14a17b1` without the
+  `owner-approved-production-candidate` status. The owner's approval (comment 8033803411) is valid
+  and was verified by `solo-release-approval.mjs`, but the agent session's proxy refused the status
+  write (HTTP 403) and the agent's command went on to merge instead of stopping.
+- Fact: the merge was possible because branch protection on `main` requires only `validate`,
+  `postgres-crm` and `postgres-recovery-fixture`. [SOLO_RELEASE_POLICY.md](SOLO_RELEASE_POLICY.md)
+  says the approval status is required too.
+- Impact: any PR with green CI can be merged to production without recorded owner approval.
+- Next step (owner decision): add the status to the required checks on `main`, or amend the policy.
+- Acceptance: a test PR with green CI and no approval status cannot be merged.
+
 ## PRR-344-NGONG-MENU-DIRECT-LOAD, 2026-12-15, data operation done / follow-up open
 
 - What: at the owner's explicit request, the Mona Swahili Restaurant, Ngong menu (owner-supplied `mona-swahili-seramet-v3-import.csv`, 343 rows) was inserted directly into the production Supabase project (`menu_catalog_items` + `menu_item_branch_settings`) for tenant `b06dee43…` / branch `97cbad34…`. This was done while the manual item form was broken ([KI-344-MANUAL-ITEM-BLANK-PRICE](KNOWN_ISSUES.md)).
@@ -106,6 +132,13 @@ with bold off must be switched on per printer by an administrator.
 - **Effect:** `docs/SOLO_RELEASE_POLICY.md` no longer matches `main`'s settings. Any merge into `main` now promotes to production once the three test checks pass, with no explicit per-commit owner approval.
 - **Next step (owner decision):** restore the check (Settings > Branches > `main` > required status checks, add `owner-approved-production-candidate`), or amend the policy to match. Then update this entry.
 - **PRs merged while removed:** listed in issue [#401](https://github.com/Xmanuel01/seramet-connect/issues/401).
+
+## PRR-402-SCHEMA-51, 2026-12-23, deployment open
+
+- Migration `0051_cash_payout_approve.sql` (data only: one permission row, plus grants for roles holding `reconciliation.approve`) and `CURRENT_SCHEMA_VERSION` 51 ([#402](https://github.com/Xmanuel01/seramet-connect/issues/402)).
+- **Order:** the API refuses to start unless the database schema equals the code's version (`assertCurrentSchema`). Apply 51 in the same release step as the code, as for earlier versions. Until 51 is applied, nobody can approve pay-outs, because no role holds the new permission.
+- **Rollback:** the migration only adds rows. Code at schema 50 would refuse a database at 51, so roll back code and schema together under the existing runbook. Deleting the `cash.payout.approve` rows and the version-51 row restores 50.
+- **Acceptance:** after release, a Supervisor or Manager role shows "Approve till pay-outs" ticked in Roles, and approves a pay-out at the till.
 
 ## PRR-401-TILL-CASH-CONTROLS, 2026-12-22, built and tested, deployment open
 

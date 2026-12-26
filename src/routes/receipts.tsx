@@ -20,7 +20,7 @@ import { getConfigurationRepository } from "@/platform/repositories/configuratio
 import { recordBusinessDate } from "@/lib/pos-workflow";
 import { useBusinessToday } from "@/hooks/use-business-today";
 import { UserFacingError, reportError } from "@/lib/user-facing-error";
-import { mergeDocuments, useDocumentList } from "@/lib/use-document-list";
+import { mergeDocuments, RECENT_DOCUMENT_DAYS, useDocumentList } from "@/lib/use-document-list";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export const Route = createFileRoute("/receipts")({
@@ -104,7 +104,7 @@ function Receipts() {
   };
   // The chosen day comes straight from the server, so the list shows before the
   // till has loaded its full copy; the till's own receipts are merged in by id.
-  const server = useDocumentList("receipts", periodDate);
+  const server = useDocumentList("receipts", periodDate, { today: businessToday });
   const periodRows = mergeDocuments(server.rows, state.receipts)
     .filter((receipt) => matchesBranch(receipt.branchId ?? receipt.branch))
     .filter((receipt) => !periodDate || receiptBusinessDate(receipt) === periodDate);
@@ -268,8 +268,10 @@ function Receipts() {
       {(server.hasMore || !periodDate) && (
         <p className="mt-3 text-xs text-muted-foreground">
           {server.hasMore
-            ? "This date exceeds the document retrieval limit. Totals may be incomplete."
-            : "All dates shows currently loaded records. Select a date for server history."}
+            ? periodDate
+              ? "This date exceeds the document retrieval limit. Totals may be incomplete."
+              : "These are the newest records only. Pick a date to see the rest."
+            : `All dates shows the last ${RECENT_DOCUMENT_DAYS} days of receipts. Pick a date to see older ones.`}
         </p>
       )}
       {(printNotice || configurationError) && (

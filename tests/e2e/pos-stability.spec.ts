@@ -231,3 +231,23 @@ test("confirmed revocation denies access while refresh-service failure does not 
     ),
   ).toBe(false);
 });
+
+test("losing the internet keeps the cashier on the POS and asks before a refresh", async ({
+  context,
+  page,
+}) => {
+  await openCashier(context, page);
+  await context.setOffline(true);
+  await expect(page.getByLabel("Connection: Offline")).toBeVisible();
+  await expect(page).toHaveURL(/\/pos$/);
+  let asked = "";
+  page.once("dialog", (dialog) => {
+    asked = dialog.type();
+    void dialog.dismiss();
+  });
+  await page.evaluate(() => window.setTimeout(() => window.location.reload(), 0));
+  await expect.poll(() => asked).toBe("beforeunload");
+  await expect(page.getByPlaceholder("Item note")).toHaveValue("No onion - preserve cashier work");
+  await context.setOffline(false);
+  await expect(page.getByLabel("Connection: Online")).toBeVisible({ timeout: 45_000 });
+});

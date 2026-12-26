@@ -120,6 +120,28 @@ test("a paired bridge re-pairs only with its current token", async (t) => {
   assert.equal(running.config.bridgeId, second.bridgeId);
 });
 
+test("a browser that lost its token links again with the same Seramet enrollment", async (t) => {
+  // Regression 2026-12-24: the bridge answered "paired" while refusing every print, and the
+  // only way back was uninstalling it.
+  const { call, pair, running } = await service(t);
+  const first = enrollment();
+  assert.equal((await pair(first)).status, 200);
+  const relinked = enrollment({ signingKey: first.signingKey });
+  assert.equal((await pair(relinked)).status, 200);
+  const printers = (token) => call("/printers", { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal((await printers(relinked.token)).status, 200);
+  assert.equal((await printers(first.token)).status, 401);
+  // Another key, branch, restaurant or bridge identity still needs the current token.
+  for (const other of [
+    { signingKey: randomBytes(32).toString("hex") },
+    { branchId: "other-branch" },
+    { tenantId: "other-tenant" },
+    { bridgeId: "other-desk-pc-9c1d" },
+  ])
+    assert.equal((await pair(enrollment({ signingKey: first.signingKey, ...other }))).status, 409);
+  assert.equal(running.config.token, relinked.token);
+});
+
 test("the stored pairing is used again after a restart", async (t) => {
   const { pair, running, start } = await service(t);
   const first = enrollment();

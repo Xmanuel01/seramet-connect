@@ -311,6 +311,10 @@ const bridgeFeatureCache = new Map<string, { features: string[]; at: number }>()
  * does not ask. No answer means no optional features: the server then sends
  * only what every bridge accepts.
  */
+const bridgeNotLinkedMessage =
+  "Not printed. This browser isn't linked to the print bridge on this computer. " +
+  "On the Printers page, choose Reconnect this PC.";
+
 async function installedBridgeFeatures(endpoint: string): Promise<string[]> {
   const cached = bridgeFeatureCache.get(endpoint);
   if (cached && Date.now() - cached.at < 60000) return cached.features;
@@ -932,6 +936,8 @@ export const SerametLocalPrintBridge = {
     ) {
       throw new Error("Only an enrolled loopback print bridge is supported");
     }
+    // Without the bridge's token every job is refused, so don't ask the server to approve one.
+    if (token.length < 32) return { accepted: false, message: bridgeNotLinkedMessage };
     const accessToken = getSerametAccessToken();
     const bridgeFeatures = await installedBridgeFeatures(endpoint);
     const authorized = await authenticatedFetch("/api/seramet/printing/authorize", {
@@ -980,6 +986,7 @@ export const SerametLocalPrintBridge = {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify(submission),
       });
+      if (response.status === 401) return { accepted: false, message: bridgeNotLinkedMessage };
       if (!response.ok)
         return {
           accepted: false,

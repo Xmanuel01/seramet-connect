@@ -83,7 +83,14 @@ export const roleTemplates: readonly RoleTemplate[] = [
         integrations: "USE",
         branches: "USE",
       },
-      ["cancel-orders", "cancel-invoices", "reprint", "refunds", "approve-adjustments"],
+      [
+        "cancel-orders",
+        "cancel-invoices",
+        "reprint",
+        "refunds",
+        "approve-adjustments",
+        "approve-payouts",
+      ],
     ),
   },
   ...Object.entries(staffRolePresets).map(([key, preset]) => ({

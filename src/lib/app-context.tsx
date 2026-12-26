@@ -425,6 +425,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [bootstrap.status, revalidate]);
 
+  // Without internet the app cannot start again on most tills, so a refresh or an accidental
+  // close would lock the cashier out. Ask first; online, leaving is untouched.
+  useEffect(() => {
+    if (bootstrap.status !== "AUTHENTICATED") return;
+    const confirmLeaving = (event: BeforeUnloadEvent) => {
+      if (!navigator.onLine) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", confirmLeaving);
+    return () => window.removeEventListener("beforeunload", confirmLeaving);
+  }, [bootstrap.status]);
+
   if (bootstrap.status === "LOADING") {
     return <StartupScreen />;
   }

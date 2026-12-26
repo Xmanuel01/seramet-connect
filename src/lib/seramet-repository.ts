@@ -1,3 +1,4 @@
+import { clearTable } from "@/lib/clear-table";
 import { payOutRefund } from "@/payments/refund-payout";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { custodyObligationForOrder, resolveDeliveryFulfilment } from "@/delivery/delivery-model";
@@ -876,6 +877,8 @@ export function applyServerMutation(
         input["splits"] as Parameters<typeof TransactionEngine.splitBill>[2],
         actor.name,
       );
+    case "clearTable":
+      return clearTable(state, input as Parameters<typeof clearTable>[1], actor);
     case "voidOrder":
       return voidOrder(state, input as Parameters<typeof voidOrder>[1], actor);
     case "cancelOrder": {
@@ -1740,7 +1743,7 @@ export function applyServerMutation(
             d.tenantId === actor.tenantId,
         )
       )
-        throw new Error("Supervisor variance approval is required in the active branch");
+        throw new Error("Approving a cash difference needs the right permission in this branch");
       return paymentOrchestrator.approveDrawerVariance(state, {
         ...requested,
         approvedBy: actor.id,
