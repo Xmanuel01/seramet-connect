@@ -29,6 +29,7 @@ import { branchLocalTimeToIso } from "@/orders/scheduled-orders";
 import {
   linkedOrderCustomer,
   resolvePosCustomer,
+  type PosCustomerIdentity,
   type PosCustomerSelection,
 } from "@/crm/pos-customer-link";
 import { Btn, Status } from "@/components/app/ui";
@@ -227,7 +228,7 @@ function POS() {
   const orderBaseline = useRef(recoveredDraft?.orderBaseline);
   const [baselineEpoch, setBaselineEpoch] = useState(0);
   const [recoverCustomerId, setRecoverCustomerId] = useState(recoveredDraft?.customerId ?? null);
-  const { request: customerRequest } = useCrmApi();
+  const { request: customerRequest, command: customerCommand } = useCrmApi();
   useEffect(() => {
     const id = lifetime.current;
     tracePos("POS_MOUNT", id);
@@ -572,6 +573,47 @@ function POS() {
     doorNumber,
   ]);
   const selectedOrderUnavailable = Boolean(activeOrderId && !activeOrder);
+  /** A picked customer fills in the delivery details staff haven't typed yet. */
+  const fillDeliveryFrom = (customer: PosCustomerIdentity) => {
+    if (channelLocked) return;
+    if (!recipientName.trim()) setRecipientName(customer.displayName);
+    if (customer.phone && !deliveryPhone.trim()) setDeliveryPhone(customer.phone);
+    const saved = customer.delivery;
+    if (!saved) return;
+    if (saved.address && !deliveryAddress.trim()) setDeliveryAddress(saved.address);
+    if (saved.doorNumber && !doorNumber.trim()) setDoorNumber(saved.doorNumber);
+    const settings = deliverySettings(selectedChannel);
+    if (
+      saved.deliveryAmountMinor !== undefined &&
+      !deliveryCharge &&
+      settings?.allowOrderAmount &&
+      !activeOrder?.externalSource
+    )
+      setDeliveryCharge({
+        source: "ORDER",
+        amountMinor: saved.deliveryAmountMinor,
+        beneficiary: settings.beneficiary,
+      });
+  };
+  /**
+   * Keeps a delivery customer's details once their order is placed, so the next order can be
+   * filled in from a search. Saved only with a phone or a picked customer; a failure (for
+   * example, no permission to manage customers) never affects the order.
+   */
+  const rememberDeliveryCustomer = () => {
+    const name = recipientName.trim() || linkedCustomer?.displayName || "";
+    const phone = deliveryPhone.trim();
+    if (!name || (!phone && !linkedCustomer)) return;
+    if (!deliveryAddress.trim() && !doorNumber.trim() && !phone) return;
+    void customerCommand("/api/seramet/crm/customers/delivery-details", {
+      ...(linkedCustomer ? { customerId: linkedCustomer.id } : {}),
+      displayName: name,
+      ...(phone ? { phone } : {}),
+      ...(deliveryAddress.trim() ? { address: deliveryAddress.trim() } : {}),
+      ...(doorNumber.trim() ? { doorNumber: doorNumber.trim() } : {}),
+      ...(deliveryCharge ? { deliveryAmountMinor: deliveryCharge.amountMinor } : {}),
+    }).catch(() => undefined);
+  };
   const mutateTransaction: typeof mutateBackendTransaction = async (
     action,
     payload,
@@ -965,6 +1007,20 @@ function POS() {
     subtotalMinor + taxTotals.added + serviceTotals.added + deliveryAmountMinor,
     tenant.defaultCurrency,
   );
+  const typedDue = Number(dueOnDelivery.trim() || 0);
+  // Apps often ask for more cash than the order's total; the difference is the restaurant's.
+  const appExtraAmount = (() => {
+    if (!Number.isFinite(typedDue) || typedDue <= total) return 0;
+    try {
+      return majorFromMinor(
+        parseMajorAmount(typedDue, tenant.defaultCurrency) -
+          parseMajorAmount(total, tenant.defaultCurrency),
+        tenant.defaultCurrency,
+      );
+    } catch {
+      return 0;
+    }
+  })();
   const predictedNextOrderId = () => nextTransactionRecordId("ORD", transactionState.orders);
   const predictedNextInvoiceId = () => nextTransactionRecordId("INV", transactionState.bills);
   const predictedNextReceiptId = () => nextTransactionRecordId("RCP", transactionState.receipts);
@@ -1264,8 +1320,8 @@ function POS() {
       const due = dueOnDelivery.trim() ? Number(dueOnDelivery) : 0;
       if (!appOrderNumber.trim())
         throw new Error(`Enter the ${selectedChannel?.displayName} order number first.`);
-      if (!Number.isFinite(due) || due < 0 || due > total)
-        throw new Error("The amount due on delivery must be between 0 and the order total.");
+      if (!Number.isFinite(due) || due < 0)
+        throw new Error("The amount due on delivery must be zero or more.");
       // Typed in the branch's time, whatever time zone this device is set to.
       const readyBy = appReadyBy
         ? new Date(branchLocalTimeToIso(appReadyBy, clockTimeZone))
@@ -1554,6 +1610,8 @@ function POS() {
       try {
         const result = await queueKitchenTicketsForTable();
         if (!result) return;
+        // The order is accepted, whatever happens with its ticket.
+        rememberDeliveryCustomer();
         if ("bypassed" in result && result.bypassed) {
           clearCurrentOrder(IDLE_PRINT_NOTICE);
           showOrderIsland("saved", `${result.order.id} · printer bypass is on`);
@@ -1569,6 +1627,7 @@ function POS() {
         }
       } catch (error) {
         if (kitchenOrderAcceptedRef.current) {
+          rememberDeliveryCustomer();
           // Keep the authoritative saved outcome; a second warning notice would replace it.
           clearCurrentOrder(IDLE_PRINT_NOTICE);
           showOrderIsland("saved", "In Orders · notify the kitchen and check Printers");
@@ -2166,6 +2225,7 @@ function POS() {
                     orderId: activeOrder?.id ?? null,
                     customer,
                   });
+                  if (customer) fillDeliveryFrom(customer);
                 }}
               />
             </div>
@@ -2273,7 +2333,9 @@ function POS() {
                   />
                 </label>
                 <p className="text-[11px] text-muted-foreground sm:col-span-2">
-                  The app pays the rest. Anything due on delivery is collected on Invoices.
+                  {appExtraAmount > 0
+                    ? `${formatMoney(appExtraAmount, tenant.defaultCurrency)} more than the order. It's added to the invoice as ${selectedChannel?.displayName ?? "app"} extra.`
+                    : "The app pays the rest. Anything due on delivery is collected on Invoices."}
                 </p>
               </div>
             )}

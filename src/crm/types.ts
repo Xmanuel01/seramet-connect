@@ -32,6 +32,14 @@ export type CustomerSummary = {
   loyaltyPoints: number;
   tierName?: string;
   quality: DataQuality;
+  /** Delivery details kept from the customer's last delivery order, to fill the next one in. */
+  delivery?: CustomerDeliveryDetails;
+};
+
+export type CustomerDeliveryDetails = {
+  address?: string;
+  doorNumber?: string;
+  deliveryAmountMinor?: number;
 };
 
 export type CustomerProfile = CustomerSummary & {

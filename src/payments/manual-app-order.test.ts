@@ -82,10 +82,43 @@ describe("a delivery-app order typed into the POS", () => {
     expect(() => send({ externalOrderId: "g-1003" }, first)).toThrow(/already ORD-/);
   });
 
-  it("refuses more due on delivery than the order total", () => {
-    expect(() => send({ externalOrderId: "G-1004", dueOnDeliveryMinor: 95_001 })).toThrow(
-      /more than the order total/,
+  it("records cash due above the order total as the app's extra, owed to nobody", () => {
+    const next = send({ externalOrderId: "G-1004", dueOnDeliveryMinor: 104_000 });
+    const order = next.orders[0]!;
+    expect(order.total).toBe(1040);
+    expect(order.lines.at(-1)).toMatchObject({
+      name: "Glovo extra",
+      unitPrice: 90,
+      quantity: 1,
+      productionStation: "NONE",
+    });
+    expect(order.lines.at(-1)!.productId).toBeUndefined();
+    expect(order.financialComponents).toMatchObject({
+      netSalesMinor: 104_000,
+      totalMinor: 104_000,
+    });
+    expect(order.externalSource?.collectionMode).toBe("CASH_DUE");
+    expect(next.bills[0]!.total).toBe(1040);
+    expect(appOrderBalance(next, next.bills[0]!.id)).toMatchObject({
+      appOwes: 0,
+      toCollect: 1040,
+    });
+    const collected = applyServerMutation(
+      next,
+      "recordDirectCompanyCollection",
+      {
+        input: {
+          obligationId: order.externalSource!.custodyObligationId,
+          amountMinor: 104_000,
+          paymentMethodId: "payment-demo-cash",
+        },
+      },
+      cashier(),
     );
+    expect(appOrderBalance(collected, collected.bills[0]!.id)).toMatchObject({
+      appOwes: 0,
+      toCollect: 0,
+    });
   });
 
   it("is not billed again at the till", () => {

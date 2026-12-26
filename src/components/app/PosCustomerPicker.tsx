@@ -83,11 +83,20 @@ export function PosCustomerPicker({
     return () => controller.abort();
   }, [branchId, canSearch, disabled, open, request, scope, searchRevision, submitted]);
 
-  const choose = (customer: { id: string; customerCode: string; displayName: string }) => {
+  const choose = (customer: {
+    id: string;
+    customerCode: string;
+    displayName: string;
+    phone?: string;
+    delivery?: CustomerSummary["delivery"];
+  }) => {
     onSelect({
       id: customer.id,
       customerCode: customer.customerCode,
       displayName: customer.displayName,
+      // A masked phone ("07*****123") is never copied into an order.
+      ...(customer.phone && !customer.phone.includes("*") ? { phone: customer.phone } : {}),
+      ...(customer.delivery ? { delivery: customer.delivery } : {}),
     });
     setOpen(false);
     setQuery("");

@@ -17,6 +17,7 @@ import {
   campaignSchema,
   consentSchema,
   customerCreateSchema,
+  customerDeliveryDetailsSchema,
   customerImportPreviewSchema,
   feedbackResolveSchema,
   feedbackSchema,
@@ -232,6 +233,17 @@ export async function handleCrmApi(request: Request, env: SerametEnv): Promise<R
             cursor: optionalQuery(url, "cursor"),
             limit,
           }),
+        )),
+      });
+    }
+    if (
+      url.pathname === "/api/seramet/crm/customers/delivery-details" &&
+      request.method === "POST"
+    ) {
+      return json({
+        ok: true,
+        ...(await crm.saveDeliveryDetails(
+          omitUndefined(await parse(request, customerDeliveryDetailsSchema)),
         )),
       });
     }
