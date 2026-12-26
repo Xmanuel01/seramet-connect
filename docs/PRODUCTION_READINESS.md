@@ -494,3 +494,8 @@ unavailable (Git TLS certificate-chain failure). Require green exact-head CI and
 desktop/mobile browser acceptance on non-production fixture data, including cash due
 after partial collection, green receivable after collection, and paid only when
 settlement is confirmed. No production deployment or live financial tests authorized.
+
+Owner follow-up: the same candidate also removes only the transient Invoices
+Delivery log panel and its local state. Preserve all four invoice delivery actions
+and durable server-side audit records. Disposable desktop/phone E2E assertions
+are added; exact updated-head CI and browser acceptance remain required.

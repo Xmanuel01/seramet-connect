@@ -42,10 +42,8 @@ import { TransactionEngine, type BillingRecord } from "@/lib/transaction-engine"
 import { SerametPrintService } from "@/lib/seramet-print-service";
 import { billingDocumentToPrintOrder } from "@/lib/print-order-adapter";
 import {
-  createDeliveryLog,
   createInvoicePdfBlob,
   invoiceWhatsAppLink,
-  type DeliveryLogEntry,
   type InvoiceDeliveryRecord,
 } from "@/lib/document-delivery";
 import {
@@ -172,7 +170,6 @@ function InvoiceDeliveryActions({
 }
 
 function Invoices() {
-  const [deliveryLog, setDeliveryLog] = useState<DeliveryLogEntry[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [voidInvoice, setVoidInvoice] = useState<BillingRecord | null>(null);
   const [splitInvoice, setSplitInvoice] = useState<BillingRecord | null>(null);
@@ -234,7 +231,6 @@ function Invoices() {
     setSelectedIds([]);
     setVoidInvoice(null);
     setPrintPreview(null);
-    setDeliveryLog([]);
   }, [scope]);
   const currency = getConfigurationRepository().getTenant(activeTenantId).defaultCurrency;
   const { state, mutate, syncFromBackend } = useTransactionEngine();
@@ -402,10 +398,6 @@ function Invoices() {
     ) : null;
   };
 
-  const logDelivery = (entry: DeliveryLogEntry) => {
-    setDeliveryLog((current) => [entry, ...current].slice(0, 8));
-  };
-
   const selectedBills = activeRows.filter((row) => selectedIds.includes(row.id));
 
   const toggleInvoice = (invoiceId: string) => {
@@ -466,7 +458,6 @@ function Invoices() {
     link.download = `${invoice.id}.pdf`;
     link.click();
     URL.revokeObjectURL(url);
-    logDelivery(createDeliveryLog(record, "PDF", "Downloaded"));
   };
 
   const openPrintTemplate = (
@@ -487,13 +478,6 @@ function Invoices() {
         content: job.content,
         ...(job.rich ? { rich: job.rich } : {}),
       });
-      logDelivery(
-        createDeliveryLog(
-          invoiceDeliveryRecord(invoice, invoiceZone(invoice)),
-          "PDF",
-          `Prepared ${job.template}`,
-        ),
-      );
     } catch (error) {
       setWarning(reportError(error, "Couldn't prepare this document for printing. Try again."));
     }
@@ -510,7 +494,6 @@ function Invoices() {
     }
     const record = invoiceDeliveryRecord(invoice, invoiceZone(invoice));
     window.open(invoiceWhatsAppLink(record), "_blank", "noopener,noreferrer");
-    logDelivery(createDeliveryLog(record, "WhatsApp", "Chat chosen in WhatsApp"));
   };
 
   const mergeFirstOpenBills = async () => {
@@ -1151,54 +1134,6 @@ function Invoices() {
           {activeRows.length === 0 && (
             <div className="px-4 py-8 text-center text-[12px] text-muted-foreground">
               No invoices match the current filters.
-            </div>
-          )}
-        </div>
-      </Panel>
-      <Panel className="mt-4">
-        <PanelHead
-          title="Delivery log"
-          sub="PDFs, previews and WhatsApp chats opened from this screen since it was loaded"
-        />
-        <div className="hidden md:block">
-          <DataTable cols={["Invoice", "Channel", "Destination", "Created", "Status"]}>
-            {deliveryLog.map((entry) => (
-              <tr key={entry.id} className="hover:bg-secondary/50">
-                <TD className="font-semibold">{entry.invoiceId}</TD>
-                <TD>{entry.channel}</TD>
-                <TD className="text-muted-foreground">{entry.destination}</TD>
-                <TD className="text-muted-foreground">{entry.createdAt}</TD>
-                <TD>
-                  <Status>{entry.status}</Status>
-                </TD>
-              </tr>
-            ))}
-            {deliveryLog.length === 0 && (
-              <tr>
-                <TD className="text-muted-foreground" colSpan={5}>
-                  No invoice delivery actions yet.
-                </TD>
-              </tr>
-            )}
-          </DataTable>
-        </div>
-        <div className="divide-y divide-border border-t border-border md:hidden">
-          {deliveryLog.map((entry) => (
-            <article key={entry.id} className="space-y-2 px-4 py-3 text-[12px]">
-              <div className="flex items-center justify-between gap-3">
-                <span className="num font-bold">{entry.invoiceId}</span>
-                <Status>{entry.status}</Status>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-semibold">{entry.channel}</span>
-                <span className="text-right text-muted-foreground">{entry.createdAt}</span>
-              </div>
-              <div className="break-words text-muted-foreground">{entry.destination}</div>
-            </article>
-          ))}
-          {deliveryLog.length === 0 && (
-            <div className="px-4 py-6 text-[12px] text-muted-foreground">
-              No invoice delivery actions yet.
             </div>
           )}
         </div>

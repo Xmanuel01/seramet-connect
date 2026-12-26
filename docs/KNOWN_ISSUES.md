@@ -661,3 +661,9 @@ the status tone. The local Node probe of the exact presentation helper passed ni
 marketplace cases and seven ordinary statuses. The repository clone was unavailable
 in this session (TLS certificate-chain error); full lint, typecheck, Vitest, build,
 and visual checks are pending repository CI/staging review. See PRR-422.
+
+Owner follow-up on the same invoice screen (2026-12-26): remove the Delivery log
+panel and its page-local, eight-entry history from both layouts. The invoice
+preview, A4 PDF, email and WhatsApp actions remain. Server-side delivery and audit
+records are out of scope and untouched. The desktop/phone invoice browser test
+now checks that this panel is absent and all four actions remain visible.
