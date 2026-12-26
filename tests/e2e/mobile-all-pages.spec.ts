@@ -56,7 +56,33 @@ async function overflowDetails(page: Page) {
         width: Math.round(element.getBoundingClientRect().width),
         right: Math.round(element.getBoundingClientRect().right),
       }));
-    return [sizes, ...found];
+    // Text can spill past a box whose own edges fit, so check text runs as well.
+    const clipped = (node: Node) => {
+      for (
+        let parent = node.parentElement;
+        parent && parent !== main;
+        parent = parent.parentElement
+      ) {
+        if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(parent).overflowX)) return true;
+      }
+      return false;
+    };
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const text: { tag: string; classes: string; width: number; right: number }[] = [];
+    for (let node = walker.nextNode(); node && text.length < 8; node = walker.nextNode()) {
+      if (!node.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const bounds = range.getBoundingClientRect();
+      if (bounds.width === 0 || bounds.right <= limit + 1 || clipped(node)) continue;
+      text.push({
+        tag: `TEXT in ${node.parentElement?.tagName ?? ""}`,
+        classes: `${node.parentElement?.getAttribute("class") ?? ""} ${node.textContent.slice(0, 40)}`,
+        width: Math.round(bounds.width),
+        right: Math.round(bounds.right),
+      });
+    }
+    return [sizes, ...found, ...text];
   });
 }
 
