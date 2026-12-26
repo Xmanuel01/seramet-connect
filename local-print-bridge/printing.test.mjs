@@ -630,3 +630,97 @@ test("text mode prints document titles large and the main invoice and receipt pa
   const normal = emulateEscPos(plain);
   assert.ok(sheet.heightDots > normal.heightDots);
 });
+
+test("financial restaurant heading is large and bold on originals and duplicate copies", () => {
+  const on = Buffer.from([27, 69, 1]);
+  const off = Buffer.from([27, 69, 0]);
+  const big = Buffer.from([29, 33, 0x11]);
+  const tall = Buffer.from([29, 33, 0x01]);
+  const reset = Buffer.from([29, 33, 0]);
+  for (const paperWidth of ["80mm", "58mm"]) {
+    const columns = paperWidth === "80mm" ? 42 : 32;
+    const centre = (text) => " ".repeat(Math.floor((columns - text.length) / 2)) + text;
+    const name = "MONA SWAHILI RESTAURANT";
+    for (const duplicate of [false, true]) {
+      const content = [
+        ...(duplicate ? [centre("DUPLICATE COPY"), ""] : []),
+        centre(name),
+        centre("Kipro Center G10"),
+        "-".repeat(columns),
+        "RECEIPT" + " ".repeat(columns - 15) + "[ PAID ]",
+        "GRAND TOTAL       KES 200.00",
+        "Buy Goods Till: 4235484",
+        centre("THANK YOU FOR YOUR BUSINESS"),
+      ].join("\n");
+      const options = { ...profile, paperWidth, emphasis: true };
+      const bytes = encodeEscPos(content, options, "RECEIPT");
+      assert.ok(bytes.includes(Buffer.concat([tall, on, Buffer.from(name), off, reset])));
+      assert.ok(bytes.includes(Buffer.concat([big, on, Buffer.from("RECEIPT")])));
+      assert.ok(!bytes.includes(Buffer.concat([tall, on, Buffer.from("Kipro Center G10")])));
+      for (const label of ["GRAND TOTAL", "Buy Goods Till:", "THANK YOU FOR YOUR BUSINESS"]) {
+        const text = Buffer.from(label);
+        const start = bytes.indexOf(text);
+        assert.ok(start >= 0);
+        assert.ok(bytes.lastIndexOf(on, start) > bytes.lastIndexOf(off, start), label);
+      }
+      const plain = encodeEscPos(content, { ...options, emphasis: false }, "RECEIPT");
+      assert.ok(!plain.includes(tall) && !plain.includes(big) && !plain.includes(on));
+      assert.ok(emulateEscPos(bytes).heightDots > emulateEscPos(plain).heightDots);
+      const kitchen = encodeEscPos(content, options, "FOOD_KOT");
+      assert.ok(!kitchen.includes(Buffer.concat([tall, on, Buffer.from(name)])));
+    }
+    const shortName = "MONA";
+    const invoice = [centre(shortName), "-".repeat(columns), centre("INVOICE")].join("\n");
+    const bytes = encodeEscPos(invoice, { ...profile, paperWidth }, "INVOICE");
+    assert.ok(bytes.includes(Buffer.concat([big, on, Buffer.from(shortName)])));
+  }
+});
+
+test("80mm wide text keeps ruled edges intact and centers the negotiated width", () => {
+  const base = { ...profile, paperWidth: "80mm", cutter: "none", emphasis: false };
+  for (const width of [42, 43, 44, 45, 46]) {
+    const rule = "+" + "-".repeat(width - 2) + "+";
+    const row = "|" + "Long item".padEnd(width - 2) + "|";
+    const bytes = encodeEscPos(
+      [rule, row, rule].join("\n"),
+      { ...base, textColumns: width },
+      "RECEIPT",
+    );
+    const indent = " ".repeat(Math.floor((48 - width) / 2));
+    // Solid CP437 corners and horizontal strokes are one physical glyph each.
+    assert.ok(
+      bytes.includes(
+        Buffer.concat([
+          Buffer.from(indent),
+          Buffer.from([0xda]),
+          Buffer.alloc(width - 2, 0xc4),
+          Buffer.from([0xbf]),
+        ]),
+      ),
+    );
+    assert.ok(
+      bytes.includes(
+        Buffer.concat([
+          Buffer.from(indent),
+          Buffer.from([0xb3]),
+          Buffer.from("Long item".padEnd(width - 2)),
+          Buffer.from([0xb3]),
+        ]),
+      ),
+    );
+    assert.ok(emulateEscPos(bytes, { widthDots: 576 }).heightDots > 0);
+  }
+  assert.deepEqual(
+    encodeEscPos("Receipt", base),
+    encodeEscPos("Receipt", { ...base, textColumns: 42 }),
+  );
+  for (const textColumns of [41, 47, 45.5])
+    assert.throws(
+      () => encodeEscPos("Receipt", { ...base, textColumns }),
+      /UNSUPPORTED_TEXT_COLUMNS/,
+    );
+  assert.throws(
+    () => encodeEscPos("Receipt", { ...profile, textColumns: 45 }),
+    /UNSUPPORTED_TEXT_COLUMNS/,
+  );
+});

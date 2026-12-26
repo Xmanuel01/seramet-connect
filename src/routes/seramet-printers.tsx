@@ -6,7 +6,7 @@ import { Activity, Printer } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { PrinterAdministration } from "@/components/app/PrinterAdministration";
 import { ReceiptLogoPanel } from "@/components/app/ReceiptLogoPanel";
-import type { PrintableReceiptLogo } from "@/lib/receipt-logo";
+import type { ReceiptLogoPreview } from "../../printing-core/receipt-logo.mjs";
 import { KitchenModeChooser } from "@/components/app/KitchenModeChooser";
 import { ReceiptPaymentDetails } from "@/components/app/ReceiptPaymentDetails";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
@@ -130,7 +130,7 @@ function SerametPrinters() {
   });
   const [notice, setNotice] = useState("");
   // The logo the signed-in branch prints; previews of other branches show none.
-  const [receiptLogo, setReceiptLogo] = useState<PrintableReceiptLogo | undefined>();
+  const [receiptLogo, setReceiptLogo] = useState<ReceiptLogoPreview | undefined>();
   const [kotRecoveryBusy, setKotRecoveryBusy] = useState(false);
   const kotActionRef = useRef(false);
   const [kotRecoveryReason, setKotRecoveryReason] = useState("");

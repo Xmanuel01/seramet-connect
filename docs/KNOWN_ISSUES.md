@@ -640,6 +640,69 @@ Inspected at `a3dbce3c`. Severity high: the branch could not print from Seramet.
 - **Open:** a drawer that holds cash from a later day (Ngong's Dec 15 drawer holds a Dec 24 sale) still can't let its own opening day close ("drawer spans accounting periods").
 - **Split:** the only way to split was typing amounts by hand. Each part copied every item on the table, so a guest's bill listed everything at a smaller total. Split now offers **Split evenly** (odd cents to the first people), **By item** (each person takes whole items; tax and charges follow the items; the server works out the amounts), and **By amount**. Item parts list only their own items. Amount parts print as one "Share of INV-…" line and still keep the items so they can be merged back. A bill waiting for a payment to confirm says so when a split is refused. The day report counts item parts like any bill.
 
+### KI-424-THERMAL-HEADER-AND-LOGO — 2026-12-26, medium, candidate / physical acceptance pending
+
+Owner photo and request: [#424](https://github.com/Xmanuel01/seramet-connect/issues/424),
+follow-up to KI-413-RECEIPT-LOGO-EDGES / KI-413-TEXT-MODE-BOLD-PAY-LINES. The duplicate
+receipt has broken fine logo lettering and a small restaurant heading, title, total,
+till and footer. The photo appears consistent with text mode; the active printer
+configuration, installed bridge version and deployment were not inspected. Main
+`5e8c0632ea961edf6ffc9bdd6f1a3dba8bbc9fda`: `printing-core/receipt-logo.mjs:185-200` had a fixed
+160-dot height; `local-print-bridge/escpos-encoder.mjs:45-77,168-190` enlarged document
+titles and bolded totals/till/thank-you when emphasis is enabled, but only bolded the
+first line, so a duplicate banner took that treatment instead of the restaurant
+name. The image-mode styles already use large bold name/title and bold totals/pay
+and thanks; they remain unchanged for backward-compatible rendering.
+
+Candidate: compact/standard/large print size plus balanced/enhanced thin-stroke ink,
+saved with branch/company logo metadata under the existing authorized logo API; old
+logos retain their prior standard dimensions/pixels until settings are saved. Preview
+uses the same prepared bitmap and 58/80mm paper caps. Enhanced mode connects isolated
+one-dot gaps and modestly reinforces fine strokes; it cannot recover missing original
+artwork or guarantee a physical thermal head's output. Text-mode bridge 3.9.0 enlarges
+the restaurant heading before the financial title, including duplicate copies, using
+double height when double width would wrap; body, financial content, and explicit
+emphasis opt-out remain unchanged. Local runtime shares that encoder. No database
+migration or financial change.
+
+Acceptance: 51 local Node bridge tests passed, including actual ESC/POS/emulator
+heading and payment/thanks assertions at both widths; exact logo helper probe passed
+legacy defaults, compact/standard/large, thin-stroke repair and paper/size caps.
+Full app typecheck/lint/Vitest, settings E2E, bridge installer build/publication and
+physical test on Westlands 80mm are pending. Scope and authorization remain unchanged.
+Check installed bridge version, enable bold headings on the actual printer, save
+desired size/ink, and print a non-financial test bill and a duplicate receipt with the
+operator. If fine logo parts are absent from the stored 1-bit bitmap, re-upload a
+clean high-contrast source; TD-330-LOGO-ASSET remains open. See PRR-424.
+
+
+### KI-424-TEXT-WIDTH — 2026-12-26, medium, candidate / physical acceptance pending
+
+Owner follow-up to #424: the 80mm receipt has excessive side margins and long item
+names need more room. Inspected PR #425 head `a62fdbfe5e20d0de0396beeb70467c9c64c4fff0`:
+`src/printing/documents/shared.ts:29-31` used 42 columns; the 48-column Font A encoder
+`local-print-bridge/escpos-encoder.mjs:169-173` indented three characters. The item cell
+was flexible but constrained to 13 columns. Candidate negotiates a 42–46 column
+per-printer setting (45 recommended, 16 item columns); the server renders the whole
+bill, invoice, receipt, test and duplicate to that width, and the signed bridge
+profile derives the matching indent. 45 has one blank column on the left and two on
+the right inside the 48-column printable area. A reported WIDE_TEXT feature is
+required; older bridges, raster paths, 58mm and kitchen tickets retain their
+existing layouts. Compatible 80mm fallback routes use the smaller selected width.
+Saved width uses existing branch printer JSON and authorization, no migration.
+Existing offline/local-runtime receipt templates and queued jobs are not changed;
+evaluate a separate local-runtime rollout with queue compatibility if needed.
+
+Validation: 52/52 bridge Node tests passed, including CP437 edges and each width;
+isolated actual approved template probe passed 15 bill/invoice/receipt renders,
+unchanged rich layouts and 58mm, longer names and aligned amounts. The non-QR
+probe used extension-resolved TypeScript and an unused fail-fast QR dependency
+placeholder; no full app environment was available. Added app render and API
+negotiation/persistence regression tests, pending CI. Physical acceptance: save
+45, print a test receipt with a long product and verify neither side clips; select
+42–44 if the driver/printer has a smaller printable area. Verify old bridge fallback,
+duplicate receipt and settings save/reload before release. See PRR-424.
+
 ### KI-422-invoice-settlement-display — 2026-12-26, medium, implementation in review
 
 Owner report and tracking: [#422](https://github.com/Xmanuel01/seramet-connect/issues/422).

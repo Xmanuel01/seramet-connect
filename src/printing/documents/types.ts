@@ -5,6 +5,8 @@ export type DisplayTime = string;
 
 export interface PrintContext {
   paper: Paper;
+  /** Negotiated width for supported 80mm text printers; absent retains the standard layout. */
+  textColumns?: number;
   /** Currency shown in totals labels. Amounts themselves print without a symbol. */
   currency?: string;
   /** Set for any print after the first. Prints a REPRINT line so copies can't pass as originals. */

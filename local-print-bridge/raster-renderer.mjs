@@ -59,7 +59,7 @@ export function encodePrintDocument(job, profile = job.profile) {
   // capped per paper width so a 58mm receipt is not dominated by it.
   const logo = job.logo ? logoCommands(fitLogoForPaper(job.logo, profile.paperWidth)) : undefined;
   if (profile.renderingMode !== "RASTER_ESC_POS") {
-    const text = encodeEscPos(job.content, profile);
+    const text = encodeEscPos(job.content, profile, job.documentType);
     // The image prints as soon as it arrives; the document's own ESC @ after it
     // only resets the unprinted line, so the logo stays on the paper.
     return logo ? Buffer.concat([Buffer.from([27, 64]), logo, text]) : text;

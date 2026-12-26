@@ -4,9 +4,11 @@ import {
   renderRichDocument,
   withLogo,
   type RichDocument,
-  type RichLogo,
 } from "../../../printing-core/rich-render.mjs";
-import { prepareReceiptLogo } from "../../../printing-core/receipt-logo.mjs";
+import {
+  prepareReceiptLogo,
+  type ReceiptLogoPreview,
+} from "../../../printing-core/receipt-logo.mjs";
 
 const PREVIEW_DOTS = { "80mm": 576, "58mm": 384 } as const;
 
@@ -20,12 +22,12 @@ export function RichDocumentPreview({
   logo,
 }: {
   document: RichDocument;
-  logo?: RichLogo;
+  logo?: ReceiptLogoPreview;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   // The logo as the server sends it to the printer for this paper.
   const printed = useMemo(
-    () => (logo ? prepareReceiptLogo(logo, document.paper) : undefined),
+    () => (logo ? prepareReceiptLogo(logo, document.paper, logo.printOptions) : undefined),
     [logo, document.paper],
   );
   useEffect(() => {

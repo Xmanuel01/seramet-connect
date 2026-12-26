@@ -35,7 +35,11 @@ import {
   type LocalBridgeProbe,
 } from "@/lib/print-bridge-pairing";
 import { SerametLocalPrintBridge, type PrintJob } from "@/lib/seramet-print-service";
-import { stationConflicts, type PrinterConfiguration } from "@/printing/printer-configuration";
+import {
+  stationConflicts,
+  TEXT_COLUMN_DEFAULT,
+  type PrinterConfiguration,
+} from "@/printing/printer-configuration";
 import { Btn, Panel, PanelHead, TD, TH } from "@/components/app/ui";
 import {
   bridgeStageLabel,
@@ -803,7 +807,11 @@ export function PrinterAdministration() {
               <select
                 value={draft.paperWidth}
                 onChange={(e) =>
-                  setDraft({ ...draft, paperWidth: e.target.value as "58mm" | "80mm" })
+                  setDraft({
+                    ...draft,
+                    paperWidth: e.target.value as "58mm" | "80mm",
+                    ...(e.target.value === "58mm" ? { textColumns: undefined } : {}),
+                  })
                 }
                 className={inputClass}
               >
@@ -994,6 +1002,34 @@ export function PrinterAdministration() {
                     <option value="RASTER_ESC_POS">Image (approved typeset layouts)</option>
                   </select>
                 </label>
+                {draft.paperWidth === "80mm" && draft.renderingMode !== "RASTER_ESC_POS" && (
+                  <label>
+                    Receipt & invoice width
+                    <select
+                      className={inputClass}
+                      value={draft.textColumns ?? ""}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          textColumns:
+                            event.target.value === "" ? undefined : Number(event.target.value),
+                        })
+                      }
+                    >
+                      <option value="">
+                        Automatic ({TEXT_COLUMN_DEFAULT} columns, recommended)
+                      </option>
+                      <option value={42}>42 columns — original margins</option>
+                      <option value={43}>43 columns</option>
+                      <option value={44}>44 columns</option>
+                      <option value={45}>45 columns</option>
+                      <option value={46}>46 columns — maximum</option>
+                    </select>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Wider tables leave more room for item names. Requires Print Bridge 3.9.0+.
+                    </p>
+                  </label>
+                )}
                 {draft.renderingMode !== "RASTER_ESC_POS" && (
                   <label>
                     Table lines

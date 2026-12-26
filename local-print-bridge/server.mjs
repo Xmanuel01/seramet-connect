@@ -14,13 +14,14 @@ import { encodePrintDocument } from "./raster-renderer.mjs";
 import { sendTcp, sendWindows, sendWindowsRaw, deliverWithFallback } from "./transports.mjs";
 import { createPrinterDiscovery } from "./printer-discovery.mjs";
 
-export const BRIDGE_VERSION = "3.8.0";
+export const BRIDGE_VERSION = "3.9.0";
 /**
  * Optional abilities the Seramet server may use, reported on /health so the
  * POS can tell the server what this bridge accepts. RICH_LOGO: the receipt
- * logo can accompany a typeset (v3) document.
+ * logo can accompany a typeset (v3) document. WIDE_TEXT: signed 80mm jobs
+ * may select a wider text layout, up to 46 columns.
  */
-export const BRIDGE_FEATURES = ["RICH_LOGO"];
+export const BRIDGE_FEATURES = ["RICH_LOGO", "WIDE_TEXT"];
 
 export async function createBridge(
   config,
