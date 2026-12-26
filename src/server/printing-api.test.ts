@@ -19,6 +19,8 @@ import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import { loadTenantConfigurationState } from "@/server/database/authoritative-configuration";
 import { validateRenderJob } from "../../printing-core/thermal-layout.mjs";
 import { prepareReceiptLogo } from "../../printing-core/receipt-logo.mjs";
+// @ts-expect-error Shared JavaScript bridge renderer.
+import { encodePrintDocument } from "../../local-print-bridge/raster-renderer.mjs";
 
 vi.mock("@/lib/seramet-auth", async (original) => ({
   ...(await original<object>()),
@@ -1301,4 +1303,122 @@ it("negotiates the smaller fallback width and does not widen raster or 58mm jobs
   for (const textColumns of [41, 47, 44.5]) {
     expect(printerConfigurationSchema.safeParse({ ...primary, textColumns }).success).toBe(false);
   }
+});
+
+it("previews a real invoice using the same configured bytes as printing, without a delivery grant or financial write", async () => {
+  actor.permissions.push(permissions.invoicesManage, permissions.settingsOrganisationManage);
+  const printer = (
+    await (await handlePrintingApi(
+      request("printers", {
+        ...configuration(),
+        roles: ["INVOICE", "RECEIPT"],
+        textColumns: 46,
+        headingSize: "TALL",
+      }),
+      env(),
+      repository,
+    ))!.json()
+  ).printer;
+  await handlePrintingApi(
+    logoRequest("PUT", { scope: "BRANCH", logo: sampleLogo }),
+    env(),
+    repository,
+  );
+  const state = createEmptyTransactionState(actor.tenantId);
+  const id = crypto.randomUUID(),
+    receiptId = crypto.randomUUID(),
+    stamp = new Date().toISOString();
+  state.bills.push({
+    id,
+    tenantId: actor.tenantId,
+    branchId,
+    branch: "Disposable branch",
+    orderIds: [],
+    customer: "Test",
+    status: "PAID",
+    paymentStatus: "PAID",
+    issuedAt: stamp,
+    dueAt: stamp,
+    lines: [
+      {
+        id: crypto.randomUUID(),
+        name: "Extra long grilled chicken",
+        category: "Test",
+        quantity: 2,
+        unitPrice: 12.34,
+        productionStation: "NONE",
+      },
+    ],
+    subtotal: 24.68,
+    tax: 0,
+    total: 24.68,
+    paid: 24.68,
+  });
+  state.receipts.push({
+    id: receiptId,
+    tenantId: actor.tenantId,
+    branchId,
+    invoiceId: id,
+    orderId: crypto.randomUUID(),
+    branch: "Disposable branch",
+    cashier: "Disposable operator",
+    customer: "Test",
+    issuedAt: stamp,
+    total: 24.68,
+    paidAmount: 24.68,
+    change: 0,
+    paymentBreakdown: [{ method: "CASH", amount: 24.68, reference: "TEST ONLY" }],
+    reprints: [],
+  });
+  await repository.saveState(state, actor, "Disposable preview acceptance");
+  await hydrateSeededTenantsForTests(db, env());
+  const auditCount = () =>
+    db
+      .prepare("SELECT COUNT(*) n FROM audit_events WHERE tenant_id=?")
+      .bind(actor.tenantId)
+      .first();
+  const read = async (path: string, input: unknown) =>
+    (await handlePrintingApi(request(path, input), env(), repository))!.json();
+  for (const [documentType, recordId] of [
+    ["INVOICE", id],
+    ["RECEIPT", receiptId],
+  ]) {
+    const input = {
+      printerId: printer.id,
+      documentType,
+      recordId,
+      bridgeFeatures: ["WIDE_TEXT", "HEADING_SIZE"],
+    };
+    const before = await auditCount();
+    const beforeState = await repository.loadState(actor.tenantId);
+    const preview = await read("preview", input);
+    expect(preview).toMatchObject({ mode: "Text", paper: "80mm", widthDots: 576, columns: 46 });
+    expect(preview.authorization).toBeUndefined();
+    expect(await auditCount()).toEqual(before);
+    expect(await repository.loadState(actor.tenantId)).toEqual(beforeState);
+    const signed = await read("authorize", input);
+    const payload = JSON.parse(Buffer.from(signed.authorization.payload, "base64url").toString());
+    expect(payload.profile.headingSize).toBe("TALL");
+    expect(payload.logo).toEqual(printed(sampleLogo));
+    expect(preview.bytes).toBe(encodePrintDocument(payload).toString("base64"));
+  }
+  const legacy = await read("preview", {
+    printerId: printer.id,
+    documentType: "INVOICE",
+    recordId: id,
+  });
+  expect(legacy.columns).toBe(42);
+  expect(legacy.notes.join(" ")).toContain("3.10.0");
+  await expect(
+    read("preview", {
+      printerId: printer.id,
+      documentType: "RECEIPT",
+      recordId: receiptId,
+      reprintId: crypto.randomUUID(),
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  actor.permissions = [];
+  await expect(
+    read("preview", { printerId: printer.id, documentType: "INVOICE", recordId: id }),
+  ).rejects.toMatchObject({ status: 403 });
 });

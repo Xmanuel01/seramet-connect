@@ -926,6 +926,65 @@ export function PrinterAdministration() {
                 Applies to the whole branch, not just this printer.
               </p>
             </div>
+            {draft.paperWidth === "80mm" && draft.renderingMode !== "RASTER_ESC_POS" && (
+              <label>
+                Receipt & invoice width
+                <select
+                  className={inputClass}
+                  value={draft.textColumns ?? ""}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      textColumns:
+                        event.target.value === "" ? undefined : Number(event.target.value),
+                    })
+                  }
+                >
+                  <option value="">Automatic ({TEXT_COLUMN_DEFAULT} columns, recommended)</option>
+                  <option value={42}>42 columns — original margins</option>
+                  <option value={43}>43 columns</option>
+                  <option value={44}>44 columns</option>
+                  <option value={45}>45 columns</option>
+                  <option value={46}>46 columns — maximum</option>
+                </select>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Wider tables leave more room for item names. Requires Print Bridge 3.9.0+.
+                </p>
+              </label>
+            )}
+            {draft.renderingMode !== "RASTER_ESC_POS" && (
+              <label>
+                Restaurant &amp; document heading size
+                <select
+                  className={inputClass}
+                  value={draft.headingSize ?? ""}
+                  disabled={!draft.emphasis}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      headingSize: (event.target.value ||
+                        undefined) as PrinterConfiguration["headingSize"],
+                    })
+                  }
+                >
+                  <option value="">Automatic (large)</option>
+                  <option value="STANDARD">Standard (bold)</option>
+                  <option value="TALL">Tall (double height)</option>
+                  <option value="LARGE">Large (double size where it fits)</option>
+                </select>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Requires Print Bridge 3.10.0+. Body text and item prices stay the same.
+                </p>
+              </label>
+            )}
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={draft.emphasis}
+                onChange={(e) => setDraft({ ...draft, emphasis: e.target.checked })}
+              />
+              Bold headings and large titles
+            </label>
             <details
               className="rounded-md border border-border p-3 sm:col-span-2"
               open={moreSettingsOpen}
@@ -1002,34 +1061,6 @@ export function PrinterAdministration() {
                     <option value="RASTER_ESC_POS">Image (approved typeset layouts)</option>
                   </select>
                 </label>
-                {draft.paperWidth === "80mm" && draft.renderingMode !== "RASTER_ESC_POS" && (
-                  <label>
-                    Receipt & invoice width
-                    <select
-                      className={inputClass}
-                      value={draft.textColumns ?? ""}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          textColumns:
-                            event.target.value === "" ? undefined : Number(event.target.value),
-                        })
-                      }
-                    >
-                      <option value="">
-                        Automatic ({TEXT_COLUMN_DEFAULT} columns, recommended)
-                      </option>
-                      <option value={42}>42 columns — original margins</option>
-                      <option value={43}>43 columns</option>
-                      <option value={44}>44 columns</option>
-                      <option value={45}>45 columns</option>
-                      <option value={46}>46 columns — maximum</option>
-                    </select>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Wider tables leave more room for item names. Requires Print Bridge 3.9.0+.
-                    </p>
-                  </label>
-                )}
                 {draft.renderingMode !== "RASTER_ESC_POS" && (
                   <label>
                     Table lines
@@ -1047,14 +1078,6 @@ export function PrinterAdministration() {
                     </select>
                   </label>
                 )}
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={draft.emphasis}
-                    onChange={(e) => setDraft({ ...draft, emphasis: e.target.checked })}
-                  />
-                  Bold headings and large titles
-                </label>
                 {draft.renderingMode === "RASTER_ESC_POS" && draft.raster && (
                   <details className="sm:col-span-2">
                     <summary className="cursor-pointer">Advanced print settings</summary>

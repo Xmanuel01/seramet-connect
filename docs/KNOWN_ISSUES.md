@@ -748,3 +748,26 @@ expiry, repeated identical message, manual dismissal and cleanup. Added
 disposable Playwright acceptance to `tests/e2e/invoice-split.spec.ts` exercising
 the shared confirmation banner and verifying it disappears while the warning
 remains. Full CI/browser result pending; no production test or deployment.
+
+### KI-428-DEVICE-PREVIEW — 2026-12-26, medium, candidate / device acceptance pending
+
+Owner report [#428](https://github.com/Xmanuel01/seramet-connect/issues/428): invoice
+preview differs from the thermal receipt and saved changes are not visible. Verified
+on main `fc05b1f73526919ba5a96b531ff3c72530c48d9a`: Invoices and Receipts
+render the rich document preferentially even when the assigned printer is text-mode;
+the preview does not retrieve the saved logo or printer layout profile. Width and
+bold controls are hidden in advanced settings, and text heading size is not configurable.
+The candidate previews the authoritative encoded device output for invoices, receipts
+and financial test jobs using the assigned printer, actual compatible bridge features,
+logo and rendering profile. The dedicated endpoint is authenticated, branch-scoped,
+and read-only: no delivery grant, reprint authorization, payment QR creation or eTIMS
+submission. An existing QR or fiscal signature can appear; otherwise the preview
+explains that it is pending. Receipt previews show the original, not a logged copy.
+Text printer font shapes are simulated, not a photograph of printer firmware output.
+The separate text heading size is optional and feature-negotiated with bridge 3.10.0;
+image-mode uses its existing font control. Offline/local runtime layout and kitchen
+sample templates are not changed. Physical acceptance and full CI remain required.
+53 exact bridge tests and 26 print API tests passed (including preview parity and
+read-only assertions). Typecheck and targeted ESLint passed on a locally reconstructed
+current runtime source tree; full exact-head CI and real device acceptance remain pending.
+See PRR-428.

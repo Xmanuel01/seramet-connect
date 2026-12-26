@@ -74,17 +74,26 @@ const SINGLE = [GS, 0x21, 0x00];
  * A title line ("INVOICE" centred, or "RECEIPT ... [ PAID ]") laid out at
  * double size within the same paper width, or null for any other line.
  */
-export function titleLine(line, columns) {
+export function titleLine(line, columns, tallOnly = false) {
+  const scale = tallOnly ? 1 : 2;
+  const size = tallOnly ? DOUBLE_HEIGHT : undefined;
   const text = line.trim();
   const spread = /^(RECEIPT)(\s+)(\[ PAID \])$/.exec(line);
   if (spread) {
-    const gap = columns - spread[1].length * 2 - spread[3].length;
-    return gap > 0 ? { before: "", title: spread[1], after: " ".repeat(gap) + spread[3] } : null;
+    const gap = columns - spread[1].length * scale - spread[3].length;
+    return gap > 0
+      ? {
+          before: "",
+          title: spread[1],
+          after: " ".repeat(gap) + spread[3],
+          ...(size ? { size } : {}),
+        }
+      : null;
   }
-  if (!TITLES.test(text) || text.length * 2 > columns) return null;
+  if (!TITLES.test(text) || text.length * scale > columns) return null;
   const centred = line.startsWith(" ");
-  const before = centred ? " ".repeat(Math.floor((columns - text.length * 2) / 2)) : "";
-  return { before, title: text, after: "" };
+  const before = centred ? " ".repeat(Math.floor((columns - text.length * scale) / 2)) : "";
+  return { before, title: text, after: "", ...(size ? { size } : {}) };
 }
 
 const FINANCIAL_DOCUMENTS = new Set(["INVOICE", "TAX_INVOICE", "BILL", "RECEIPT", "TEST"]);
@@ -108,9 +117,9 @@ function financialHeaderIndex(lines, documentType) {
 }
 
 /** Never wrap or clip a restaurant name just to make it larger. */
-function businessTitleLine(line, columns) {
+function businessTitleLine(line, columns, headingSize) {
   const title = line.trim();
-  const doubleWidth = title.length * 2 <= columns;
+  const doubleWidth = headingSize !== "TALL" && title.length * 2 <= columns;
   const width = title.length * (doubleWidth ? 2 : 1);
   return {
     before: " ".repeat(Math.max(0, Math.floor((columns - width) / 2))),
@@ -174,6 +183,11 @@ export function encodeEscPos(content, profile, documentType) {
       profile.textColumns > 46)
   )
     throw new Error("UNSUPPORTED_TEXT_COLUMNS");
+  if (![undefined, "STANDARD", "TALL", "LARGE"].includes(profile.headingSize))
+    throw new Error("UNSUPPORTED_HEADING_SIZE");
+  const headingSize = FINANCIAL_DOCUMENTS.has(documentType)
+    ? (profile.headingSize ?? "LARGE")
+    : "LARGE";
   const columns = profile.paperWidth === "58mm" ? 32 : (profile.textColumns ?? 42);
   // Font A fits 48 characters on standard 80mm paper. Use balanced safe
   // margins within the printable area; legacy 42-column jobs keep their indent.
@@ -211,12 +225,19 @@ export function encodeEscPos(content, profile, documentType) {
     }
     // Emphasis is chosen from the sanitized ASCII, never from embedded control
     // codes, and covers text only so bold rows keep the same thin borders.
-    const strong = profile.emphasis && isStrongText(line.ascii, index);
+    const strong =
+      profile.emphasis && (index === businessHeader || isStrongText(line.ascii, index));
     const title =
-      index === businessHeader
-        ? businessTitleLine(line.ascii, columns)
-        : profile.emphasis && !line.ruled
-          ? titleLine(line.ascii, columns)
+      index === businessHeader && headingSize !== "STANDARD"
+        ? businessTitleLine(line.ascii, columns, headingSize)
+        : profile.emphasis &&
+            !line.ruled &&
+            (!FINANCIAL_TITLE.test(line.ascii.trim()) || headingSize !== "STANDARD")
+          ? titleLine(
+              line.ascii,
+              columns,
+              FINANCIAL_TITLE.test(line.ascii.trim()) && headingSize === "TALL",
+            )
           : null;
     if (title) {
       buffers.push(

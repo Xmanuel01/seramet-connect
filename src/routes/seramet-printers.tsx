@@ -36,6 +36,7 @@ import {
 } from "@/lib/printer-labels";
 import { solidRules } from "../../printing-core/solid-rules.mjs";
 import { RichDocumentPreview } from "@/components/app/DocumentTextPreview";
+import { DevicePrintPreview } from "@/components/app/DevicePrintPreview";
 
 export const Route = createFileRoute("/seramet-printers")({
   head: () => ({
@@ -131,6 +132,7 @@ function SerametPrinters() {
   const [notice, setNotice] = useState("");
   // The logo the signed-in branch prints; previews of other branches show none.
   const [receiptLogo, setReceiptLogo] = useState<ReceiptLogoPreview | undefined>();
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [kotRecoveryBusy, setKotRecoveryBusy] = useState(false);
   const kotActionRef = useRef(false);
   const [kotRecoveryReason, setKotRecoveryReason] = useState("");
@@ -704,7 +706,10 @@ function SerametPrinters() {
         onInUseChange={setReceiptLogo}
       />
 
-      <details className="mb-4 rounded-lg border border-border bg-card">
+      <details
+        className="mb-4 rounded-lg border border-border bg-card"
+        onToggle={(event) => setPreviewOpen(event.currentTarget.open)}
+      >
         <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
           Preview receipts and tickets
         </summary>
@@ -716,25 +721,24 @@ function SerametPrinters() {
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="text-[13px] font-bold">{template.label}</div>
-                <Status>{template.width}</Status>
               </div>
               <p className="mt-1 text-[12px] text-muted-foreground">
-                {template.copies} cop{template.copies === 1 ? "y" : "ies"} · tax{" "}
-                {template.showTax ? "shown" : "hidden"} · payment{" "}
+                {customerPreviews?.[template.documentType]?.copies ?? template.copies} cop
+                {(customerPreviews?.[template.documentType]?.copies ?? template.copies) === 1
+                  ? "y"
+                  : "ies"}{" "}
+                · tax {template.showTax ? "shown" : "hidden"} · payment{" "}
                 {template.showPayment ? "shown" : "hidden"}
                 {template.showQrCode ? " · QR code" : ""}
               </p>
-              {customerPreviews?.[template.documentType]?.rich ? (
+              {previewOpen && customerPreviews?.[template.documentType] && (
                 <div className="mt-3 max-h-96 overflow-auto">
-                  <RichDocumentPreview
-                    document={customerPreviews[template.documentType].rich!}
-                    logo={branch === activeBranch ? receiptLogo : undefined}
+                  <DevicePrintPreview
+                    job={customerPreviews[template.documentType]}
+                    endpoint={bridgeConfig.endpoint}
+                    refreshKey={receiptLogo}
                   />
                 </div>
-              ) : (
-                <pre className="mt-3 max-h-56 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-[10px] leading-none text-foreground">
-                  {solidRules(customerPreviews?.[template.documentType]?.content ?? "")}
-                </pre>
               )}
             </article>
           ))}
@@ -745,7 +749,9 @@ function SerametPrinters() {
             >
               <div className="mb-2 text-[13px] font-bold">
                 {documentTypeLabels[job.documentType] ?? job.documentType}
-                {job.kitchenDelivery === "KDS_DISPLAY" ? " (kitchen screen)" : ""}
+                {job.kitchenDelivery === "KDS_DISPLAY"
+                  ? " (kitchen screen)"
+                  : " (template example)"}
               </div>
               {job.rich ? (
                 <div className="max-h-96 overflow-auto">

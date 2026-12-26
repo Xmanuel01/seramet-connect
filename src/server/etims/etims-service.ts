@@ -490,6 +490,24 @@ function fiscalFrom(settings: EtimsSettings, row: SaleRow): EtimsReceiptFiscal {
   };
 }
 
+/** Read-only view for print previews. Never sends or signs a sale. */
+export async function previewReceiptFiscalization(
+  db: D1Database,
+  tenantId: string,
+  branchId: string,
+  receiptId: string,
+): Promise<{ fiscal?: EtimsReceiptFiscal; pending: boolean }> {
+  const settings = await loadEtimsSettings(db, tenantId, branchId);
+  if (!settings?.enabled) return { pending: false };
+  const existing = await db
+    .prepare("SELECT * FROM etims_sales WHERE tenant_id=? AND branch_id=? AND receipt_id=?")
+    .bind(tenantId, branchId, receiptId)
+    .first<SaleRow>();
+  return existing?.status === "SIGNED"
+    ? { fiscal: fiscalFrom(settings, existing), pending: false }
+    : { pending: true };
+}
+
 /**
  * KRA's signature for a receipt: from the stored record when it was already
  * signed, otherwise by sending the sale now. Undefined when eTIMS is off for

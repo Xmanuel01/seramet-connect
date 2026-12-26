@@ -724,3 +724,32 @@ test("80mm wide text keeps ruled edges intact and centers the negotiated width",
     /UNSUPPORTED_TEXT_COLUMNS/,
   );
 });
+
+test("financial heading sizes change only heading geometry and preserve the old default", () => {
+  const content = [
+    "                 MONA",
+    "-".repeat(45),
+    "                  INVOICE",
+    "GRAND TOTAL                       KES 200.00",
+  ].join("\n");
+  const base = { ...profile, paperWidth: "80mm", textColumns: 45, emphasis: true };
+  const encode = (headingSize) => encodeEscPos(content, { ...base, headingSize }, "INVOICE");
+  const standard = encode("STANDARD");
+  const tall = encode("TALL");
+  const large = encode("LARGE");
+  const normal = Buffer.from([0x1d, 0x21, 0x11]);
+  const height = Buffer.from([0x1d, 0x21, 0x01]);
+  assert.ok(!standard.includes(normal) && !standard.includes(height));
+  assert.ok(tall.includes(height) && !tall.includes(normal));
+  assert.ok(large.includes(normal));
+  assert.deepEqual(large, encode(undefined));
+  assert.ok(emulateEscPos(tall).heightDots > emulateEscPos(standard).heightDots);
+  assert.equal(emulateEscPos(tall).heightDots, emulateEscPos(large).heightDots);
+  for (const bytes of [standard, tall, large])
+    assert.ok(bytes.includes(Buffer.from("GRAND TOTAL")));
+  assert.deepEqual(
+    encodeEscPos("KITCHEN ORDER", { ...base, headingSize: "STANDARD" }, "FOOD_KOT"),
+    encodeEscPos("KITCHEN ORDER", base, "FOOD_KOT"),
+  );
+  assert.throws(() => encode("INVALID"), /UNSUPPORTED_HEADING_SIZE/);
+});

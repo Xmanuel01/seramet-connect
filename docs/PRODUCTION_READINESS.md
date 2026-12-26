@@ -541,3 +541,32 @@ change: success notices auto-dismiss after four seconds; manual Dismiss remains.
 No schema, transaction, payment or receipt prompt changes. Isolated timer probe
 passed; full exact-head CI and disposable browser acceptance pending. Revert the
 UI commit to roll back. No production deploy authorized.
+
+## PRR-428 — Device-aware financial print proof (2026-12-26, verification pending)
+
+Tracking [#428](https://github.com/Xmanuel01/seramet-connect/issues/428) /
+KI-428-DEVICE-PREVIEW. Candidate on main `fc05b1f73526919ba5a96b531ff3c72530c48d9a`.
+Invoice, original receipt and financial diagnostic previews use the same authorized
+render pipeline and shared ESC/POS encoder without generating a print grant or
+mutating payment/fiscal state. The selected printer's logo, width, columns,
+font emphasis and renderer are used. Text glyph appearance is an approximation;
+raster output uses the encoded pixels. Preview reports legacy/no-bridge and possible
+fallback differences. No migrations; optional per-printer headingSize is negotiated
+only for eligible text printers with Print Bridge 3.10.0. Existing image font sizing
+and offline runtime printing are unchanged. Before rollback, reset heading size to
+Automatic and save (older printer schemas are strict); for a hidden value in image
+mode temporarily select text, reset, then restore image mode. Reconcile uncertain
+print deliveries before changing the profile or installer.
+
+Verification: 53 exact local bridge tests and 26 print API tests passed, covering
+ESC/POS, raster, heading commands, server authorization/preview parity, permission
+and read-only behavior. Typecheck and targeted ESLint passed on a locally reconstructed
+current runtime source tree (base checkout plus SHA-verified current source files;
+unrelated changed tests were not overlaid). Updated disposable browser acceptance
+requires the drawn device proof; not run locally.
+Require exact-head app CI and physical acceptance on 58/80 mm text and image printers:
+logo and ink, text width, all heading sizes, long names, receipt and invoice, settings
+refresh, native font variation, legacy and disconnected bridge, fallback and no
+side effects from a preview. Verify the signed 3.10.0 Windows installer and the
+previous bridge compatibility before a protected deployment. No production changes
+or deployment authorized in this task.
