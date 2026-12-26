@@ -653,7 +653,7 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
     await verifyPreviewFit(cashier, "RECEIPT");
     await manager.goto("/receipts");
     // A business date can differ from the browser date during overnight operations.
-    await manager.getByRole("button", { name: "Clear all", exact: true }).click();
+    await manager.getByRole("button", { name: "Clear Period", exact: true }).click();
     const receiptRow = manager.getByRole("row").filter({ hasText: receipt.id });
     await receiptRow.getByRole("button", { name: "Preview", exact: true }).click();
     await verifyPreviewFit(manager, "RECEIPT");

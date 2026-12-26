@@ -410,8 +410,9 @@ function PendingInvoices() {
               { label: "Oldest", value: oldest },
             ]}
             onClear={() => {
+              // Clear all goes back to today; older days show only when picked.
               setStatusFilter("All");
-              setPeriodDate("");
+              setPeriodDate(businessToday);
             }}
           />
         </div>
