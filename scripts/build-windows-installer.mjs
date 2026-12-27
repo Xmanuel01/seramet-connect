@@ -70,7 +70,7 @@ for (const quoted of migrationList) {
   const file = quoted.slice(1, -1);
   copyFileSync(join("migrations", file), join(stage, "migrations", file));
 }
-for (const file of ["configure-runtime.ps1", "remove-runtime.ps1"])
+for (const file of ["configure-runtime.ps1", "remove-runtime.ps1", "seramet.ico"])
   copyFileSync(join("installer", "windows", file), join(stage, file));
 copyFileSync(
   join("local-runtime", "runtime.config.example.json"),

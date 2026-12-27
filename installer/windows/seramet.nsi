@@ -74,6 +74,10 @@ Var LanBox
 Var KeepBox
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "${STAGE}\seramet.ico"
+!define MUI_UNICON "${STAGE}\seramet.ico"
+!define MUI_FINISHPAGE_TITLE "Seramet is installed"
+!define MUI_FINISHPAGE_TEXT "It runs in the background and starts with Windows, so it has no window of its own.$\r$\n$\r$\nTo use Seramet, open the Seramet icon on the desktop. To connect this PC to its branch, sign in and choose Download Windows app at the bottom left."
 !insertmacro MUI_PAGE_WELCOME
 Page custom RolePage RolePageLeave
 ; No directory page: binaries that run as LOCAL SERVICE and elevated must sit in a folder only
@@ -235,7 +239,7 @@ Section "Seramet runtime" SecRuntime
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\SerametRuntime.exe"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\seramet.ico"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
@@ -309,6 +313,7 @@ Section "Uninstall"
   Delete "$INSTDIR\configure-runtime.ps1"
   Delete "$INSTDIR\remove-runtime.ps1"
   Delete "$INSTDIR\runtime.config.example.json"
+  Delete "$INSTDIR\seramet.ico"
   Delete "$INSTDIR\BUILD.json"
   Delete "$INSTDIR\migrations\*.sql"
   RMDir "$INSTDIR\migrations"

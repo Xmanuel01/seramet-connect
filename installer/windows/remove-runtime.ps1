@@ -38,6 +38,10 @@ if ($KeepTask) { exit 0 }
 foreach ($name in @("Seramet hub devices (TCP)", "Seramet hub discovery (UDP)")) {
   Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 }
+foreach ($folder in @("CommonDesktopDirectory", "CommonPrograms")) {
+  $icon = Join-Path ([Environment]::GetFolderPath($folder)) "Seramet.url"
+  if (Test-Path $icon) { Remove-Item -Force $icon -ErrorAction SilentlyContinue }
+}
 
 if ($RemoveData -and (Test-Path $dataDir)) {
   if (-not $Force) {

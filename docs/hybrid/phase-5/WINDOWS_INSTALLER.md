@@ -23,6 +23,7 @@ executables on any OS, for review.
 | Automatic service recovery            | Task restarts every minute if the process stops (RestartCount 999); the runtime recovers its database and queues on start (Phase 3)                                                    |
 | Installation and repair               | Running the same installer again repairs; settings and data are kept                                                                                                                   |
 | Safe upgrades                         | Service stopped → hub data backed up and verified (upgrade aborts if it fails) → files replaced → `verify-install` → service started; the runtime refuses a database newer than itself |
+| Opening Seramet                       | The runtime has no window. A **Seramet** icon on the desktop and in the Start menu opens the address in `allowedOrigins` in the default browser (`configure-runtime.ps1`)              |
 | Uninstall with data choice            | Keep data (default) or remove it; removal refused while sales are not uploaded (`uninstall-check`, exit 3) unless `/FORCE=1`                                                           |
 | Terminal and branch registration      | Role page (hub/terminal, hub address, allow devices); enrolment and pairing as in the [guide](INSTALLATION_GUIDE.md)                                                                   |
 | Installer integrity                   | `.sha256` next to the installer; `verify-install` checks every installed file against `BUILD.json`; Authenticode once signed                                                           |
@@ -34,10 +35,12 @@ executables on any OS, for review.
 install as hub → service answers → start-up task with restart → firewall rule Private only →
 `verify-install` → integrity check → pairing code beside the running service → TLS on the branch
 port → repair keeps configuration → pre-upgrade backup present → uninstall keeping data → data
-still there → reinstall over it → uninstall removing data → data and firewall rules gone.
+still there → reinstall over it → uninstall removing data → data and firewall rules gone. Since 0.5.1
+it first installs the published 0.5.0 and upgrades it (configuration kept, backup taken), and checks
+the Seramet icons.
 
 **Status:** on commit 81ea0e2 the "Windows runtime installer" check built the unsigned installer
 (45.9 MiB) on GitHub's Windows runner (windows-2025-vs2026, Node 24.24) and all 23 checks above
 passed. That is a disposable virtual machine, not a till: TD-370-WINDOWS-CERT stays open for a
-physical till with real printers, a power cut and 8 GB of memory. A version-to-version upgrade has
-not been exercised because only one version exists.
+physical till with real printers, a power cut and 8 GB of memory. A version-to-version upgrade is
+exercised from 0.5.1.

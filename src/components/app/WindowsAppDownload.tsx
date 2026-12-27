@@ -80,6 +80,10 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
             Windows will warn that it doesn't recognise the app, because it isn't signed yet: choose
             More info, then Run anyway.
           </p>
+          <p className="text-sm text-muted-foreground">
+            It runs in the background, so it has no window of its own. Open Seramet from the new
+            Seramet icon on the desktop, in Chrome or Edge.
+          </p>
           <a
             href={windowsRuntimeDownloadUrl}
             className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border px-3 text-sm font-semibold hover:bg-secondary"
