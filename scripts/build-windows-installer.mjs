@@ -1,5 +1,5 @@
-// Builds the Seramet POS Runtime installer for 64-bit Windows (hybrid Phase 5):
-//   .seramet/windows-installer/SerametSetup-<version>[-UNSIGNED].exe (+ .sha256, BUILD.json)
+// Builds the Seramet POS installer for 64-bit Windows (hybrid Phase 5):
+//   .seramet/windows-installer/Seramet-POS-<version>.exe (+ .sha256, BUILD.json)
 // docs/hybrid/phase-5/WINDOWS_INSTALLER.md
 //
 // Steps: bundle the runtime (CommonJS, one file) -> Node single executable application
@@ -8,7 +8,7 @@
 // sign executables -> NSIS installer -> sign installer -> checksum.
 //
 // Signing happens only when signing credentials are present (scripts/sign-windows.mjs). Without
-// them the installer is named ...-UNSIGNED.exe and BUILD.json says "signed": false. Nothing is
+// them BUILD.json says "signed": false. Nothing is
 // ever signed with a temporary or self-made identity.
 //
 // Usage on Windows with Node 24 and NSIS 3 (makensis on PATH):
@@ -176,7 +176,7 @@ if (stageOnly) {
 }
 
 // 6. The installer.
-const name = `SerametSetup-${version}${signed ? "" : "-UNSIGNED"}.exe`;
+const name = `Seramet-POS-${version}.exe`;
 const installer = join(out, name);
 execFileSync(
   existsSync("C:\\Program Files (x86)\\NSIS\\makensis.exe")

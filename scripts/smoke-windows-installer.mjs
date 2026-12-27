@@ -11,7 +11,7 @@ if (process.platform !== "win32" || process.env.CI !== "true")
   throw new Error("Run the installer smoke test on a disposable Windows CI runner.");
 
 const out = resolve(".seramet/windows-installer");
-const installer = readdirSync(out).find((name) => /^SerametSetup-.*\.exe$/.test(name));
+const installer = readdirSync(out).find((name) => /^Seramet-POS-.*\.exe$/.test(name));
 assert.ok(installer, "installer built");
 const setup = join(out, installer);
 const appDir = join(process.env.ProgramFiles, "Seramet", "Runtime");
@@ -100,40 +100,51 @@ const icons = ["CommonDesktopDirectory", "CommonPrograms"].map((folder) =>
 );
 let result;
 
-// 0. Upgrade from the version restaurants already have, exactly as published (0.5.0 made no icon).
-const published = "0.5.0";
-const publishedName = `SerametSetup-${published}-UNSIGNED.exe`;
-const download = async (name) => {
-  const response = await fetch(
-    `https://github.com/Xmanuel01/seramet-connect/releases/download/windows-runtime-v${published}/${name}`,
+const installedName = () =>
+  powershell(
+    "(Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SerametRuntime').DisplayName",
   );
-  assert.ok(response.ok, `download ${name}: ${response.status}`);
-  return Buffer.from(await response.arrayBuffer());
-};
-const oldInstaller = await download(publishedName);
-const expected = (await download(`${publishedName}.sha256`)).toString("utf8").split(/\s/)[0];
-step(
-  "published installer matches its checksum",
-  createHash("sha256").update(oldInstaller).digest("hex") === expected,
-);
-const oldSetup = join(process.env.RUNNER_TEMP, publishedName);
-writeFileSync(oldSetup, oldInstaller);
-result = run(oldSetup, ["/S", "/ROLE=hub", "/ENV=test"]);
-step(`install of ${published} exits 0`, result.status === 0, `exit ${result.status}`);
-step(`service answers as ${published}`, (await health())?.version === published);
-const oldConfig = readFileSync(config, "utf8");
-result = run(setup, ["/S"]);
-step("upgrade exits 0", result.status === 0, `exit ${result.status}`);
-step(`service answers as ${newVersion}`, (await health())?.version === newVersion);
-step("upgrade kept the configuration", readFileSync(config, "utf8") === oldConfig);
-step(
-  "upgrade backed up the data first",
-  readdirSync(join(dataDir, "backups")).some((name) => /\.(srmbak|sqlite)$/.test(name)),
-);
-step("upgrade added the Seramet icons", icons.every(existsSync));
-result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
-step("uninstall after upgrade exits 0", result.status === 0, `exit ${result.status}`);
-step("clean before the fresh install", !existsSync(dataDir) && !icons.some(existsSync));
+
+// 0. Upgrade from each version restaurants already have, exactly as published (0.5.0 made no icon).
+for (const published of ["0.5.0", "0.5.1"]) {
+  const publishedName = `SerametSetup-${published}-UNSIGNED.exe`;
+  const download = async (name) => {
+    const response = await fetch(
+      `https://github.com/Xmanuel01/seramet-connect/releases/download/windows-runtime-v${published}/${name}`,
+    );
+    assert.ok(response.ok, `download ${name}: ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  };
+  const oldInstaller = await download(publishedName);
+  const expected = (await download(`${publishedName}.sha256`)).toString("utf8").split(/\s/)[0];
+  step(
+    "published installer matches its checksum",
+    createHash("sha256").update(oldInstaller).digest("hex") === expected,
+  );
+  const oldSetup = join(process.env.RUNNER_TEMP, publishedName);
+  writeFileSync(oldSetup, oldInstaller);
+  result = run(oldSetup, ["/S", "/ROLE=hub", "/ENV=test"]);
+  step(`install of ${published} exits 0`, result.status === 0, `exit ${result.status}`);
+  step(`service answers as ${published}`, (await health())?.version === published);
+  const oldConfig = readFileSync(config, "utf8");
+  result = run(setup, ["/S"]);
+  step(`upgrade from ${published} exits 0`, result.status === 0, `exit ${result.status}`);
+  step(`service answers as ${newVersion}`, (await health())?.version === newVersion);
+  step(
+    "upgrade shows the new name in Installed apps",
+    installedName() === `Seramet POS ${newVersion}`,
+    installedName(),
+  );
+  step("upgrade kept the configuration", readFileSync(config, "utf8") === oldConfig);
+  step(
+    "upgrade backed up the data first",
+    readdirSync(join(dataDir, "backups")).some((name) => /\.(srmbak|sqlite)$/.test(name)),
+  );
+  step("upgrade added the Seramet icons", icons.every(existsSync));
+  result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
+  step("uninstall after upgrade exits 0", result.status === 0, `exit ${result.status}`);
+  step("clean before the fresh install", !existsSync(dataDir) && !icons.some(existsSync));
+}
 
 // 1. Fresh install as a hub with branch devices allowed.
 result = run(setup, ["/S", "/ROLE=hub", "/LAN=1", "/ENV=test"]);

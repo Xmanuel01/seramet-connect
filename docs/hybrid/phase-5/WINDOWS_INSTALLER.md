@@ -27,7 +27,7 @@ executables on any OS, for review.
 | Uninstall with data choice            | Keep data (default) or remove it; removal refused while sales are not uploaded (`uninstall-check`, exit 3) unless `/FORCE=1`                                                           |
 | Terminal and branch registration      | Role page (hub/terminal, hub address, allow devices); enrolment and pairing as in the [guide](INSTALLATION_GUIDE.md)                                                                   |
 | Installer integrity                   | `.sha256` next to the installer; `verify-install` checks every installed file against `BUILD.json`; Authenticode once signed                                                           |
-| Code signing                          | [CODE_SIGNING.md](CODE_SIGNING.md). Unsigned builds are named `…-UNSIGNED.exe` and `BUILD.json` says `"signed": false`                                                                 |
+| Code signing                          | [CODE_SIGNING.md](CODE_SIGNING.md). For unsigned builds `BUILD.json` says `"signed": false`                                                                                            |
 
 ## Automated checks
 
@@ -36,7 +36,7 @@ install as hub → service answers → start-up task with restart → firewall r
 `verify-install` → integrity check → pairing code beside the running service → TLS on the branch
 port → repair keeps configuration → pre-upgrade backup present → uninstall keeping data → data
 still there → reinstall over it → uninstall removing data → data and firewall rules gone. Since 0.5.1
-it first installs the published 0.5.0 and upgrades it (configuration kept, backup taken), and checks
+it first installs each published version and upgrades it (configuration kept, backup taken), and checks
 the Seramet icons.
 
 **Status:** on commit 81ea0e2 the "Windows runtime installer" check built the unsigned installer
