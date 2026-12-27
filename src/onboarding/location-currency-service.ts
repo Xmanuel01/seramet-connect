@@ -977,8 +977,10 @@ export class LocationCurrencyService {
     return [
       this.db
         .prepare(
-          `UPDATE branches SET code=?,name=?,lifecycle_state='CONFIGURING',version=version+1
-           WHERE tenant_id=? AND id=? AND lifecycle_state IN ('DRAFT','CONFIGURING')`,
+          `UPDATE branches SET code=?,name=?,
+             lifecycle_state=CASE WHEN lifecycle_state='ACTIVE' THEN 'ACTIVE' ELSE 'CONFIGURING' END,
+             version=version+1
+           WHERE tenant_id=? AND id=? AND lifecycle_state IN ('DRAFT','CONFIGURING','ACTIVE')`,
         )
         .bind(code, name, this.actor.tenantId, branchId),
       this.db
@@ -1015,8 +1017,10 @@ export class LocationCurrencyService {
     return [
       this.db
         .prepare(
-          `UPDATE branches SET payload_json=?,lifecycle_state='CONFIGURING',version=version+1
-           WHERE tenant_id=? AND id=? AND lifecycle_state IN ('DRAFT','CONFIGURING')`,
+          `UPDATE branches SET payload_json=?,
+             lifecycle_state=CASE WHEN lifecycle_state='ACTIVE' THEN 'ACTIVE' ELSE 'CONFIGURING' END,
+             version=version+1
+           WHERE tenant_id=? AND id=? AND lifecycle_state IN ('DRAFT','CONFIGURING','ACTIVE')`,
         )
         .bind(JSON.stringify(payload), this.actor.tenantId, branchId),
     ];

@@ -98,7 +98,7 @@ export const onboardingSteps: readonly OnboardingStepDefinition[] = [
   {
     id: "review",
     title: "Review your restaurant",
-    description: "Finishing onboarding is separate from production go-live readiness.",
+    description: "When you finish, we'll email your restaurant a code to activate this branch.",
     required: true,
   },
 ];
@@ -294,7 +294,7 @@ export function translateLegacyProgress(progress: LegacyAwareProgress): LegacyAw
   };
 }
 
-// A completed onboarding can be reopened while readiness is below the go-live threshold.
+// A completed onboarding can be reopened while readiness is below the setup threshold.
 export const ONBOARDING_RESUME_BELOW_BPS = 8000;
 
 /**

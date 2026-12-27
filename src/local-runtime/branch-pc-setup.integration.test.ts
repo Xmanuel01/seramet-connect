@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBranchPcSetup } from "@/lib/branch-pc-setup";
 import { configureTransactionRecordIdNamespace } from "@/lib/transaction-engine";
 import { parseRuntimeConfig } from "@/local-runtime/config";
@@ -11,6 +11,8 @@ import { resolveRuntimePaths } from "@/local-runtime/paths";
 import { startRuntime, type RunningRuntime } from "@/local-runtime/runtime";
 import { createSecretStore } from "@/local-runtime/secret-store";
 import { setConfigurationRepositoryForTests } from "@/platform/repositories/configuration-repository";
+import { authenticateSerametRequest } from "@/lib/seramet-auth";
+import { handleBranchActivationApi } from "@/server/branch-activation-api";
 import { handleHybridRolloutApi } from "@/server/hybrid-rollout-api";
 import { handleOperationsApi } from "@/server/operations-api";
 import {
@@ -27,7 +29,6 @@ vi.mock("@/lib/seramet-auth", async (importActual) => ({
 let cloud: CloudFixture;
 let runtime: RunningRuntime;
 let directory: string;
-let admins: string;
 let store: Map<string, string>;
 
 const setup = (localFetch?: typeof fetch, branchId = cloud.branchId) =>
@@ -47,10 +48,11 @@ const setup = (localFetch?: typeof fetch, branchId = cloud.branchId) =>
           headers: { ...(init?.headers as object), origin: "https://pos.seramet.co.ke" },
         })),
     cloudFetch: async (path, init) => {
-      const env = { ...cloud.env, SERAMET_PLATFORM_ADMINS: admins };
+      const env = activationEnv();
       const request = () => new Request(`${CLOUD_URL}${path}`, init);
       try {
         return (
+          (await handleBranchActivationApi(request(), env)) ??
           (await handleHybridRolloutApi(request(), env)) ??
           (await handleOperationsApi(request(), env)) ??
           (await cloud.fetch(`${CLOUD_URL}${path}`, init))
@@ -88,7 +90,6 @@ const start = async (background: boolean) => {
 
 beforeEach(async () => {
   store = new Map();
-  admins = "";
   cloud = await createCloudFixture();
   directory = mkdtempSync(join(tmpdir(), "seramet-branch-pc-"));
   await start(false);
@@ -175,33 +176,135 @@ it("says when the app is missing", async () => {
   expect(await pc.localApp()).toEqual({ state: "MISSING" });
 });
 
-it("lets only a platform administrator switch the branch on, and keeps the other rules", async () => {
-  const policy = async (enabled: number, rules: unknown[]) =>
-    cloud.db
-      .prepare(
-        "UPDATE feature_flags SET enabled=?, configuration_json=? WHERE tenant_id=? AND key='hybrid.rollout.v1'",
-      )
-      .bind(enabled, JSON.stringify({ protocolVersion: 1, revision: 1, rules }), cloud.tenantId)
+const activation = (suffix = "", body?: unknown, extra: Partial<typeof cloud.manager> = {}) => {
+  vi.mocked(authenticateSerametRequest).mockResolvedValue({ ...cloud.manager, ...extra });
+  return handleBranchActivationApi(
+    new Request(`${CLOUD_URL}/api/seramet/branches/activation${suffix}`, {
+      method: body === undefined ? "GET" : "POST",
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+    activationEnv(),
+  );
+};
+const activationEnv = () => ({
+  ...cloud.env,
+  SERAMET_TRANSACTIONAL_EMAIL_CONFIG: JSON.stringify({
+    apiKey: "test-key-0123456789",
+    from: "Seramet <hello@example.test>",
+  }),
+});
+
+describe("activating a branch with the emailed code", () => {
+  let mails: { to: { email: string }[]; subject: string; textContent: string }[];
+  const lastCode = () => /[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(mails.at(-1)!.textContent)![0];
+  const lifecycle = async () =>
+    (await cloud.db
+      .prepare("SELECT lifecycle_state AS state FROM branches WHERE id=?")
+      .bind(cloud.branchId)
+      .first<{ state: string }>())!.state;
+  /** Lets the resend pause pass without waiting for it. */
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  beforeEach(async () => {
+    mails = [];
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "https://api.brevo.com/v3/smtp/email") return real(input, init);
+      mails.push(JSON.parse(String(init!.body)));
+      return Response.json({ messageId: "<1@example.test>" }, { status: 201 });
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // As every restaurant in production is today: still being set up, with no rollout record.
+    await cloud.db.prepare("DELETE FROM feature_flags WHERE key='hybrid.rollout.v1'").run();
+    await cloud.db
+      .prepare("UPDATE branches SET lifecycle_state='CONFIGURING' WHERE id=?")
+      .bind(cloud.branchId)
       .run();
-  const other = { capability: "companion", enabled: true };
-  await policy(1, [other]);
-  expect(await setup().status()).toMatchObject({ allowed: false, canAllow: false });
-  await expect(setup().allow()).rejects.toThrow(/administrator/);
-  await expect(setup().connect("Front desk")).rejects.toThrow(/not enabled/);
+    await cloud.db
+      .prepare(
+        `INSERT INTO tenant_onboarding_profiles
+          (tenant_id,country_code,accounting_mode,contact_json,created_by,created_at,updated_by,updated_at)
+         VALUES (?,'KE','PERPETUAL',?,?,?,?,?)`,
+      )
+      .bind(
+        cloud.tenantId,
+        JSON.stringify({ email: "owner@example.test" }),
+        cloud.manager.id,
+        "2026-01-01",
+        cloud.manager.id,
+        "2026-01-01",
+      )
+      .run();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
-  admins = `${cloud.tenantId}:${cloud.manager.id}`;
-  expect(await setup().status()).toMatchObject({ allowed: false, canAllow: true });
-  await setup().allow();
-  expect(await setup().status()).toMatchObject({ allowed: true });
-  const saved = await cloud.db
-    .prepare("SELECT configuration_json AS json FROM feature_flags WHERE key='hybrid.rollout.v1'")
-    .first<{ json: string }>();
-  expect(JSON.parse(saved!.json).rules).toEqual([
-    other,
-    { capability: "cloud-sync", branchId: cloud.branchId, enabled: true },
-  ]);
+  it("activates the branch, after which its PC connects and still takes no sales", async () => {
+    expect(await setup().status()).toMatchObject({ allowed: false });
+    await expect(setup().connect("Front desk")).rejects.toThrow();
 
-  // Turning the master switch on would also turn on what is saved under it.
-  await policy(0, [other]);
-  await expect(setup().allow()).rejects.toThrow(/nothing was changed/);
+    const sent = (await (await activation("/send", {}))!.json()) as { sentTo: string };
+    expect(mails.at(-1)!.to).toEqual([{ email: "owner@example.test" }]);
+    expect(sent.sentTo).toBe("o****@example.test");
+    const code = lastCode();
+    expect(mails.at(-1)!.subject).not.toContain(code);
+    const everything = JSON.stringify([
+      (await cloud.db.prepare("SELECT * FROM feature_flags").all()).results,
+      (await cloud.db.prepare("SELECT * FROM audit_events").all()).results,
+      (await cloud.db.prepare("SELECT * FROM email_delivery_log").all()).results,
+    ]);
+    expect(everything).not.toContain(code);
+    expect(everything).not.toContain(code.replace("-", ""));
+
+    await activation("/confirm", { code: code.toLowerCase() });
+    expect(await lifecycle()).toBe("ACTIVE");
+    expect(await setup().status()).toMatchObject({ allowed: true });
+    expect(await setup().connect("Front desk")).toMatchObject({ state: "READY", complete: true });
+    expect(runtime.core.authority.current().mode).toBe("SHADOW");
+    // A used code can't be used again.
+    await expect(activation("/confirm", { code })).rejects.toThrow();
+  });
+
+  it("refuses wrong, old and too many codes", async () => {
+    await activation("/send", {});
+    const first = lastCode();
+    await expect(activation("/send", {})).rejects.toThrow(/Wait a minute/);
+    for (let attempt = 0; attempt < 5; attempt += 1)
+      await expect(activation("/confirm", { code: "AAAA-AAAA" })).rejects.toThrow(/isn't right/);
+    await expect(activation("/confirm", { code: first })).rejects.toThrow(/Too many wrong/);
+
+    later(61_000);
+    await activation("/send", {});
+    await expect(activation("/confirm", { code: first })).rejects.toThrow(/isn't right/);
+    later(31 * 60_000);
+    await expect(activation("/confirm", { code: lastCode() })).rejects.toThrow(/expired/);
+    for (let send = 0; send < 3; send += 1) {
+      later(61_000);
+      await activation("/send", {});
+    }
+    later(61_000);
+    await expect(activation("/send", {})).rejects.toThrow(/tomorrow/);
+    expect(await lifecycle()).toBe("CONFIGURING");
+  });
+
+  it("needs the device permission and an assigned branch", async () => {
+    await expect(activation("/send", {}, { permissions: [] })).rejects.toThrow(/permission/);
+    await expect(activation("/send", {}, { assignedBranchIds: [] })).rejects.toThrow(/branch/);
+    expect(mails).toHaveLength(0);
+  });
+
+  it("never overrides Seramet's own switch-off, and leaves the branch as it was", async () => {
+    await cloud.db
+      .prepare(
+        `INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at)
+         VALUES (?,'hybrid.rollout.v1',0,?,'platform','2026-01-01')`,
+      )
+      .bind(cloud.tenantId, JSON.stringify({ protocolVersion: 1, revision: 3, rules: [] }))
+      .run();
+    await activation("/send", {});
+    await expect(activation("/confirm", { code: lastCode() })).rejects.toThrow(/paused/);
+    expect(await lifecycle()).toBe("CONFIGURING");
+  });
 });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SerametEnv } from "@/lib/seramet-auth";
 import { handleSerametApiRequest } from "@/lib/seramet-api";
 import { onboardingStepNumber as step, weekDays } from "@/onboarding/onboarding-steps";
@@ -46,6 +46,38 @@ describe.sequential("guided onboarding over the HTTP API", () => {
     expect((await owner.onboarding()).currentStep).toBe(1);
     await walkFrom(owner, step("location"));
     await expectBillPosts(owner.provisioned);
+  });
+
+  it("emails the activation code when onboarding finishes, and the code activates the branch", async () => {
+    const mails: { to: { email: string }[]; textContent: string }[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "https://api.brevo.com/v3/smtp/email") throw new Error(String(input));
+      mails.push(JSON.parse(String(init!.body)));
+      return Response.json({ messageId: "<1@example.test>" }, { status: 201 });
+    });
+    env.SERAMET_TRANSACTIONAL_EMAIL_CONFIG = JSON.stringify({
+      apiKey: "test-key-0123456789",
+      from: "Seramet <hello@example.test>",
+    });
+    try {
+      const owner = await signIn("http-code");
+      const path = "/api/seramet/branches/activation";
+      expect((await owner.call("GET", path)).body).toMatchObject({
+        activated: false,
+        onboarded: false,
+      });
+      expect((await owner.call("POST", `${path}/send`, {})).status).toBe(409);
+      expect(mails).toHaveLength(0);
+
+      await walkFrom(owner, step("location"));
+      expect(mails).toHaveLength(1);
+      const code = /[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(mails[0]!.textContent)![0];
+      expect((await owner.call("GET", path)).body).toMatchObject({ activated: false });
+      await owner.expectOk("POST", `${path}/confirm`, { code });
+      expect((await owner.call("GET", path)).body).toMatchObject({ activated: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("resumes a restaurant that finished the old onboarding and lets it bill", async () => {

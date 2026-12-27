@@ -14,7 +14,7 @@ import { EMAIL_SENDERS, helpAddress, type EmailCategory } from "@/server/email/s
  * business rules stay with the code that owns them.
  *
  * Templates never include passwords, one-time codes or tokens other than the single action
- * link the email exists to deliver.
+ * link or activation code the email exists to deliver.
  */
 
 export type TemplateContext = {
@@ -448,12 +448,38 @@ export function welcomeEmail(
   );
 }
 
+export function branchActivationEmail(
+  f: { businessName: string; branchName: string; code: string; expiresInMinutes: number },
+  ctx: TemplateContext,
+) {
+  return build(
+    "BRANCH_ACTIVATION",
+    // The code stays out of the subject: subjects are logged and show on locked phones.
+    `Activation code for ${f.branchName}`,
+    ctx,
+    `Activate ${f.branchName}`,
+    `Your activation code for ${f.branchName}.`,
+    [
+      {
+        kind: "paragraph",
+        text: `Enter this code in Seramet to activate ${f.branchName} (${f.businessName}) and connect its main PC.`,
+      },
+      { kind: "facts", rows: [["Activation code", `${f.code.slice(0, 4)}-${f.code.slice(4)}`]] },
+      {
+        kind: "note",
+        text: `The code works once and expires in ${f.expiresInMinutes} minutes. Only share it with someone setting up your restaurant. If you didn't expect it, ignore this email.`,
+      },
+    ],
+    "You receive this because someone is activating this branch in Seramet.",
+    EMAIL_SENDERS.ONBOARDING.name,
+  );
+}
+
 export function onboardingConfirmationEmail(
   f: {
     recipientName?: string;
     businessName: string;
     branches: number;
-    goLiveDate?: string;
     dashboardUrl: string;
   },
   ctx: TemplateContext,
@@ -462,7 +488,6 @@ export function onboardingConfirmationEmail(
     ["Business", f.businessName],
     ["Branches", String(f.branches)],
   ];
-  if (f.goLiveDate) rows.push(["Go-live date", formatBusinessDate(f.goLiveDate)]);
   return build(
     "ONBOARDING_CONFIRMATION",
     `${f.businessName} is set up on Seramet`,

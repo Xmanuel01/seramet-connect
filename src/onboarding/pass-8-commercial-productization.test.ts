@@ -2010,46 +2010,6 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
     expect(await rowCount(db, "setup_stage_snapshots")).toBe(18);
   });
 
-  it("enforces explicit go-live transitions and blocks incomplete readiness progression", async () => {
-    await expect(service.transitionGoLive({ toState: "READY_FOR_GO_LIVE" })).rejects.toMatchObject({
-      code: "INVALID_STATE_TRANSITION",
-    });
-    expect(await service.transitionGoLive({ toState: "READY_FOR_REVIEW" })).toMatchObject({
-      fromState: "SETUP",
-      toState: "READY_FOR_REVIEW",
-    });
-    await expect(service.transitionGoLive({ toState: "READY_FOR_GO_LIVE" })).rejects.toThrow(
-      "blockers",
-    );
-    expect(await auditCount(db, "GO_LIVE_STATE_CHANGED")).toBe(1);
-  });
-
-  it("requires separate override permission and a meaningful reason", async () => {
-    await service.transitionGoLive({ toState: "READY_FOR_REVIEW" });
-    const noOverride = new OnboardingService(
-      db,
-      actor(
-        undefined,
-        allPermissionCodes.filter((code) => code !== permissions.setupGoLiveOverride),
-      ),
-      env,
-    );
-    await expect(
-      noOverride.transitionGoLive({
-        toState: "READY_FOR_GO_LIVE",
-        override: true,
-        reason: "Reviewed operational blockers for pilot",
-      }),
-    ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
-    await expect(
-      service.transitionGoLive({
-        toState: "READY_FOR_GO_LIVE",
-        override: true,
-        reason: "short",
-      }),
-    ).rejects.toThrow("requires a reason");
-  });
-
   it("enforces setup permissions and assigned branch scope on direct service calls", async () => {
     const restricted = new OnboardingService(db, actor([branchId], [permissions.setupView]), env);
     await expect(

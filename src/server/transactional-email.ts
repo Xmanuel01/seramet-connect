@@ -308,3 +308,63 @@ export async function deliverPdfEmail(
   });
   await log("ACCEPTED", { providerMessageId: result.messageId });
 }
+
+/**
+ * Sends one short-lived code. It isn't queued: a queued job would store the code as text, and a
+ * late retry would deliver one that no longer works. The log records the attempt, never the code.
+ */
+export async function sendCodeEmail(
+  env: SerametEnv,
+  tenantId: string,
+  message: { to: Mailbox; category: EmailCategory; subject: string; html: string; text: string },
+  transport: typeof fetch = (input, init) => fetch(input, init),
+) {
+  const config = transactionalEmailConfiguration(env, tenantId);
+  const route = resolveSender(env, message.category, config.sender);
+  const jobId = `code:${crypto.randomUUID()}`;
+  const log = (
+    status: DeliveryStatus,
+    extra: { providerMessageId?: string; failureReason?: string } = {},
+  ) =>
+    recordEmailAttempt(env.SERAMET_DB!, {
+      tenantId,
+      jobId,
+      category: message.category,
+      senderIdentity: route.identity ?? "CONFIGURED",
+      senderEmail: route.sender.email,
+      recipientEmail: message.to.email,
+      subject: message.subject,
+      attemptCount: 1,
+      status,
+      ...extra,
+    });
+  let response: Response;
+  try {
+    response = await transport("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(15000),
+      headers: { "api-key": config.apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sender: route.sender,
+        ...(route.replyTo ? { replyTo: route.replyTo } : {}),
+        to: [message.to],
+        subject: message.subject,
+        textContent: message.text,
+        htmlContent: message.html,
+        tags: ["seramet-transactional", `category-${message.category.toLowerCase()}`],
+      }),
+    });
+  } catch {
+    await log("UNKNOWN", { failureReason: "No response from Brevo" });
+    throw new TransactionalEmailError("TRANSACTIONAL_EMAIL_PROVIDER_UNAVAILABLE", true);
+  }
+  if (!response.ok) {
+    await log("REJECTED", { failureReason: `Brevo HTTP ${response.status}` });
+    throw new TransactionalEmailError("TRANSACTIONAL_EMAIL_PROVIDER_REJECTED");
+  }
+  const result = (await response.json().catch(() => null)) as { messageId?: unknown } | null;
+  await log("ACCEPTED", {
+    ...(typeof result?.messageId === "string" ? { providerMessageId: result.messageId } : {}),
+  });
+}

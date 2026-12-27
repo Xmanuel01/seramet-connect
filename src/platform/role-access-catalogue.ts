@@ -387,7 +387,7 @@ export const accessSections: readonly AccessSection[] = [
       {
         key: "business-setup",
         label: "Business setup",
-        hint: "Use: change company, branch, channel and payment settings, import data. Manage: approve opening stock and go-live",
+        hint: "Use: change company, branch, channel and payment settings, import data. Manage: approve opening stock",
         view: [
           p.settingsView,
           p.settingsOrganisationView,
@@ -437,14 +437,7 @@ export const accessSections: readonly AccessSection[] = [
         manage: [p.tenantScopeAllBranches],
       },
     ],
-    risky: [
-      {
-        key: "go-live-override",
-        label: "Go live despite open setup checks",
-        permissions: [p.setupGoLiveOverride],
-      },
-      { key: "demo-reset", label: "Reset demo data", permissions: [p.setupDemoReset] },
-    ],
+    risky: [{ key: "demo-reset", label: "Reset demo data", permissions: [p.setupDemoReset] }],
   },
   {
     key: "head-office",
@@ -498,6 +491,8 @@ export const advancedOnlyPermissions: readonly PermissionCode[] = [
   p.menuImagesPlatform,
   p.ownershipTransfer,
   p.setupEntitlementsManage,
+  // Go-live was replaced by the emailed activation code; roles may still hold its old override.
+  p.setupGoLiveOverride,
 ];
 
 export const allAccessAreas = accessSections.flatMap((section) => section.areas);

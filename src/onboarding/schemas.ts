@@ -453,14 +453,6 @@ export const documentTemplateSetupSchema = z
 
 export const setupSectionSchema = z.enum(setupSections);
 
-export const goLiveRequestSchema = z
-  .object({
-    toState: z.enum(["READY_FOR_REVIEW", "READY_FOR_GO_LIVE", "LIVE", "SUSPENDED"]),
-    override: z.boolean().optional(),
-    reason: z.string().trim().min(8).max(500).optional(),
-  })
-  .strict();
-
 export const featureFlagSchema = z
   .object({
     key: z.string().trim().min(2).max(120),

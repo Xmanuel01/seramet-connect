@@ -23,7 +23,7 @@ export const setupJourney = [
     label: "Kitchen and printing",
     sections: ["KITCHEN_STATIONS", "PRINTERS_DEVICES", "DOCUMENTS"],
   },
-  { key: "launch", label: "Test and go live", sections: ["TESTING", "READINESS", "GO_LIVE"] },
+  { key: "launch", label: "Test and activate", sections: ["TESTING", "READINESS", "GO_LIVE"] },
 ] as const satisfies readonly {
   key: string;
   label: string;
@@ -52,7 +52,7 @@ export const setupSectionNames: Record<SetupSection, string> = {
   OPENING_STOCK: "Opening stock",
   TESTING: "Test runs",
   READINESS: "Final checks",
-  GO_LIVE: "Go live",
+  GO_LIVE: "System",
 };
 
 /** The journey step that holds a section. */

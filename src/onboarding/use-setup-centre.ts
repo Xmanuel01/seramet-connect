@@ -886,12 +886,6 @@ export function useSetupCentre() {
     [branchId, command, isAllBranches],
   );
 
-  const transitionGoLive = useCallback(
-    (toState: "READY_FOR_REVIEW" | "READY_FOR_GO_LIVE" | "LIVE" | "SUSPENDED") =>
-      command("/api/seramet/setup/go-live", { toState }),
-    [command],
-  );
-
   const previewHistoricalSales = useCallback(
     async (file: File, sourceSystem: string) => {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -966,7 +960,6 @@ export function useSetupCentre() {
     updateMenuItem,
     uploadMenuImage,
     runTest,
-    transitionGoLive,
     previewHistoricalSales,
     commitHistoricalSales,
     skipHistoricalSales,
