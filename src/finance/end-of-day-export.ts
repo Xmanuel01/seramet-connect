@@ -30,7 +30,7 @@ export function workbookSheets(report: TradingReport) {
       for (const values of section.rows) data.push(row(values));
       for (const values of section.totals ?? []) data.push(row(values, true));
     }
-    return { sheet, data, columns: [34, 26, 32, 22, 22, 22, 22].map((width) => ({ width })) };
+    return { sheet, data, columns: [34, 26, 32, 22, 22, 22, 22, 22].map((width) => ({ width })) };
   });
 }
 

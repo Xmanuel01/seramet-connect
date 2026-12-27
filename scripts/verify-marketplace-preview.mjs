@@ -106,7 +106,7 @@ try {
   await page.getByLabel("Received from", { exact: true }).waitFor();
   await page.getByLabel("Received to", { exact: true }).waitFor();
   await page.goto(origin + "/period-close?tab=daily");
-  await page.getByRole("heading", { name: "Marketplace closing", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Delivery apps", exact: true }).waitFor();
   await page.screenshot({ path: output + "/closing-desktop.png", fullPage: true });
   await page.goto(origin + "/marketplace");
   const rejectResponse = await fetch(origin + "/api/seramet/integrations/preview-order", {

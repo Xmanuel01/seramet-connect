@@ -245,6 +245,20 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
   let credit = 0,
     gross = 0,
     voidAmount = 0;
+  function collectedHere(bill: BillingRecord) {
+    return (ops?.custodyObligations ?? [])
+      .filter((o) => scoped(o) && o.status !== "CANCELLED" && bill.orderIds.includes(o.orderId))
+      .flatMap((o) => o.paymentTransactionIds)
+      .filter((id) => {
+        const tx = transactions.get(id);
+        return (
+          tx?.direction === "COLLECTION" &&
+          tx.currency === currency &&
+          tx.metadata["collectionPurpose"] === "DIRECT_COMPANY_COLLECTION" &&
+          ["CONFIRMED", "MANUALLY_CONFIRMED"].includes(tx.status)
+        );
+      });
+  }
   function lines(bill: BillingRecord) {
     for (const line of bill.lines) {
       const category = line.category.trim() || "Uncategorised";
@@ -284,6 +298,15 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       if (methods.get(payment.method)?.category === "CREDIT")
         creditTender = sumMinor([creditTender, paid]);
     }
+    // Money the restaurant took itself for a delivery-app order never becomes a bill payment.
+    if (provider)
+      for (const id of collectedHere(b)) {
+        const tx = transactions.get(id)!;
+        const paid = Math.min(tx.amountMinor, Math.max(0, value - assigned));
+        if (!paid) continue;
+        assigned = sumMinor([assigned, paid]);
+        tender(methodKey(tx.paymentMethodId), paid, "tx:" + id);
+      }
     const house = Math.min(Math.max(0, value - assigned), Math.max(0, onAccount - creditTender));
     let remaining = house;
     for (const charge of charges) {
@@ -299,7 +322,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     credit = sumMinor([credit, creditTender, house]);
     const remainder = sumMinor([value, -assigned, -house]);
     if (remainder)
-      add(tenders, provider ? "Marketplace receivable" : "Unallocated difference", remainder);
+      add(tenders, provider ? "Owed by delivery apps" : "Unallocated difference", remainder);
     // Parts split by amount (evenly or not) share the parent's items; parts split by item
     // carry only their own items and count like any bill.
     if (b.splitFromBillId && b.splitMethod !== "ITEM") add(splitTotals, b.splitFromBillId, value);

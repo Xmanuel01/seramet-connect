@@ -1,11 +1,12 @@
 import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { MarketplaceClosing } from "@/components/app/MarketplaceClosing";
+import { ClosingReports } from "@/components/app/closing/ClosingReports";
 import { DailyClosingPanel } from "@/components/app/DailyClosingPanel";
 import { MonthClosePanel } from "@/finance/MonthClosePanel";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -17,13 +18,13 @@ import {
 } from "@/finance/use-finance-report";
 import { humanize } from "@/finance/finance-labels";
 import { useAppContext } from "@/lib/app-context";
-import { ManagementReadModelState } from "@/management/ui";
 import { useManagementIntelligence } from "@/management/use-management-intelligence";
 import { permissions } from "@/platform/permissions";
 import { canAccessPath, moduleDecision } from "@/platform/module-access-registry";
 import { cn } from "@/lib/utils";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { formatMinor, sumMinor } from "@/payments/money";
+import type { DayClose } from "@/payments/types";
 import {
   canUseUnifiedDailyClose,
   confirmedDailySnapshots,
@@ -42,8 +43,12 @@ const tabs = [
 type Tab = (typeof tabs)[number]["id"];
 
 export const Route = createFileRoute("/period-close")({
-  validateSearch: (search: Record<string, unknown>): { tab: Tab } => ({
+  validateSearch: (search: Record<string, unknown>): { tab: Tab; date?: string } => ({
     tab: tabs.some((item) => item.id === search["tab"]) ? (search["tab"] as Tab) : "daily",
+    // The day to open on the Daily tab, for links from the month's list of unclosed days.
+    ...(typeof search["date"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(search["date"])
+      ? { date: search["date"] }
+      : {}),
   }),
   head: () => ({ meta: [{ title: "Period Close - Seramet" }] }),
   component: PeriodClose,
@@ -74,8 +79,9 @@ function PeriodCloseWorkspace() {
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
   const [reviewRefresh, setReviewRefresh] = useState(0);
+  const [dailyRefresh, setDailyRefresh] = useState(0);
   const [refreshError, setRefreshError] = useState(false);
-  const { tab: requestedTab } = Route.useSearch();
+  const { tab: requestedTab, date: requestedDate } = Route.useSearch();
   const navigate = useNavigate();
   // Payment and finance staff reach this page to close the day; the monthly, quarterly and
   // annual finance reviews stay with accounting access.
@@ -84,11 +90,16 @@ function PeriodCloseWorkspace() {
     (item) => canReviewPeriods || item.id === "daily" || item.id === "history",
   );
   const tab = visibleTabs.some((item) => item.id === requestedTab) ? requestedTab : "daily";
-  const [date, setDate] = useState<string>();
+  const [date, setDate] = useState<string | undefined>(requestedDate);
+  useEffect(() => {
+    if (requestedDate) setDate(requestedDate);
+  }, [requestedDate]);
   const showReadiness =
     tab === "daily" && !isAllBranches && hasPermission(permissions.managementView);
   const management = useManagementIntelligence(showReadiness);
   const readiness = management.control?.closeReadiness;
+  // Refunds are already listed with what stops the close.
+  const otherBlockers = (readiness?.blockers ?? []).filter((row) => row.code !== "PENDING_REFUND");
   const canDaily = canUseUnifiedDailyClose(moduleAccess, granted);
   const canReadHistory = canDaily && hasPermission(permissions.reconciliationView);
   const canMarketplace = hasPermission(permissions.financeView);
@@ -100,6 +111,7 @@ function PeriodCloseWorkspace() {
       const reads: Promise<unknown>[] = [engine.syncFromBackend()];
       if (showReadiness) reads.push(management.refresh());
       if (tab === "daily" || tab === "history") {
+        setDailyRefresh((value) => value + 1);
         reads.push(
           queryClient.refetchQueries({
             type: "active",
@@ -129,17 +141,6 @@ function PeriodCloseWorkspace() {
     new Date(),
     branch?.timezone ?? timeZone,
     branchCutoffMinutes(branch),
-  );
-  const deliveryProviders = new Set(
-    platformState.providers
-      .filter((provider) => provider.category === "DELIVERY")
-      .map((provider) => provider.id),
-  );
-  const connections = platformState.connections.filter(
-    (connection) =>
-      connection.tenantId === activeTenantId &&
-      (!connection.branchId || connection.branchId === branchId) &&
-      deliveryProviders.has(connection.providerId),
   );
   return (
     <AppShell
@@ -178,65 +179,35 @@ function PeriodCloseWorkspace() {
         </Panel>
       ) : tab === "daily" ? (
         <div className="space-y-4">
-          {showReadiness && (
-            <ManagementReadModelState
-              status={management.status}
-              error={management.error}
-              empty={!readiness}
-            />
-          )}
-          {showReadiness &&
-            management.status === "ready" &&
-            readiness &&
-            (!date || date === readiness.businessDate) && (
-              <>
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                  <Metric label="Business date" value={readiness.businessDate} />
-                  <Metric label="Must fix" value={readiness.blockerCount} invert />
-                  <Metric label="Should review" value={readiness.warningCount} invert />
-                  <div className="rounded-xl border border-border bg-card p-3.5 shadow-card">
-                    <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                      Readiness
-                    </div>
-                    <div className="mt-2">
-                      <Status>{humanize(readiness.status)}</Status>
-                    </div>
-                  </div>
-                </div>
-                <Panel>
-                  <PanelHead title="Before closing" />
-                  <NeedsAttention
-                    blockers={readiness.blockers}
-                    empty="No reported blockers. Review the closing details before confirming."
-                  />
-                </Panel>
-              </>
-            )}
           {canDaily ? (
-            <Panel>
-              <PanelHead title="Daily closing" />
-              <DailyClosingPanel
-                engine={engine}
-                selectedBusinessDate={date}
-                onBusinessDateChange={setDate}
-              />
-            </Panel>
+            <DailyClosingPanel
+              engine={engine}
+              {...(date ? { selectedBusinessDate: date } : {})}
+              onBusinessDateChange={setDate}
+              refreshVersion={dailyRefresh}
+              otherChecks={
+                management.status === "ready" && readiness && otherBlockers.length
+                  ? {
+                      businessDate: readiness.businessDate,
+                      content: <NeedsAttention blockers={otherBlockers} empty="" />,
+                    }
+                  : undefined
+              }
+            />
           ) : (
-            <Panel>
-              <PanelHead title="Daily closing" />
-              <p className="p-4 text-sm text-muted-foreground">
-                Your current access does not include the daily closing workspace.
-              </p>
-            </Panel>
-          )}
-          {canMarketplace && (!canDaily || date) && (
-            <Panel className="p-4">
-              <MarketplaceClosing
-                engine={engine}
-                connections={connections}
-                businessDate={canDaily ? date : undefined}
-              />
-            </Panel>
+            <>
+              <Panel>
+                <PanelHead title="Daily closing" />
+                <p className="p-4 text-sm text-muted-foreground">
+                  Your current access does not include the daily closing workspace.
+                </p>
+              </Panel>
+              {canMarketplace && (
+                <Panel>
+                  <MarketplaceClosing engine={engine} />
+                </Panel>
+              )}
+            </>
           )}
         </div>
       ) : !canReadHistory ? (
@@ -247,7 +218,11 @@ function PeriodCloseWorkspace() {
       ) : tab === "history" ? (
         <Panel>
           <PanelHead title="Closing history" />
-          <DailyClosingPanel engine={engine} historyOnly />
+          <ClosingHistory
+            days={(engine.state.paymentOperations?.dayCloses ?? []).filter(
+              (day) => day.tenantId === activeTenantId && day.branchId === branchId,
+            )}
+          />
         </Panel>
       ) : (
         <PeriodReview
@@ -258,6 +233,20 @@ function PeriodCloseWorkspace() {
         />
       )}
     </AppShell>
+  );
+}
+
+function ClosingHistory({ days }: { days: DayClose[] }) {
+  const [notice, setNotice] = useState("");
+  return (
+    <section aria-label="Closing history">
+      {notice && (
+        <p role="status" className="px-4 pt-4 text-sm">
+          {notice}
+        </p>
+      )}
+      <ClosingReports days={days} onNotice={setNotice} />
+    </section>
   );
 }
 
@@ -333,9 +322,22 @@ function PeriodReview({
               The latest server state is unavailable. Review may be incomplete.
             </p>
           )}
+          {kind === "monthly" ? (
+            <MonthClosePanel key={month} month={month} refreshVersion={reviewRefresh} />
+          ) : (
+            <div className="flex items-center gap-1.5 text-sm">
+              <Link to="/period-close" search={{ tab: "monthly" }} className="text-primary">
+                Close each month on the Monthly tab
+              </Link>
+              <InfoTip label={`How is a ${kind === "quarterly" ? "quarter" : "year"} closed?`}>
+                A {kind === "quarterly" ? "quarter" : "year"} is closed when every month in it is
+                closed. Months close in order, each once its days are closed and its books balance.
+              </InfoTip>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
-            <Metric label="Confirmed daily reports" value={snapshots.length} />
-            <Metric label="Other closing records" value={days.length - snapshots.length} />
+            <Metric label="Days closed" value={snapshots.length} />
+            <Metric label="Days reopened or not finished" value={days.length - snapshots.length} />
           </div>
           {currencies.map((currency) => {
             const rows = snapshots.filter((snapshot) => snapshot.currency === currency);
@@ -352,19 +354,6 @@ function PeriodReview({
               </div>
             );
           })}
-          {kind === "monthly" ? (
-            <MonthClosePanel key={month} month={month} refreshVersion={reviewRefresh} />
-          ) : (
-            <div className="flex items-center gap-1.5 text-sm">
-              <Link to="/period-close" search={{ tab: "monthly" }} className="text-primary">
-                Close each month on the Monthly tab
-              </Link>
-              <InfoTip label={`How is a ${kind === "quarterly" ? "quarter" : "year"} closed?`}>
-                A {kind === "quarterly" ? "quarter" : "year"} is closed when every month in it is
-                closed. Months close in order, each once its days are closed and its books balance.
-              </InfoTip>
-            </div>
-          )}
         </div>
       </Panel>
       <Panel>
@@ -430,7 +419,15 @@ function PeriodReview({
             <tbody>
               {days.map((day) => (
                 <tr key={day.id}>
-                  <TD>{day.businessDate}</TD>
+                  <TD>
+                    <Link
+                      to="/period-close"
+                      search={{ tab: "daily", date: day.businessDate }}
+                      className="font-semibold text-primary"
+                    >
+                      {day.businessDate}
+                    </Link>
+                  </TD>
                   <TD>
                     <Status>{humanize(day.status)}</Status>
                   </TD>

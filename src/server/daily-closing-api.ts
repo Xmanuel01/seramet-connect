@@ -105,12 +105,21 @@ export async function handleDailyClosingApi(
         const stores = marketplaceDaySummary(state, {
           ...scope,
           cutoffMinutes: cutoff,
-          connections: configuration.listConnections(tenantId, branchId),
+          connections: configuration.listMarketplaceNames(tenantId, branchId),
         });
         if (stores.length)
           report.sections.Summary.push({
-            title: "Marketplace reconciliation",
-            columns: ["Store", "Orders", "Fulfilled", "Gross", "Fees", "Settled", "Outstanding"],
+            title: "Delivery apps",
+            columns: [
+              "App",
+              "Orders",
+              "Handed over",
+              "Sales",
+              "Fees",
+              "Settled",
+              "Owed for this day",
+              "Owed for all days",
+            ],
             rows: stores.map((store) => [
               store.displayName ?? store.providerId,
               store.received,
@@ -120,6 +129,7 @@ export async function handleDailyClosingApi(
                 store.feesMinor,
                 store.settledMinor,
                 store.outstandingMinor,
+                store.carriedOutstandingMinor,
               ].map((minor) =>
                 store.currency === currency ? { minor } : formatMinor(minor, store.currency),
               ),

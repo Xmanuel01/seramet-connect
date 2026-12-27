@@ -90,13 +90,66 @@ it("distinguishes documented credit from unpaid invoices and marketplace receiva
   expect(summary[0].rows[0][1]).toEqual({ minor: 50000 });
   expect(summary[0].rows[3][1]).toEqual({ minor: 25000 });
   expect(summary[0].totals?.[0][1]).toEqual({ minor: 25000 });
-  expect(summary[1].rows).toContainEqual(["Marketplace receivable", 0, { minor: 25000 }]);
+  expect(summary[1].rows).toContainEqual(["Owed by delivery apps", 0, { minor: 25000 }]);
   expect(summary[1].rows).toContainEqual(["House account", 1, { minor: 25000 }]);
   expect(summary[3].totals).toEqual([["Total", 0, { minor: 0 }]]);
   expect(summary.at(-1)?.rows).toContainEqual(["Voided invoices", 1, { minor: 25000 }]);
   const sheets = workbookSheets(report);
   expect(sheets.map((s) => s.sheet)).toEqual(["Summary", "Detailed", "Analysis", "Shifts"]);
   expect(sheets[1].data.flat()).toContainEqual({ value: "=1+1", type: String });
+});
+
+it("puts money taken here for an app order under how it was paid, and only the rest as owed", () => {
+  const state = createEmptyTransactionState("one");
+  state.bills.push({
+    ...bill,
+    status: "PROVIDER_RECEIVABLE",
+    paymentStatus: "PROVIDER_RECEIVABLE",
+  });
+  const transaction = {
+    id: "TX1",
+    tenantId: "one",
+    branchId: "west",
+    paymentMethodId: "mpesa",
+    direction: "COLLECTION",
+    status: "CONFIRMED",
+    amountMinor: 10000,
+    currency: "KES",
+    occurredAt: stamp,
+    metadata: { collectionPurpose: "DIRECT_COMPANY_COLLECTION" },
+  };
+  // Cash still with the rider has not reached the restaurant.
+  const withRider = {
+    ...transaction,
+    id: "TX2",
+    amountMinor: 5000,
+    metadata: { collectionPurpose: "RIDER_CUSTODY" },
+  };
+  state.paymentOperations!.transactions.push(transaction as never, withRider as never);
+  state.paymentOperations!.custodyObligations.push({
+    id: "O1",
+    tenantId: "one",
+    branchId: "west",
+    orderId: "order",
+    status: "PARTIALLY_COLLECTED",
+    paymentTransactionIds: ["TX1", "TX2"],
+  } as never);
+  const methods = [
+    {
+      id: "mpesa",
+      code: "MPESA",
+      displayName: "M-Pesa",
+      category: "DIGITAL_WALLET" as const,
+      enabled: true,
+      tenantId: "one",
+    },
+  ];
+  const [, byMethod] = endOfDay(state, { ...scope, methods }).sections.Summary;
+  expect(byMethod.rows).toEqual([
+    ["M-Pesa", 1, { minor: 10000 }],
+    ["Owed by delivery apps", 0, { minor: 15000 }],
+  ]);
+  expect(byMethod.totals?.[0]).toEqual(["Total sales", 1, { minor: 25000 }]);
 });
 
 it("uses configured names and IDs, retains historical activity and excludes credit from collections", () => {

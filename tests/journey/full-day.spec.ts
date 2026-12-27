@@ -609,7 +609,6 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
     expect(day.snapshot!.settledMinor).toBe(total);
     expect(day.snapshot!.collectedMinor).toBe(total);
     expect(day.snapshot!.cashVarianceMinor).toBe(0);
-    await page.getByRole("button", { name: "End of day report" }).click();
     const trading = page.getByRole("region", { name: "End of day report" });
     await expect(trading.getByRole("table", { name: "Sales summary" })).toBeVisible();
     expect(managementReads).toEqual([]);

@@ -437,7 +437,7 @@ test("staff account creation through sale and supervisor business-day close", as
       .fill((100 + bill.total + (scenario === 6 ? 1 : 0)).toFixed(2));
     if (scenario === 6)
       await dialog
-        .getByLabel("Variance explanation", { exact: true })
+        .getByLabel("Reason for the difference", { exact: true })
         .fill("Disposable simulation: one shilling cash overage");
     await dialog.getByRole("button", { name: "Review confirmation", exact: true }).click();
     await dialog.getByRole("button", { name: "Confirm & Close Business Day", exact: true }).click();
