@@ -1,7 +1,7 @@
 // Installs, checks, upgrades, repairs and uninstalls the built Seramet runtime installer on a
 // disposable Windows CI runner (docs/hybrid/phase-5/WINDOWS_INSTALLER.md#automated-checks).
 // It registers a start-up task, writes HKLM keys and firewall rules, so CI only.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -100,6 +100,26 @@ const icons = ["CommonDesktopDirectory", "CommonPrograms"].map((folder) =>
 );
 let result;
 
+// The printer service answers on this port and is running from the installation folder.
+const printerServiceRuns = async () => {
+  for (let attempt = 0; attempt < 15; attempt++) {
+    try {
+      const response = await fetch("http://127.0.0.1:48777/health", {
+        headers: { Origin: "https://pos.seramet.co.ke" },
+      });
+      if (response.ok)
+        return (
+          powershell(
+            "@(Get-Process -Name SerametPrintBridge -ErrorAction SilentlyContinue).Path",
+          ) === join(appDir, "SerametPrintBridge.exe")
+        );
+    } catch {
+      // not yet
+    }
+    await sleep(1_000);
+  }
+  return false;
+};
 const installedName = () =>
   powershell(
     "(Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SerametRuntime').DisplayName",
@@ -127,6 +147,12 @@ for (const published of ["0.5.0", "0.5.1"]) {
   step(`install of ${published} exits 0`, result.status === 0, `exit ${result.status}`);
   step(`service answers as ${published}`, (await health())?.version === published);
   const oldConfig = readFileSync(config, "utf8");
+  // As on a till after its next sign-in: the printer service is running and locks its file.
+  spawn(join(appDir, "SerametPrintBridge.exe"), ["--service"], {
+    detached: true,
+    stdio: "ignore",
+  }).unref();
+  step("printer service runs before the upgrade", await printerServiceRuns());
   result = run(setup, ["/S"]);
   step(`upgrade from ${published} exits 0`, result.status === 0, `exit ${result.status}`);
   step(`service answers as ${newVersion}`, (await health())?.version === newVersion);
@@ -135,6 +161,9 @@ for (const published of ["0.5.0", "0.5.1"]) {
     installedName() === `Seramet POS ${newVersion}`,
     installedName(),
   );
+  result = run(exe, ["verify-install", "--config", config]);
+  step("upgrade replaced every file", result.status === 0, result.stdout.slice(0, 200));
+  step("printer service runs again after the upgrade", await printerServiceRuns());
   step("upgrade kept the configuration", readFileSync(config, "utf8") === oldConfig);
   step(
     "upgrade backed up the data first",
@@ -143,6 +172,7 @@ for (const published of ["0.5.0", "0.5.1"]) {
   step("upgrade added the Seramet icons", icons.every(existsSync));
   result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
   step("uninstall after upgrade exits 0", result.status === 0, `exit ${result.status}`);
+  step("uninstall closed the printer service and removed the program", !existsSync(appDir));
   step("clean before the fresh install", !existsSync(dataDir) && !icons.some(existsSync));
 }
 

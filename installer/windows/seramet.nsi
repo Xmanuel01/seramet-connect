@@ -203,8 +203,19 @@ Section "Seramet POS" SecRuntime
     ${EndIf}
   ${EndIf}
 
+  ; The printer service runs from this folder in each signed-in user's session and locks its file.
+  ; This version's script is used, because the installed version may not have one.
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\print-bridge.ps1" "${STAGE}\print-bridge.ps1"
+  ${If} ${FileExists} "$INSTDIR\SerametPrintBridge.exe"
+    DetailPrint "Closing the printer service"
+    nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\print-bridge.ps1" -Action Stop -AppDir "$INSTDIR" -StateFile "$PLUGINSDIR\print-bridge-users.txt"'
+    Pop $0
+  ${EndIf}
+
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*.*"
+  Call StartPrintBridge
 
   StrCpy $1 ""
   ${If} $EnableLan == "1"
@@ -247,6 +258,24 @@ Section "Seramet POS" SecRuntime
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" "$0"
 SectionEnd
+
+; Starts the printer service again for the users it was closed for; does nothing otherwise.
+Function StartPrintBridge
+  ${If} ${FileExists} "$PLUGINSDIR\print-bridge-users.txt"
+    DetailPrint "Starting the printer service again"
+    nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\print-bridge.ps1" -Action Start -AppDir "$INSTDIR" -StateFile "$PLUGINSDIR\print-bridge-users.txt"'
+    Pop $0
+  ${EndIf}
+FunctionEnd
+
+; An upgrade that stops half way must not leave the branch without printing or its hub.
+Function .onInstFailed
+  Call StartPrintBridge
+  ${If} $StoppedRuntime == "1"
+    nsExec::ExecToLog `"$PowerShell" -NoProfile -ExecutionPolicy Bypass -Command "Start-ScheduledTask -TaskName 'Seramet Local Runtime'"`
+    Pop $0
+  ${EndIf}
+FunctionEnd
 
 Function un.onInit
   SetRegView 64
@@ -298,6 +327,8 @@ Section "Uninstall"
       StrCpy $1 "-RemoveData -Force"
     ${EndIf}
   ${EndIf}
+  nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\print-bridge.ps1" -Action Stop -AppDir "$INSTDIR"'
+  Pop $0
   nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\remove-runtime.ps1" -AppDir "$INSTDIR" $1'
   Pop $0
   ${If} $0 == "3"
@@ -312,6 +343,7 @@ Section "Uninstall"
   Delete "$INSTDIR\SerametPrintBridge.exe"
   Delete "$INSTDIR\configure-runtime.ps1"
   Delete "$INSTDIR\remove-runtime.ps1"
+  Delete "$INSTDIR\print-bridge.ps1"
   Delete "$INSTDIR\runtime.config.example.json"
   Delete "$INSTDIR\seramet.ico"
   Delete "$INSTDIR\BUILD.json"
