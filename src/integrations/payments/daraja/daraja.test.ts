@@ -401,12 +401,14 @@ describe("sandbox organization balance", () => {
       occurredAt: new Date().toISOString(),
       metadata: { directPayment: true },
     });
+    const receipt = transactions.state.receipts.find((row) => row.invoiceId === invoiceId)!;
     transactions.state.refunds.push({
       id: "REFUND123",
       tenantId,
       branchId,
-      orderId: "ORD-REVERSAL",
+      orderId: receipt.orderId,
       invoiceId,
+      receiptId: receipt.id,
       branch: "Westlands",
       amount: 500,
       method: "MPESA_TILL_MANUAL",
