@@ -200,6 +200,25 @@ export class ConfigurationRepository {
     );
   }
 
+  /**
+   * Everything a delivery-app order can be booked against, with its name: connected apps, and
+   * hand-typed app channels (booked as `manual:<channel id>`), disabled ones included.
+   */
+  listMarketplaceNames(tenantId: TenantId, branchId: BranchId) {
+    return [
+      ...this.listConnections(tenantId, branchId).map(({ id, displayName }) => ({
+        id,
+        tenantId,
+        displayName,
+      })),
+      ...this.listOrderChannels(tenantId, false).map((channel) => ({
+        id: `manual:${channel.id}`,
+        tenantId,
+        displayName: channel.displayName,
+      })),
+    ];
+  }
+
   upsertOrderChannel(tenantId: TenantId, channel: OrderChannelDefinition) {
     ensureTenant(tenantId, orderChannelSchema.parse(channel));
     replace(this.state.orderChannels, clone(channel));

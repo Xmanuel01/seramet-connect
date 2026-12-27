@@ -77,12 +77,13 @@ export function EndOfDayReport({
     dirty || query.isError || query.isFetching || query.isPaused ? undefined : query.data;
   const cells = (values: ReportCell[]) =>
     values.map((cell, i) => (
-      <td className="px-3 py-2 text-right first:text-left" key={i}>
+      <td className="px-2 py-2 text-right first:whitespace-normal first:text-left sm:px-3" key={i}>
         {typeof cell === "object" ? formatMinor(cell.minor, report!.currency) : cell}
       </td>
     ));
   return (
-    <section aria-label="End of day report" className="min-w-0 space-y-4 border-y py-4 text-sm">
+    <section aria-label="End of day report" className="min-w-0 space-y-4 p-4 text-sm">
+      <h2 className="text-sm font-semibold">End of day report</h2>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="tablist" aria-label="End of day views" className="flex flex-wrap gap-1">
           {reportTabs.map((item) => (
@@ -216,7 +217,7 @@ export function EndOfDayReport({
                         <th
                           scope="col"
                           key={column}
-                          className="px-3 py-2 text-right font-medium first:text-left"
+                          className="px-2 py-2 text-right font-medium first:text-left sm:px-3"
                         >
                           {column}
                         </th>

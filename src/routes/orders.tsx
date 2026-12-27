@@ -3,6 +3,7 @@ import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { permissions } from "@/platform/permissions";
 import { useChannelNames } from "@/hooks/use-channel-names";
 import { paymentStatusLabel } from "@/lib/channel-names";
+import { awaitingRiderHandover } from "@/lib/app-order-handover";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -182,16 +183,8 @@ function Orders() {
     }
   };
 
-  /**
-   * A delivery-app order is finished once its rider takes the food: the app owes the money, so
-   * there is no till payment to close it. Kitchens without a kitchen screen mark that here.
-   */
-  const awaitingHandover = (order: (typeof rows)[number]) =>
-    Boolean(order.externalSource) &&
-    order.paymentStatus === "PROVIDER_RECEIVABLE" &&
-    ["SENT_TO_KITCHEN", "PREPARING", "READY"].includes(order.status);
   const handoverOrders = rows.filter(
-    (order) => selectedOrders.includes(order.id) && awaitingHandover(order),
+    (order) => selectedOrders.includes(order.id) && awaitingRiderHandover(order),
   );
 
   const markHandedOver = async (orders = handoverOrders) => {
@@ -405,7 +398,7 @@ function Orders() {
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <Status>{order.status}</Status>
                 <div className="flex gap-2">
-                  {hasPermission(permissions.ordersServe) && awaitingHandover(order) && (
+                  {hasPermission(permissions.ordersServe) && awaitingRiderHandover(order) && (
                     <Btn onClick={() => void markHandedOver([order])} disabled={operationBusy}>
                       Handed to rider
                     </Btn>
