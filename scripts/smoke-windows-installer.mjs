@@ -172,7 +172,13 @@ for (const published of ["0.5.0", "0.5.1"]) {
   step("upgrade added the Seramet icons", icons.every(existsSync));
   result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
   step("uninstall after upgrade exits 0", result.status === 0, `exit ${result.status}`);
-  step("uninstall closed the printer service and removed the program", !existsSync(appDir));
+  // uninstallFrom runs Uninstall.exe in place, so only that file may still be there.
+  const left = existsSync(appDir) ? readdirSync(appDir) : [];
+  step(
+    "uninstall closed the printer service and removed the program",
+    left.every((name) => name === "Uninstall.exe"),
+    left.join(","),
+  );
   step("clean before the fresh install", !existsSync(dataDir) && !icons.some(existsSync));
 }
 
