@@ -45,6 +45,8 @@ const allowed = new Set([
 ]);
 // Needs a branch with no open drawer (the start-of-shift prompt), so it runs on a fresh seed.
 const tillCash = "tests/e2e/till-cash.spec.ts";
+// Leaves app sales on the day, which other suites' closing totals would count.
+const dayCloseHandover = "tests/e2e/day-close-handover.spec.ts";
 if (
   focused.some(
     (suite) =>
@@ -56,6 +58,7 @@ if (
       !activatedStaff.includes(suite) &&
       suite !== operational &&
       suite !== tillCash &&
+      suite !== dayCloseHandover &&
       suite !== "tests/e2e/pos-session-soak.spec.ts",
   )
 )
@@ -86,6 +89,8 @@ else {
   run(["exec", "playwright", "test", ...activatedStaff], env);
   run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
   run(["exec", "playwright", "test", tillCash], env);
+  run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
+  run(["exec", "playwright", "test", dayCloseHandover], env);
 }
 
 function run(args, environment) {

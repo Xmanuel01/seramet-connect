@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { AlertTriangle } from "lucide-react";
 import { Btn, Metric, Status } from "@/components/app/ui";
 import {
   Dialog,
@@ -9,6 +11,8 @@ import {
 } from "@/components/ui/dialog";
 import { booksRequest, type MonthCloseReview } from "@/finance/books-client";
 import { useAppContext } from "@/lib/app-context";
+import { formatDate } from "@/lib/currency";
+import { cn } from "@/lib/utils";
 import { formatMinor } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
 
@@ -151,20 +155,48 @@ export function MonthClosePanel({
         </>
       )}
       {current && !closed && (
-        <ul className="space-y-1 text-sm" aria-label="Month close checks">
-          {blockers.map((check) => (
-            <li key={check.code} className="text-danger">
-              Must fix: {check.message}
-              {check.dates?.length ? ` (${check.dates.slice(0, 10).join(", ")})` : ""}
-            </li>
-          ))}
-          {warnings.map((check) => (
-            <li key={check.code} className="text-muted-foreground">
-              Review: {check.message}
+        <ul
+          className="divide-y divide-border rounded-md border border-border text-sm"
+          aria-label="Month close checks"
+        >
+          {[...blockers, ...warnings].map((check) => (
+            <li key={check.code} className="space-y-2 px-3 py-2.5">
+              <div className="flex gap-2">
+                <AlertTriangle
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-0.5 h-4 w-4 shrink-0",
+                    check.blocking ? "text-warning" : "text-muted-foreground",
+                  )}
+                />
+                <span className={check.blocking ? "" : "text-muted-foreground"}>
+                  {!check.blocking && "Won't stop the close: "}
+                  {check.message}
+                </span>
+              </div>
+              {check.dates?.length ? (
+                <div className="ml-6 flex flex-wrap gap-2">
+                  {check.dates.map((date) => (
+                    <Link
+                      key={date}
+                      to="/period-close"
+                      search={{ tab: "daily", date }}
+                      className="rounded-full border border-border px-3 py-1 text-[13px] font-semibold hover:bg-secondary"
+                    >
+                      {formatDate(
+                        `${date}T12:00:00Z`,
+                        { day: "numeric", month: "short" },
+                        undefined,
+                        "UTC",
+                      )}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
             </li>
           ))}
           {!blockers.length && (
-            <li>
+            <li className="px-3 py-2.5">
               Ready to close: every trading day is closed and the books balance for this month.
             </li>
           )}

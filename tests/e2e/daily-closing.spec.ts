@@ -76,8 +76,6 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
   await expect(page).toHaveURL(/\/period-close\?tab=daily$/);
   await expect(page.getByRole("region", { name: "Daily closing" })).toHaveCount(1);
   const trading = page.getByRole("region", { name: "End of day report" });
-  const reportButton = page.getByRole("button", { name: "End of day report" });
-  await reportButton.click();
   for (const name of [
     "Sales summary",
     "Sales per payment method",
@@ -116,7 +114,6 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
   await trading.getByRole("button", { name: "Apply" }).click();
   await expect(trading.getByText(/Provider reconciliation is shown/)).toBeVisible();
   await expect(page.getByLabel("Closing business date", { exact: true })).toHaveValue(day);
-  await reportButton.click();
   const close = page.getByRole("button", { name: "Close Business Day", exact: true });
   await expect(close).toBeEnabled();
   await close.click();
@@ -140,7 +137,7 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
   await dialog.getByRole("button", { name: "Confirm & Close Business Day", exact: true }).click();
   try {
     await expect(dialog).not.toBeVisible();
-    await expect(page.getByText("Day closed. The report is below.")).toBeVisible();
+    await expect(page.getByText("Day closed. The report is under Closing reports.")).toBeVisible();
     const revision = await page.evaluate(async (branchId) => {
       const payload = await (await fetch("/api/seramet/transactions")).json();
       return payload.state.paymentOperations.dayCloses.find(
@@ -184,7 +181,6 @@ test("supervisor confirms one combined close, downloads the snapshot and retains
     await page.setViewportSize({ width: 390, height: 844 });
     const region = page.getByRole("region", { name: "Daily closing" });
     await expect(region).toBeVisible();
-    await reportButton.click();
     await expect(trading.getByRole("table", { name: "Sales summary" })).toBeVisible();
     await trading.getByRole("tab", { name: "Shifts" }).click();
     await expect(trading.getByRole("table", { name: "Cashier shifts" })).toBeVisible();

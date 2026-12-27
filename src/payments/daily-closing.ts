@@ -513,6 +513,56 @@ export function reopenBusinessDay(
   });
 }
 
+/**
+ * Splits what is unfinished on a day into what stops it closing and what may be carried over:
+ * unpaid invoices stay owed, with the served orders they cover. The close itself and the
+ * Period Close page both use this, so the page never calls a day ready that would be refused.
+ */
+export function classifyCloseReadiness(
+  state: TransactionState,
+  scope: {
+    tenantId: string;
+    branchId: string;
+    businessDate: string;
+    timeZone: string;
+    businessDayCutoffMinutes: number;
+  },
+) {
+  const readiness = financialCloseReadiness(state, scope);
+  const outstanding = state.bills.filter(
+    (b) =>
+      b.branchId === scope.branchId &&
+      (b.businessDate ??
+        businessDateForTimestamp(b.issuedAt, scope.timeZone, scope.businessDayCutoffMinutes)) ===
+        scope.businessDate &&
+      ["OPEN", "PARTIAL", "PENDING"].includes(b.status) &&
+      !["PAID", "PROVIDER_RECEIVABLE"].includes(b.paymentStatus),
+  );
+  const invoiceOrderIds = new Set(
+    outstanding
+      .flatMap((b) => b.orderIds)
+      .filter((id) =>
+        state.orders.some(
+          (order) =>
+            order.id === id &&
+            ["SERVED", "BILL_REQUESTED", "AWAITING_PAYMENT", "PARTIALLY_PAID"].includes(
+              order.status,
+            ),
+        ),
+      ),
+  );
+  const nonblocking = readiness.filter(
+    (i) =>
+      (i.code === "UNSETTLED_INVOICE" && outstanding.some((b) => b.id === i.sourceId)) ||
+      (i.code === "OPEN_ORDER" && invoiceOrderIds.has(i.sourceId)),
+  );
+  return {
+    outstanding,
+    nonblocking,
+    blockers: readiness.filter((i) => !nonblocking.includes(i)),
+  };
+}
+
 export function closeBusinessDay(
   state: TransactionState,
   actor: ServerActor,
@@ -640,42 +690,12 @@ export function closeBusinessDay(
           }, is still open. Someone who can close the day must count and end it on Period Close first`
         : `Drawer ${stillActive.id} is waiting for its count to be approved before this day can close`,
     );
-  const readiness = financialCloseReadiness(next, {
+  const { outstanding, nonblocking, blockers } = classifyCloseReadiness(next, {
     tenantId: actor.tenantId,
     branchId: actor.branchId,
     businessDate: input.businessDate,
     ...accounting,
   });
-  const outstanding = next.bills.filter(
-    (b) =>
-      b.branchId === actor.branchId &&
-      (b.businessDate ??
-        businessDateForTimestamp(
-          b.issuedAt,
-          accounting.timeZone,
-          accounting.businessDayCutoffMinutes,
-        )) === input.businessDate &&
-      ["OPEN", "PARTIAL", "PENDING"].includes(b.status) &&
-      !["PAID", "PROVIDER_RECEIVABLE"].includes(b.paymentStatus),
-  );
-  const invoiceOrderIds = new Set(
-    outstanding
-      .flatMap((b) => b.orderIds)
-      .filter((id) =>
-        next.orders.some(
-          (order) =>
-            order.id === id &&
-            ["SERVED", "BILL_REQUESTED", "AWAITING_PAYMENT", "PARTIALLY_PAID"].includes(
-              order.status,
-            ),
-        ),
-      ),
-  );
-  const nonblocking = readiness.filter(
-    (i) =>
-      (i.code === "UNSETTLED_INVOICE" && outstanding.some((b) => b.id === i.sourceId)) ||
-      (i.code === "OPEN_ORDER" && invoiceOrderIds.has(i.sourceId)),
-  );
   const unfinishedRefund = next.refunds.find(
     (refund) =>
       refund.branchId === actor.branchId && ["REQUESTED", "APPROVED"].includes(refund.status),
@@ -686,7 +706,6 @@ export function closeBusinessDay(
         ? `Refund ${unfinishedRefund.id} is approved but not paid out yet. Pay it out in Refunds, then close the day`
         : `Refund ${unfinishedRefund.id} is waiting for approval. Approve or reject it, then close the day`,
     );
-  const blockers = readiness.filter((i) => !nonblocking.includes(i));
   if (blockers.length)
     throw new DailyClosingError(
       `Business day cannot close: ${blockers.map((i) => i.code).join(", ")}`,
@@ -785,7 +804,10 @@ export function closeBusinessDay(
         currency: accounting.tenant.defaultCurrency,
       }),
       marketplace: marketplaceDaySummary(next, {
-        connections: getConfigurationRepository().listConnections(actor.tenantId, actor.branchId),
+        connections: getConfigurationRepository().listMarketplaceNames(
+          actor.tenantId,
+          actor.branchId,
+        ),
         tenantId: actor.tenantId,
         branchId: actor.branchId,
         businessDate: input.businessDate,
@@ -947,7 +969,10 @@ export function summarizeBusinessDay(
         currency: accounting.tenant.defaultCurrency,
       }),
       marketplace: marketplaceDaySummary(next, {
-        connections: getConfigurationRepository().listConnections(input.tenantId, input.branchId),
+        connections: getConfigurationRepository().listMarketplaceNames(
+          input.tenantId,
+          input.branchId,
+        ),
         tenantId: input.tenantId,
         branchId: input.branchId,
         businessDate: input.businessDate,

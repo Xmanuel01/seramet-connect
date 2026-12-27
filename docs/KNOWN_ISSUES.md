@@ -1,5 +1,32 @@
 # Known issues and evidence
 
+## KI-435-APP-CASH-DRAWER: Cash taken for app orders is missing from the drawer's expected cash
+
+- 2026-12-27, P1, **open**, [#435](https://github.com/Xmanuel01/seramet-connect/issues/435). Owner: payments. Found on `main` at `b30ed0f7`.
+- Verified by unit test: `recordDirectCompanyCollection` (`src/lib/seramet-repository.ts`) records the payment and the custody movement but no drawer cash movement, so `expectedCashMinor` leaves the cash out. `src/payments/day-close-checklist.test.ts` holds the proof.
+- Impact: a correct count at close comes out over by the cash taken for app orders, and staff must give a reason for a difference that is not real.
+- Attempted: Period Close now shows how much app-order cash is not in the expected figure. The posting is unchanged.
+- Blocker: owner decision on which drawer receives the cash when more than one is open.
+- Next: write the drawer movement with the collection, once per collection.
+- Acceptance: after a cash app-order collection, expected cash includes it, a correct count shows no difference, and a repeated request adds it once.
+
+## KI-435-CLOSE-READY: Daily close said "Ready to close" for a day the server refuses
+
+- 2026-12-27, P1, fixed in the PR for [#435](https://github.com/Xmanuel01/seramet-connect/issues/435), not released. Owner: finance UI.
+- Observed (owner photos): "Must fix 0 / Ready to close" beside about 20 "Order remains open at day close" lines. The page used the management snapshot checks, which do not look at open orders; the server refuses with `OPEN_ORDER`. That the listed orders are app orders not marked handed over is inferred from the photos; live data was not read.
+- Fix: the page and `closeBusinessDay` share `classifyCloseReadiness` (`src/payments/daily-closing.ts`). App orders can be marked handed over from the checklist.
+- Also fixed: Orders offered "Handed to rider" only for a status that does not exist, so an app order the kitchen had started could not be marked (`src/lib/app-order-handover.ts`).
+- Also fixed: hand-typed app orders showed an internal `manual:<channel id>` instead of the app's name on the page, report and PDF.
+- Evidence: `src/payments/day-close-checklist.test.ts`, `tests/e2e/day-close-handover.spec.ts`, `tests/e2e/daily-closing.spec.ts`.
+
+## KI-435-APP-TENDER: End-of-day report counted counter payments for app orders as owed by the app
+
+- 2026-12-27, P2, fixed in the PR for [#435](https://github.com/Xmanuel01/seramet-connect/issues/435), not released. Owner: finance reporting.
+- `src/server/end-of-day.ts` put the whole app order under "Marketplace receivable" in Sales per payment method, even when the restaurant had taken M-Pesa or cash for it. Report only; no ledger posting was wrong.
+- Fix: that money counts under the method it was paid with, and only the rest shows as "Owed by delivery apps". Cash still with a rider stays owed.
+- Still true: the closing snapshot's Collections counts till bills only, so it can be lower than the report's money in.
+- Evidence: `src/server/end-of-day.test.ts`.
+
 ## KI-413-RECEIPT-LOGO-EDGES: Receipt logo prints faint between two vertical lines
 
 - 2026-12-25, P2, fixed in [PR #413](https://github.com/Xmanuel01/seramet-connect/pull/413) (`4a9fb9e2`), not released; physical print at Westlands pending. Owner: printing.
