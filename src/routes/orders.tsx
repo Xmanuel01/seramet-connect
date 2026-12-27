@@ -194,15 +194,15 @@ function Orders() {
     (order) => selectedOrders.includes(order.id) && awaitingHandover(order),
   );
 
-  const markHandedOver = async () => {
-    if (!handoverOrders.length) {
+  const markHandedOver = async (orders = handoverOrders) => {
+    if (!orders.length) {
       setOperationNotice("Select delivery-app orders that the rider has collected.");
       return;
     }
     setOperationBusy(true);
     const done: string[] = [];
     try {
-      for (const order of handoverOrders) {
+      for (const order of orders) {
         await mutate("markOrderServed", { orderId: order.id });
         done.push(order.id);
       }
@@ -404,7 +404,14 @@ function Orders() {
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <Status>{order.status}</Status>
-                <Btn onClick={() => setDetailsOrderId(order.id)}>Open</Btn>
+                <div className="flex gap-2">
+                  {hasPermission(permissions.ordersServe) && awaitingHandover(order) && (
+                    <Btn onClick={() => void markHandedOver([order])} disabled={operationBusy}>
+                      Handed to rider
+                    </Btn>
+                  )}
+                  <Btn onClick={() => setDetailsOrderId(order.id)}>Open</Btn>
+                </div>
               </div>
             </article>
           ))}
