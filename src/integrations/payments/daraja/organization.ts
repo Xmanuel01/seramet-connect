@@ -5,6 +5,7 @@ import {
   type ConfigurationRepository,
 } from "@/platform/repositories/configuration-repository";
 import { parseMajorAmount } from "@/payments/money";
+import { refundPieces } from "@/payments/refund-payout";
 
 export type MpesaOrganizationRequest = {
   kind: "B2C" | "BUSINESS_BUY_GOODS" | "BUSINESS_PAYBILL" | "REVERSAL";
@@ -102,6 +103,9 @@ export function buildOrganizationRequest(
         "A reversal requires a single full, unreversed provider collection for the approved invoice",
       );
     const original = candidates[0]!;
+    const pieces = refundPieces(state, refund, "KES", method.displayName);
+    if (pieces.length !== 1 || pieces[0]!.transactionId !== original.id)
+      throw new Error("The reversal could not be recorded against this M-Pesa payment");
     return {
       ...base,
       amountMinor,

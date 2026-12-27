@@ -527,6 +527,11 @@ export function RefundsWorkspace() {
                 <p className="text-sm">
                   Can still be refunded: {formatMoney(majorFromMinor(remaining, currency))}
                 </p>
+                {receipt && draft.method && remaining === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    No confirmed, unreserved collection is available for this receipt and method.
+                  </p>
+                )}
                 <label className="grid gap-1 text-sm">
                   Refund amount ({currency})
                   <input

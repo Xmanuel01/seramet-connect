@@ -1,5 +1,6 @@
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import type { AppOrderBalance } from "@/payments/app-order-balance";
+import type { InvoiceBalance } from "@/lib/invoice-overview";
 
 export type InvoiceSettlementPresentation =
   | { kind: "single"; label: string }
@@ -49,7 +50,10 @@ export function marketplaceSettlementPresentation(
 
 /** Operational list grouping only. Marketplace credit is not a till payment or provider payout. */
 export type InvoiceCollectionStatus = "paid" | "unpaid" | "pending" | "other";
-export type InvoiceListRow = BillingRecord & { collectionStatus: InvoiceCollectionStatus };
+export type InvoiceListRow = BillingRecord & {
+  collectionStatus: InvoiceCollectionStatus;
+  balance?: InvoiceBalance;
+};
 
 /** Undefined means the local working set lacks evidence; use the server list projection. */
 export function invoiceCollectionStatus(

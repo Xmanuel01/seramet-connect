@@ -53,7 +53,7 @@ slow or retire the SSE fallback (TD-312-sse-fallback); verify savings after depl
 - **ROADMAP-398-MULTI-BRANCH-DAY:** run `full-day-simulation.test.ts` for two branches of one business on the same date. Check that each close sees only its own branch and that the business-level report adds up.
 - **ROADMAP-398-BROWSER-DAY:** drive a shortened day through the till, kitchen screen, Invoices and Period Close in the browser (Playwright) against a disposable database. The simulation covers server commands only.
 - **ROADMAP-398-SERVER-PRICING:** server-side pricing and VAT (TD-011 update), then drop the client `financialOverride` from the simulation so it proves the server's own figures.
-- **ROADMAP-398-NONCASH-REFUND:** after the owner decision on KI-398-NONCASH-REFUND-BLOCKED, add an M-Pesa refund to the simulation.
+- **ROADMAP-398-NONCASH-REFUND:** owner-directed candidate [#432](https://github.com/Xmanuel01/seramet-connect/issues/432) adds a confirmed M-Pesa refund and close-day regression to `src/server/full-day-of-sales.test.ts`. Full 169-order simulation and production provider verification remain follow-ups.
 
 ## Till cash controls follow-ups (#401, 2026-12-22)
 

@@ -401,12 +401,14 @@ describe("sandbox organization balance", () => {
       occurredAt: new Date().toISOString(),
       metadata: { directPayment: true },
     });
+    const receipt = transactions.state.receipts.find((row) => row.invoiceId === invoiceId)!;
     transactions.state.refunds.push({
       id: "REFUND123",
       tenantId,
       branchId,
-      orderId: "ORD-REVERSAL",
+      orderId: receipt.orderId,
       invoiceId,
+      receiptId: receipt.id,
       branch: "Westlands",
       amount: 500,
       method: "MPESA_TILL_MANUAL",
@@ -418,6 +420,18 @@ describe("sandbox organization balance", () => {
       status: "APPROVED",
       createdAt: new Date().toISOString(),
     });
+    // A refund that could not be recorded afterwards is refused before M-Pesa is asked to pay it.
+    transactions.state.refunds[0]!.receiptId = "missing";
+    await expect(
+      runtime.createMpesaOrganizationRequest(tenantId, connectionId, "maker", {
+        kind: "REVERSAL",
+        refundId: "REFUND123",
+        requestKey: "reverse-missing-receipt",
+        remarks: "Approved refund",
+      }),
+    ).rejects.toThrow(/receipt is unavailable/);
+    expect(request).not.toHaveBeenCalled();
+    transactions.state.refunds[0]!.receiptId = receipt.id;
     const created = await runtime.createMpesaOrganizationRequest(tenantId, connectionId, "maker", {
       kind: "REVERSAL",
       refundId: "REFUND123",

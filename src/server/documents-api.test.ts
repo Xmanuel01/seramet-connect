@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DocumentListService } from "@/server/documents-api";
+import { invoiceBalanceFromState, summarizeInvoiceBalances } from "@/lib/invoice-overview";
 import { invoiceCollectionStatus } from "@/lib/invoice-settlement-display";
 import type {
   BillingRecord,
@@ -205,6 +206,7 @@ describe("invoice and receipt lists by date", () => {
           platformExpectedAmount: sample.credit,
           externallyCollectedAmount: sample.credit,
           settledAmount: "status" in sample && sample.status === "SETTLED" ? sample.credit : 0,
+          merchantCollectedAmount: "custody" in sample ? sample.custody.collectedMinor / 100 : 0,
           metadata: "originalCash" in sample ? { cashAmountDue: sample.originalCash } : {},
         } as MarketplaceReceivable;
         state.marketplaceReceivables.push(receivable);
@@ -224,6 +226,7 @@ describe("invoice and receipt lists by date", () => {
             tenantId: tenant,
             branchId: "westlands",
             orderId: receivable.orderId,
+            currency: "KES",
             ...sample.custody,
           } as CustodyObligation;
           state.paymentOperations!.custodyObligations.push(obligation);
@@ -303,6 +306,59 @@ describe("invoice and receipt lists by date", () => {
       ).toEqual(expected);
       expect(returned.every((row) => row.collectionStatus === filter)).toBe(true);
     }
+    const balances = Object.fromEntries(snapshot.rows.map((row) => [row.id, row.balance]));
+    expect(balances["APP-PREPAID"]).toEqual({
+      currency: "KES",
+      customerDue: 0,
+      receivable: 10,
+      paid: 0,
+    });
+    expect(balances["APP-PARTIAL"]).toEqual({
+      currency: "KES",
+      customerDue: 4,
+      receivable: 4,
+      paid: 2,
+    });
+    expect(balances["APP-PAYOUT"]).toEqual({
+      currency: "KES",
+      customerDue: 0,
+      receivable: 0,
+      paid: 10,
+    });
+    expect(balances["APP-MISSING-CASH"]?.customerDue).toBeNull();
+    expect(balances["APP-MISSING"]?.receivable).toBeNull();
+    for (const row of snapshot.rows.filter((row) => row.id.startsWith("APP-"))) {
+      const local = invoiceBalanceFromState(row, state, "KES");
+      if (local) expect(local, row.id).toEqual(row.balance);
+    }
+    const overview = (await service.invoiceOverview(today)).rows[0]!;
+    // All rows, not the current status or page; excluded void/split and external branches.
+    expect(overview).toMatchObject({
+      currency: "KES",
+      invoiced: 170,
+      outstanding: 48,
+      receivables: 44,
+      paid: 38,
+      openCount: 7,
+      unknownCount: 4,
+    });
+    const fromRows = summarizeInvoiceBalances(
+      snapshot.rows.map((invoice) => ({
+        invoice: {
+          ...invoice,
+          total: 10,
+          paid: invoice.id === "INV-1" ? 10 : invoice.id === "INV-3" ? 4 : 0,
+        },
+        balance: invoice.balance,
+      })),
+      "KES",
+    );
+    expect(overview).toEqual(fromRows);
+    const receivables = await service.invoices({ ...today, status: "receivables", limit: 1 });
+    expect(receivables.rows).toHaveLength(1);
+    expect(receivables.rows[0]!.balance!.receivable).toBeGreaterThan(0);
+    expect(receivables.hasMore).toBe(true);
+    expect((await service.invoiceOverview(today)).rows[0]).toEqual(overview);
     // Verify that the operational grouping never changes invoice balances or stored status.
     const saved = db.sqlite
       .prepare("SELECT status, paid_minor FROM invoices WHERE tenant_id=? AND id=?")

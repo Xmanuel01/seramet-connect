@@ -10,13 +10,15 @@ import { ServerOperationError } from "@/server/errors";
 import type { D1Database } from "@/server/database/d1";
 import type { ReceiptRecord } from "@/lib/transaction-engine";
 import type { InvoiceCollectionStatus, InvoiceListRow } from "@/lib/invoice-settlement-display";
+import type { InvoiceBalance, InvoiceOverview } from "@/lib/invoice-overview";
+import { minorDigits } from "@/payments/money";
 
 // Invoice and receipt history by date, a page at a time, read from the
 // relational tables the transaction repository keeps beside its snapshot.
 // Back-office lists use this instead of the whole tenant history.
 
 const BASE_PATH = "/api/seramet/documents/";
-export const INVOICE_STATUS_FILTERS = ["all", "unpaid", "paid", "pending"] as const;
+export const INVOICE_STATUS_FILTERS = ["all", "unpaid", "paid", "pending", "receivables"] as const;
 export type InvoiceStatusFilter = (typeof INVOICE_STATUS_FILTERS)[number];
 
 export type DocumentWindow = {
@@ -45,6 +47,11 @@ type DocumentRow = {
   payload_json: string;
   business_date: string;
   collection_status?: InvoiceCollectionStatus;
+  currency?: string;
+  customer_due_minor?: number | string | null;
+  provider_due_major?: number | string | null;
+  direct_paid_minor?: number | string | null;
+  marketplace_paid_major?: number | string | null;
 };
 
 function parsePayload<T>(json: string): T | null {
@@ -115,16 +122,43 @@ export class DocumentListService {
     const status = input.status ?? "all";
     if (!INVOICE_STATUS_FILTERS.includes(status))
       throw new SerametHttpError(400, "Unsupported invoice filter.");
-    // Filter before OFFSET/LIMIT, using the authoritative record-level receivables and
-    // collection obligations (including old/terminal rows outside the till working set).
-    // Rank unresolved cash above ambiguous evidence above confirmed credit.
-    const due = "CAST(json_extract(c.payload_json, '$.amountDueMinor') AS NUMERIC)";
-    const collected = "CAST(json_extract(c.payload_json, '$.collectedMinor') AS NUMERIC)";
     const result = await this.db
       .prepare(
-        `WITH scoped AS (
+        `${this.invoiceClassification(scope.branches)}
+        SELECT payload_json, business_date, collection_status, currency, customer_due_minor,
+          provider_due_major, direct_paid_minor, marketplace_paid_major FROM classified
+        WHERE (?='all' OR (?='receivables' AND provider_due_major>0) OR collection_status=?)
+        ORDER BY business_date DESC, created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      )
+      .bind(
+        this.actor.tenantId,
+        scope.from,
+        scope.to,
+        ...scope.branchIds,
+        status,
+        status,
+        status,
+        scope.limit + 1,
+        scope.offset,
+      )
+      .all<DocumentRow>();
+    return this.page(result.results ?? [], scope);
+  }
+
+  /** One scoped classification feeds both paginated rows and the overview. */
+  private invoiceClassification(branches: string) {
+    const due = "CAST(json_extract(c.payload_json, '$.amountDueMinor') AS NUMERIC)";
+    const collected = "CAST(json_extract(c.payload_json, '$.collectedMinor') AS NUMERIC)";
+    const expected =
+      "CAST(COALESCE(json_extract(r.payload_json, '$.platformExpectedAmount'), json_extract(r.payload_json, '$.externallyCollectedAmount')) AS NUMERIC)";
+    const settled = "CAST(json_extract(r.payload_json, '$.settledAmount') AS NUMERIC)";
+    const merchant =
+      "COALESCE(CAST(json_extract(r.payload_json, '$.merchantCollectedAmount') AS NUMERIC),0)";
+    const originalCash =
+      "CAST(json_extract(r.payload_json, '$.metadata.cashAmountDue') AS NUMERIC)>0 OR CAST(json_extract(o.payload_json, '$.externalSource.cashAmountDue') AS NUMERIC)>0";
+    return `WITH scoped AS (
           SELECT * FROM invoices WHERE tenant_id=? AND business_date BETWEEN ? AND ?
-            AND ${scope.branches} AND status NOT IN ('MERGED','SPLIT')
+            AND ${branches} AND status NOT IN ('MERGED','SPLIT')
         ), marketplace AS (
           SELECT i.id, MAX(CASE
             WHEN c.status <> 'CANCELLED' AND ${due} > ${collected} THEN 3
@@ -138,11 +172,22 @@ export class DocumentListService {
             WHEN CAST(COALESCE(json_extract(r.payload_json, '$.platformExpectedAmount'),
                        json_extract(r.payload_json, '$.externallyCollectedAmount')) AS NUMERIC)>0
               OR r.status='SETTLED' OR (${due}>0 AND ${collected}>=${due}) THEN 1
-            ELSE 2 END) AS rank
+            ELSE 2 END) AS rank,
+            MAX(CASE WHEN c.entity_id IS NULL AND ((${originalCash}) OR (${expected}=0 AND ${settled}=0 AND i.total_minor>0 AND r.status<>'SETTLED')) THEN NULL
+              WHEN c.entity_id IS NULL THEN 0
+              WHEN c.status='CANCELLED' OR json_extract(c.payload_json, '$.currency') IS NULL
+                OR json_extract(c.payload_json, '$.currency')<>i.currency
+                OR ${due} IS NULL OR ${collected} IS NULL OR ${due}<=0 OR ${collected}<0 THEN NULL
+              WHEN ${due}>${collected} THEN ${due}-${collected} ELSE 0 END) AS customer_due_minor,
+            MAX(CASE WHEN ${expected} IS NULL OR ${settled} IS NULL OR ${expected}<0 OR ${settled}<0 THEN NULL
+              WHEN ${expected}>${settled} THEN ${expected}-${settled} ELSE 0 END) AS provider_due_major,
+            MAX(CASE WHEN ${settled} IS NULL OR ${settled}<0 OR ${merchant}<0 THEN NULL
+              ELSE ${settled}+${merchant} END) AS marketplace_paid_major
           FROM scoped i
           JOIN authoritative_records r ON r.tenant_id=i.tenant_id AND r.branch_id=i.branch_id
             AND r.entity_type='state:marketplaceReceivables' AND r.status<>'CANCELLED'
             AND json_extract(r.payload_json, '$.invoiceId')=i.id
+            AND json_extract(r.payload_json, '$.currency')=i.currency
           LEFT JOIN authoritative_records c ON c.tenant_id=r.tenant_id AND c.branch_id=r.branch_id
             AND c.entity_type='payments:custodyObligations'
             AND json_extract(c.payload_json, '$.orderId')=json_extract(r.payload_json, '$.orderId')
@@ -151,7 +196,7 @@ export class DocumentListService {
           WHERE i.status='PROVIDER_RECEIVABLE'
           GROUP BY i.id
         ), classified AS (
-          SELECT i.payload_json, i.business_date, i.created_at, i.id, CASE
+          SELECT i.payload_json, i.business_date, i.created_at, i.id, i.status, i.currency, i.total_minor, CASE
             WHEN i.status='VOID' THEN 'other'
             WHEN i.status='PENDING' THEN 'pending'
             WHEN i.status='PROVIDER_RECEIVABLE' THEN CASE m.rank
@@ -160,25 +205,51 @@ export class DocumentListService {
               THEN 'paid'
             WHEN i.paid_minor<i.total_minor THEN 'unpaid'
             ELSE 'other'
-          END AS collection_status
+          END AS collection_status,
+            CASE WHEN i.status='VOID' THEN 0 WHEN i.status='PROVIDER_RECEIVABLE' THEN m.customer_due_minor
+              WHEN i.total_minor>i.paid_minor THEN i.total_minor-i.paid_minor ELSE 0 END AS customer_due_minor,
+            CASE WHEN i.status='PROVIDER_RECEIVABLE' THEN m.provider_due_major ELSE 0 END AS provider_due_major,
+            CASE WHEN i.status='VOID' OR i.status='PROVIDER_RECEIVABLE' THEN 0 ELSE i.paid_minor END AS direct_paid_minor,
+            CASE WHEN i.status='PROVIDER_RECEIVABLE' THEN m.marketplace_paid_major ELSE 0 END AS marketplace_paid_major
           FROM scoped i LEFT JOIN marketplace m ON m.id=i.id
-        )
-        SELECT payload_json, business_date, collection_status FROM classified
-        WHERE (?='all' OR collection_status=?)
-        ORDER BY business_date DESC, created_at DESC, id DESC LIMIT ? OFFSET ?`,
+        )`;
+  }
+
+  async invoiceOverview(input: DocumentWindow): Promise<DocumentPage<InvoiceOverview>> {
+    this.require(permissions.invoicesView);
+    const scope = await this.window(input);
+    const result = await this.db
+      .prepare(
+        `${this.invoiceClassification(scope.branches)}
+       SELECT currency, SUM(total_minor) AS invoiced,
+         SUM(COALESCE(customer_due_minor,0)) AS outstanding,
+         SUM(COALESCE(provider_due_major,0)) AS receivables,
+         SUM(direct_paid_minor) AS direct_paid,
+         SUM(COALESCE(marketplace_paid_major,0)) AS marketplace_paid,
+         SUM(CASE WHEN customer_due_minor>0 THEN 1 ELSE 0 END) AS open_count,
+         SUM(CASE WHEN customer_due_minor IS NULL OR provider_due_major IS NULL
+           OR marketplace_paid_major IS NULL THEN 1 ELSE 0 END) AS unknown_count,
+         SUM(CASE WHEN customer_due_minor>0 AND json_extract(payload_json, '$.dueAt') < ?
+           THEN customer_due_minor ELSE 0 END) AS overdue
+       FROM classified WHERE status<>'VOID' GROUP BY currency`,
       )
-      .bind(
-        this.actor.tenantId,
-        scope.from,
-        scope.to,
-        ...scope.branchIds,
-        status,
-        status,
-        scope.limit + 1,
-        scope.offset,
-      )
-      .all<DocumentRow>();
-    return this.page(result.results ?? [], scope);
+      .bind(this.actor.tenantId, scope.from, scope.to, ...scope.branchIds, new Date().toISOString())
+      .all<Record<string, string | number>>();
+    const rows = (result.results ?? []).map((row): InvoiceOverview => {
+      const currency = String(row.currency);
+      const scale = 10 ** minorDigits(currency);
+      return {
+        currency,
+        invoiced: Number(row.invoiced) / scale,
+        outstanding: Number(row.outstanding) / scale,
+        receivables: Math.round(Number(row.receivables) * scale) / scale,
+        paid: (Number(row.direct_paid) + Math.round(Number(row.marketplace_paid) * scale)) / scale,
+        openCount: Number(row.open_count),
+        unknownCount: Number(row.unknown_count),
+        overdue: Number(row.overdue) / scale,
+      };
+    });
+    return { rows, hasMore: false, offset: 0, limit: rows.length };
   }
 
   async receipts(input: DocumentWindow): Promise<DocumentPage<ReceiptRecord>> {
@@ -205,6 +276,25 @@ export class DocumentListService {
     return this.page(result.results ?? [], scope);
   }
 
+  private invoiceBalance(row: DocumentRow): InvoiceBalance | undefined {
+    if (!row.currency) return undefined;
+    const scale = 10 ** minorDigits(row.currency);
+    return {
+      currency: row.currency,
+      customerDue: row.customer_due_minor == null ? null : Number(row.customer_due_minor) / scale,
+      receivable:
+        row.provider_due_major == null
+          ? null
+          : Math.round(Number(row.provider_due_major) * scale) / scale,
+      paid:
+        row.marketplace_paid_major == null || row.direct_paid_minor == null
+          ? null
+          : (Number(row.direct_paid_minor) +
+              Math.round(Number(row.marketplace_paid_major) * scale)) /
+            scale,
+    };
+  }
+
   private page<T extends { businessDate?: string }>(
     rows: DocumentRow[],
     scope: { limit: number; offset: number },
@@ -219,7 +309,9 @@ export class DocumentListService {
               {
                 ...payload,
                 businessDate: payload.businessDate || row.business_date,
-                ...(row.collection_status ? { collectionStatus: row.collection_status } : {}),
+                ...(row.collection_status
+                  ? { collectionStatus: row.collection_status, balance: this.invoiceBalance(row) }
+                  : {}),
               },
             ]
           : [];
@@ -258,6 +350,9 @@ export async function handleDocumentsApi(
         ...window,
         status: (param("status") ?? "all") as InvoiceStatusFilter,
       });
+      break;
+    case "invoice-overview":
+      page = await service.invoiceOverview(window);
       break;
     case "receipts":
       page = await service.receipts(window);
