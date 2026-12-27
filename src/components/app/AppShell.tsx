@@ -1,6 +1,7 @@
 import { NewVersionNotice } from "@/components/app/NewVersionNotice";
 import { GuestOrderReview } from "@/components/app/GuestOrderReview";
 import { HubSignInDialog } from "@/components/app/HubSignInDialog";
+import { WindowsAppDownload } from "@/components/app/WindowsAppDownload";
 import { clearInteractiveSignIn, revokeAllBrowserSessions } from "@/lib/auth-client";
 import { emptyRecords } from "@/lib/empty-records";
 import { useAttendanceDelays } from "@/hooks/use-attendance-delays";
@@ -937,6 +938,9 @@ export function AppShell({
           <Logo compact={collapsed} />
         </div>
         {navContent(collapsed)}
+        {permissions.includes(permissionCodes.deviceActivate) && (
+          <WindowsAppDownload collapsed={collapsed} />
+        )}
         <button
           aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
           onClick={() => {
