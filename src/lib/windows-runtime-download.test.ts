@@ -6,7 +6,7 @@ import { windowsRuntimeDownloadUrl, windowsRuntimeVersion } from "./windows-runt
 it("downloads the runtime version this repository builds and publishes", () => {
   expect(windowsRuntimeVersion).toBe(LOCAL_RUNTIME_VERSION);
   expect(windowsRuntimeDownloadUrl).toContain(
-    `/windows-runtime-v${LOCAL_RUNTIME_VERSION}/SerametSetup-${LOCAL_RUNTIME_VERSION}-UNSIGNED.exe`,
+    `/windows-runtime-v${LOCAL_RUNTIME_VERSION}/Seramet-POS-${LOCAL_RUNTIME_VERSION}.exe`,
   );
 });
 

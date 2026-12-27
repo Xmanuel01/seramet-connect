@@ -1,5 +1,5 @@
 name: Publish Windows runtime installer
-# Builds SerametSetup on Windows, installs, repairs and removes it on the runner, and publishes it
+# Builds the Seramet POS installer on Windows, installs, repairs and removes it on the runner, and publishes it
 # as the release the navigation's "Download Windows app" links to. A merge to main that changes
 # LOCAL_RUNTIME_VERSION publishes that version on its own; an already published one is left alone.
 # Unsigned (KI-P5-INSTALLER-UNSIGNED) and marked as a pre-release: it cannot sell in production.
@@ -65,9 +65,9 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
         run: |
           cd .seramet/windows-installer
-          file="SerametSetup-$VERSION-UNSIGNED.exe"
+          file="Seramet-POS-$VERSION.exe"
           gh release create "windows-runtime-v$VERSION" "$file" "$file.sha256" \
             --prerelease \
             --target "$GITHUB_SHA" \
-            --title "Seramet for Windows $VERSION (early version)" \
+            --title "Seramet POS $VERSION (early version)" \
             --notes "Branch hub installer. It cannot take sales offline in a live restaurant yet, and it is not code-signed. Check the download against the .sha256 file."

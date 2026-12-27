@@ -58,7 +58,7 @@ export function signFiles(paths) {
       "/td",
       "sha256",
       "/d",
-      "Seramet POS Runtime",
+      "Seramet POS",
     ];
     let identity;
     if (process.env.SERAMET_SIGNING === "pfx") {

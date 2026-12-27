@@ -1,7 +1,8 @@
 # Code signing
 
 Seramet does not yet have a Windows code-signing certificate, so **every installer built today is
-unsigned** and is named `SerametSetup-<version>-UNSIGNED.exe`. Nothing in the pipeline creates a
+unsigned**. Its name, `Seramet-POS-<version>.exe`, no longer says so (owner decision 2026-12-27):
+`BUILD.json` records `"signed": false`, and the release notes and download dialog say it. Nothing in the pipeline creates a
 temporary, test or self-signed identity.
 
 ## What Seramet needs to buy and supply (owner decision)

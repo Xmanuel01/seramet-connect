@@ -1,5 +1,5 @@
 name: Windows runtime installer
-# Hybrid Phase 5 (docs/hybrid/phase-5/WINDOWS_INSTALLER.md). Builds SerametSetup.exe on Windows,
+# Hybrid Phase 5 (docs/hybrid/phase-5/WINDOWS_INSTALLER.md). Builds the Seramet POS installer on Windows,
 # then installs, repairs, uninstalls and reinstalls it on the disposable runner. Pull requests
 # build UNSIGNED installers (no signing secrets are exposed to pull requests). A signed build runs
 # only by hand from main, in the protected "windows-signing" environment, once Seramet's
@@ -83,8 +83,8 @@ jobs:
       - name: Refuse an unsigned result
         shell: pwsh
         run: |
-          $installer = Get-ChildItem .seramet/windows-installer -Filter "SerametSetup-*.exe" | Select-Object -First 1
-          if ($installer.Name -like "*UNSIGNED*") { throw "No signing certificate was available; nothing signed." }
+          $installer = Get-ChildItem .seramet/windows-installer -Filter "Seramet-POS-*.exe" | Select-Object -First 1
+          if (-not (Get-Content -Raw .seramet/windows-installer/BUILD.json | ConvertFrom-Json).signed) { throw "No signing certificate was available; nothing signed." }
           $signature = Get-AuthenticodeSignature $installer.FullName
           if ($signature.Status -ne "Valid") { throw "Signature status: $($signature.Status)" }
       - run: node scripts/smoke-windows-installer.mjs

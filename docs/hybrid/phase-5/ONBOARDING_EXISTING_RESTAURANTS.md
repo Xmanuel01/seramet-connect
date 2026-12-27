@@ -2,7 +2,7 @@
 
 Nothing is recreated: the hub downloads the restaurant's own cloud data.
 
-1. **Install** SerametSetup.exe on the branch's hub PC as "Branch hub" ([installation guide](INSTALLATION_GUIDE.md)).
+1. **Install** the Seramet POS installer on the branch's hub PC as "Branch hub" ([installation guide](INSTALLATION_GUIDE.md)).
 2. **Enrol**: a manager creates an installation credential on Seramet's Devices page; the hub
    stores it (`SerametRuntime.exe enroll --credential-file F`). The credential names the tenant,
    branch and device; the installer carries none.

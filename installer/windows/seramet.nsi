@@ -1,4 +1,4 @@
-; Seramet POS Runtime installer for 64-bit Windows (hybrid Phase 5).
+; Seramet POS installer for 64-bit Windows (hybrid Phase 5).
 ; Built by scripts/build-windows-installer.mjs; see docs/hybrid/phase-5/WINDOWS_INSTALLER.md.
 ;
 ; Installs SerametRuntime.exe (the local runtime with its embedded Node.js and SQLite engine),
@@ -29,7 +29,7 @@ ManifestDPIAware true
   !error "Pass -DSTAGE=<staged files directory>"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "SerametSetup-${VERSION}.exe"
+  !define OUTFILE "Seramet-POS-${VERSION}.exe"
 !endif
 
 !include "MUI2.nsh"
@@ -38,12 +38,12 @@ ManifestDPIAware true
 !include "x64.nsh"
 !include "nsDialogs.nsh"
 
-!define PRODUCT "Seramet POS Runtime"
+!define PRODUCT "Seramet POS"
 !define PUBLISHER "Seramet"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SerametRuntime"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
-Name "${PRODUCT}"
+Name "${PRODUCT} ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Seramet\Runtime"
 BrandingText "${PRODUCT} ${VERSION}"
@@ -179,12 +179,12 @@ Function RolePageLeave
   ${NSD_GetText} $HubField $HubAddress
 FunctionEnd
 
-Section "Seramet runtime" SecRuntime
+Section "Seramet POS" SecRuntime
   SectionIn RO
   SetRegView 64
   ; Upgrade or repair: stop the running service first and take a verified backup of a hub's data.
   ${If} ${FileExists} "$INSTDIR\SerametRuntime.exe"
-    DetailPrint "Stopping the running Seramet runtime"
+    DetailPrint "Closing the running Seramet POS"
     nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\remove-runtime.ps1" -AppDir "$INSTDIR" -KeepTask'
     Pop $0
     StrCpy $StoppedRuntime "1"
@@ -194,7 +194,7 @@ Section "Seramet runtime" SecRuntime
       Pop $0
       ; A terminal has no database and reports success; a hub whose backup fails is not upgraded.
       ${If} $0 != "0"
-        MessageBox MB_ICONSTOP "The branch data could not be backed up, so nothing was changed. The runtime will be restarted." /SD IDOK
+        MessageBox MB_ICONSTOP "The branch data could not be backed up, so nothing was changed. Seramet POS will be restarted." /SD IDOK
         nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\configure-runtime.ps1" -AppDir "$INSTDIR"'
         Pop $1
         SetErrorLevel 2
@@ -203,8 +203,19 @@ Section "Seramet runtime" SecRuntime
     ${EndIf}
   ${EndIf}
 
+  ; The printer service runs from this folder in each signed-in user's session and locks its file.
+  ; This version's script is used, because the installed version may not have one.
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\print-bridge.ps1" "${STAGE}\print-bridge.ps1"
+  ${If} ${FileExists} "$INSTDIR\SerametPrintBridge.exe"
+    DetailPrint "Closing the printer service"
+    nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\print-bridge.ps1" -Action Stop -AppDir "$INSTDIR" -StateFile "$PLUGINSDIR\print-bridge-users.txt"'
+    Pop $0
+  ${EndIf}
+
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*.*"
+  Call StartPrintBridge
 
   StrCpy $1 ""
   ${If} $EnableLan == "1"
@@ -214,14 +225,14 @@ Section "Seramet runtime" SecRuntime
   ${If} $HubAddress != ""
     StrCpy $2 '-HubAddress "$HubAddress"'
   ${EndIf}
-  DetailPrint "Configuring the Seramet runtime ($Role)"
+  DetailPrint "Setting up Seramet POS"
   nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\configure-runtime.ps1" -AppDir "$INSTDIR" -Role $Role -Environment $Environment $1 $2'
   Pop $0
   ${If} $0 != "0"
-    MessageBox MB_ICONSTOP "Configuring the Seramet runtime failed (code $0). See the details above." /SD IDOK
+    MessageBox MB_ICONSTOP "Seramet POS could not be set up (code $0). See the details above." /SD IDOK
     ; An upgrade stopped the runtime above: start its task again rather than leave the branch without it.
     ${If} $StoppedRuntime == "1"
-      DetailPrint "Restarting the Seramet runtime"
+      DetailPrint "Restarting Seramet POS"
       nsExec::ExecToLog `"$PowerShell" -NoProfile -ExecutionPolicy Bypass -Command "Start-ScheduledTask -TaskName 'Seramet Local Runtime'"`
       Pop $1
     ${EndIf}
@@ -235,7 +246,7 @@ Section "Seramet runtime" SecRuntime
   ${EndIf}
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT} ${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
@@ -247,6 +258,24 @@ Section "Seramet runtime" SecRuntime
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" "$0"
 SectionEnd
+
+; Starts the printer service again for the users it was closed for; does nothing otherwise.
+Function StartPrintBridge
+  ${If} ${FileExists} "$PLUGINSDIR\print-bridge-users.txt"
+    DetailPrint "Starting the printer service again"
+    nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\print-bridge.ps1" -Action Start -AppDir "$INSTDIR" -StateFile "$PLUGINSDIR\print-bridge-users.txt"'
+    Pop $0
+  ${EndIf}
+FunctionEnd
+
+; An upgrade that stops half way must not leave the branch without printing or its hub.
+Function .onInstFailed
+  Call StartPrintBridge
+  ${If} $StoppedRuntime == "1"
+    nsExec::ExecToLog `"$PowerShell" -NoProfile -ExecutionPolicy Bypass -Command "Start-ScheduledTask -TaskName 'Seramet Local Runtime'"`
+    Pop $0
+  ${EndIf}
+FunctionEnd
 
 Function un.onInit
   SetRegView 64
@@ -298,6 +327,8 @@ Section "Uninstall"
       StrCpy $1 "-RemoveData -Force"
     ${EndIf}
   ${EndIf}
+  nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\print-bridge.ps1" -Action Stop -AppDir "$INSTDIR"'
+  Pop $0
   nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\remove-runtime.ps1" -AppDir "$INSTDIR" $1'
   Pop $0
   ${If} $0 == "3"
@@ -312,6 +343,7 @@ Section "Uninstall"
   Delete "$INSTDIR\SerametPrintBridge.exe"
   Delete "$INSTDIR\configure-runtime.ps1"
   Delete "$INSTDIR\remove-runtime.ps1"
+  Delete "$INSTDIR\print-bridge.ps1"
   Delete "$INSTDIR\runtime.config.example.json"
   Delete "$INSTDIR\seramet.ico"
   Delete "$INSTDIR\BUILD.json"

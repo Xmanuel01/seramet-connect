@@ -22,7 +22,7 @@ branches:
 1. Download the installer only from the release attached to the Seramet pull request or release
    page, never from a link in an email or chat.
 2. Check its SHA-256 against the value published with the release:
-   `Get-FileHash .\SerametSetup-<version>-UNSIGNED.exe -Algorithm SHA256`.
+   `Get-FileHash .\Seramet-POS-<version>.exe -Algorithm SHA256`.
 3. In the SmartScreen window choose **More info** → **Run anyway**.
 
 Consequences: automatic updates stay off (their publisher check needs a signature), and the
@@ -32,7 +32,7 @@ installer should not be offered to other restaurants until it is signed (risk R-
 
 | #   | Step (directive §3)                       | What you do                                                                                | What Seramet does                                                                                     |
 | --- | ----------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| 1   | Download the installer                    | Get `SerametSetup-<version>.exe` (see above)                                               | —                                                                                                     |
+| 1   | Download the installer                    | Get `Seramet-POS-<version>.exe` (see above)                                                | —                                                                                                     |
 | 2   | Install dependencies                      | Run it, choose **Branch hub**                                                              | Installs the runtime, start-up task, firewall rules, data folder ACL; checks every file               |
 | 3   | Authenticate with your Seramet account    | Sign in to Seramet on the web as a manager                                                 | —                                                                                                     |
 | 4   | Select the business and branch            | The installation credential is created for one branch of the business you are signed in to | Credential names tenant, branch and device; the installer carries none                                |
