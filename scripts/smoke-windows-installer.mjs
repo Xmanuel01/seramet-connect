@@ -2,7 +2,8 @@
 // disposable Windows CI runner (docs/hybrid/phase-5/WINDOWS_INSTALLER.md#automated-checks).
 // It registers a start-up task, writes HKLM keys and firewall rules, so CI only.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
@@ -93,11 +94,62 @@ async function health() {
   return null;
 }
 
+const newVersion = JSON.parse(readFileSync(join(out, "BUILD.json"), "utf8")).version;
+const icons = ["CommonDesktopDirectory", "CommonPrograms"].map((folder) =>
+  join(powershell(`[Environment]::GetFolderPath('${folder}')`), "Seramet.url"),
+);
+let result;
+
+// 0. Upgrade from the version restaurants already have, exactly as published (0.5.0 made no icon).
+const published = "0.5.0";
+const publishedName = `SerametSetup-${published}-UNSIGNED.exe`;
+const download = async (name) => {
+  const response = await fetch(
+    `https://github.com/Xmanuel01/seramet-connect/releases/download/windows-runtime-v${published}/${name}`,
+  );
+  assert.ok(response.ok, `download ${name}: ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+};
+const oldInstaller = await download(publishedName);
+const expected = (await download(`${publishedName}.sha256`)).toString("utf8").split(/\s/)[0];
+step(
+  "published installer matches its checksum",
+  createHash("sha256").update(oldInstaller).digest("hex") === expected,
+);
+const oldSetup = join(process.env.RUNNER_TEMP, publishedName);
+writeFileSync(oldSetup, oldInstaller);
+result = run(oldSetup, ["/S", "/ROLE=hub", "/ENV=test"]);
+step(`install of ${published} exits 0`, result.status === 0, `exit ${result.status}`);
+step(`service answers as ${published}`, (await health())?.version === published);
+const oldConfig = readFileSync(config, "utf8");
+result = run(setup, ["/S"]);
+step("upgrade exits 0", result.status === 0, `exit ${result.status}`);
+step(`service answers as ${newVersion}`, (await health())?.version === newVersion);
+step("upgrade kept the configuration", readFileSync(config, "utf8") === oldConfig);
+step(
+  "upgrade backed up the data first",
+  readdirSync(join(dataDir, "backups")).some((name) => /\.(srmbak|sqlite)$/.test(name)),
+);
+step("upgrade added the Seramet icons", icons.every(existsSync));
+result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
+step("uninstall after upgrade exits 0", result.status === 0, `exit ${result.status}`);
+step("clean before the fresh install", !existsSync(dataDir) && !icons.some(existsSync));
+
 // 1. Fresh install as a hub with branch devices allowed.
-let result = run(setup, ["/S", "/ROLE=hub", "/LAN=1", "/ENV=test"]);
+result = run(setup, ["/S", "/ROLE=hub", "/LAN=1", "/ENV=test"]);
 step("silent install exits 0", result.status === 0, `exit ${result.status}`);
 step("runtime installed", existsSync(exe));
 step("configuration written", existsSync(config));
+const address = JSON.parse(readFileSync(config, "utf8")).allowedOrigins[0];
+for (const icon of icons) {
+  const text = existsSync(icon) ? readFileSync(icon, "utf8") : "";
+  step(
+    `Seramet icon opens Seramet: ${icon}`,
+    text.includes(`URL=${address}\r\n`) && text.includes(join(appDir, "seramet.ico")),
+    text,
+  );
+}
+step("icon picture installed", existsSync(join(appDir, "seramet.ico")));
 const answer = await health();
 step(
   "service answers after install",
@@ -170,6 +222,7 @@ step(
     "@(Get-ScheduledTask -TaskName 'Seramet Local Runtime' -ErrorAction SilentlyContinue).Count",
   ) === "0",
 );
+step("Seramet icons removed", !icons.some(existsSync));
 step("data kept", existsSync(join(dataDir, "data", "seramet-local.sqlite")));
 result = run(setup, ["/S", "/ROLE=hub", "/ENV=test"]);
 step("reinstall over kept data exits 0", result.status === 0);

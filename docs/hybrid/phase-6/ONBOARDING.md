@@ -22,7 +22,7 @@ branches:
 1. Download the installer only from the release attached to the Seramet pull request or release
    page, never from a link in an email or chat.
 2. Check its SHA-256 against the value published with the release:
-   `Get-FileHash .\SerametSetup-0.5.0.exe -Algorithm SHA256`.
+   `Get-FileHash .\SerametSetup-<version>-UNSIGNED.exe -Algorithm SHA256`.
 3. In the SmartScreen window choose **More info** → **Run anyway**.
 
 Consequences: automatic updates stay off (their publisher check needs a signature), and the

@@ -140,6 +140,20 @@ if ($configured.role -ne "terminal" -and $configured.lan -and $configured.lan.en
   New-NetFirewallRule -DisplayName "Seramet hub discovery (UDP)" -Direction Inbound -Protocol UDP -LocalPort $configured.lan.discovery.port -Program $exe -Profile Private -Action Allow | Out-Null
 }
 
+# The runtime has no window of its own: staff use Seramet in the browser. Give this PC a "Seramet"
+# icon on the desktop and in the Start menu that opens it. A missing icon never fails an install.
+$appUrl = @($configured.allowedOrigins)[0]
+if ($appUrl) {
+  $shortcut = "[InternetShortcut]`r`nURL=$appUrl`r`nIconFile=$(Join-Path $AppDir 'seramet.ico')`r`nIconIndex=0`r`n"
+  foreach ($folder in @("CommonDesktopDirectory", "CommonPrograms")) {
+    try {
+      [IO.File]::WriteAllText((Join-Path ([Environment]::GetFolderPath($folder)) "Seramet.url"), $shortcut, [Text.Encoding]::Default)
+    } catch {
+      Write-Warning "Could not create the Seramet icon ($folder): $($_.Exception.Message)"
+    }
+  }
+}
+
 Start-ScheduledTask -TaskName $TaskName
 $deadline = (Get-Date).AddSeconds(45)
 do {
