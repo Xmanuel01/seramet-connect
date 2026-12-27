@@ -182,6 +182,47 @@ function Orders() {
     }
   };
 
+  /**
+   * A delivery-app order is finished once its rider takes the food: the app owes the money, so
+   * there is no till payment to close it. Kitchens without a kitchen screen mark that here.
+   */
+  const awaitingHandover = (order: (typeof rows)[number]) =>
+    Boolean(order.externalSource) &&
+    order.paymentStatus === "PROVIDER_RECEIVABLE" &&
+    ["SENT_TO_KITCHEN", "PREPARING", "READY"].includes(order.status);
+  const handoverOrders = rows.filter(
+    (order) => selectedOrders.includes(order.id) && awaitingHandover(order),
+  );
+
+  const markHandedOver = async () => {
+    if (!handoverOrders.length) {
+      setOperationNotice("Select delivery-app orders that the rider has collected.");
+      return;
+    }
+    setOperationBusy(true);
+    const done: string[] = [];
+    try {
+      for (const order of handoverOrders) {
+        await mutate("markOrderServed", { orderId: order.id });
+        done.push(order.id);
+      }
+      setSelectedOrders([]);
+      setOperationNotice(
+        done.length === 1
+          ? `${done[0]} handed to the rider.`
+          : `${done.length} orders handed to the riders.`,
+      );
+    } catch (error) {
+      setOperationNotice(
+        `${done.length ? `${done.length} handed over. ` : ""}${
+          error instanceof Error ? error.message : "The order could not be marked handed over."
+        }`,
+      );
+    } finally {
+      setOperationBusy(false);
+    }
+  };
+
   const resumeHeld = async () => {
     if (!selectedOrder || selectedOrder.status !== "HELD") {
       setOperationNotice("Select exactly one held order to resume.");
@@ -254,6 +295,16 @@ function Orders() {
               onClick={() => setVoidOpen(true)}
             >
               Void order / items
+            </Btn>
+          )}
+          {hasPermission(permissions.ordersServe) && (
+            <Btn
+              onClick={() => void markHandedOver()}
+              disabled={operationBusy || handoverOrders.length === 0}
+            >
+              {handoverOrders.length > 1
+                ? `Handed to rider (${handoverOrders.length})`
+                : "Handed to rider"}
             </Btn>
           )}
           <Btn onClick={openCancellation} disabled={operationBusy}>
@@ -363,7 +414,16 @@ function Orders() {
             <thead>
               <tr>
                 <TH>
-                  <span className="sr-only">Select</span>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all shown orders"
+                    checked={
+                      rows.length > 0 && rows.every((row) => selectedOrders.includes(row.id))
+                    }
+                    onChange={(event) =>
+                      setSelectedOrders(event.target.checked ? rows.map((row) => row.id) : [])
+                    }
+                  />
                 </TH>
                 <TH>#</TH>
                 <TH>Order</TH>

@@ -8,6 +8,8 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { appOrderBalance } from "@/payments/app-order-balance";
+import { businessDateForTimestamp } from "@/lib/business-date";
+import { financialCloseReadiness } from "@/lib/financial-lifecycle";
 import {
   createDefaultDemoPlatformState,
   DEMO_TENANT_ID,
@@ -119,6 +121,24 @@ describe("a delivery-app order typed into the POS", () => {
       appOwes: 0,
       toCollect: 0,
     });
+  });
+
+  it("stops holding up the day close once it is handed to the rider", () => {
+    const next = send({ externalOrderId: "G-1006" });
+    const order = next.orders[0]!;
+    const scope = {
+      tenantId,
+      branchId,
+      businessDate: order.businessDate ?? businessDateForTimestamp(order.createdAt, "UTC", 0),
+      timeZone: "UTC",
+      businessDayCutoffMinutes: 0,
+    };
+    const openOrders = (state: TransactionState) =>
+      financialCloseReadiness(state, scope).filter((issue) => issue.code === "OPEN_ORDER");
+    expect(openOrders(next).map((issue) => issue.sourceId)).toEqual([order.id]);
+    const handed = applyServerMutation(next, "markOrderServed", { orderId: order.id }, cashier());
+    expect(handed.orders[0]!.status).toBe("SERVED");
+    expect(openOrders(handed)).toEqual([]);
   });
 
   it("is not billed again at the till", () => {
