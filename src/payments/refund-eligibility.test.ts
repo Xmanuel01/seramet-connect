@@ -10,6 +10,7 @@ import {
   DEMO_WESTLANDS_BRANCH_ID,
 } from "@/platform/demo/default-demo-data";
 import { refundableReceiptMinor } from "./refund-eligibility";
+import { refundPieces } from "./refund-payout";
 import { paymentOrchestrator } from "./payment-orchestrator";
 beforeEach(() =>
   setConfigurationRepositoryForTests(new ConfigurationRepository(createDefaultDemoPlatformState())),
@@ -202,6 +203,17 @@ describe("confirmed non-cash collections", () => {
     };
     const requested = TransactionEngine.requestRefund(state, input);
     expect(refundableReceiptMinor(requested, receipt, method, "KES")).toBe(15000);
+    const refund = requested.refunds[0]!;
+    const whole = [
+      { transactionId: state.paymentOperations!.transactions[0]!.id, amountMinor: 5000 },
+    ];
+    expect(refundPieces(requested, refund, "KES", "M-Pesa")).toEqual(whole);
+    // An older refund without a receipt on it uses the invoice's only receipt, never a guess.
+    const older = { ...refund, receiptId: undefined };
+    expect(refundPieces(requested, older, "KES", "M-Pesa")).toEqual(whole);
+    const twoReceipts = structuredClone(requested);
+    twoReceipts.receipts.push({ ...receipt, id: "second" });
+    expect(() => refundPieces(twoReceipts, older, "KES", "M-Pesa")).toThrow(/unavailable/);
     const invalid = structuredClone(state);
     invalid.paymentOperations!.transactions[0] = {
       ...invalid.paymentOperations!.transactions[0]!,

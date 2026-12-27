@@ -820,6 +820,14 @@ read-only assertions). Typecheck and targeted ESLint passed on a locally reconst
 current runtime source tree; full exact-head CI and real device acceptance remain pending.
 See PRR-428.
 
+## KI-432-REVERSAL-BEFORE-RECORD — 2026-12-27
+
+- **Status:** medium; fixed in the candidate for [#432](https://github.com/Xmanuel01/seramet-connect/issues/432) (PR #433), not released. Owner: payments.
+- **Seen:** `daraja.test.ts` failed on `256555e8` with "The original refund receipt is unavailable". The candidate's stricter receipt check ran only when recording the M-Pesa result, after the reversal had been sent. `f682d0bd` corrected the test's refund, which had no receipt, but left that order.
+- **Impact:** M-Pesa could pay a refund that Seramet then refused to record. Refunds requested in the app always carry a receipt, so this needs an older or damaged record; no live case was looked for.
+- **Fix:** `refundPieces` (`src/payments/refund-payout.ts`) is checked by `buildOrganizationRequest` before the reversal is sent and again when it is recorded. An older refund without a receipt uses the invoice's only receipt; with more than one it is refused.
+- **Evidence:** `src/integrations/payments/daraja/daraja.test.ts`, `src/payments/refund-eligibility.test.ts`. Provider acceptance is still pending under PRR-432.
+
 ## KI-432-INVOICE-OVERVIEW — 2026-12-26
 
 - **Status:** candidate implemented, production acceptance pending ([#432](https://github.com/Xmanuel01/seramet-connect/issues/432)).

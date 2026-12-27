@@ -2,6 +2,7 @@ import type { ServerActor } from "@/lib/seramet-auth";
 import {
   nextTransactionRecordId,
   normalizeTransactionState,
+  type RefundRecord,
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { currentBusinessDate } from "@/payments/daily-closing";
@@ -16,6 +17,58 @@ export type RefundPayoutInput = {
   /** M-Pesa reversal code, card reversal reference or bank reference. Not needed for cash. */
   reference?: string;
 };
+
+/**
+ * The collections a refund is paid back against. Checked before a provider is asked to send the
+ * money as well as when it is recorded, so money never leaves for a refund that cannot be recorded.
+ */
+export function refundPieces(
+  state: TransactionState,
+  refund: RefundRecord,
+  currency: string,
+  methodName: string,
+) {
+  const receipts = state.receipts.filter((row) => row.invoiceId === refund.invoiceId);
+  // Refunds approved before receipts were recorded on them can use the invoice's only receipt.
+  const receipt = refund.receiptId
+    ? receipts.find((row) => row.id === refund.receiptId)
+    : receipts.length === 1
+      ? receipts[0]
+      : undefined;
+  if (!receipt) throw new Error("The original refund receipt is unavailable");
+  const refundable = (transactionId: string, amountMinor: number) =>
+    amountMinor -
+    sumMinor(
+      state
+        .paymentOperations!.refunds.filter(
+          (row) =>
+            row.originalTransactionId === transactionId &&
+            !["FAILED", "REJECTED"].includes(row.status),
+        )
+        .map((row) => row.amountMinor),
+    );
+  let remaining = parseMajorAmount(refund.amount, currency);
+  const pieces: { transactionId: string; amountMinor: number }[] = [];
+  for (const { transaction, allocatedMinor } of refundCollectionSources(
+    state,
+    receipt,
+    refund.method,
+    currency,
+  )) {
+    if (remaining <= 0) break;
+    // Never more than this invoice's share of the collection.
+    const available = Math.max(0, refundable(transaction.id, allocatedMinor));
+    const amountMinor = Math.min(available, remaining);
+    if (amountMinor <= 0) continue;
+    pieces.push({ transactionId: transaction.id, amountMinor });
+    remaining -= amountMinor;
+  }
+  if (remaining > 0)
+    throw new Error(
+      `This invoice has no ${methodName} payment left to refund against; check the refund amount`,
+    );
+  return pieces;
+}
 
 /**
  * Pays an approved refund back to the guest and marks it completed.
@@ -67,43 +120,7 @@ export function payOutRefund(
   if (reference && reference.length > 120) throw new Error("Refund reference is too long");
 
   const operations = next.paymentOperations!;
-  const receipt = next.receipts.find(
-    (row) => row.id === refund.receiptId && row.invoiceId === refund.invoiceId,
-  );
-  if (!receipt) throw new Error("The original refund receipt is unavailable");
-  const originals = refundCollectionSources(next, receipt, refund.method, currency);
-  const refundable = (transactionId: string, amountMinor: number) =>
-    amountMinor -
-    sumMinor(
-      operations.refunds
-        .filter(
-          (row) =>
-            row.originalTransactionId === transactionId &&
-            !["FAILED", "REJECTED"].includes(row.status),
-        )
-        .map((row) => row.amountMinor),
-    );
-
-  let remaining = parseMajorAmount(refund.amount, currency);
-  const pieces: { transactionId: string; amountMinor: number }[] = [];
-  for (const { transaction: original, allocatedMinor } of originals) {
-    if (remaining <= 0) break;
-    const available = Math.max(
-      0,
-      Math.min(
-        refundable(original.id, allocatedMinor),
-        refundable(original.id, original.amountMinor),
-      ),
-    );
-    const amountMinor = Math.min(available, remaining);
-    if (amountMinor <= 0) continue;
-    pieces.push({ transactionId: original.id, amountMinor });
-    remaining -= amountMinor;
-  }
-  if (remaining > 0)
-    throw new Error(
-      `This invoice has no ${method.displayName} payment left to refund against; check the refund amount`,
-    );
+  const pieces = refundPieces(next, refund, currency, method.displayName);
 
   if (
     providerEvidence &&

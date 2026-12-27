@@ -420,6 +420,18 @@ describe("sandbox organization balance", () => {
       status: "APPROVED",
       createdAt: new Date().toISOString(),
     });
+    // A refund that could not be recorded afterwards is refused before M-Pesa is asked to pay it.
+    transactions.state.refunds[0]!.receiptId = "missing";
+    await expect(
+      runtime.createMpesaOrganizationRequest(tenantId, connectionId, "maker", {
+        kind: "REVERSAL",
+        refundId: "REFUND123",
+        requestKey: "reverse-missing-receipt",
+        remarks: "Approved refund",
+      }),
+    ).rejects.toThrow(/receipt is unavailable/);
+    expect(request).not.toHaveBeenCalled();
+    transactions.state.refunds[0]!.receiptId = receipt.id;
     const created = await runtime.createMpesaOrganizationRequest(tenantId, connectionId, "maker", {
       kind: "REVERSAL",
       refundId: "REFUND123",
