@@ -189,13 +189,24 @@ export async function startRuntime(input: {
     download,
     ...(input.printerProbe ? { printerProbe: input.printerProbe } : {}),
   });
+  /** Keeps a copy made while the service runs up to date without waiting for a restart. */
+  const followCloud = () => {
+    if (input.background === false || !local.config.sync.enabled) return;
+    if (local.installation()?.state !== "READY") return;
+    sync()?.start();
+    upload()?.start();
+  };
   const bootstrap = async () => {
     const result = await onboarding.bootstrapAndVerify();
-    if (input.background !== false && local.config.sync.enabled) {
-      sync()?.start();
-      upload()?.start();
-    }
+    followCloud();
     return result;
+  };
+  const onboard = async () => {
+    try {
+      return await onboarding.onboard();
+    } finally {
+      followCloud();
+    }
   };
   // Phase 5: branch devices (docs/hybrid/phase-5/LAN_ARCHITECTURE.md).
   let lanContext: LanContext | undefined;
@@ -235,7 +246,7 @@ export async function startRuntime(input: {
     sync,
     upload,
     bootstrap,
-    onboard: onboarding.onboard,
+    onboard,
     verifyMigration: onboarding.verify,
     ...(lanContext ? { lan: lanContext } : {}),
     // Event-driven printing and upload after each commit; tests drive both explicitly.
@@ -269,10 +280,7 @@ export async function startRuntime(input: {
   const timers: NodeJS.Timeout[] = [];
   let updateWatcher: ReturnType<typeof startUpdateWatcher> = null;
   if (input.background !== false) {
-    if (local.config.sync.enabled && local.installation()?.state === "READY") {
-      sync()?.start();
-      upload()?.start();
-    }
+    followCloud();
     print.start();
     let lastBackupMark = "";
     const backupTimer = setInterval(async () => {

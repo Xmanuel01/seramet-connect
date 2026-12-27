@@ -30,9 +30,9 @@ let directory: string;
 let admins: string;
 let store: Map<string, string>;
 
-const setup = (localFetch?: typeof fetch) =>
+const setup = (localFetch?: typeof fetch, branchId = cloud.branchId) =>
   createBranchPcSetup({
-    scope: { tenantId: cloud.tenantId, branchId: cloud.branchId },
+    scope: { tenantId: cloud.tenantId, branchId },
     endpoint: `http://127.0.0.1:${runtime.http.port}`,
     storage: {
       getItem: (key) => store.get(key) ?? null,
@@ -68,11 +68,7 @@ const active = async () =>
       .all<{ id: string; hardware_device_id: string }>()
   ).results!;
 
-beforeEach(async () => {
-  store = new Map();
-  admins = "";
-  cloud = await createCloudFixture();
-  directory = mkdtempSync(join(tmpdir(), "seramet-branch-pc-"));
+const start = async (background: boolean) => {
   const paths = resolveRuntimePaths(directory);
   runtime = await startRuntime({
     config: parseRuntimeConfig({
@@ -86,8 +82,16 @@ beforeEach(async () => {
     migrationsDirectory: resolve(process.cwd(), "migrations"),
     fetch: cloud.fetch,
     secrets: createSecretStore(paths.secrets, { protection: "file-permissions" }),
-    background: false,
+    background,
   });
+};
+
+beforeEach(async () => {
+  store = new Map();
+  admins = "";
+  cloud = await createCloudFixture();
+  directory = mkdtempSync(join(tmpdir(), "seramet-branch-pc-"));
+  await start(false);
 });
 afterEach(async () => {
   await runtime?.stop("test");
@@ -117,6 +121,26 @@ it("connects a new PC, copies the branch and never takes its sales", async () =>
   expect(status.thisPcId).toEqual(expect.any(String));
   await pc.disconnect(status.thisPcId!);
   expect((await pc.status()).thisPcId).toBeNull();
+});
+
+it("keeps following the cloud after the first set-up, without a restart", async () => {
+  await runtime.stop("test");
+  await start(true); // as the Windows service runs: started before the PC is connected
+  const polling = () =>
+    runtime.core.database.get<{ at: string | null }>(
+      "SELECT next_poll_at AS at FROM local_sync_state WHERE id=1",
+    )?.at ?? null;
+  expect(polling()).toBeNull();
+  expect(await setup().connect("Front desk")).toMatchObject({ state: "READY" });
+  await vi.waitFor(() => expect(polling()).not.toBeNull(), 5_000);
+});
+
+it("never reports or continues a PC that belongs to another branch", async () => {
+  await setup().connect("Front desk");
+  const other = setup(undefined, cloud.otherBranchId);
+  expect(await other.localApp()).toEqual({ state: "OTHER_BRANCH" });
+  expect(await other.connect("Front desk")).toEqual({ state: "OTHER_BRANCH" });
+  expect(await active()).toHaveLength(2);
 });
 
 it("retries after the app missed the credential without registering a second PC", async () => {

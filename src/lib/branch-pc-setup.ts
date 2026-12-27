@@ -15,6 +15,7 @@ export type SetupStep = { step: string; status: string; detail: string };
 export type LocalApp =
   | { state: "MISSING" }
   | { state: "TERMINAL" }
+  | { state: "OTHER_BRANCH" }
   | { state: "READY" | "STARTED" | "NOT_CONNECTED"; steps: SetupStep[]; complete: boolean };
 export type ConnectedPc = {
   id: string;
@@ -138,15 +139,23 @@ export function createBranchPcSetup(deps: BranchPcDependencies) {
       throw error;
     }
     if (health["service"] !== "seramet-local-runtime") return { state: "TERMINAL" };
+    let scope: { tenantId?: string; branchId?: string } | null;
     let onboarding: { steps: SetupStep[]; eligibleForActivation: boolean };
     try {
-      onboarding = (await local("installation/onboarding"))["onboarding"] as typeof onboarding;
+      const body = await local("installation/onboarding");
+      onboarding = body["onboarding"] as typeof onboarding;
+      scope = (body["scope"] ?? null) as typeof scope;
     } catch (error) {
       // An extra till passes requests to the main PC, which refuses set-up from elsewhere.
       if (error instanceof BranchPcError && error.code === "HUB_ONLY") return { state: "TERMINAL" };
       throw error;
     }
     const installation = health["installation"];
+    if (
+      installation !== "NOT_ENROLLED" &&
+      (scope?.tenantId !== tenantId || scope?.branchId !== branchId)
+    )
+      return { state: "OTHER_BRANCH" };
     return {
       state:
         installation === "READY"

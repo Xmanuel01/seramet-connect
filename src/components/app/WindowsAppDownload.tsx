@@ -203,6 +203,12 @@ function ConnectThisPc({
           instead.
         </p>
       )}
+      {app?.state === "OTHER_BRANCH" && (
+        <p className="text-muted-foreground">
+          This PC is already set up for a different branch, not {branch}. Switch to that branch to
+          see it.
+        </p>
+      )}
       {app?.state === "NOT_CONNECTED" && status && !status.allowed && (
         <>
           <p className="text-muted-foreground">

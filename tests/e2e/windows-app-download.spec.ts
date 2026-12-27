@@ -60,6 +60,7 @@ test("the foot of the navigation offers the Windows app and says what it can't d
         ? { ok: true, service: "seramet-local-runtime", installation }
         : {
             ok: true,
+            scope: { tenantId: fixture.tenantId, branchId: fixture.firstBranchId },
             onboarding: {
               eligibleForActivation: steps === "PASSED",
               steps: ["ENROLLED", "DATA_DOWNLOADED", "PRINTERS", "READINESS"].map((step) => ({
