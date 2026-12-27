@@ -55,10 +55,9 @@ MIGRATION_VERIFIED   FAILED   2 difference(s) from the cloud; see the migration 
 
 ## Known gaps in this flow
 
-- Step 3–4 have no Seramet screen yet: the installation credential is created through the
-  management API (`POST /api/seramet/hybrid/sync/v1/devices`) by a manager with device
-  activation (risk R-3). A web screen ("Add a branch hub", choose branch, download credential)
-  is the next piece of work.
+- Steps 3–9 have a screen: **Download Windows app** at the foot of the navigation, opened on the hub
+  PC itself (`src/components/app/WindowsAppDownload.tsx`). The commands above remain for support.
+  A platform administrator must first allow the branch (`cloud-sync`), which the screen offers them.
 - The cashier screens do not use the hub yet (risk R-1), so a hub can be onboarded and kept in
   SHADOW, but a branch cannot trade on it until that is built.
 

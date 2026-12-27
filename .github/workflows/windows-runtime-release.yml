@@ -1,0 +1,73 @@
+name: Publish Windows runtime installer
+# Builds SerametSetup on Windows, installs, repairs and removes it on the runner, and publishes it
+# as the release the navigation's "Download Windows app" links to. A merge to main that changes
+# LOCAL_RUNTIME_VERSION publishes that version on its own; an already published one is left alone.
+# Unsigned (KI-P5-INSTALLER-UNSIGNED) and marked as a pre-release: it cannot sell in production.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/local-runtime/config.ts"
+      - "src/lib/windows-runtime-download.ts"
+      - ".github/workflows/windows-runtime-release.yml"
+concurrency: windows-runtime-release
+permissions:
+  contents: write
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.release.outputs.publish }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip a version that is already released
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*LOCAL_RUNTIME_VERSION = "\(.*\)";.*/\1/p' src/local-runtime/config.ts)
+          test -n "$version"
+          grep -q "windowsRuntimeVersion = \"$version\"" src/lib/windows-runtime-download.ts
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "windows-runtime-v$version" >/dev/null 2>&1; then
+            echo "windows-runtime-v$version is already published; nothing to do."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+  release:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - name: Make sure NSIS is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --version=3.10 -y --no-progress
+          }
+      - run: node scripts/build-windows-installer.mjs
+      - name: Install, repair, uninstall and reinstall on this runner
+        run: node scripts/smoke-windows-installer.mjs
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          cd .seramet/windows-installer
+          file="SerametSetup-$VERSION-UNSIGNED.exe"
+          gh release create "windows-runtime-v$VERSION" "$file" "$file.sha256" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Seramet for Windows $VERSION (early version)" \
+            --notes "Branch hub installer. It cannot take sales offline in a live restaurant yet, and it is not code-signed. Check the download against the .sha256 file."

@@ -216,11 +216,18 @@ const routes: Record<string, Route> = {
     return { ok: true, onboarding: await context.onboard() };
   },
 
-  "GET installation/onboarding": async (_request, _url, _body, { core }) => ({
-    ok: true,
-    onboarding: onboardingState(core.database),
-    migration: latestMigrationVerification(core.database) ?? null,
-  }),
+  "GET installation/onboarding": async (_request, _url, _body, { core }) => {
+    const installation = core.installation();
+    return {
+      ok: true,
+      // Loopback only: lets the set-up screen refuse a PC that belongs to another branch.
+      scope: installation
+        ? { tenantId: installation.tenant_id, branchId: installation.branch_id }
+        : null,
+      onboarding: onboardingState(core.database),
+      migration: latestMigrationVerification(core.database) ?? null,
+    };
+  },
 
   "POST installation/verify-migration": async (request, _url, _body, context) => {
     if (!context.verifyMigration)
