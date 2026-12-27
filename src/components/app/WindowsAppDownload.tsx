@@ -1,4 +1,6 @@
-import { Download } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Circle, Download, Loader2 } from "lucide-react";
+import { Btn } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -7,12 +9,48 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { useAppContext } from "@/lib/app-context";
+import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import {
+  createBranchPcSetup,
+  type BranchPcSetup,
+  type BranchPcStatus,
+  type LocalApp,
+  type SetupStep,
+} from "@/lib/branch-pc-setup";
 import { windowsRuntimeDownloadUrl, windowsRuntimeVersion } from "@/lib/windows-runtime-download";
 
-/** The Windows app download at the foot of the navigation, for people who may set up devices. */
+const stepLabels: Record<string, string> = {
+  ENROLLED: "Connected to this branch",
+  DATA_DOWNLOADED: "Branch records copied",
+  MIGRATION_VERIFIED: "Copy matches Seramet online",
+  CLOUD_CONNECTIVITY: "Internet connection",
+  PRINTERS: "Printers",
+  BACKUP: "First backup",
+  READINESS: "Final checks",
+};
+const inputClass =
+  "h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-primary";
+
+/**
+ * The Windows app at the foot of the navigation, for people who may set up devices: download it,
+ * then connect the computer this page is open on. The set-up keeps running if the dialog closes.
+ */
 export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
+  const { activeTenantId, branchId, branch, isAllBranches, currentUser } = useAppContext();
+  const [open, setOpen] = useState(false);
+  const setup = useMemo(
+    () =>
+      createBranchPcSetup({
+        scope: { tenantId: activeTenantId, branchId },
+        cloudFetch: authenticatedFetch,
+        localFetch: (input, init) => fetch(input, init),
+        storage: typeof window === "undefined" ? null : window.localStorage,
+      }),
+    [activeTenantId, branchId],
+  );
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <button
           type="button"
@@ -24,7 +62,7 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
           {!collapsed && <span className="truncate">Download Windows app</span>}
         </button>
       </DialogTrigger>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Seramet for Windows</DialogTitle>
           <DialogDescription>
@@ -34,21 +72,295 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
         <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
           It can't take sales offline yet. Keep selling in the browser as you do today.
         </p>
-        <ul className="ml-5 list-disc space-y-2 text-sm text-muted-foreground">
-          <li>Needs 64-bit Windows 10 or 11 and an administrator on that PC.</li>
-          <li>
-            Windows will warn that it doesn't recognise the app, because it isn't signed yet. Choose
+        <section aria-label="Download" className="space-y-2">
+          <h3 className="text-sm font-semibold">1. Install the app on the branch's main PC</h3>
+          <p className="text-sm text-muted-foreground">
+            Needs 64-bit Windows 10 or 11 and an administrator. Choose Branch hub when it asks.
+            Windows will warn that it doesn't recognise the app, because it isn't signed yet: choose
             More info, then Run anyway.
-          </li>
-          <li>After installing, Seramet support has to connect the PC to your branch.</li>
-        </ul>
-        <a
-          href={windowsRuntimeDownloadUrl}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
-        >
-          <Download className="h-4 w-4" /> Download for Windows
-        </a>
+          </p>
+          <a
+            href={windowsRuntimeDownloadUrl}
+            className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border px-3 text-sm font-semibold hover:bg-secondary"
+          >
+            <Download className="h-4 w-4" /> Download for Windows
+          </a>
+        </section>
+        <section aria-label="Connect this PC" className="space-y-3 border-t border-border pt-4">
+          <h3 className="text-sm font-semibold">2. Connect this PC</h3>
+          {isAllBranches ? (
+            <p className="text-sm text-muted-foreground">
+              Choose one branch at the top of the page first.
+            </p>
+          ) : (
+            open && (
+              <ConnectThisPc
+                key={`${activeTenantId}:${branchId}`}
+                setup={setup}
+                branch={branch}
+                userId={currentUser?.id ?? ""}
+              />
+            )
+          )}
+        </section>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ConnectThisPc({
+  setup,
+  branch,
+  userId,
+}: {
+  setup: BranchPcSetup;
+  branch: string;
+  userId: string;
+}) {
+  const [app, setApp] = useState<LocalApp | null>(null);
+  const [status, setStatus] = useState<BranchPcStatus | null>(null);
+  const [name, setName] = useState("");
+  const [pin, setPin] = useState("");
+  const [busy, setBusy] = useState<"" | "checking" | "connecting" | "other">("checking");
+  const [message, setMessage] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  const run = async (kind: "checking" | "connecting" | "other", work: () => Promise<unknown>) => {
+    setBusy(kind);
+    setMessage("");
+    let failure = "";
+    try {
+      await work();
+    } catch (error) {
+      failure = error instanceof Error ? error.message : "That didn't work. Try again.";
+    }
+    try {
+      const [nextApp, nextStatus] = await Promise.all([setup.localApp(), setup.status()]);
+      if (!mounted.current) return;
+      setApp(nextApp);
+      setStatus(nextStatus);
+    } catch (error) {
+      failure ||= error instanceof Error ? error.message : "Couldn't check this PC. Try again.";
+    }
+    if (!mounted.current) return;
+    setMessage(failure);
+    setBusy("");
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    void run("checking", async () => undefined);
+    return () => {
+      mounted.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per branch; the parent keys it
+  }, []);
+
+  // While the branch is being copied, show each step as the app finishes it.
+  useEffect(() => {
+    if (busy !== "connecting") return;
+    const timer = window.setInterval(() => {
+      void setup
+        .localApp()
+        .then((next) => {
+          if (mounted.current && next.state !== "MISSING") setApp(next);
+        })
+        .catch(() => undefined);
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [busy, setup]);
+
+  const working = busy !== "";
+  const steps = app && "steps" in app ? app.steps : [];
+  const started = steps.some((step) => step.status !== "NOT_STARTED");
+  const checkAgain = (
+    <Btn disabled={working} onClick={() => void run("checking", async () => undefined)}>
+      Check again
+    </Btn>
+  );
+
+  return (
+    <div className="space-y-3 text-sm">
+      {busy === "checking" && !app && (
+        <p role="status" className="text-muted-foreground">
+          Checking this PC…
+        </p>
+      )}
+      {app?.state === "MISSING" && (
+        <>
+          <p className="text-muted-foreground">
+            The Seramet app isn't answering on this computer. Install it, open this page on that
+            same PC, then check again. If the browser asks to access apps on this device, choose
+            Allow.
+          </p>
+          {checkAgain}
+        </>
+      )}
+      {app?.state === "TERMINAL" && (
+        <p className="text-muted-foreground">
+          This PC was installed as an extra till, not the branch's main PC. Connect the main PC
+          instead.
+        </p>
+      )}
+      {app?.state === "NOT_CONNECTED" && status && !status.allowed && (
+        <>
+          <p className="text-muted-foreground">
+            {status.canAllow
+              ? `${branch} isn't allowed to connect a PC yet. Allowing it lets a PC keep a copy of this branch; it doesn't move any sales.`
+              : `${branch} isn't allowed to connect a PC yet. Ask Seramet support to allow it.`}
+          </p>
+          {status.canAllow && (
+            <Btn disabled={working} onClick={() => void run("other", setup.allow)}>
+              Allow {branch}
+            </Btn>
+          )}
+        </>
+      )}
+      {app?.state === "NOT_CONNECTED" && status?.allowed && (
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!working && name.trim()) void run("connecting", () => setup.connect(name.trim()));
+          }}
+        >
+          <p className="text-muted-foreground">
+            This PC will keep a copy of {branch}'s orders, payments, menu and staff sign-ins. Only
+            connect a PC that stays in the branch.
+          </p>
+          <label className="grid gap-1 font-medium">
+            Name for this PC
+            <input
+              className={inputClass}
+              value={name}
+              maxLength={60}
+              placeholder="Front desk"
+              disabled={working}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <Btn type="submit" variant="primary" disabled={working || !name.trim()}>
+            Connect to {branch}
+          </Btn>
+        </form>
+      )}
+      {app?.state === "STARTED" && busy !== "connecting" && (
+        <>
+          <p className="text-muted-foreground">Set-up on this PC started but didn't finish.</p>
+          <Btn
+            variant="primary"
+            disabled={working}
+            onClick={() => void run("connecting", () => setup.connect(name))}
+          >
+            Continue set-up
+          </Btn>
+        </>
+      )}
+      {busy === "connecting" && (
+        <p role="status" className="flex items-center gap-2 font-medium">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Setting up this PC. This can take several minutes; keep this page open.
+        </p>
+      )}
+      {app?.state === "READY" && busy !== "connecting" && (
+        <p className="font-medium">
+          {status?.thisPcId === null
+            ? "This PC was disconnected, so its copy no longer updates. To connect it again, uninstall the app, choose to remove its data, then reinstall it."
+            : app.complete
+              ? "This PC is set up and its copy passed every check. Sales still go through the browser."
+              : "This PC has its copy, but a check failed. Fix it, then check again."}
+        </p>
+      )}
+      {started && <Steps steps={steps} />}
+      {app?.state === "READY" &&
+        !app.complete &&
+        status?.thisPcId !== null &&
+        busy !== "connecting" && (
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (working || pin.length < 4) return;
+              setPin("");
+              void run("connecting", () => setup.recheck(userId, pin));
+            }}
+          >
+            <label className="grid gap-1 font-medium">
+              Your Seramet PIN
+              <input
+                className={inputClass}
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={6}
+                value={pin}
+                disabled={working}
+                onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))}
+              />
+            </label>
+            <Btn type="submit" disabled={working || pin.length < 4}>
+              Run the checks again
+            </Btn>
+          </form>
+        )}
+      {message && (
+        <p role="alert" className="text-danger">
+          {message}
+        </p>
+      )}
+      {!app && !working && checkAgain}
+      {status && status.pcs.length > 0 && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <h4 className="font-semibold">Connected in {branch}</h4>
+          {status.pcs.map((pc) => (
+            <div key={pc.id} className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground">
+                {pc.id === status.thisPcId ? "This PC" : `PC ${pc.hardwareDeviceId.slice(0, 8)}`},{" "}
+                {pc.lastSeenAt
+                  ? `last seen ${new Date(pc.lastSeenAt).toLocaleString()}`
+                  : "not seen yet"}
+              </span>
+              <Btn
+                disabled={working}
+                onClick={() => {
+                  if (removing !== pc.id) return setRemoving(pc.id);
+                  setRemoving(null);
+                  void run("other", () => setup.disconnect(pc.id));
+                }}
+              >
+                {removing === pc.id ? "Yes, disconnect it" : "Disconnect"}
+              </Btn>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Steps({ steps }: { steps: SetupStep[] }) {
+  return (
+    <ul className="space-y-2" aria-label="Set-up steps">
+      {steps.map((step) => {
+        const problem = step.status === "FAILED" || step.status === "WARNING";
+        const Icon = problem ? AlertTriangle : step.status === "PASSED" ? CheckCircle2 : Circle;
+        return (
+          <li key={step.step} className="flex gap-2">
+            <Icon
+              className={`mt-0.5 h-4 w-4 shrink-0 ${problem ? "text-warning" : step.status === "PASSED" ? "text-success" : "text-muted-foreground"}`}
+              aria-hidden="true"
+            />
+            <span>
+              {stepLabels[step.step] ?? step.step}
+              <span className="sr-only">
+                {step.status === "PASSED" ? ": done" : problem ? ": needs attention" : ": waiting"}
+              </span>
+              {problem && <span className="block text-muted-foreground">{step.detail}</span>}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
