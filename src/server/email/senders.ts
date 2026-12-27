@@ -48,6 +48,7 @@ export const EMAIL_CATEGORIES = {
   SECURITY_ALERT: { sender: "SECURITY", replyTo: "SECURITY", transactional: true },
   WELCOME: { sender: "ONBOARDING", replyTo: "SUPPORT", transactional: true },
   ONBOARDING_CONFIRMATION: { sender: "ONBOARDING", replyTo: "SUPPORT", transactional: true },
+  BRANCH_ACTIVATION: { sender: "ONBOARDING", replyTo: "SUPPORT", transactional: true },
   SUPPORT_ACKNOWLEDGEMENT: { sender: "SUPPORT", replyTo: "SUPPORT", transactional: true },
   MAINTENANCE_NOTICE: { sender: "UPDATES", replyTo: "SUPPORT", transactional: true },
   // Product news is marketing: only for people who agreed to receive it, with an unsubscribe.

@@ -62,7 +62,6 @@ import {
   type DocumentTemplateSetupInput,
   type ExternalMappingInput,
   type GlovoStoreLinkInput,
-  type GoLiveDecision,
   type GoLiveState,
   type ImportIssue,
   type ImportPreview,
@@ -225,7 +224,7 @@ const sectionLabels: Record<SetupSection, string> = {
   OPENING_STOCK: "Opening stock",
   TESTING: "Testing",
   READINESS: "Readiness",
-  GO_LIVE: "Go live",
+  GO_LIVE: "System",
 };
 
 const defaultWeights: Record<SetupSection, number> = {
@@ -5114,106 +5113,6 @@ export class OnboardingService {
     };
   }
 
-  async transitionGoLive(input: {
-    toState: GoLiveState;
-    override?: boolean;
-    reason?: string;
-  }): Promise<GoLiveDecision> {
-    this.require(permissions.setupGoLiveApprove);
-    const summary = await this.recalculateReadiness(undefined, true);
-    const profile = await this.db
-      .prepare("SELECT go_live_state FROM tenant_onboarding_profiles WHERE tenant_id=?")
-      .bind(this.actor.tenantId)
-      .first<{ go_live_state: GoLiveState }>();
-    const fromState = profile?.go_live_state ?? "SETUP";
-    const transitions: Record<GoLiveState, GoLiveState[]> = {
-      SETUP: ["READY_FOR_REVIEW", "SUSPENDED"],
-      READY_FOR_REVIEW: ["SETUP", "READY_FOR_GO_LIVE", "SUSPENDED"],
-      READY_FOR_GO_LIVE: ["READY_FOR_REVIEW", "LIVE", "SUSPENDED"],
-      LIVE: ["SUSPENDED"],
-      SUSPENDED: ["READY_FOR_REVIEW"],
-    };
-    if (!transitions[fromState].includes(input.toState)) {
-      throw invalidTransition(`Go-live state cannot move from ${fromState} to ${input.toState}`);
-    }
-    const blockers = summary.results.filter((row) => row.status === "BLOCKED");
-    const hardBlockers = blockers.filter(
-      (row) => row.severity === "SECURITY" || row.severity === "SCHEMA",
-    );
-    const requiresReadiness = input.toState === "READY_FOR_GO_LIVE" || input.toState === "LIVE";
-    if (requiresReadiness && hardBlockers.length)
-      throw validation("Security and schema blockers cannot be overridden");
-    if (requiresReadiness && blockers.length && !input.override)
-      throw validation("Critical readiness blockers prevent go-live progression");
-    if (input.override) {
-      this.require(permissions.setupGoLiveOverride);
-      if (!input.reason || input.reason.trim().length < 8)
-        throw validation("A go-live override requires a reason");
-      if (blockers.some((row) => !row.overrideAllowed))
-        throw validation("One or more blockers cannot be overridden");
-    }
-    if (requiresReadiness && summary.overallScoreBps < 8000 && !input.override)
-      throw validation("Readiness score is below the configured go-live threshold");
-    const id = crypto.randomUUID();
-    const correlationId = crypto.randomUUID();
-    const stamp = now();
-    await this.db.batch([
-      this.db
-        .prepare(
-          "UPDATE tenant_onboarding_profiles SET go_live_state=?,updated_by=?,updated_at=? WHERE tenant_id=?",
-        )
-        .bind(input.toState, this.actor.id, stamp, this.actor.tenantId),
-      this.db
-        .prepare(
-          `UPDATE branches SET lifecycle_state=?,is_bootstrap=CASE WHEN ?='LIVE' THEN 0 ELSE is_bootstrap END,
-             version=version+1
-           WHERE tenant_id=? AND lifecycle_state<>'CLOSED'`,
-        )
-        .bind(
-          input.toState === "LIVE"
-            ? "ACTIVE"
-            : input.toState === "SUSPENDED"
-              ? "SUSPENDED"
-              : "CONFIGURING",
-          input.toState,
-          this.actor.tenantId,
-        ),
-      this.db
-        .prepare(
-          `INSERT INTO go_live_events
-            (tenant_id,id,from_state,to_state,readiness_score_bps,blocker_codes_json,override_used,
-             reason,approved_by,correlation_id,created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-        )
-        .bind(
-          this.actor.tenantId,
-          id,
-          fromState,
-          input.toState,
-          summary.overallScoreBps,
-          json(blockers.map((row) => row.code)),
-          bool(Boolean(input.override)),
-          input.reason ?? null,
-          this.actor.id,
-          correlationId,
-          stamp,
-        ),
-      this.audit(
-        input.override ? "GO_LIVE_OVERRIDE_APPROVED" : "GO_LIVE_STATE_CHANGED",
-        "TENANT",
-        this.actor.tenantId,
-        { fromState, toState: input.toState, correlationId },
-      ),
-    ]);
-    return {
-      fromState,
-      toState: input.toState,
-      scoreBps: summary.overallScoreBps,
-      blockers: blockers.map((row) => row.code),
-      overrideUsed: Boolean(input.override),
-    };
-  }
-
   async recalculateReadiness(branchId?: string, persist = true): Promise<SetupSummary> {
     this.require(permissions.setupView);
     const scopeKey = branchId ? `BRANCH:${branchId}` : "TENANT";
@@ -5771,7 +5670,7 @@ export class OnboardingService {
       "NO_DEAD_LETTERS",
       counts.deadLetters === 0,
       `${counts.deadLetters} open dead-letter record(s)`,
-      "Resolve critical worker/integration failures before go-live",
+      "Resolve critical worker/integration failures ",
       { warning: counts.deadLetters > 0, evidence: { count: counts.deadLetters } },
     );
     return rows;

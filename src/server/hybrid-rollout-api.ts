@@ -14,6 +14,7 @@ import {
   HYBRID_POLICY_KEY,
   HYBRID_PROTOCOL_VERSION,
   phaseOneStatus,
+  requestedCapabilities,
   rolloutPolicySchema,
   rolloutUpdateSchema,
   type PersistedRollout,
@@ -148,139 +149,183 @@ async function writeHybridRollout(
 ): Promise<PersistedRollout> {
   // Require the transaction-capable production adapter; no best-effort partial audit.
   if (!db.transaction) throw new SerametHttpError(503, "Transactional rollout storage unavailable");
-  return db.transaction(async (tx) => {
-    await assertActiveTenant(tx, tenantId);
-    const record = await readRolloutRecord(tx, tenantId);
-    // An unreadable record can only be replaced by the disabled reset (enabled:false, rules:[]),
-    // so the emergency switch-off always works without a manual database edit. It is guarded
-    // by compare-and-set on the stored raw values instead of the unreadable revision.
-    if (record.corrupt && (input.enabled || input.rules.length))
-      throw new SerametHttpError(
-        503,
-        "Hybrid rollout configuration is invalid; reset it with enabled:false and no rules",
-      );
-    if (!record.corrupt && record.rollout.policy.revision !== input.expectedRevision) {
-      throw new SerametHttpError(409, "Rollout revision changed; refresh and retry");
-    }
-    // Validate all target scopes. A disabled master switch can always clear stale rules.
-    const branches = new Set(
-      input.rules.filter((value) => value.branchId).map((value) => value.branchId!),
+  return db.transaction((tx) => applyHybridRollout(tx, actor, tenantId, input));
+}
+
+/** Whether a branch may connect a PC that follows the cloud. */
+export async function branchSyncState(db: D1Database, tenantId: string, branchId: string) {
+  const record = await readRolloutRecord(db, tenantId);
+  return (
+    !record.corrupt && requestedCapabilities(record.rollout, { tenantId, branchId })["cloud-sync"]
+  );
+}
+
+/**
+ * Branch activation: adds the copy-only capability for one branch, inside the caller's
+ * transaction. A platform switch-off, for the restaurant or the branch, always wins.
+ */
+export async function allowBranchSync(tx: D1Database, actor: ServerActor, branchId: string) {
+  const record = await readValidRolloutRecord(tx, actor.tenantId);
+  const { rollout } = record;
+  const scope = { tenantId: actor.tenantId, branchId };
+  if (requestedCapabilities(rollout, scope)["cloud-sync"]) return;
+  const denied = rollout.policy.rules.some(
+    (rule) =>
+      rule.capability === "cloud-sync" &&
+      !rule.enabled &&
+      !rule.deviceId &&
+      (!rule.branchId || rule.branchId === branchId),
+  );
+  if (denied || (record.rawPolicy !== null && !rollout.enabled))
+    throw new SerametHttpError(
+      409,
+      "Seramet has paused this for your restaurant. Contact support.",
     );
-    for (const branch of branches) await assertActiveBranch(tx, tenantId, branch);
-    const devices = new Map<string, { branchId: string; deviceId: string }>();
-    for (const entry of input.rules) {
-      if (entry.branchId && entry.deviceId) {
-        devices.set(JSON.stringify([entry.branchId, entry.deviceId]), {
-          branchId: entry.branchId,
-          deviceId: entry.deviceId,
-        });
-      }
-    }
-    for (const device of devices.values())
-      await assertTrustedDevice(tx, tenantId, device.branchId, device.deviceId);
-    // Phase 6: capabilities that move transaction authority stay within each branch's
-    // deployment stage (docs/hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md). Switching off is free.
-    if (input.enabled) {
-      const active = await tx
-        .prepare(
-          "SELECT id FROM branches WHERE tenant_id=? AND active=1 AND lifecycle_state='ACTIVE'",
-        )
-        .bind(tenantId)
-        .all<{ id: string }>();
-      let deployment: DeploymentRecord | null = null;
-      try {
-        deployment = (await readDeploymentRecord(tx, tenantId)).record;
-      } catch {
-        deployment = null;
-      }
-      const problems = rolloutRulesWithinStages(
-        input.rules,
-        deployment,
-        (active.results ?? []).map((row) => row.id),
-      );
-      if (problems.length) throw new SerametHttpError(409, problems.join("; "));
-    }
-    const next: PersistedRollout = {
-      tenantId,
-      enabled: input.enabled,
-      policy: {
-        protocolVersion: HYBRID_PROTOCOL_VERSION,
-        revision: record.corrupt
-          ? Math.max(record.recoveredRevision, input.expectedRevision) + 1
-          : input.expectedRevision + 1,
-        rules: input.rules,
-      },
-    };
-    const timestamp = new Date().toISOString();
-    const result =
-      record.rawPolicy === null
-        ? await tx
-            .prepare(
-              `INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at)
-           VALUES (?,?,?,?,?,?) ON CONFLICT(tenant_id,key) DO NOTHING`,
-            )
-            .bind(
-              tenantId,
-              HYBRID_POLICY_KEY,
-              Number(input.enabled),
-              JSON.stringify(next.policy),
-              actor.id,
-              timestamp,
-            )
-            .run()
-        : await tx
-            .prepare(
-              `UPDATE feature_flags SET enabled=?,configuration_json=?,updated_by=?,updated_at=?
-           WHERE tenant_id=? AND key=? AND configuration_json=? AND enabled=?`,
-            )
-            .bind(
-              Number(input.enabled),
-              JSON.stringify(next.policy),
-              actor.id,
-              timestamp,
-              tenantId,
-              HYBRID_POLICY_KEY,
-              record.rawPolicy,
-              record.rawEnabled,
-            )
-            .run();
-    if (!result.success || result.meta?.changes !== 1)
-      throw new SerametHttpError(409, "Rollout revision changed; refresh and retry");
-    const audit = await tx
-      .prepare(
-        `INSERT INTO audit_events (tenant_id,id,branch_id,actor_id,device_id,action,entity_type,entity_id,reason,correlation_id,session_id,metadata_json,created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .bind(
-        tenantId,
-        crypto.randomUUID(),
-        null,
-        actor.id,
-        null,
-        record.corrupt ? "HYBRID_ROLLOUT_RESET" : "HYBRID_ROLLOUT_CHANGED",
-        "FEATURE_FLAG",
-        HYBRID_POLICY_KEY,
-        input.reason,
-        crypto.randomUUID(),
-        actor.sessionId ?? null,
-        JSON.stringify({
-          actorTenantId: actor.tenantId,
-          previous: record.corrupt
-            ? {
-                corrupt: true,
-                enabled: record.rawEnabled,
-                rawPolicy: record.rawPolicy.slice(0, 4096),
-              }
-            : record.rollout,
-          next,
-        }),
-        timestamp,
-      )
-      .run();
-    if (!audit.success || audit.meta?.changes !== 1)
-      throw new SerametHttpError(503, "Rollout audit could not be recorded");
-    return next;
+  await applyHybridRollout(tx, actor, actor.tenantId, {
+    expectedRevision: rollout.policy.revision,
+    enabled: true,
+    rules: [...rollout.policy.rules, { capability: "cloud-sync", branchId, enabled: true }],
+    reason: "Branch activated with the emailed code",
   });
+}
+
+async function applyHybridRollout(
+  tx: D1Database,
+  actor: ServerActor,
+  tenantId: string,
+  input: RolloutUpdate,
+): Promise<PersistedRollout> {
+  await assertActiveTenant(tx, tenantId);
+  const record = await readRolloutRecord(tx, tenantId);
+  // An unreadable record can only be replaced by the disabled reset (enabled:false, rules:[]),
+  // so the emergency switch-off always works without a manual database edit. It is guarded
+  // by compare-and-set on the stored raw values instead of the unreadable revision.
+  if (record.corrupt && (input.enabled || input.rules.length))
+    throw new SerametHttpError(
+      503,
+      "Hybrid rollout configuration is invalid; reset it with enabled:false and no rules",
+    );
+  if (!record.corrupt && record.rollout.policy.revision !== input.expectedRevision) {
+    throw new SerametHttpError(409, "Rollout revision changed; refresh and retry");
+  }
+  // Validate all target scopes. A disabled master switch can always clear stale rules.
+  const branches = new Set(
+    input.rules.filter((value) => value.branchId).map((value) => value.branchId!),
+  );
+  for (const branch of branches) await assertActiveBranch(tx, tenantId, branch);
+  const devices = new Map<string, { branchId: string; deviceId: string }>();
+  for (const entry of input.rules) {
+    if (entry.branchId && entry.deviceId) {
+      devices.set(JSON.stringify([entry.branchId, entry.deviceId]), {
+        branchId: entry.branchId,
+        deviceId: entry.deviceId,
+      });
+    }
+  }
+  for (const device of devices.values())
+    await assertTrustedDevice(tx, tenantId, device.branchId, device.deviceId);
+  // Phase 6: capabilities that move transaction authority stay within each branch's
+  // deployment stage (docs/hybrid/phase-6/PROGRESSIVE_DEPLOYMENT.md). Switching off is free.
+  if (input.enabled) {
+    const active = await tx
+      .prepare(
+        "SELECT id FROM branches WHERE tenant_id=? AND active=1 AND lifecycle_state='ACTIVE'",
+      )
+      .bind(tenantId)
+      .all<{ id: string }>();
+    let deployment: DeploymentRecord | null = null;
+    try {
+      deployment = (await readDeploymentRecord(tx, tenantId)).record;
+    } catch {
+      deployment = null;
+    }
+    const problems = rolloutRulesWithinStages(
+      input.rules,
+      deployment,
+      (active.results ?? []).map((row) => row.id),
+    );
+    if (problems.length) throw new SerametHttpError(409, problems.join("; "));
+  }
+  const next: PersistedRollout = {
+    tenantId,
+    enabled: input.enabled,
+    policy: {
+      protocolVersion: HYBRID_PROTOCOL_VERSION,
+      revision: record.corrupt
+        ? Math.max(record.recoveredRevision, input.expectedRevision) + 1
+        : input.expectedRevision + 1,
+      rules: input.rules,
+    },
+  };
+  const timestamp = new Date().toISOString();
+  const result =
+    record.rawPolicy === null
+      ? await tx
+          .prepare(
+            `INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at)
+           VALUES (?,?,?,?,?,?) ON CONFLICT(tenant_id,key) DO NOTHING`,
+          )
+          .bind(
+            tenantId,
+            HYBRID_POLICY_KEY,
+            Number(input.enabled),
+            JSON.stringify(next.policy),
+            actor.id,
+            timestamp,
+          )
+          .run()
+      : await tx
+          .prepare(
+            `UPDATE feature_flags SET enabled=?,configuration_json=?,updated_by=?,updated_at=?
+           WHERE tenant_id=? AND key=? AND configuration_json=? AND enabled=?`,
+          )
+          .bind(
+            Number(input.enabled),
+            JSON.stringify(next.policy),
+            actor.id,
+            timestamp,
+            tenantId,
+            HYBRID_POLICY_KEY,
+            record.rawPolicy,
+            record.rawEnabled,
+          )
+          .run();
+  if (!result.success || result.meta?.changes !== 1)
+    throw new SerametHttpError(409, "Rollout revision changed; refresh and retry");
+  const audit = await tx
+    .prepare(
+      `INSERT INTO audit_events (tenant_id,id,branch_id,actor_id,device_id,action,entity_type,entity_id,reason,correlation_id,session_id,metadata_json,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .bind(
+      tenantId,
+      crypto.randomUUID(),
+      null,
+      actor.id,
+      null,
+      record.corrupt ? "HYBRID_ROLLOUT_RESET" : "HYBRID_ROLLOUT_CHANGED",
+      "FEATURE_FLAG",
+      HYBRID_POLICY_KEY,
+      input.reason,
+      crypto.randomUUID(),
+      actor.sessionId ?? null,
+      JSON.stringify({
+        actorTenantId: actor.tenantId,
+        previous: record.corrupt
+          ? {
+              corrupt: true,
+              enabled: record.rawEnabled,
+              rawPolicy: record.rawPolicy.slice(0, 4096),
+            }
+          : record.rollout,
+        next,
+      }),
+      timestamp,
+    )
+    .run();
+  if (!audit.success || audit.meta?.changes !== 1)
+    throw new SerametHttpError(503, "Rollout audit could not be recorded");
+  return next;
 }
 
 async function readUpdate(request: Request): Promise<RolloutUpdate> {

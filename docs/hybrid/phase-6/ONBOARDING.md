@@ -57,7 +57,8 @@ MIGRATION_VERIFIED   FAILED   2 difference(s) from the cloud; see the migration 
 
 - Steps 3–9 have a screen: **Download Windows app** at the foot of the navigation, opened on the hub
   PC itself (`src/components/app/WindowsAppDownload.tsx`). The commands above remain for support.
-  A platform administrator must first allow the branch (`cloud-sync`), which the screen offers them.
+  The branch is first activated with a one-time code emailed to the restaurant
+  (`src/server/branch-activation-api.ts`): its saved email, else the owner's sign-in email.
 - The cashier screens do not use the hub yet (risk R-1), so a hub can be onboarded and kept in
   SHADOW, but a branch cannot trade on it until that is built.
 

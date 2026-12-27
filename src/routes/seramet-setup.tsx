@@ -37,6 +37,8 @@ import {
 } from "@/onboarding/setup-journey";
 import { useSetupCentre } from "@/onboarding/use-setup-centre";
 import { branchCreationView } from "@/onboarding/branch-creation";
+import { BranchActivation } from "@/components/app/BranchActivation";
+import { permissions as permissionCodes } from "@/platform/permissions";
 import { useAppContext } from "@/lib/app-context";
 import { UberEatsConnect } from "@/components/app/UberEatsConnect";
 import { GlovoConnect } from "@/components/app/GlovoConnect";
@@ -63,7 +65,7 @@ export const Route = createFileRoute("/seramet-setup")({
       { title: "Setup Centre - Seramet" },
       {
         name: "description",
-        content: "Authoritative restaurant onboarding, validation, testing and go-live readiness.",
+        content: "Authoritative restaurant onboarding, validation, testing and readiness.",
       },
     ],
   }),
@@ -100,7 +102,14 @@ function SetupCentre() {
   const navigate = useNavigate();
   const search = Route.useSearch();
   const centre = useSetupCentre();
-  const { refreshAccess } = useAppContext();
+  const {
+    refreshAccess,
+    activeTenantId,
+    branchId,
+    branch: branchName,
+    isAllBranches,
+    permissions,
+  } = useAppContext();
   const [section, setSection] = useState<SetupSection>(search.section ?? "BUSINESS_PROFILE");
   const [notice, setNotice] = useState<{
     kind: "success" | "error" | "info";
@@ -206,12 +215,12 @@ function SetupCentre() {
     if (search.section) setSection(search.section);
   }, [search.section]);
 
-  // Testing, Readiness and Go live are shown as one "Go live" step.
+  // Testing, Readiness and System are shown as one "Test and activate" step.
   const view: SetupSection = LAUNCH_SECTIONS.includes(section) ? "GO_LIVE" : section;
   const displayStages = mergeLaunchStages(centre.setup?.stages ?? []);
   const sectionStage = displayStages.find((stage) => stage.section === view);
   // Eighteen sections are walked as ten plain steps; a step with several parts shows them as
-  // tabs. Testing, Readiness and Go live are already one view.
+  // tabs. Testing, Readiness and System are already one view.
   const journey = setupJourneyProgress(centre.setup?.stages ?? []);
   const activeStep = journeyStepFor(view);
   const stepParts = activeStep.key === "launch" ? [] : [...activeStep.sections];
@@ -501,7 +510,7 @@ function SetupCentre() {
   return (
     <AppShell
       title="Setup Centre"
-      subtitle={`${centre.setup?.organisationName ?? "Your business"} · ${centre.setup?.goLiveState === "LIVE" ? "Live" : "Setting up"}`}
+      subtitle={`${centre.setup?.organisationName ?? "Your business"}`}
       actions={
         <>
           <SetupStatus value={centre.setup?.status ?? "BLOCKED"} />
@@ -1377,49 +1386,22 @@ function SetupCentre() {
               </Panel>
             </>
           )}
-          {view === "GO_LIVE" && (
-            <Panel>
-              <PanelHead title="Go live" right={<ShieldCheck className="h-4 w-4 text-primary" />} />
-              <div className="space-y-4 p-4">
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <Btn
-                    onClick={() =>
-                      void run(
-                        () => centre.transitionGoLive("READY_FOR_REVIEW"),
-                        "Sent for review.",
-                      )
-                    }
-                  >
-                    Ready for review
-                  </Btn>
-                  <Btn
-                    onClick={() =>
-                      void run(
-                        () => centre.transitionGoLive("READY_FOR_GO_LIVE"),
-                        "Ready to go live.",
-                      )
-                    }
-                  >
-                    Ready for go-live
-                  </Btn>
-                  <Btn
-                    variant="primary"
-                    disabled={blockers.length > 0}
-                    onClick={() =>
-                      void run(() => centre.transitionGoLive("LIVE"), "Your restaurant is live.")
-                    }
-                  >
-                    Go live
-                  </Btn>
+          {view === "GO_LIVE" &&
+            !isAllBranches &&
+            permissions.includes(permissionCodes.deviceActivate) && (
+              <Panel>
+                <PanelHead
+                  title="Activate this branch"
+                  right={<ShieldCheck className="h-4 w-4 text-primary" />}
+                />
+                <div className="p-4">
+                  <BranchActivation
+                    scope={{ tenantId: activeTenantId, branchId }}
+                    branch={branchName}
+                  />
                 </div>
-                {blockers.length > 0 && (
-                  <div className="rounded-md border border-danger/30 bg-danger/5 p-3 text-[12px] font-semibold text-danger">
-                    Fix {blockers.length} item{blockers.length === 1 ? "" : "s"} before going live.
-                  </div>
-                )}
-              </div>
-            </Panel>
-          )}
+              </Panel>
+            )}
         </div>
       </div>
     </AppShell>
@@ -2153,7 +2135,7 @@ const READINESS_ORDER: SetupStage["readinessStatus"][] = [
 ];
 
 /**
- * Show Testing, Readiness and Go live as a single "Go live" step. The server still
+ * Show Testing, Readiness and System as a single "Test and activate" step. The server still
  * scores them separately; the combined row uses their weighted progress and the
  * most serious status among them, so a blocker in any of them still shows.
  */
@@ -2182,7 +2164,7 @@ function mergeLaunchStages(stages: SetupStage[]): SetupStage[] {
     "NOT_APPLICABLE";
   const merged: SetupStage = {
     section: "GO_LIVE",
-    label: "Go live",
+    label: "Test and activate",
     status,
     readinessStatus,
     progressBps,

@@ -368,11 +368,3 @@ export type DeviceHealthRow = {
   warning?: string;
   version?: string;
 };
-
-export type GoLiveDecision = {
-  fromState: GoLiveState;
-  toState: GoLiveState;
-  scoreBps: number;
-  blockers: string[];
-  overrideUsed: boolean;
-};

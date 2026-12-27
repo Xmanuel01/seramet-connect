@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Circle, Download, Loader2 } from "lucide-react";
+import { BranchActivation } from "@/components/app/BranchActivation";
 import { Btn } from "@/components/app/ui";
 import {
   Dialog,
@@ -97,6 +98,7 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
               <ConnectThisPc
                 key={`${activeTenantId}:${branchId}`}
                 setup={setup}
+                scope={{ tenantId: activeTenantId, branchId }}
                 branch={branch}
                 userId={currentUser?.id ?? ""}
               />
@@ -110,10 +112,12 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
 
 function ConnectThisPc({
   setup,
+  scope,
   branch,
   userId,
 }: {
   setup: BranchPcSetup;
+  scope: { tenantId: string; branchId: string };
   branch: string;
   userId: string;
 }) {
@@ -210,18 +214,11 @@ function ConnectThisPc({
         </p>
       )}
       {app?.state === "NOT_CONNECTED" && status && !status.allowed && (
-        <>
-          <p className="text-muted-foreground">
-            {status.canAllow
-              ? `${branch} isn't allowed to connect a PC yet. Allowing it lets a PC keep a copy of this branch; it doesn't move any sales.`
-              : `${branch} isn't allowed to connect a PC yet. Ask Seramet support to allow it.`}
-          </p>
-          {status.canAllow && (
-            <Btn disabled={working} onClick={() => void run("other", setup.allow)}>
-              Allow {branch}
-            </Btn>
-          )}
-        </>
+        <BranchActivation
+          scope={scope}
+          branch={branch}
+          onActivated={() => void run("checking", async () => undefined)}
+        />
       )}
       {app?.state === "NOT_CONNECTED" && status?.allowed && (
         <form

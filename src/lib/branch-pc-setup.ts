@@ -9,7 +9,7 @@ import { windowsRuntimeVersion } from "@/lib/windows-runtime-download";
 
 const PROTOCOL_VERSION = 1;
 const SYNC = "/api/seramet/hybrid/sync/v1/devices";
-const ROLLOUT = "/api/seramet/platform/hybrid/rollout";
+const ACTIVATION = "/api/seramet/branches/activation";
 
 export type SetupStep = { step: string; status: string; detail: string };
 export type LocalApp =
@@ -24,9 +24,8 @@ export type ConnectedPc = {
   lastSeenAt: string | null;
 };
 export type BranchPcStatus = {
+  /** The branch was activated with its emailed code, so it may connect a PC. */
   allowed: boolean;
-  /** This person may switch the branch on themselves (platform administrators only). */
-  canAllow: boolean;
   /** The installation made from this browser, when it is still connected; null if removed. */
   thisPcId: string | null | undefined;
   pcs: ConnectedPc[];
@@ -44,14 +43,6 @@ export class BranchPcError extends Error {
 }
 
 type Body = Record<string, unknown>;
-type Rollout = {
-  enabled: boolean;
-  policy: {
-    revision: number;
-    rules: { capability: string; branchId?: string; deviceId?: string; enabled: boolean }[];
-  };
-};
-
 export type BranchPcDependencies = {
   scope: { tenantId: string; branchId: string };
   cloudFetch: (path: string, init?: RequestInit) => Promise<Response>;
@@ -171,57 +162,26 @@ export function createBranchPcSetup(deps: BranchPcDependencies) {
   const hybridStatus = async () => {
     const body = (await cloud("/api/seramet/hybrid/status")) as {
       scope?: { branchId?: string; deviceId?: string };
-      capabilities?: { capability: string; effective: boolean }[];
     };
     if (body.scope?.branchId !== branchId)
       throw new BranchPcError("Switch to the branch you want to connect, then try again.");
     return body;
   };
-  const syncAllowed = (body: Awaited<ReturnType<typeof hybridStatus>>) =>
-    body.capabilities?.some((row) => row.capability === "cloud-sync" && row.effective) === true;
-  const rolloutPath = `${ROLLOUT}?tenantId=${encodeURIComponent(tenantId)}`;
 
   async function status(): Promise<BranchPcStatus> {
-    const [hybrid, listed] = await Promise.all([hybridStatus(), cloud(SYNC)]);
-    const allowed = syncAllowed(hybrid);
-    let canAllow = false;
-    if (!allowed)
-      try {
-        await cloud(rolloutPath);
-        canAllow = true;
-      } catch (error) {
-        if (!(error instanceof BranchPcError) || error.status !== 403) throw error;
-      }
+    const [activation, listed] = await Promise.all([cloud(ACTIVATION), cloud(SYNC)]);
+    if (activation["branchId"] !== branchId)
+      throw new BranchPcError("Switch to the branch you want to connect, then try again.");
+    const allowed = activation["activated"] === true;
     const pcs = (listed["devices"] as (ConnectedPc & { branchId: string })[]).filter(
       (row) => row.branchId === branchId && row.status === "ACTIVE",
     );
     const mine = remembered().hardwareDeviceId;
     return {
       allowed,
-      canAllow,
       pcs,
       thisPcId: mine ? (pcs.find((row) => row.hardwareDeviceId === mine)?.id ?? null) : undefined,
     };
-  }
-
-  /** Adds the copy-only capability for this branch and keeps every other rule as it is. */
-  async function allow() {
-    const rollout = (await cloud(rolloutPath)) as unknown as Rollout;
-    const others = rollout.policy.rules.filter(
-      (rule) => !(rule.capability === "cloud-sync" && rule.branchId === branchId && !rule.deviceId),
-    );
-    if (!rollout.enabled && others.some((rule) => rule.enabled))
-      throw new BranchPcError(
-        "Offline features are switched off for this restaurant with other settings saved. Review those first; nothing was changed.",
-      );
-    await cloud(rolloutPath, "PUT", {
-      expectedRevision: rollout.policy.revision,
-      enabled: true,
-      rules: [...others, { capability: "cloud-sync", branchId, enabled: true }],
-      reason: "Connect a branch PC from the Windows app screen",
-    });
-    if (!syncAllowed(await hybridStatus()))
-      throw new BranchPcError("Another setting still blocks this branch from connecting a PC.");
   }
 
   async function register(pcName: string) {
@@ -292,6 +252,6 @@ export function createBranchPcSetup(deps: BranchPcDependencies) {
     });
   };
 
-  return { localApp, status, allow, connect, recheck, disconnect };
+  return { localApp, status, connect, recheck, disconnect };
 }
 export type BranchPcSetup = ReturnType<typeof createBranchPcSetup>;

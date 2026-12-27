@@ -72,9 +72,42 @@ test("the foot of the navigation offers the Windows app and says what it can't d
           },
     });
   });
+  // The branch must be activated with the code emailed to the restaurant. No email leaves this
+  // test; the real codes are covered by branch-pc-setup.integration.test.ts.
+  let codeSent = false;
+  let activated = false;
+  await context.route("**/api/seramet/branches/activation**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/send")) codeSent = true;
+    if (path.endsWith("/confirm")) {
+      if (route.request().postDataJSON().code !== "ABCD-2345")
+        return route.fulfill({
+          status: 400,
+          json: { ok: false, message: "That code isn't right. Check the email and try again." },
+        });
+      activated = true;
+    }
+    return route.fulfill({
+      json: {
+        ok: true,
+        branchId: fixture.firstBranchId,
+        activated,
+        onboarded: true,
+        email: "o****@example.test",
+        codeSentTo: codeSent && !activated ? "o****@example.test" : null,
+      },
+    });
+  });
   await dialog.getByRole("button", { name: "Check again" }).click();
-  await expect(dialog.getByText(/isn't allowed to connect a PC yet/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("not-allowed.png") });
+  await dialog.getByRole("button", { name: "Email me the code" }).click();
+  await expect(dialog.getByText("Enter the code we emailed to o****@example.test.")).toBeVisible();
+  await dialog.getByLabel("Activation code").fill("WRONG-1");
+  await dialog.getByRole("button", { name: /^Activate/ }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(/That code isn't right/);
+  await page.screenshot({ path: testInfo.outputPath("activate.png") });
+  await dialog.getByLabel("Activation code").fill("ABCD-2345");
+  await dialog.getByRole("button", { name: /^Activate/ }).click();
+  await expect(dialog.getByLabel("Name for this PC")).toBeVisible();
 
   // Allowed: name it and connect. The real app and cloud are covered by
   // src/local-runtime/branch-pc-setup.integration.test.ts; this checks the screen.

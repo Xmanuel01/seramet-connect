@@ -1,5 +1,7 @@
+import { permissions } from "@/platform/permissions";
 import { authenticateSerametRequest, SerametHttpError, type SerametEnv } from "@/lib/seramet-auth";
 import { OnboardingService } from "@/onboarding/onboarding-service";
+import { sendActivationCode } from "@/server/branch-activation-api";
 import { LocationCurrencyService } from "@/onboarding/location-currency-service";
 import {
   fxQuoteSchema,
@@ -18,7 +20,6 @@ import {
   glovoStoreLinkSchema,
   exportRequestSchema,
   featureFlagSchema,
-  goLiveRequestSchema,
   importCommitRequestSchema,
   importPreviewRequestSchema,
   manualMenuItemRequestSchema,
@@ -46,7 +47,6 @@ import type {
   DocumentTemplateSetupInput,
   ExternalMappingInput,
   GlovoStoreLinkInput,
-  GoLiveState,
   OpeningStockInput,
   OrganisationProvisionInput,
   ProviderSetupInput,
@@ -154,12 +154,15 @@ export async function handleOnboardingApi(
     return json({ ok: true, currencies: await locationCurrency.listPaymentCurrencies() });
   }
   if (url.pathname === "/api/seramet/setup/onboarding/step" && request.method === "POST") {
-    return json({
-      ok: true,
-      onboarding: await locationCurrency.saveOnboardingStep(
-        await parse<OnboardingStepInput>(request, onboardingStepSchema),
-      ),
-    });
+    const input = await parse<OnboardingStepInput>(request, onboardingStepSchema);
+    const onboarding = await locationCurrency.saveOnboardingStep(input);
+    if (onboarding.status === "COMPLETED" && actor.permissions.includes(permissions.deviceActivate))
+      // Finishing set-up emails the activation code. A failed email never undoes the set-up: the
+      // person can ask for another code.
+      await sendActivationCode(env, actor).catch((error: Error) =>
+        console.warn(JSON.stringify({ event: "ACTIVATION_CODE_NOT_SENT", message: error.message })),
+      );
+    return json({ ok: true, onboarding });
   }
   if (url.pathname === "/api/seramet/setup/onboarding/resume" && request.method === "POST") {
     // Readiness is measured for the branch the guided setup configures, without persisting it.
@@ -773,13 +776,6 @@ export async function handleOnboardingApi(
       ok: true,
       export: await service.getDataExport(decodeURIComponent(dataExport[1]!), includePayload),
     });
-  }
-  if (url.pathname === "/api/seramet/setup/go-live" && request.method === "POST") {
-    const body = await parse<{ toState: GoLiveState; override?: boolean; reason?: string }>(
-      request,
-      goLiveRequestSchema,
-    );
-    return json({ ok: true, decision: await service.transitionGoLive(body) });
   }
   return null;
 }
