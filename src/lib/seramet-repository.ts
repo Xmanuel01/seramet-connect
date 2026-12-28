@@ -1,3 +1,4 @@
+import type { RecordKeys } from "@/lib/transaction-state-changes";
 import { clearTable } from "@/lib/clear-table";
 import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import { payOutRefund } from "@/payments/refund-payout";
@@ -105,6 +106,20 @@ export type TransactionRepository = {
   loadStateWithRevision?: (
     tenantId: string,
   ) => Promise<{ state: TransactionState; revision: number }>;
+  /**
+   * What changed after a revision, up to the current one. Undefined when it is not known (too
+   * long ago, or a commit that did not record its changes): then only the full state will do.
+   */
+  changesSince?: (
+    tenantId: string,
+    since: number,
+  ) => Promise<{ revision: number; keys: RecordKeys; state: TransactionState } | undefined>;
+  /** The records an everyday command concerns, or everything for any other. Read-only. */
+  loadStateForCommand?: (
+    tenantId: string,
+    action: string,
+    payload: unknown,
+  ) => Promise<TransactionState>;
   commitMutation: (input: TransactionMutationCommit) => Promise<TransactionMutationResult>;
   revision: (tenantId: string) => Promise<number>;
   getIdempotency: (tenantId: string, key: string) => Promise<IdempotencyRecord | null>;
@@ -185,6 +200,8 @@ export type TransactionMutationResult = {
   duplicate: boolean;
   orderId?: string;
   followupJobIds?: string[];
+  /** What this commit changed, on top of the revision it was made on; `state` holds only that. */
+  changes?: { keys: RecordKeys; state: TransactionState };
 };
 
 export type ProviderWebhookEvent = {

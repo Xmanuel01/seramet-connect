@@ -42,6 +42,7 @@ import { PosInvoiceLedger } from "@/server/database/pos-invoice-ledger";
 import { transactionFollowupJob, type TransactionFollowup } from "@/lib/transaction-followup";
 import { deriveDomainEvents, type RecordChange, type RecordSnapshot } from "@/hybrid/domain-events";
 import { withReplayContext } from "@/hybrid/replay-context";
+import type { RecordKeys } from "@/lib/transaction-state-changes";
 import {
   commandRecordsCheck,
   isSelectiveCommand,
@@ -219,6 +220,14 @@ const REVERSE_LINKS = {
 
 type ReverseLink = keyof typeof REVERSE_LINKS;
 
+/** Longest receipt read back from a commit. Older ones hold a full copy of the state. */
+const MAX_RECEIPT_LENGTH = 16_384;
+/** Leaves room in the receipt for the rest of it. */
+const MAX_CHANGED_LENGTH = 15_000;
+/** Further behind than this, or with more to send, a screen simply gets a full copy. */
+const MAX_REVISIONS_BEHIND = 50;
+const MAX_CHANGED_RECORDS = 600;
+
 /** Keys or links per query, well inside every driver's bind limit. */
 const LOOKUP_CHUNK = 40;
 /** Links are at most three steps deep (receipt, bill, order, the order's bill). */
@@ -259,6 +268,12 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
   // same transaction, so while a fresh revision read still returns that number the rows are
   // exactly the rows at that revision and need not be read again.
   private readonly snapshots = new Map<string, StateSnapshot>();
+  // The last selection made, so a request that checks a command and then commits it selects once.
+  private lastSelection?: {
+    rows: AuthoritativeRow[];
+    payload: unknown;
+    result: ReturnType<typeof selectCommandRecords<AuthoritativeRow>>;
+  };
   // Tenants whose last read through this repository was partial (working set or by id). A
   // state built from such a read lacks the rows outside it, and saving it would delete them.
   private readonly partialReads = new Set<string>();
@@ -500,7 +515,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         !input.verifyTransition &&
         !input.additionalStatements
       ) {
-        const { selected, untouched } = selectCommandRecords(rows, input.payload);
+        const { selected, untouched } = this.selectRecords(rows, input.payload);
         if (untouched.length) {
           const result = await this.commitOnRecords(input, selected, baseRevision, rows).catch(
             // Whatever the reason, the answer comes from all the records, as it always has.
@@ -509,11 +524,17 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
               return undefined;
             },
           );
-          if (result)
+          if (result) {
+            const { state: worked, ...outcome } = result;
+            let whole: TransactionState | undefined;
             return {
-              ...result,
-              state: joinUntouched(input.actor.tenantId, result.state, untouched, rows),
+              ...outcome,
+              // Built only when asked for: most callers need just the changes.
+              get state() {
+                return (whole ??= joinUntouched(input.actor.tenantId, worked, untouched, rows));
+              },
             };
+          }
         }
       }
       return await this.commitOnRecords(input, rows, baseRevision);
@@ -574,7 +595,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const orderId = mutationOrderId(current, next, input.action, input.payload);
     const followup = input.prepareFollowup?.(current, next);
     const followupJobIds: string[] = [];
+    let changed: RecordKeys | undefined;
     const revision = await this.persistState({
+      onChanged: (keys) => (changed = keys),
       state: next,
       actor: input.actor,
       action: input.action,
@@ -594,7 +617,85 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         ? { kind: "hybrid-holder", ...input.hybridWriter }
         : { kind: "interactive" },
     });
-    return { state: next, revision, duplicate: false, orderId, followupJobIds };
+    const changes = changed && {
+      keys: changed,
+      state: pickRecords(input.actor.tenantId, next, changed),
+    };
+    if (changes && commandRecordsCheck.verifyChanges) {
+      const whole = await this.loadState(input.actor.tenantId);
+      if ((await this.revision(input.actor.tenantId)) === revision)
+        commandRecordsCheck.verifyChanges({
+          action: input.action,
+          before: reconstructState(input.actor.tenantId, allRows ?? currentRows),
+          after: whole,
+          changes,
+          since: baseRevision,
+        });
+    }
+    return {
+      state: next,
+      revision,
+      duplicate: false,
+      orderId,
+      followupJobIds,
+      ...(changes ? { changes } : {}),
+    };
+  }
+
+  private selectRecords(rows: AuthoritativeRow[], payload: unknown) {
+    const last = this.lastSelection;
+    if (last && last.rows === rows && last.payload === payload) return last.result;
+    const result = selectCommandRecords(rows, payload);
+    this.lastSelection = { rows, payload, result };
+    return result;
+  }
+
+  async loadStateForCommand(tenantId: string, action: string, payload: unknown) {
+    if (!isSelectiveCommand(action)) return this.loadState(tenantId);
+    await this.assertTenant(tenantId);
+    const { rows } = await this.currentSnapshot(tenantId);
+    this.partialReads.add(tenantId);
+    return reconstructState(tenantId, this.selectRecords(rows, payload).selected);
+  }
+
+  async changesSince(tenantId: string, since: number) {
+    const revision = await this.revision(tenantId);
+    if (since === revision) return { revision, keys: {}, state: reconstructState(tenantId, []) };
+    if (since > revision || revision - since > MAX_REVISIONS_BEHIND) return undefined;
+    const commits = await this.db
+      .prepare(
+        `SELECT CASE WHEN length(response_json) <= ${MAX_RECEIPT_LENGTH} THEN response_json ELSE NULL END AS receipt
+         FROM mutation_commits WHERE tenant_id = ? AND base_revision >= ? AND base_revision < ?`,
+      )
+      .bind(tenantId, since, revision)
+      .all<{ receipt: string | null }>();
+    const receipts = commits.results ?? [];
+    // Every revision in between must say what it changed.
+    if (receipts.length !== revision - since) return undefined;
+    const merged = new Map<string, Set<string>>();
+    let total = 0;
+    for (const { receipt } of receipts) {
+      const changed = parseObject(receipt ?? "{}")["changed"];
+      if (!isRecord(changed)) return undefined;
+      for (const [entityType, ids] of Object.entries(changed as RecordKeys)) {
+        const known = merged.get(entityType) ?? new Set<string>();
+        ids.forEach((id) => known.add(id));
+        merged.set(entityType, known);
+      }
+    }
+    for (const ids of merged.values()) total += ids.size;
+    if (total > MAX_CHANGED_RECORDS) return undefined;
+    const keys = Object.fromEntries([...merged].map(([type, ids]) => [type, [...ids]]));
+    const rows = await this.loadRowsByKey(
+      tenantId,
+      Object.entries(keys).flatMap(([entityType, ids]) =>
+        ids.map((entityId) => ({ entityType, entityId })),
+      ),
+    );
+    // A commit in between could have changed some of these rows and not the others.
+    if ((await this.revision(tenantId)) !== revision) return undefined;
+    this.partialReads.add(tenantId);
+    return { revision, keys, state: reconstructState(tenantId, rows) };
   }
 
   /** Tests only: what the rules change on the selected records, and on every record. */
@@ -740,6 +841,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     orderId?: string;
     followup?: TransactionFollowup;
     followupJobIds?: string[];
+    /** Told which records the commit changes, if that was recorded with it. */
+    onChanged?: (keys: RecordKeys) => void;
     additionalStatements?: TransactionMutationCommit["additionalStatements"];
     reason: string;
     /** Who is writing, for the hybrid branch-authority guard (Phase 4). */
@@ -807,9 +910,11 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     const guards = [...(input.guards ?? []), ...(writerGuard ? [writerGuard] : [])];
     // Replay answers from the current state (see replayState), so a commit stores only
     // its revision rather than another full copy of the tenant's state.
+    const changed = changedKeys(nextEntities, currentByKey, currentDomainRows);
     const responseJson = JSON.stringify({
       revision: newRevision,
       ...(input.orderId ? { orderId: input.orderId, branchId: input.actor.branchId } : {}),
+      ...(changed ? { changed } : {}),
     });
     const statements: D1PreparedStatement[] = [];
 
@@ -1131,6 +1236,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     }
     // Committed: push the event to the restaurant's open devices (the row is the catch-up log).
     await notifyRealtimeHub(this.options.realtimeHub, tenantId, [realtimeEvent]);
+    if (changed) input.onChanged?.(changed);
     return newRevision;
   }
 
@@ -3332,7 +3438,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       .prepare(
         // Older commits held a full snapshot. Read only bounded, new-format receipts.
         `SELECT request_hash, new_revision, actor_id, device_id,
-                CASE WHEN length(response_json) <= 4096 THEN response_json ELSE NULL END AS receipt
+                CASE WHEN length(response_json) <= ${MAX_RECEIPT_LENGTH} THEN response_json ELSE NULL END AS receipt
          FROM mutation_commits WHERE tenant_id = ? AND idempotency_key = ?`,
       )
       .bind(tenantId, idempotencyKey)
@@ -4421,6 +4527,90 @@ function entityFromRecord(
     createdAt,
     updatedAt,
   };
+}
+
+/**
+ * The records a commit changes, for screens that hold the revision before it, with the ones needed
+ * to read them on their own: loading a payment, a ledger entry, a settlement line or a drawer
+ * looks at its related records. Undefined (a full copy is sent) when the list would be long, or
+ * when closing settings change, because those decide what is shown of every drawer.
+ */
+function changedKeys(
+  nextEntities: PersistedEntity[],
+  currentByKey: Map<string, AuthoritativeRow>,
+  currentDomainRows: AuthoritativeRow[],
+): RecordKeys | undefined {
+  const keys = new Map<string, Set<string>>();
+  const add = (entityType: string, entityId: string) => {
+    if (entityType === ROOT_ENTITY) return;
+    const ids = keys.get(entityType) ?? new Set<string>();
+    ids.add(entityId);
+    keys.set(entityType, ids);
+  };
+  const changedEntities = new Map<string, PersistedEntity[]>();
+  const nextKeys = new Set<string>();
+  for (const entity of nextEntities) {
+    const key = `${entity.entityType}:${entity.entityId}`;
+    nextKeys.add(key);
+    if (currentByKey.get(key)?.payload_json === entity.payloadJson) continue;
+    add(entity.entityType, entity.entityId);
+    const list = changedEntities.get(entity.entityType);
+    if (list) list.push(entity);
+    else changedEntities.set(entity.entityType, [entity]);
+  }
+  for (const row of currentDomainRows) {
+    if (nextKeys.has(`${row.entity_type}:${row.entity_id}`)) continue;
+    // An allocation taken away changes what is left of its ledger entry.
+    if (row.entity_type === "payments:allocations") return undefined;
+    add(row.entity_type, row.entity_id);
+  }
+  if (keys.has("payments:closingPolicies")) return undefined;
+
+  const field = (entity: PersistedEntity, name: string) =>
+    stringValue(parseObject(entity.payloadJson)[name]);
+  for (const allocation of changedEntities.get("payments:allocations") ?? []) {
+    const transaction = field(allocation, "paymentTransactionId");
+    if (transaction) add("payments:transactions", transaction);
+  }
+  for (const line of changedEntities.get("payments:settlementLines") ?? []) {
+    const batch = field(line, "settlementBatchId");
+    if (batch) add("payments:settlementBatches", batch);
+  }
+  if (keys.has("payments:drawerSessions"))
+    for (const entity of nextEntities)
+      if (entity.entityType === "payments:closingPolicies") add(entity.entityType, entity.entityId);
+  const mentioning = (entityType: string, ids: Iterable<string>) => {
+    const mentions = [...ids].map((id) => JSON.stringify(id));
+    if (mentions.length)
+      for (const entity of nextEntities)
+        if (
+          entity.entityType === entityType &&
+          mentions.some((mention) => entity.payloadJson.includes(mention))
+        )
+          add(entityType, entity.entityId);
+  };
+  mentioning("payments:transactions", keys.get("state:payments") ?? []);
+  mentioning("payments:allocations", keys.get("payments:transactions") ?? []);
+
+  const result = Object.fromEntries([...keys].map(([type, ids]) => [type, [...ids]]));
+  return JSON.stringify(result).length > MAX_CHANGED_LENGTH ? undefined : result;
+}
+
+/** The named records out of a state, read the way a load reads them. */
+function pickRecords(tenantId: string, state: TransactionState, keys: RecordKeys) {
+  const picked = createEmptyTransactionState(tenantId);
+  picked.schemaVersion = 3;
+  picked.paymentOperations = emptyPaymentOperationsState();
+  const pick = (entityType: string, values: unknown) => {
+    const ids = new Set(keys[entityType] ?? []);
+    return (
+      ids.size ? ((values ?? []) as Array<{ id: string }>).filter((value) => ids.has(value.id)) : []
+    ) as never;
+  };
+  for (const key of transactionCollections) picked[key] = pick(`state:${key}`, state[key]);
+  for (const key of paymentCollections)
+    picked.paymentOperations[key] = pick(`payments:${key}`, state.paymentOperations?.[key]);
+  return normalizeTransactionState(picked);
 }
 
 function reconstructState(tenantId: string, rows: AuthoritativeRow[]) {

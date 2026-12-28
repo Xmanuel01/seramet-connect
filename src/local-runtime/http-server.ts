@@ -321,7 +321,7 @@ const routes: Record<string, Route> = {
         receipt: string | null;
       }>(
         `SELECT m.action, m.new_revision,
-                CASE WHEN length(m.response_json) <= 4096 THEN m.response_json ELSE NULL END AS receipt
+                CASE WHEN length(m.response_json) <= 16384 THEN m.response_json ELSE NULL END AS receipt
          FROM mutation_commits m
          WHERE m.tenant_id=? AND m.idempotency_key=? AND m.actor_id=?
            AND COALESCE(m.device_id,'')=?

@@ -28,6 +28,7 @@ import { createIntegrationRuntime } from "@/integrations/runtime/create-runtime"
 import { billingRecordToPrintOrder, receiptRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { unmatchedDirectPayments } from "@/payments/mpesa-matching";
 import { permissions } from "@/platform/permissions";
+import { pauseCommandCheck } from "@/test/pause-command-check";
 
 const tenantA = "tenant-a";
 const tenantB = "tenant-b";
@@ -515,6 +516,11 @@ describe.sequential("Pass 5 production foundation", () => {
       revision: committed.revision,
       orderId: committed.orderId,
       branchId: branchA,
+      // Only the names of what it changed, for screens that hold the revision before it.
+      changed: {
+        "state:orders": [committed.orderId],
+        "state:auditEvents": [committed.state.auditEvents[0]!.id],
+      },
     });
     expect(commitRow!.new_revision).toBe(committed.revision);
     // The read model still carries the revision that conflict detection relies on.
@@ -566,7 +572,7 @@ describe.sequential("Pass 5 production foundation", () => {
     expect(
       queries
         .filter((query) => /response_json/.test(query))
-        .every((query) => /CASE WHEN length\(response_json\) <= 4096/.test(query)),
+        .every((query) => /CASE WHEN length\(response_json\) <= 16384/.test(query)),
     ).toBe(true);
     expect(queries.some((query) => /FROM mutation_commits/.test(query))).toBe(true);
     expect(await count("mutation_commits", tenantA)).toBe(2);
@@ -591,15 +597,17 @@ describe.sequential("Pass 5 production foundation", () => {
 
     const loaded = await repository.loadState(tenantA);
     const revision = await repository.revision(tenantA);
-    const committed = await repository.commitMutation({
-      actor: actor(),
-      action: "upsertOrderDraft",
-      payload: { draft: orderDraft("Second"), targetStatus: "OPEN" },
-      idempotencyKey: "history-second",
-      requestHash: "history-second-hash",
-      correlationId: "history-second-correlation",
-      expectedRevision: revision,
-    });
+    const committed = await pauseCommandCheck(() =>
+      repository.commitMutation({
+        actor: actor(),
+        action: "upsertOrderDraft",
+        payload: { draft: orderDraft("Second"), targetStatus: "OPEN" },
+        idempotencyKey: "history-second",
+        requestHash: "history-second-hash",
+        correlationId: "history-second-correlation",
+        expectedRevision: revision,
+      }),
+    );
 
     expect(loaded.orders).toHaveLength(1);
     expect(committed.state.orders).toHaveLength(2);
@@ -619,15 +627,17 @@ describe.sequential("Pass 5 production foundation", () => {
       targetStatus: "OPEN",
     });
 
-    const fromA = await terminalA.commitMutation({
-      actor: actor(),
-      action: "upsertOrderDraft",
-      payload: { draft: orderDraft("Terminal A"), targetStatus: "OPEN" },
-      idempotencyKey: "terminal-a",
-      requestHash: "terminal-a-hash",
-      correlationId: "terminal-a-correlation",
-      expectedRevision: fromB.revision,
-    });
+    const fromA = await pauseCommandCheck(() =>
+      terminalA.commitMutation({
+        actor: actor(),
+        action: "upsertOrderDraft",
+        payload: { draft: orderDraft("Terminal A"), targetStatus: "OPEN" },
+        idempotencyKey: "terminal-a",
+        requestHash: "terminal-a-hash",
+        correlationId: "terminal-a-correlation",
+        expectedRevision: fromB.revision,
+      }),
+    );
 
     expect(reads.history).toBe(2);
     expect(fromA.revision).toBe(fromB.revision + 1);
@@ -706,10 +716,12 @@ describe.sequential("Pass 5 production foundation", () => {
 
     // The partial read left the commit path alone: a mutation through the same repository
     // still reads everything, and the closed history is neither deleted nor rewritten.
-    const committed = await mutation(repository, "after-working-set", "h", "upsertOrderDraft", {
-      draft: orderDraft("After working set"),
-      targetStatus: "OPEN",
-    });
+    const committed = await pauseCommandCheck(() =>
+      mutation(repository, "after-working-set", "h", "upsertOrderDraft", {
+        draft: orderDraft("After working set"),
+        targetStatus: "OPEN",
+      }),
+    );
     expect(committed.state.orders).toHaveLength(full.orders.length + 1);
     expect(reads.fullHistoryReads).toBe(1);
     const after = await new D1AuthoritativeTransactionRepository(database).loadState(tenantA);

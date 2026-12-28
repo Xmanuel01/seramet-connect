@@ -1,4 +1,9 @@
 import { afterEach } from "vitest";
+import type { ServerActor } from "@/lib/seramet-auth";
+import type { TransactionState } from "@/lib/transaction-engine";
+import { filterStateForActor } from "@/lib/transaction-read-filter";
+import { applyChanges, describeChanges } from "@/lib/transaction-state-changes";
+import { permissions } from "@/platform/permissions";
 import { commandRecordsCheck } from "@/server/database/command-records";
 
 /**
@@ -23,6 +28,70 @@ if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
     differences.push(
       `${action}\n  on selected records: ${only(selective, complete).join("\n    ")}\n  on all records: ${only(complete, selective).join("\n    ")}`,
     );
+  };
+
+/**
+ * And after every commit: a screen that held the state before it, and is sent only the changes,
+ * must end up with exactly what a fresh load would show the same person.
+ */
+const everything = Object.values(permissions);
+const without = (...names: string[]) => everything.filter((name) => !names.includes(name));
+const viewers = [
+  { scope: "ALL", permissions: everything },
+  { scope: "BRANCH", permissions: everything },
+  {
+    scope: "BRANCH",
+    permissions: without(
+      permissions.reconciliationView,
+      permissions.payrollManage,
+      permissions.financeView,
+    ),
+  },
+  { scope: "BRANCH", permissions: [permissions.ordersView], salesTerminal: false },
+];
+
+const seen = (state: TransactionState) => {
+  const lines = new Set<string>();
+  const add = (group: string, owner: object) => {
+    for (const [key, values] of Object.entries(owner))
+      if (Array.isArray(values))
+        for (const value of values) lines.add(`${group}:${key} ${JSON.stringify(value)}`);
+  };
+  add("state", state);
+  add("payments", state.paymentOperations ?? {});
+  return lines;
+};
+
+if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
+  commandRecordsCheck.verifyChanges = ({ action, before, after, changes, since }) => {
+    const tenantId = after.tenantId!;
+    const branches = [
+      ...new Set([...after.orders, ...after.auditEvents].map((row) => row.branchId)),
+    ].slice(0, 2);
+    for (const branchId of branches)
+      for (const viewer of viewers) {
+        const actor = {
+          id: "check",
+          tenantId,
+          branchId,
+          branchScope: { type: viewer.scope },
+          permissions: viewer.permissions,
+          ...(viewer.salesTerminal === false ? { salesTerminal: false } : {}),
+        } as unknown as ServerActor;
+        const patched = seen(
+          applyChanges(
+            filterStateForActor(before, actor),
+            describeChanges(filterStateForActor(changes.state, actor), changes.keys, since),
+          ),
+        );
+        const fresh = seen(filterStateForActor(after, actor));
+        const missing = [...fresh].filter((line) => !patched.has(line));
+        const extra = [...patched].filter((line) => !fresh.has(line));
+        if (missing.length || extra.length)
+          differences.push(
+            `${action}: changes sent to ${viewer.scope}/${viewer.permissions.length} differ from a fresh load\n  missing: ${missing.slice(0, 3).join("\n    ").slice(0, 900)}\n  extra: ${extra.slice(0, 3).join("\n    ").slice(0, 900)}`,
+          );
+      }
   };
 
 afterEach(() => {
