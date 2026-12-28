@@ -11,7 +11,7 @@ if (process.platform !== "win32" || process.env.CI !== "true")
   throw new Error("Run the installer smoke test on a disposable Windows CI runner.");
 
 const out = resolve(".seramet/windows-installer");
-const installer = readdirSync(out).find((name) => /^Seramet-POS-.*\.exe$/.test(name));
+const installer = readdirSync(out).find((name) => /^Seramet-.*\.exe$/.test(name));
 assert.ok(installer, "installer built");
 const setup = join(out, installer);
 const appDir = join(process.env.ProgramFiles, "Seramet", "Runtime");
@@ -126,8 +126,11 @@ const installedName = () =>
   );
 
 // 0. Upgrade from each version restaurants already have, exactly as published (0.5.0 made no icon).
-for (const published of ["0.5.0", "0.5.1"]) {
-  const publishedName = `SerametSetup-${published}-UNSIGNED.exe`;
+for (const [published, publishedName] of [
+  ["0.5.0", "SerametSetup-0.5.0-UNSIGNED.exe"],
+  ["0.5.1", "SerametSetup-0.5.1-UNSIGNED.exe"],
+  ["0.5.2", "Seramet-POS-0.5.2.exe"],
+]) {
   const download = async (name) => {
     const response = await fetch(
       `https://github.com/Xmanuel01/seramet-connect/releases/download/windows-runtime-v${published}/${name}`,
@@ -158,7 +161,7 @@ for (const published of ["0.5.0", "0.5.1"]) {
   step(`service answers as ${newVersion}`, (await health())?.version === newVersion);
   step(
     "upgrade shows the new name in Installed apps",
-    installedName() === `Seramet POS ${newVersion}`,
+    installedName() === "Seramet",
     installedName(),
   );
   result = run(exe, ["verify-install", "--config", config]);
@@ -182,7 +185,17 @@ for (const published of ["0.5.0", "0.5.1"]) {
   step("clean before the fresh install", !existsSync(dataDir) && !icons.some(existsSync));
 }
 
-// 1. Fresh install as a hub with branch devices allowed.
+// 1. Opened by hand (no /S): nobody clicks anything here, so a page that waits would time out.
+result = run(setup, ["/ENV=test"]);
+step("opened by hand, it installs without a click", result.status === 0, `exit ${result.status}`);
+step("Installed apps calls it Seramet", installedName() === "Seramet", installedName());
+step("it is this branch's main PC", JSON.parse(readFileSync(config, "utf8")).role === "hub");
+step("both icons are called Seramet", icons.every(existsSync));
+step("service answers without a click", (await health())?.version === newVersion);
+result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
+step("clean after the hands-off install", result.status === 0 && !existsSync(dataDir));
+
+// 2. Fresh install as a hub with branch devices allowed.
 result = run(setup, ["/S", "/ROLE=hub", "/LAN=1", "/ENV=test"]);
 step("silent install exits 0", result.status === 0, `exit ${result.status}`);
 step("runtime installed", existsSync(exe));
@@ -238,7 +251,7 @@ const lanReachable = await new Promise((done) => {
 });
 step("hub accepts TLS on the branch port", lanReachable === true);
 
-// 2. Repair (same version again) keeps the configuration and the data.
+// 3. Repair (same version again) keeps the configuration and the data.
 const before = powershell(`(Get-Item '${config}').LastWriteTimeUtc.Ticks`);
 result = run(setup, ["/S"]);
 step("repair install exits 0", result.status === 0, `exit ${result.status}`);
@@ -260,7 +273,7 @@ step(
   readdirSync(join(dataDir, "backups")).join(","),
 );
 
-// 3. Uninstall keeping the data, then reinstall over it.
+// 4. Uninstall keeping the data, then reinstall over it.
 result = uninstallFrom(appDir, ["/S"]);
 step("uninstall (keep data) exits 0", result.status === 0, `exit ${result.status}`);
 step(
@@ -275,7 +288,7 @@ result = run(setup, ["/S", "/ROLE=hub", "/ENV=test"]);
 step("reinstall over kept data exits 0", result.status === 0);
 step("service answers after reinstall", (await health())?.service === "seramet-local-runtime");
 
-// 4. Uninstall removing the data (nothing unsent on this runner).
+// 5. Uninstall removing the data (nothing unsent on this runner).
 result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
 step("uninstall (remove data) exits 0", result.status === 0, `exit ${result.status}`);
 step("data removed", !existsSync(dataDir));

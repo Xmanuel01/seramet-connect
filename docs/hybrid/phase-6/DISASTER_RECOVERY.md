@@ -36,7 +36,7 @@ restore are unchanged ([production readiness](../../PRODUCTION_READINESS.md)).
 
 1. On the old PC (if it starts): `export-backup-key --out F` with `SERAMET_KEY_PASSPHRASE` set; keep
    the file off the PC. Without it, backups cannot be decrypted on another PC.
-2. Install on the new PC as **Branch hub**, `import-backup-key --in F`, then `restore` the latest backup.
+2. Install on the new PC, `import-backup-key --in F`, then `restore` the latest backup.
 3. Enrol is not repeated (the credential is in the restored data); run `onboard` to re-check.
 4. Pair the terminals again (the new hub has a new certificate).
 

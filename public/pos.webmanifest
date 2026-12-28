@@ -1,6 +1,6 @@
 {
   "id": "/pos-login",
-  "name": "Seramet POS",
+  "name": "Seramet",
   "short_name": "Seramet",
   "description": "Seramet restaurant point of sale and staff sign in.",
   "start_url": "/pos-login",
