@@ -20,6 +20,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Seramet")]
 [assembly: AssemblyProduct("Seramet")]
 [assembly: AssemblyCompany("Seramet")]
+// Without this Windows runs the app with .NET 4.0's older screen-reader support.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace Seramet
 {

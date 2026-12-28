@@ -117,6 +117,7 @@ const lookAtApp = (picture, press = "") => {
     ...(press ? ["-Press", press] : []),
   ]);
   if (seen.stderr) console.log(seen.stderr);
+  console.log(seen.stdout.split(/\r?\n/).find((line) => line.startsWith("PICTURE ")) ?? "");
   try {
     return JSON.parse(seen.stdout.trim().split(/\r?\n/).at(-1));
   } catch {
@@ -285,7 +286,8 @@ const openApp = () =>
     stdio: "ignore",
     env: {
       ...process.env,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333",
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+        "--remote-debugging-port=9333 --remote-allow-origins=*",
     },
   }).unref();
 openApp();
