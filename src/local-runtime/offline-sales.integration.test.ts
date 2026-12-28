@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HYBRID_POLICY_KEY } from "@/hybrid/rollout-contract";
 import { createBranchPcSetup } from "@/lib/branch-pc-setup";
 import {
   configureTransactionRecordIdNamespace,
@@ -391,6 +392,35 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
     await expect(offlineSales("on")).rejects.toThrow(/More than one PC/);
     await cloud.db.prepare("UPDATE sync_devices SET status='REVOKED'").run();
     await expect(offlineSales("on")).rejects.toThrow(/Connect the branch's main PC/);
+    expect(await offlineSales()).toMatchObject({ state: "OFF" });
+  });
+
+  it("refuses at once when this PC is switched off by its own rule", async () => {
+    approved = `${cloud.tenantId}:${cloud.branchId}`;
+    await offlineSales("on");
+    await syncPass();
+    await offlineSales("off");
+    await syncPass();
+    await syncPass();
+    const pc = await cloud.db
+      .prepare("SELECT hardware_device_id AS id FROM sync_devices WHERE status='ACTIVE'")
+      .first<{ id: string }>();
+    const stored = await cloud.db
+      .prepare("SELECT configuration_json AS policy FROM feature_flags WHERE tenant_id=? AND key=?")
+      .bind(cloud.tenantId, HYBRID_POLICY_KEY)
+      .first<{ policy: string }>();
+    const policy = JSON.parse(stored!.policy) as { rules: object[] };
+    policy.rules.push({
+      capability: "cloud-ingest",
+      enabled: false,
+      branchId: cloud.branchId,
+      deviceId: pc!.id,
+    });
+    await cloud.db
+      .prepare("UPDATE feature_flags SET configuration_json=? WHERE tenant_id=? AND key=?")
+      .bind(JSON.stringify(policy), cloud.tenantId, HYBRID_POLICY_KEY)
+      .run();
+    await expect(offlineSales("on")).rejects.toThrow(/not enabled for this/);
     expect(await offlineSales()).toMatchObject({ state: "OFF" });
   });
 
