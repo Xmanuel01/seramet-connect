@@ -82,8 +82,8 @@ flowchart TD
    appears once. Allow the browser's local network prompt if Chrome or Edge shows one (an
    administrator can pre-approve the site through the browser's local network access policy).
 3. Ring a test sale and void it, then check it on another till.
-4. While online, open each selling page used on that till once (POS, orders, kitchen, bar,
-   pending, receipts, delivery, refunds) so its copy is saved for outages.
+4. While online, open the POS on that till and leave it for a minute: it saves the other selling
+   pages for outages by itself.
 
 ## Offline page
 
@@ -94,9 +94,10 @@ the cloud removes both parts at its next cloud start.
 
 1. **Copy of the selling pages** (`public/pos-offline-sw.js`, a service worker registered at `/`
    after a cloud start on a hub till). Selling pages (`/pos`, `/orders`, `/kitchen`, `/bar`,
-   `/pending`, `/receipts`, `/delivery`, `/refunds`): network first, with a 4-second limit, then
+   `/pending`, `/invoices`, `/receipts`, `/delivery`, `/refunds`): network first, with a 4-second limit, then
    the saved copy. Hashed build files (`/assets/*`): saved copy first. Icons and manifests:
-   network first. A new Seramet version drops the old version's build files. It never stores or
+   network first. A new Seramet version drops the old version's build files. The worker also saves the
+   selling pages nobody opened yet, with the files each names, once per version. It never stores or
    answers `/api/*`, other sites, writes, or any other page.
 2. **Start-up record** (`src/lib/pos-offline-shell.ts`, kept in the browser's IndexedDB): the
    signed-in person (no tokens) and the restaurant set-up the cloud returned at the last

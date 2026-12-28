@@ -4,6 +4,7 @@ import { authenticateSerametRequest, type SerametEnv, type ServerActor } from "@
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import { HYBRID_POLICY_KEY } from "@/hybrid/rollout-contract";
 import { DEPLOYMENT_KEY, type DeploymentStage } from "@/hybrid/progressive-deployment";
+import type { D1Database } from "@/server/database/d1";
 import {
   createMigratedTestDatabase,
   type SqliteD1TestDatabase,
@@ -25,9 +26,15 @@ export type CloudFixture = Awaited<ReturnType<typeof createCloudFixture>>;
 export const CLOUD_URL = "https://cloud.seramet.test";
 
 export async function createCloudFixture(
-  options: { tenantId?: string; ingest?: boolean; deploymentStage?: DeploymentStage } = {},
+  options: {
+    tenantId?: string;
+    ingest?: boolean;
+    deploymentStage?: DeploymentStage;
+    /** A migrated database to use instead of SQLite; its `sqlite` handle is then absent. */
+    database?: D1Database;
+  } = {},
 ) {
-  const db: SqliteD1TestDatabase = createMigratedTestDatabase();
+  const db = (options.database ?? createMigratedTestDatabase()) as SqliteD1TestDatabase;
   const env: SerametEnv = {
     SERAMET_DB: db,
     SERAMET_ENVIRONMENT: "production",

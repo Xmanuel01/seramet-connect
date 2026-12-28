@@ -58,9 +58,29 @@ export type EpochRow = {
   accept_through_sequence: number | null;
 };
 
-/** The platform switch for ingestion; off unless the Worker environment says "true". */
-export function ingestionPlatformEnabled(env: { HYBRID_INGEST_ENABLED?: string }) {
-  return env.HYBRID_INGEST_ENABLED === "true";
+/**
+ * Branches the owner approved for offline sales, as "tenantId:branchId" separated by commas in the
+ * Worker environment (HYBRID_OFFLINE_SALES_BRANCHES). Empty or unset: none.
+ */
+export function offlineSalesApproved(
+  env: { HYBRID_OFFLINE_SALES_BRANCHES?: string },
+  scope: { tenantId: string; branchId: string },
+) {
+  return (env.HYBRID_OFFLINE_SALES_BRANCHES ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .includes(`${scope.tenantId}:${scope.branchId}`);
+}
+
+/**
+ * The platform switch for ingestion: on for every requesting branch when the Worker environment
+ * says "true", otherwise only for a branch the owner approved for offline sales.
+ */
+export function ingestionPlatformEnabled(
+  env: { HYBRID_INGEST_ENABLED?: string; HYBRID_OFFLINE_SALES_BRANCHES?: string },
+  scope: { tenantId: string; branchId: string },
+) {
+  return env.HYBRID_INGEST_ENABLED === "true" || offlineSalesApproved(env, scope);
 }
 
 export async function branchAuthority(

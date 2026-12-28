@@ -215,7 +215,9 @@ export function hasHubPinSignInOnly() {
 export class CloudSignInRequiredError extends TypeError {
   constructor() {
     // A TypeError, like a fetch that could not reach the server: screens treat it as no cloud.
-    super("Signed in on the branch hub only. Sign in to Seramet to use the cloud.");
+    super(
+      "You signed in with only your PIN while the internet was down. Sign out, then sign in to Seramet again to do this.",
+    );
     this.name = "CloudSignInRequiredError";
   }
 }

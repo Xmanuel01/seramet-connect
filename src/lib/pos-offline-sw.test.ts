@@ -196,10 +196,34 @@ describe("offline POS page service worker", () => {
         "https://fonts.googleapis.com/css2",
       ],
     });
-    expect(sw.fetches.map((url) => new URL(url).pathname).sort()).toEqual(["/assets/a.js", "/pos"]);
+    const fetched = sw.fetches.map((url) => new URL(url).pathname);
+    expect(fetched.slice(0, 2).sort()).toEqual(["/assets/a.js", "/pos"]);
+    expect(fetched.some((path) => path.startsWith("/api/"))).toBe(false);
+    expect(sw.fetches.every((url) => url.startsWith(ORIGIN))).toBe(true);
     sw.setOnline(false);
     expect((await sw.request(`${ORIGIN}/pos`, { navigate: true }))!.status).toBe(200);
     await sw.message({ type: "forget" });
     expect(sw.stores.size).toBe(0);
+  });
+
+  it("saves the selling pages nobody opened yet, with their files, once per version", async () => {
+    const sw = worker((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname.startsWith("/assets/"))
+        return basic(new Response("js", { headers: { "content-type": "text/javascript" } }));
+      return basic(
+        page(BUILD_A, `<script src="/assets/route${pathname.slice(1)}-x1.js"></script>`),
+      );
+    });
+    await sw.message({ type: "save-current", urls: ["/pos"] });
+    const before = sw.fetches.length;
+    await sw.message({ type: "save-current", urls: [] });
+    expect(sw.fetches).toHaveLength(before); // nothing downloaded twice
+    sw.setOnline(false);
+    for (const path of ["/invoices", "/receipts", "/refunds"]) {
+      const saved = await sw.request(`${ORIGIN}${path}`, { navigate: true });
+      expect(await saved!.text()).toContain(`route${path.slice(1)}`);
+    }
+    expect((await sw.request(`${ORIGIN}/assets/routeinvoices-x1.js`))!.status).toBe(200);
   });
 });

@@ -209,6 +209,13 @@ const routes: Record<string, Route> = {
     result: await context.bootstrap(),
   }),
 
+  // The Windows app screen moved the branch's sales: hear about it now rather than at the next
+  // idle check, up to 5 minutes away. No sign-in: it returns nothing and only hurries that check.
+  "POST installation/check-cloud": async (_request, _url, _body, { upload }) => {
+    upload?.()?.kick();
+    return { ok: true };
+  },
+
   // Phase 6 (docs/hybrid/phase-6/ONBOARDING.md): every remaining onboarding step, resumable.
   "POST installation/onboard": async (request, _url, _body, context) => {
     if (!context.onboard) throw new HttpError(409, "NOT_AVAILABLE", "Onboarding is not available");
@@ -736,6 +743,7 @@ const LOOPBACK_ONLY = new Set([
   "POST installation/onboard",
   "GET installation/onboarding",
   "POST installation/verify-migration",
+  "POST installation/check-cloud",
 ]);
 /** Routes that only answer on the branch network. */
 const LAN_ONLY = new Set(["POST lan/pair", "GET lan/self"]);

@@ -22,8 +22,8 @@ branch`).
    down. Nothing switches silently.
 3. A hub may receive authority only when (a) its readiness passes, including the Phase 6
    migration verification, and (b) the branch is at deployment stage PILOT or later, which needs
-   the owner's named approval (cloud returns `DEPLOYMENT_STAGE` otherwise), and (c) in a
-   production installation, the Phase 3 production guard is lifted for that restaurant.
+   the owner's named approval (cloud returns `DEPLOYMENT_STAGE` otherwise). A production
+   installation takes authority only from the cloud's grant, never from its own screen.
 4. Handing a branch back to the cloud happens only after the hub has uploaded everything.
 5. A command whose cloud outcome is uncertain is retried only against the cloud with the same
    idempotency key; it is never re-created locally (`src/lib/hybrid-execution-router.ts`).

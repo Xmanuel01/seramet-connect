@@ -2,7 +2,8 @@
  * Connects the Windows app on this computer to a branch (docs/hybrid/phase-6/ONBOARDING.md), using
  * the same management and loopback routes as the manual steps. The installation credential goes
  * straight from the cloud's answer to the app and is never stored in the browser. Connecting only
- * makes a copy that follows the cloud: it never gives the PC the branch's sales.
+ * makes a copy that follows the cloud: the PC takes the branch's sales only when a manager turns
+ * offline sales on for an approved branch.
  */
 import { DEFAULT_HUB_ENDPOINT } from "@/lib/hybrid-hub-client";
 import { windowsRuntimeVersion } from "@/lib/windows-runtime-download";
@@ -10,6 +11,7 @@ import { windowsRuntimeVersion } from "@/lib/windows-runtime-download";
 const PROTOCOL_VERSION = 1;
 const SYNC = "/api/seramet/hybrid/sync/v1/devices";
 const ACTIVATION = "/api/seramet/branches/activation";
+const OFFLINE_SALES = "/api/seramet/branches/offline-sales";
 
 export type SetupStep = { step: string; status: string; detail: string };
 export type LocalApp =
@@ -22,6 +24,12 @@ export type ConnectedPc = {
   hardwareDeviceId: string;
   status: string;
   lastSeenAt: string | null;
+};
+export type OfflineSales = {
+  approved: boolean;
+  state: "OFF" | "STARTING" | "NOT_ACCEPTED" | "ON" | "STOPPING";
+  pcId: string | null;
+  heldForReview: number;
 };
 export type BranchPcStatus = {
   /** The branch was activated with its emailed code, so it may connect a PC. */
@@ -247,11 +255,31 @@ export function createBranchPcSetup(deps: BranchPcDependencies) {
   }
 
   const disconnect = async (id: string) => {
+    // Disconnecting the PC the branch sells through would strand the sales it hasn't sent.
+    const sales = (await cloud(OFFLINE_SALES)) as unknown as OfflineSales;
+    if (sales.pcId === id && (sales.state === "ON" || sales.state === "STOPPING"))
+      throw new BranchPcError(
+        "The branch sells through this PC. Turn off offline sales first, then disconnect it.",
+      );
     await cloud(`${SYNC}/${encodeURIComponent(id)}/revoke`, "POST", {
       reason: "Disconnected from the Windows app screen",
     });
   };
 
-  return { localApp, status, connect, recheck, disconnect };
+  /** Asks the app here to check with Seramet now; an older app simply waits for its next check. */
+  const checkCloud = () => local("installation/check-cloud", {}).catch(() => undefined);
+  const offlineSales = async () => {
+    const sales = (await cloud(OFFLINE_SALES)) as unknown as OfflineSales;
+    if (sales.approved || sales.state !== "OFF") await checkCloud();
+    return sales;
+  };
+  const setOfflineSales = async (action: "on" | "off", forced = false) =>
+    (await cloud(OFFLINE_SALES, "POST", {
+      branchId,
+      action,
+      ...(forced ? { forced } : {}),
+    })) as unknown as OfflineSales;
+
+  return { localApp, status, connect, recheck, disconnect, offlineSales, setOfflineSales };
 }
 export type BranchPcSetup = ReturnType<typeof createBranchPcSetup>;

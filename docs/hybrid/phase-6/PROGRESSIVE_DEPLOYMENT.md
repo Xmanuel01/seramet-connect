@@ -19,6 +19,10 @@ unaffected until their branch is deliberately moved.
 | 7   | EXPANSION            | Same                                                         | as 6                                                                        | **required**   |
 | 8   | GENERAL_AVAILABILITY | Same                                                         | clean, another branch already at 6 or later                                 | **required**   |
 
+In production the step after DEVELOPMENT is SHADOW, because ISOLATED_TESTING is refused there.
+A branch the owner lists in `HYBRID_OFFLINE_SALES_BRANCHES` reaches PILOT when its manager turns on
+offline sales ([trial](OFFLINE_SALES_TRIAL.md)).
+
 Rules: one stage at a time forward; any stage straight back to DEVELOPMENT (or any earlier stage)
 at once. Changes are compare-and-set on the record's revision and audited
 (`HYBRID_DEPLOYMENT_STAGE_CHANGED`) with the evidence and the approval statement. Only platform

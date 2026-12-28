@@ -14,6 +14,12 @@ const env = {
 };
 run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
 const focused = process.argv.slice(2);
+// Offline sales end to end: the built app and branch service, not the dev server.
+if (focused.length === 1 && focused[0] === "offline-sales") {
+  run(["exec", "vite-node", "scripts/seed-offline-sales.ts"], env);
+  run(["exec", "vite-node", "scripts/test-offline-sales-browser.ts"], env);
+  process.exit();
+}
 const operational = "tests/e2e/printing-operational.spec.ts";
 const audit = "tests/e2e/site-lifecycle-audit.spec.ts";
 const auditCorrections = "tests/e2e/audit-corrections.spec.ts";
