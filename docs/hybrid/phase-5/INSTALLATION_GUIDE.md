@@ -8,8 +8,9 @@ Node.js and SQLite are inside SerametRuntime.exe.
 
 ## 1. The hub (one per branch)
 
-1. Run `Seramet-POS-<version>.exe`. Choose **Branch hub**, tick **Let other tills… connect**.
-   Silent: `Seramet-POS-<version>.exe /S /ROLE=hub /LAN=1`.
+1. Open `Seramet-<version>.exe`. It asks nothing: it installs this PC as the branch hub, then opens
+   Seramet. If other devices will use this hub, install it with
+   `Seramet-<version>.exe /LAN=1` instead (add `/S` for no window).
 2. The installer copies the files to `C:\Program Files\Seramet\Runtime`, writes
    `C:\ProgramData\Seramet\Runtime\runtime.config.json`, checks every file against `BUILD.json`,
    registers the **Seramet Local Runtime** start-up task (LOCAL SERVICE, restarts every minute if
@@ -23,8 +24,8 @@ Node.js and SQLite are inside SerametRuntime.exe.
 1. On the hub, a manager makes a pairing code for the device type:
    `SerametRuntime.exe pairing-code --type KITCHEN_DISPLAY --name "Kitchen screen"`
    (or from a supervisor device). Note the **code** and the **hub check**.
-2. Run the installer on the device, choose **Terminal**, optionally enter the hub address.
-   Silent: `Seramet-POS-<version>.exe /S /ROLE=terminal /HUB=192.168.1.20:47823`.
+2. Install it on the device as a terminal: `Seramet-<version>.exe /ROLE=terminal`, optionally with
+   the hub address, `/HUB=192.168.1.20:47823` (add `/S` for no window).
 3. Pair: `"C:\Program Files\Seramet\Runtime\SerametRuntime.exe" pair --code ABCD-EFGH-JKLM --check 1a2b3c4d5e6f --config C:\ProgramData\Seramet\Runtime\runtime.config.json`
    (add `--hub host:port` if discovery is blocked on the network).
 4. Check: `http://127.0.0.1:47821/local/v1/terminal/status` shows `CONNECTED`.
@@ -35,7 +36,7 @@ Node.js and SQLite are inside SerametRuntime.exe.
 - **Upgrade**: run a newer installer (or the update task). The service is stopped, the hub's data
   is backed up and verified first (the upgrade stops if the backup fails), files are replaced,
   and the runtime migrates its database on start (each migration in one transaction).
-- **Uninstall**: Apps & features → Seramet POS <version>. Data is kept by default. Removing data is
+- **Uninstall**: Apps & features → Seramet. Data is kept by default. Removing data is
   refused while the hub holds sales that have not reached the cloud (silent:
   `Uninstall.exe /S /REMOVEDATA=1`, override only with `/FORCE=1`).
 
