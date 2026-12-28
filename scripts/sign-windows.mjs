@@ -49,17 +49,7 @@ export function signFiles(paths) {
   // Declared here so the finally block can remove the imported certificate.
   let thumbprint = null;
   try {
-    const common = [
-      "sign",
-      "/fd",
-      "sha256",
-      "/tr",
-      TIMESTAMP,
-      "/td",
-      "sha256",
-      "/d",
-      "Seramet POS",
-    ];
+    const common = ["sign", "/fd", "sha256", "/tr", TIMESTAMP, "/td", "sha256", "/d", "Seramet"];
     let identity;
     if (process.env.SERAMET_SIGNING === "pfx") {
       // signtool would need the PFX password on its command line (/p), where any process on the

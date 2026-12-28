@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Configures and starts the Seramet runtime after the installer has copied its files.
-  Run by the Seramet POS installer (elevated). Safe to run again: repair and upgrade use it too.
+  Run by the Seramet installer (elevated). Safe to run again: repair and upgrade use it too.
 
 .DESCRIPTION
   - Data, logs, secrets and backups live in %ProgramData%\Seramet\Runtime, readable only by

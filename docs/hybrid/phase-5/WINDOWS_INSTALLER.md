@@ -18,6 +18,7 @@ executables on any OS, for review.
 
 | Need                                  | How                                                                                                                                                                                    |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No questions                          | Opened by hand it asks nothing: it installs the PC as the branch hub, closes itself and opens Seramet. The installed app is called **Seramet**. Other roles: command line below        |
 | No developer tools or database set-up | Everything is in the executable; the database is created and migrated on first start                                                                                                   |
 | Windows start-up                      | Task Scheduler task at system start, as LOCAL SERVICE, before anyone signs in                                                                                                          |
 | Automatic service recovery            | Task restarts every minute if the process stops (RestartCount 999); the runtime recovers its database and queues on start (Phase 3)                                                    |
@@ -25,7 +26,7 @@ executables on any OS, for review.
 | Safe upgrades                         | Service stopped → hub data backed up and verified (upgrade aborts if it fails) → files replaced → `verify-install` → service started; the runtime refuses a database newer than itself |
 | Opening Seramet                       | The runtime has no window. A **Seramet** icon on the desktop and in the Start menu opens the address in `allowedOrigins` in the default browser (`configure-runtime.ps1`)              |
 | Uninstall with data choice            | Keep data (default) or remove it; removal refused while sales are not uploaded (`uninstall-check`, exit 3) unless `/FORCE=1`                                                           |
-| Terminal and branch registration      | Role page (hub/terminal, hub address, allow devices); enrolment and pairing as in the [guide](INSTALLATION_GUIDE.md)                                                                   |
+| Terminal and branch registration      | Command line (`/ROLE=terminal`, `/HUB=host:port`, `/LAN=1`); enrolment and pairing as in the [guide](INSTALLATION_GUIDE.md)                                                            |
 | Installer integrity                   | `.sha256` next to the installer; `verify-install` checks every installed file against `BUILD.json`; Authenticode once signed                                                           |
 | Code signing                          | [CODE_SIGNING.md](CODE_SIGNING.md). For unsigned builds `BUILD.json` says `"signed": false`                                                                                            |
 

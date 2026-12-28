@@ -1,9 +1,12 @@
-; Seramet POS installer for 64-bit Windows (hybrid Phase 5).
+; Seramet installer for 64-bit Windows (hybrid Phase 5).
 ; Built by scripts/build-windows-installer.mjs; see docs/hybrid/phase-5/WINDOWS_INSTALLER.md.
 ;
 ; Installs SerametRuntime.exe (the local runtime with its embedded Node.js and SQLite engine),
 ; the database migrations, SerametPrintBridge.exe (the existing printer service) and the
 ; configuration scripts, then registers the runtime to start with Windows and recover by itself.
+;
+; Opened by hand it asks nothing: it installs this PC as the branch's main PC (hub), or upgrades
+; what is there, then opens Seramet. The choices below are for whoever sets up other devices.
 ;
 ; Command line (all optional):
 ;   /S                 silent
@@ -29,7 +32,7 @@ ManifestDPIAware true
   !error "Pass -DSTAGE=<staged files directory>"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "Seramet-POS-${VERSION}.exe"
+  !define OUTFILE "Seramet-${VERSION}.exe"
 !endif
 
 !include "MUI2.nsh"
@@ -38,7 +41,7 @@ ManifestDPIAware true
 !include "x64.nsh"
 !include "nsDialogs.nsh"
 
-!define PRODUCT "Seramet POS"
+!define PRODUCT "Seramet"
 !define PUBLISHER "Seramet"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SerametRuntime"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -65,25 +68,18 @@ Var StoppedRuntime
 Var RemoveData
 Var ForceRemove
 Var PowerShell
-; Role page controls
-Var RadioHub
-Var RadioTerminal
-Var HubField
-Var LanBox
 ; Uninstall page control
 Var KeepBox
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "${STAGE}\seramet.ico"
 !define MUI_UNICON "${STAGE}\seramet.ico"
-!define MUI_FINISHPAGE_TITLE "Seramet is installed"
-!define MUI_FINISHPAGE_TEXT "It runs in the background and starts with Windows, so it has no window of its own.$\r$\n$\r$\nTo use Seramet, open the Seramet icon on the desktop. To connect this PC to its branch, sign in and choose Download Windows app at the bottom left."
-!insertmacro MUI_PAGE_WELCOME
-Page custom RolePage RolePageLeave
+; No questions and nothing to click: progress, then the window closes and Seramet opens. A failed
+; installation stays open on its details.
+AutoCloseWindow true
 ; No directory page: binaries that run as LOCAL SERVICE and elevated must sit in a folder only
 ; administrators can write to, so a new installation always goes to Program Files.
 !insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_PAGE_FINISH
 UninstPage custom un.KeepDataPage un.KeepDataPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -134,57 +130,12 @@ Function .onInit
   StrCpy $PowerShell "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
 FunctionEnd
 
-Function RolePage
-  ; Upgrades and repairs keep the role already configured.
-  ${If} $Existing != ""
-    Abort
-  ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "This PC's role in the branch" "Choose how this PC works with the branch's other devices."
-  nsDialogs::Create 1018
-  Pop $0
-  ${NSD_CreateRadioButton} 0 0 100% 12u "Branch hub: this PC keeps the branch's local database (one per branch)"
-  Pop $RadioHub
-  ${NSD_CreateCheckBox} 12u 16u 100% 12u "Let other tills, kitchen and bar screens connect over the branch network"
-  Pop $LanBox
-  ${NSD_CreateRadioButton} 0 40u 100% 12u "Terminal: this PC uses the branch hub (tills, kitchen, bar, dispatch)"
-  Pop $RadioTerminal
-  ${NSD_CreateLabel} 12u 56u 100% 10u "Hub address (host:port). Leave empty to find the hub automatically:"
-  Pop $0
-  ${NSD_CreateText} 12u 68u 60% 12u "$HubAddress"
-  Pop $HubField
-  ${If} $Role == "terminal"
-    ${NSD_Check} $RadioTerminal
-  ${Else}
-    ${NSD_Check} $RadioHub
-  ${EndIf}
-  ${If} $EnableLan == "1"
-    ${NSD_Check} $LanBox
-  ${EndIf}
-  nsDialogs::Show
-FunctionEnd
-
-Function RolePageLeave
-  ${NSD_GetState} $RadioTerminal $0
-  ${If} $0 == ${BST_CHECKED}
-    StrCpy $Role "terminal"
-  ${Else}
-    StrCpy $Role "hub"
-  ${EndIf}
-  ${NSD_GetState} $LanBox $0
-  ${If} $0 == ${BST_CHECKED}
-    StrCpy $EnableLan "1"
-  ${Else}
-    StrCpy $EnableLan "0"
-  ${EndIf}
-  ${NSD_GetText} $HubField $HubAddress
-FunctionEnd
-
-Section "Seramet POS" SecRuntime
+Section "Seramet" SecRuntime
   SectionIn RO
   SetRegView 64
   ; Upgrade or repair: stop the running service first and take a verified backup of a hub's data.
   ${If} ${FileExists} "$INSTDIR\SerametRuntime.exe"
-    DetailPrint "Closing the running Seramet POS"
+    DetailPrint "Closing the running Seramet"
     nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\remove-runtime.ps1" -AppDir "$INSTDIR" -KeepTask'
     Pop $0
     StrCpy $StoppedRuntime "1"
@@ -194,7 +145,7 @@ Section "Seramet POS" SecRuntime
       Pop $0
       ; A terminal has no database and reports success; a hub whose backup fails is not upgraded.
       ${If} $0 != "0"
-        MessageBox MB_ICONSTOP "The branch data could not be backed up, so nothing was changed. Seramet POS will be restarted." /SD IDOK
+        MessageBox MB_ICONSTOP "The branch data could not be backed up, so nothing was changed. Seramet will be restarted." /SD IDOK
         nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\configure-runtime.ps1" -AppDir "$INSTDIR"'
         Pop $1
         SetErrorLevel 2
@@ -225,14 +176,14 @@ Section "Seramet POS" SecRuntime
   ${If} $HubAddress != ""
     StrCpy $2 '-HubAddress "$HubAddress"'
   ${EndIf}
-  DetailPrint "Setting up Seramet POS"
+  DetailPrint "Setting up Seramet"
   nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\configure-runtime.ps1" -AppDir "$INSTDIR" -Role $Role -Environment $Environment $1 $2'
   Pop $0
   ${If} $0 != "0"
-    MessageBox MB_ICONSTOP "Seramet POS could not be set up (code $0). See the details above." /SD IDOK
+    MessageBox MB_ICONSTOP "Seramet could not be set up (code $0). See the details above." /SD IDOK
     ; An upgrade stopped the runtime above: start its task again rather than leave the branch without it.
     ${If} $StoppedRuntime == "1"
-      DetailPrint "Restarting Seramet POS"
+      DetailPrint "Restarting Seramet"
       nsExec::ExecToLog `"$PowerShell" -NoProfile -ExecutionPolicy Bypass -Command "Start-ScheduledTask -TaskName 'Seramet Local Runtime'"`
       Pop $1
     ${EndIf}
@@ -246,7 +197,8 @@ Section "Seramet POS" SecRuntime
   ${EndIf}
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT} ${VERSION}"
+  ; The name alone: Windows shows the version (DisplayVersion) beside it.
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
@@ -265,6 +217,15 @@ Function StartPrintBridge
     DetailPrint "Starting the printer service again"
     nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\print-bridge.ps1" -Action Start -AppDir "$INSTDIR" -StateFile "$PLUGINSDIR\print-bridge-users.txt"'
     Pop $0
+  ${EndIf}
+FunctionEnd
+
+; Opens Seramet once it is installed. Explorer starts it, so the browser runs as the person at the
+; PC and not as the administrator the installer runs as.
+Function .onInstSuccess
+  ${IfNot} ${Silent}
+  ${AndIf} ${FileExists} "$DESKTOP\Seramet.url"
+    Exec '"$WINDIR\explorer.exe" "$DESKTOP\Seramet.url"'
   ${EndIf}
 FunctionEnd
 

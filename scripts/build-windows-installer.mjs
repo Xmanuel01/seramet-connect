@@ -1,5 +1,5 @@
-// Builds the Seramet POS installer for 64-bit Windows (hybrid Phase 5):
-//   .seramet/windows-installer/Seramet-POS-<version>.exe (+ .sha256, BUILD.json)
+// Builds the Seramet installer for 64-bit Windows (hybrid Phase 5):
+//   .seramet/windows-installer/Seramet-<version>.exe (+ .sha256, BUILD.json)
 // docs/hybrid/phase-5/WINDOWS_INSTALLER.md
 //
 // Steps: bundle the runtime (CommonJS, one file) -> Node single executable application
@@ -181,7 +181,7 @@ if (stageOnly) {
 }
 
 // 6. The installer.
-const name = `Seramet-POS-${version}.exe`;
+const name = `Seramet-${version}.exe`;
 const installer = join(out, name);
 execFileSync(
   existsSync("C:\\Program Files (x86)\\NSIS\\makensis.exe")

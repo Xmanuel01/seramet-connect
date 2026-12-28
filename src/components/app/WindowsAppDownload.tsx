@@ -76,13 +76,12 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
         <section aria-label="Download" className="space-y-2">
           <h3 className="text-sm font-semibold">1. Install the app on the branch's main PC</h3>
           <p className="text-sm text-muted-foreground">
-            Needs 64-bit Windows 10 or 11 and an administrator. Choose Branch hub when it asks.
-            Windows will warn that it doesn't recognise the app, because it isn't signed yet: choose
-            More info, then Run anyway.
+            Needs 64-bit Windows 10 or 11 and an administrator. Open the download and it installs by
+            itself, then opens Seramet. Windows will warn that it doesn't recognise the app, because
+            it isn't signed yet: choose More info, then Run anyway.
           </p>
           <p className="text-sm text-muted-foreground">
-            It runs in the background, so it has no window of its own. Open Seramet from the new
-            Seramet icon on the desktop, in Chrome or Edge.
+            After that, open Seramet from its icon on the desktop.
           </p>
           <a
             href={windowsRuntimeDownloadUrl}
