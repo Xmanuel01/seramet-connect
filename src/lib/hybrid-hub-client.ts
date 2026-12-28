@@ -342,6 +342,9 @@ export function createHubClient(deps: HubClientDependencies) {
       if (!fresh && !inFlight.has(key)) void refresh(scope, key).catch(() => undefined);
       return current;
     }
+    // A check already under way may have asked before whatever prompted this one.
+    const running = options.force ? inFlight.get(key) : undefined;
+    if (running) await running.catch(() => undefined);
     return refresh(scope, key);
   }
 

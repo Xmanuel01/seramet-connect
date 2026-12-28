@@ -210,6 +210,29 @@ describe("hub client: which backend records this till's sales", () => {
     expect(execution.message).toMatch(/cannot reach the branch hub/);
   });
 
+  it("does not answer a forced check with one that started before it", async () => {
+    let released = false;
+    let answerFirst = () => {};
+    let asked = 0;
+    const t = setup({
+      cloud: () => {
+        asked += 1;
+        const answer = json(200, status(released));
+        return asked === 1
+          ? new Promise<Response>((resolve) => (answerFirst = () => resolve(answer)))
+          : answer;
+      },
+      loopback: hub(),
+    });
+    const before = t.client.resolve(scope);
+    await vi.waitFor(() => expect(asked).toBe(1));
+    released = true;
+    const forced = t.client.resolve(scope, { force: true });
+    answerFirst();
+    expect((await before).mode).toBe("CLOUD_ONLY");
+    expect((await forced).mode).toBe("HYBRID_CONNECTED");
+  });
+
   it("forgets the hub when the cloud withdraws the release", async () => {
     let released = true;
     const t = setup({ cloud: () => json(200, status(released)), loopback: hub() });
