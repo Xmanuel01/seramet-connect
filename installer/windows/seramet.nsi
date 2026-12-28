@@ -211,6 +211,8 @@ Section "Seramet" SecRuntime
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" "$0"
+  ; Redraw the desktop, or a web link this version replaced can still show beside the app.
+  System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, p 0, p 0)'
 SectionEnd
 
 ; Starts the printer service again for the users it was closed for; does nothing otherwise.

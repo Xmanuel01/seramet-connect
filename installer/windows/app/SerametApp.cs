@@ -165,7 +165,9 @@ namespace Seramet
             });
             rows.Controls.Add(Line("Welcome to Seramet", 16F, FontStyle.Bold, ForeColor, 0, 2));
             rows.Controls.Add(Line("Choose how Seramet works on this PC.", 10F, FontStyle.Regular, Quiet, 0, 16));
-            pin = Choice(rows, "Pin to the taskbar", "Keeps Seramet one click away. Windows may ask you to confirm.", true);
+            pin = TaskbarPin.Available()
+                ? Choice(rows, "Pin to the taskbar", "Keeps Seramet one click away. Windows may ask you to confirm.", true)
+                : Choice(rows, "Show me how to pin it to the taskbar", "Keeps Seramet one click away. Windows only lets you do this yourself.", true);
             signIn = Choice(rows, "Open when I sign in to Windows", "Good for a till that is always in use.", false);
             location = Choice(rows, "Allow location", "Confirms staff are at the branch when they clock in. If this is off, Seramet asks when it needs it.", false);
 
@@ -274,6 +276,18 @@ namespace Seramet
                     Settings.Log("Page stopped: " + failed.ProcessFailedKind);
                     if (failed.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) page.Reload();
                 };
+                if (pin)
+                {
+                    // After the first page, and outside this event: a dialog opened inside one of the
+                    // engine's events stops the page from loading until it is closed.
+                    EventHandler<CoreWebView2NavigationCompletedEventArgs> loaded = null;
+                    loaded = delegate
+                    {
+                        page.NavigationCompleted -= loaded;
+                        BeginInvoke(new Action(async delegate { await PinToTaskbar(); }));
+                    };
+                    page.NavigationCompleted += loaded;
+                }
                 page.Navigate(address.AbsoluteUri);
                 Settings.Log("Opened with WebView2 " + engine.BrowserVersionString);
             }
@@ -286,9 +300,7 @@ namespace Seramet
                     "Seramet", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 InBrowser(address.AbsoluteUri);
                 Close();
-                return;
             }
-            if (pin) await PinToTaskbar();
         }
 
         bool IsSeramet(string uri)
@@ -339,7 +351,7 @@ namespace Seramet
             Settings.Log("Pin to taskbar: " + result);
             if (result == TaskbarPin.Pinned || result == TaskbarPin.Declined || IsDisposed) return;
             MessageBox.Show(this,
-                "Windows doesn't let Seramet pin itself on this PC. To pin it, right-click the Seramet icon on the taskbar and choose Pin to taskbar.",
+                "To keep Seramet on the taskbar, right-click its icon at the bottom of the screen and choose Pin to taskbar.",
                 "Seramet", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -352,8 +364,9 @@ namespace Seramet
 
     /// <summary>
     /// Windows' own "pin this app?" question (Windows.UI.Shell.TaskbarManager). Only Windows can pin
-    /// an app, only while it is in front, and not every version allows it. Reached by name because
-    /// the compiler that comes with Windows has no reference for it.
+    /// an app, only while it is in front, and most versions allow it only to publishers Microsoft has
+    /// approved (KI-406-WINDOWS-PIN-APPROVAL). Reached by name because the compiler that comes with
+    /// Windows has no reference for it.
     /// </summary>
     static class TaskbarPin
     {
@@ -363,6 +376,24 @@ namespace Seramet
         static Type Find(string name, string assembly)
         {
             return Type.GetType(name + ", " + assembly + ", ContentType=WindowsRuntime", false);
+        }
+
+        /// <summary>Whether Windows lets this app ask at all.</summary>
+        public static bool Available()
+        {
+            try
+            {
+                var type = Find("Windows.UI.Shell.TaskbarManager", "Windows.UI.Shell");
+                var taskbar = type == null ? null : type.GetMethod("GetDefault").Invoke(null, null);
+                if (taskbar == null || !(bool)type.GetProperty("IsSupported").GetValue(taskbar, null) ||
+                    !(bool)type.GetProperty("IsPinningAllowed").GetValue(taskbar, null)) return false;
+                type.GetMethod("IsCurrentAppPinnedAsync").Invoke(taskbar, null);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         public static async Task<string> Request()
