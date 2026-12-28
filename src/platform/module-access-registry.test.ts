@@ -34,6 +34,7 @@ describe("enterprise module access registry", () => {
           file !== "login.tsx" &&
           file !== "staff-login.tsx" &&
           file !== "register.tsx" &&
+          file !== "reset-password.tsx" &&
           !file.startsWith("guest.") &&
           file !== "guest.$restaurant.tsx",
       )

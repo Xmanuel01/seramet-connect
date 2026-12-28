@@ -189,7 +189,7 @@ export async function handleIdentityDeviceApi(request: Request, env: SerametEnv)
       `pin-completion:${actor.tenantId}:${actor.id}`,
       { bucket: "pin-completion", limit: 5, windowSeconds: 15 * 60 },
     );
-    await service.completeTemporaryPin(
+    await service.changeOwnPin(
       token,
       readCookie(request, "seramet_device"),
       parse(completePinSchema, await request.json().catch(() => null)),

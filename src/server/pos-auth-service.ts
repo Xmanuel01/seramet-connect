@@ -1320,7 +1320,8 @@ export class PosIdentityService {
     };
   }
 
-  async completeTemporaryPin(
+  /** Staff change their own PIN: a temporary one they must replace, or any time they choose. */
+  async changeOwnPin(
     token: string,
     deviceCredential: string | undefined,
     input: { currentPin: string; pin: string; pinConfirmation: string },
@@ -1344,16 +1345,10 @@ export class PosIdentityService {
     } else {
       pinLength = (await this.policy(actor.tenantId)).pinLength;
     }
-    if (!actor.credentialChangeRequired)
-      throw operation(
-        "CONFLICT",
-        409,
-        "Sign in again; the temporary credential is no longer pending",
-      );
     validatePin(input.pin, input.pinConfirmation, pinLength);
     const current = await this.db
       .prepare(
-        "SELECT version,algorithm,algorithm_version,iterations,salt_base64,hash_base64 FROM employee_pin_credentials WHERE tenant_id=? AND user_id=? AND must_change=1",
+        "SELECT version,algorithm,algorithm_version,iterations,salt_base64,hash_base64 FROM employee_pin_credentials WHERE tenant_id=? AND user_id=?",
       )
       .bind(actor.tenantId, actor.id)
       .first<{
@@ -1367,7 +1362,7 @@ export class PosIdentityService {
     if (!current || !(await verifyPin(input.currentPin, current)))
       throw operation("PERMISSION_DENIED", 403, "Current PIN could not be verified");
     if (input.currentPin === input.pin)
-      throw operation("VALIDATION_FAILED", 400, "New PIN must differ from the temporary PIN");
+      throw operation("VALIDATION_FAILED", 400, "New PIN must differ from the current PIN");
     const credential = await derivePin(input.pin);
     const stamp = now();
     try {

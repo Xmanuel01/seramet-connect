@@ -207,6 +207,7 @@ function RootComponent() {
       state.location.pathname === "/login" ||
       state.location.pathname === "/staff-login" ||
       state.location.pathname === "/register" ||
+      state.location.pathname === "/reset-password" ||
       state.location.pathname === "/pos-login",
   });
 

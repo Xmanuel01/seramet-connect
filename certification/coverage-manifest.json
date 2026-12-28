@@ -284,6 +284,9 @@
     "src/routes/reservations.tsx": {
       "directBrowser": "NOT_VERIFIED"
     },
+    "src/routes/reset-password.tsx": {
+      "directBrowser": "NOT_VERIFIED"
+    },
     "src/routes/returns.tsx": {
       "directBrowser": "NOT_VERIFIED"
     },
