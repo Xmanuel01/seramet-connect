@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FileSpreadsheet, Printer, RefreshCcw } from "lucide-react";
-import { Btn } from "@/components/app/ui";
+import { FileSpreadsheet, Printer } from "lucide-react";
+import { Btn, InfoTip } from "@/components/app/ui";
 import { useAppContext } from "@/lib/app-context";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { permissions } from "@/platform/permissions";
@@ -83,7 +83,13 @@ export function EndOfDayReport({
     ));
   return (
     <section aria-label="End of day report" className="min-w-0 space-y-4 p-4 text-sm">
-      <h2 className="text-sm font-semibold">End of day report</h2>
+      <div className="flex items-center gap-1">
+        <h2 className="text-sm font-semibold">End of day report</h2>
+        <InfoTip label="About End of day report">
+          Live figures. Sales use the invoice date, payments the transaction date and shifts the
+          opening date.
+        </InfoTip>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="tablist" aria-label="End of day views" className="flex flex-wrap gap-1">
           {reportTabs.map((item) => (
@@ -146,9 +152,10 @@ export function EndOfDayReport({
       >
         {(["from", "to"] as const).map((field) => (
           <label className="grid min-w-0 gap-1 text-xs" key={field}>
-            {field === "from" ? "From" : "To"} date &amp; time
+            {field === "from" ? "From" : "To"}
             <input
               required
+              aria-label={field === "from" ? "From date & time" : "To date & time"}
               type="datetime-local"
               step="1"
               className="w-full min-w-0 rounded-md border bg-background p-2 text-sm"
@@ -160,35 +167,39 @@ export function EndOfDayReport({
             />
           </label>
         ))}
-        <Btn type="submit" variant="primary" disabled={!valid || query.isFetching}>
-          <RefreshCcw className="size-4" />
-          {dirty ? "Apply" : "Refresh report"}
-        </Btn>
-        <Btn
-          onClick={() => {
-            setDraft(hours);
-            setPeriod(hours);
-            setError("");
-          }}
-        >
-          Full business day
-        </Btn>
+        {dirty && (
+          <Btn type="submit" variant="primary" disabled={!valid || query.isFetching}>
+            Apply
+          </Btn>
+        )}
+        {(draft.from !== hours.from || draft.to !== hours.to || dirty) && (
+          <Btn
+            onClick={() => {
+              setDraft(hours);
+              setPeriod(hours);
+              setError("");
+            }}
+          >
+            Full day
+          </Btn>
+        )}
       </form>
       {!valid ? (
         <p role="alert">Select a valid range of up to 31 days.</p>
       ) : dirty ? (
-        <p role="status">Apply the new range to view the report.</p>
+        <p role="status">Apply the new times to see the report.</p>
       ) : query.isPaused ? (
         <p role="status">Offline. Reconnect to load the report.</p>
       ) : query.isFetching ? (
         <p role="status">Loading report...</p>
       ) : query.isError ? (
-        <p role="alert">Report unavailable. Check your access and refresh the report.</p>
+        <p role="alert">Report unavailable. Refresh the page.</p>
       ) : null}
       {error && <p role="alert">{error}</p>}
       {report && (
         <div ref={content} role="tabpanel" aria-label={tab} className="min-w-0 space-y-4">
-          <div>
+          {/* Hidden on screen, where the page already says it. The print copy has no app styles. */}
+          <div className="sr-only">
             <h3 className="font-semibold">
               End of day: {tab} · {report.branch}
             </h3>
@@ -199,10 +210,13 @@ export function EndOfDayReport({
             <p className="mt-1 text-xs text-muted-foreground">
               Live report. Sales use invoice date, payments use transaction date and shifts use
               opening date.
-              {!report.businessDate &&
-                " Provider reconciliation is shown for full business days only."}
             </p>
           </div>
+          {!report.businessDate && (
+            <p className="text-xs text-muted-foreground">
+              Provider reconciliation is shown for full days only.
+            </p>
+          )}
           {report.sections[tab].map((section) => (
             <div key={section.title} className="min-w-0">
               <h4 className="border-b py-2 font-semibold">{section.title}</h4>

@@ -43,7 +43,7 @@ export function MpesaDaySummaryView({
       </div>
       {Boolean(summary.pendingPrompts?.length) && (
         <div className="text-[13px]">
-          <h5 className="font-semibold">Unresolved STK prompts (not counted as received)</h5>
+          <h5 className="font-semibold">Pending prompts (not counted)</h5>
           {summary.pendingPrompts?.map((row) => (
             <p key={row.intentId}>
               {row.invoiceId ?? row.intentId} · {money(row.amountMinor)}:{" "}
