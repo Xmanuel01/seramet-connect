@@ -282,21 +282,26 @@ step(
 );
 powershell("Stop-Process -Name Seramet -Force; Start-Sleep -Seconds 2");
 // Opened again the way a person does, with a way for this test to look inside the page.
-const openApp = () =>
-  spawn(app, [], {
-    detached: true,
-    stdio: "ignore",
-    env: {
-      ...process.env,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        "--remote-debugging-port=9333 --remote-allow-origins=*",
-    },
-  }).unref();
+// The runner is an administrator, and the engine then takes such settings only from here.
+const enginePolicy =
+  "HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
+powershell(
+  `New-Item -Path '${enginePolicy}' -Force | Out-Null; Set-ItemProperty -Path '${enginePolicy}' -Name 'Seramet.exe' -Value '--remote-debugging-port=9333 --remote-allow-origins=*'`,
+);
+const openApp = () => spawn(app, [], { detached: true, stdio: "ignore" }).unref();
 openApp();
 step("Open Seramet can be pressed", lookAtApp("first-start-again.png", "Open Seramet").pressed);
 const liveAddress = JSON.parse(readFileSync(config, "utf8")).allowedOrigins[0];
 const page = await pageInApp(liveAddress);
 const opened = lookAtApp("app.png");
+if (!page)
+  console.log(
+    powershell(
+      "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Select-Object -First 1 -ExpandProperty CommandLine; Get-NetTCPConnection -LocalPort 9333 -ErrorAction SilentlyContinue | Format-List LocalAddress,State; exit 0",
+    ),
+    await fetch("http://127.0.0.1:9333/json/list").then((r) => r.text(), String),
+  );
+console.log(`In the window: ${opened.names.slice(0, 40).join(" | ")}`);
 const appLog = join(process.env.LOCALAPPDATA, "Seramet", "App", "app.log");
 console.log(`----- ${appLog}\n${existsSync(appLog) ? readFileSync(appLog, "utf8") : "missing"}`);
 step(
@@ -314,6 +319,7 @@ step("Windows was asked to pin it", /Pin to taskbar: /.test(readFileSync(appLog,
 openApp();
 await sleep(3_000);
 step("opening it again uses the same window", appsOpen() === 1, String(appsOpen()));
+powershell(`Remove-Item -Path '${enginePolicy}' -Recurse -Force`);
 result = run(setup, ["/S"]);
 step(
   "an upgrade closes the open app and replaces it",
