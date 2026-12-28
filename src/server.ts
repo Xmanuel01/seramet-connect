@@ -7,6 +7,10 @@ import type { SerametEnv } from "./lib/seramet-auth";
 import type { DurableQueueBatch } from "./server/environment";
 import { isPublicDevelopmentRequest, resolveRuntimeConfiguration } from "./server/environment";
 import { cloudflareBindings } from "./server/cloudflare-bindings";
+import {
+  resolveWindowsRuntimeDownloadUrl,
+  windowsRuntimeDownloadPath,
+} from "./lib/windows-runtime-download";
 import { applyDefaultCachePolicy } from "./server/cache-policy";
 import { resolveEnvironmentFromBindings } from "./server/runtime-env-resolver";
 import {
@@ -85,6 +89,20 @@ export default {
             { buildId: /^[a-f0-9]{40}$/.test(buildId) ? buildId : null },
             { headers: { "cache-control": "private, no-store" } },
           ),
+          resolvedEnvironment,
+          false,
+        );
+      }
+
+      if (pathname === windowsRuntimeDownloadPath && ["GET", "HEAD"].includes(request.method)) {
+        return secureResponse(
+          new Response(null, {
+            status: 302,
+            headers: {
+              location: await resolveWindowsRuntimeDownloadUrl(),
+              "cache-control": "private, no-store",
+            },
+          }),
           resolvedEnvironment,
           false,
         );

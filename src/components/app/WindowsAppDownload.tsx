@@ -19,7 +19,7 @@ import {
   type LocalApp,
   type SetupStep,
 } from "@/lib/branch-pc-setup";
-import { windowsRuntimeDownloadUrl, windowsRuntimeVersion } from "@/lib/windows-runtime-download";
+import { windowsRuntimeDownloadPath, windowsRuntimeVersion } from "@/lib/windows-runtime-download";
 
 const stepLabels: Record<string, string> = {
   ENROLLED: "Connected to this branch",
@@ -86,7 +86,7 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
             browser's sign-in.
           </p>
           <a
-            href={windowsRuntimeDownloadUrl}
+            href={windowsRuntimeDownloadPath}
             className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border px-3 text-sm font-semibold hover:bg-secondary"
           >
             <Download className="h-4 w-4" /> Download for Windows
