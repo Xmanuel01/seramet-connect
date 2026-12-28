@@ -131,6 +131,9 @@ function LoginPage() {
               maxLength={200}
             />
           </label>
+          <Link to="/reset-password" className="inline-block text-sm font-semibold text-primary">
+            Forgot password?
+          </Link>
           {message && (
             <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
               {message}

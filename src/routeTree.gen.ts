@@ -93,6 +93,7 @@ import { Route as RegisterRouteImport } from './routes/register'
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as RequisitionsRouteImport } from './routes/requisitions'
 import { Route as ReservationsRouteImport } from './routes/reservations'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as ReturnsRouteImport } from './routes/returns'
 import { Route as RidersRouteImport } from './routes/riders'
 import { Route as ScheduleRouteImport } from './routes/schedule'
@@ -549,6 +550,11 @@ const ReservationsRoute = ReservationsRouteImport.update({
   path: '/reservations',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ReturnsRoute = ReturnsRouteImport.update({
   id: '/returns',
   path: '/returns',
@@ -812,6 +818,7 @@ export interface FileRoutesByFullPath {
   '/reports': typeof ReportsRoute
   '/requisitions': typeof RequisitionsRoute
   '/reservations': typeof ReservationsRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/returns': typeof ReturnsRoute
   '/riders': typeof RidersRoute
   '/schedule': typeof ScheduleRoute
@@ -933,6 +940,7 @@ export interface FileRoutesByTo {
   '/reports': typeof ReportsRoute
   '/requisitions': typeof RequisitionsRoute
   '/reservations': typeof ReservationsRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/returns': typeof ReturnsRoute
   '/riders': typeof RidersRoute
   '/schedule': typeof ScheduleRoute
@@ -1054,6 +1062,7 @@ export interface FileRoutesById {
   '/reports': typeof ReportsRoute
   '/requisitions': typeof RequisitionsRoute
   '/reservations': typeof ReservationsRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/returns': typeof ReturnsRoute
   '/riders': typeof RidersRoute
   '/schedule': typeof ScheduleRoute
@@ -1177,6 +1186,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/requisitions'
     | '/reservations'
+    | '/reset-password'
     | '/returns'
     | '/riders'
     | '/schedule'
@@ -1298,6 +1308,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/requisitions'
     | '/reservations'
+    | '/reset-password'
     | '/returns'
     | '/riders'
     | '/schedule'
@@ -1418,6 +1429,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/requisitions'
     | '/reservations'
+    | '/reset-password'
     | '/returns'
     | '/riders'
     | '/schedule'
@@ -1540,6 +1552,7 @@ export interface RootRouteChildren {
   ReportsRoute: typeof ReportsRoute
   RequisitionsRoute: typeof RequisitionsRoute
   ReservationsRoute: typeof ReservationsRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   ReturnsRoute: typeof ReturnsRoute
   RidersRoute: typeof RidersRoute
   ScheduleRoute: typeof ScheduleRoute
@@ -2161,6 +2174,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ReservationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/returns': {
       id: '/returns'
       path: '/returns'
@@ -2516,6 +2536,7 @@ const rootRouteChildren: RootRouteChildren = {
   ReportsRoute: ReportsRoute,
   RequisitionsRoute: RequisitionsRoute,
   ReservationsRoute: ReservationsRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   ReturnsRoute: ReturnsRoute,
   RidersRoute: RidersRoute,
   ScheduleRoute: ScheduleRoute,

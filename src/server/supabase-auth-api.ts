@@ -1,3 +1,4 @@
+import { decodeJwt } from "jose";
 import { z } from "zod";
 import type { SerametEnv } from "@/lib/seramet-auth";
 import { DatabaseRateLimiter } from "@/server/rate-limit";
@@ -12,6 +13,15 @@ const credentialsSchema = z
   .object({ email: z.string().trim().email().max(254), password: z.string().min(10).max(200) })
   .strict();
 const signupSchema = credentialsSchema.extend({ name: z.string().trim().min(2).max(100) }).strict();
+
+const newPasswordSchema = z.string().min(10).max(200);
+const changePasswordSchema = z
+  .object({ currentPassword: z.string().min(1).max(200), newPassword: newPasswordSchema })
+  .strict();
+const forgotPasswordSchema = z.object({ email: z.string().trim().email().max(254) }).strict();
+const resetPasswordSchema = z
+  .object({ token: z.string().min(1).max(8192), newPassword: newPasswordSchema })
+  .strict();
 
 type SupabaseSessionPayload = {
   access_token?: string;
@@ -167,6 +177,85 @@ export async function handleSupabaseAuthApi(
     );
   }
 
+  if (url.pathname === "/api/seramet/public/auth/change-password" && request.method === "POST") {
+    const body = parse(changePasswordSchema, await request.json().catch(() => null));
+    const accessToken = readCookie(request, "seramet_access");
+    const identity = accessToken
+      ? await verifyExternalIdentity(accessToken, env).catch(() => undefined)
+      : undefined;
+    if (!identity?.email)
+      throw new ServerOperationError("AUTHENTICATION_REQUIRED", 401, "Sign in again to continue");
+    if (body.newPassword === body.currentPassword)
+      throw new ServerOperationError("VALIDATION_FAILED", 400, samePassword);
+    if (database) await throttleAccount(env, "password-change", identity.subject, 5, 15 * 60);
+    // Signing in with the current password proves who is asking, not just who left a till open.
+    // A wrong one answers 400: 401 is kept for a browser whose own session has ended.
+    const session = await supabaseRequest<SupabaseSessionPayload>(
+      env,
+      "/auth/v1/token?grant_type=password",
+      { email: identity.email, password: body.currentPassword },
+    ).catch((error: unknown) => {
+      if (error instanceof ServerOperationError && error.status === 401) return undefined;
+      throw error;
+    });
+    if (!session?.access_token || !session.refresh_token || session.user?.id !== identity.subject)
+      throw new ServerOperationError(
+        "VALIDATION_FAILED",
+        400,
+        "Your current password is incorrect",
+      );
+    try {
+      await setPassword(env, session.access_token, body.newPassword);
+    } catch (error) {
+      // The person keeps the session they had; the one opened for the check is not left behind.
+      await supabaseRequest(env, "/auth/v1/logout?scope=local", undefined, session.access_token)
+        // The password was not changed, which is what the person needs to hear.
+        .catch(() => undefined);
+      throw error;
+    }
+    const current = await verifyExternalIdentity(session.access_token, env).catch(() => undefined);
+    const signedOutElsewhere = await endAccountSessions(
+      env,
+      session.access_token,
+      identity.subject,
+      current?.sessionId,
+    );
+    return Response.json(
+      { ok: true, signedOutElsewhere },
+      { headers: sessionCookies(session, env) },
+    );
+  }
+
+  if (url.pathname === "/api/seramet/public/auth/forgot-password" && request.method === "POST") {
+    const body = parse(forgotPasswordSchema, await request.json().catch(() => null));
+    if (database) await throttle(env, request, "password-reset-request", 5, 60 * 60);
+    const redirect = `${trustedOrigin(request, env)}/reset-password`;
+    try {
+      await supabaseRequest(env, `/auth/v1/recover?redirect_to=${encodeURIComponent(redirect)}`, {
+        email: body.email,
+      });
+    } catch (error) {
+      // Never say whether an address has an account; only an outage is reported.
+      if (error instanceof ServerOperationError && error.status >= 500) throw error;
+    }
+    return Response.json({ ok: true }, { status: 202, headers: { "cache-control": "no-store" } });
+  }
+
+  if (url.pathname === "/api/seramet/public/auth/reset-password" && request.method === "POST") {
+    const body = parse(resetPasswordSchema, await request.json().catch(() => null));
+    if (database) await throttle(env, request, "password-reset", 10, 15 * 60);
+    const identity = await verifyExternalIdentity(body.token, env).catch(() => undefined);
+    if (!identity || !openedByEmailLink(body.token))
+      throw new ServerOperationError(
+        "AUTHENTICATION_REQUIRED",
+        401,
+        "This link has expired or was already used. Ask for a new one.",
+      );
+    await setPassword(env, body.token, body.newPassword);
+    await endAccountSessions(env, body.token, identity.subject);
+    return Response.json({ ok: true }, { headers: clearSessionCookies(env) });
+  }
+
   if (url.pathname === "/api/seramet/public/auth/logout" && request.method === "POST") {
     const accessToken = readCookie(request, "seramet_access");
     if (accessToken) {
@@ -252,12 +341,68 @@ export async function handleSupabaseAuthApi(
   return new Response(null, { status: 404 });
 }
 
+const samePassword = "Choose a password you are not already using";
+
+async function setPassword(env: SerametEnv, accessToken: string, password: string) {
+  const refusals: Record<string, string> = {
+    same_password: samePassword,
+    weak_password: "That password is too easy to guess. Choose a longer or less common one.",
+  };
+  await supabaseRequest(env, "/auth/v1/user", { password }, accessToken, "Password not changed", {
+    method: "PUT",
+    refusals,
+  });
+}
+
+/**
+ * Ends the account's other sessions, here and at the identity provider, after its password
+ * changed. The password is already changed, so a failure is reported rather than thrown.
+ */
+async function endAccountSessions(
+  env: SerametEnv,
+  accessToken: string,
+  subject: string,
+  keepSessionId?: string,
+) {
+  const scope = keepSessionId ? "others" : "global";
+  const ended = await Promise.allSettled([
+    supabaseRequest(env, `/auth/v1/logout?scope=${scope}`, undefined, accessToken),
+    env.SERAMET_DB?.prepare(
+      `UPDATE auth_sessions SET revoked_at=?
+       WHERE revoked_at IS NULL AND id LIKE 'supabase:%' AND id<>?
+         AND EXISTS (SELECT 1 FROM identity_accounts i
+                     WHERE i.tenant_id=auth_sessions.tenant_id AND i.user_id=auth_sessions.user_id
+                       AND i.provider='supabase' AND i.subject=?)`,
+    )
+      .bind(new Date().toISOString(), keepSessionId ?? "", subject)
+      .run(),
+  ]);
+  return ended.every((result) => result.status === "fulfilled");
+}
+
+/**
+ * True for a verified token that came from an emailed link within the last hour. A token from an
+ * ordinary password sign-in must go through change-password, which asks for the current password.
+ */
+function openedByEmailLink(token: string) {
+  const methods = decodeJwt(token)["amr"];
+  if (!Array.isArray(methods)) return false;
+  const cutoff = Date.now() / 1000 - 60 * 60;
+  return methods.some(
+    (entry: { method?: unknown; timestamp?: unknown }) =>
+      (entry?.method === "otp" || entry?.method === "recovery") &&
+      typeof entry.timestamp === "number" &&
+      entry.timestamp >= cutoff,
+  );
+}
+
 async function supabaseRequest<T = Record<string, unknown>>(
   env: SerametEnv,
   path: string,
   body?: unknown,
   bearer?: string,
   publicError = "Identity provider request failed",
+  options: { method?: "POST" | "PUT"; refusals?: Record<string, string> } = {},
 ) {
   const baseUrl = normalizedSupabaseUrl(env.SERAMET_SUPABASE_URL);
   const apiKey = env.SERAMET_SUPABASE_PUBLISHABLE_KEY?.trim();
@@ -272,7 +417,7 @@ async function supabaseRequest<T = Record<string, unknown>>(
   const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
     const response = await fetch(`${baseUrl}${path}`, {
-      method: "POST",
+      method: options.method ?? "POST",
       headers: {
         apikey: apiKey,
         "content-type": "application/json",
@@ -288,7 +433,14 @@ async function supabaseRequest<T = Record<string, unknown>>(
         "Sign-in service is temporarily unavailable. Please try again.",
       );
     }
-    if (!response.ok) throw new ServerOperationError("AUTHENTICATION_REQUIRED", 401, publicError);
+    if (!response.ok) {
+      const refusal = options.refusals
+        ? ((await response.json().catch(() => ({}))) as { error_code?: string })
+        : {};
+      const message = options.refusals?.[refusal.error_code ?? ""];
+      if (message) throw new ServerOperationError("VALIDATION_FAILED", 400, message);
+      throw new ServerOperationError("AUTHENTICATION_REQUIRED", 401, publicError);
+    }
     return (await response.json().catch(() => ({}))) as T;
   } catch (error) {
     if (error instanceof ServerOperationError) throw error;
@@ -300,6 +452,21 @@ async function supabaseRequest<T = Record<string, unknown>>(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function throttleAccount(
+  env: SerametEnv,
+  action: string,
+  subject: string,
+  limit: number,
+  windowSeconds: number,
+) {
+  const scope = await sha256(`${action}:${subject}`);
+  await new DatabaseRateLimiter(env.SERAMET_DB!).consume(`public-auth:${scope}`, {
+    bucket: action,
+    limit,
+    windowSeconds,
+  });
 }
 
 async function throttle(

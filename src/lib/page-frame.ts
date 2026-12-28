@@ -9,6 +9,7 @@ export function isOutsideApp(pathname: string) {
     pathname === "/login" ||
     pathname === "/staff-login" ||
     pathname === "/register" ||
+    pathname === "/reset-password" ||
     pathname === "/pos-login"
   );
 }

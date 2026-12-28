@@ -220,7 +220,7 @@ describe.sequential("staff sign-in on any device", () => {
     });
     const setup = await service.loginEmployee(undefined, "CASH-01", "602947");
     expect(setup.mustChangePin).toBe(true);
-    await service.completeTemporaryPin(setup.token, undefined, {
+    await service.changeOwnPin(setup.token, undefined, {
       currentPin: "602947",
       pin: "830275",
       pinConfirmation: "830275",
@@ -228,6 +228,22 @@ describe.sequential("staff sign-in on any device", () => {
     await expect(service.authenticatePosSession(setup.token)).rejects.toThrow(/revoked/i);
     const fresh = await service.loginEmployee(undefined, "CASH-01", "830275");
     expect(fresh.mustChangePin).toBe(false);
+  }, 30_000);
+
+  it("lets a staff member change their own PIN at any time, with the current one", async () => {
+    const { owner, roleId } = await business("one");
+    const service = new PosIdentityService(db);
+    await service.createEmployee(owner, employeeInput(roleId, owner.branchId));
+    const session = await service.loginEmployee(undefined, "CASH-01", "602947");
+    expect(session.mustChangePin).toBe(false);
+    const change = (currentPin: string, pin: string) =>
+      service.changeOwnPin(session.token, undefined, { currentPin, pin, pinConfirmation: pin });
+    await expect(change("111222", "830275")).rejects.toThrow(/Current PIN/);
+    await expect(change("602947", "602947")).rejects.toThrow(/must differ/);
+    await change("602947", "830275");
+    await expect(service.authenticatePosSession(session.token)).rejects.toThrow(/revoked/i);
+    await expect(service.loginEmployee(undefined, "CASH-01", "602947")).rejects.toThrow();
+    expect((await service.loginEmployee(undefined, "CASH-01", "830275")).mustChangePin).toBe(false);
   }, 30_000);
 });
 

@@ -78,7 +78,14 @@ export async function authStatus(): Promise<AuthStatus> {
 }
 
 export async function authMutation(
-  action: "login" | "signup" | "logout" | "refresh",
+  action:
+    | "login"
+    | "signup"
+    | "logout"
+    | "refresh"
+    | "change-password"
+    | "forgot-password"
+    | "reset-password",
   body?: unknown,
 ) {
   const response = await fetch(`/api/seramet/public/auth/${action}`, {
@@ -92,9 +99,38 @@ export async function authMutation(
     message?: string;
     authenticated?: boolean;
     verificationRequired?: boolean;
+    signedOutElsewhere?: boolean;
   };
   if (!response.ok) throw new Error(payload.message ?? "The request could not be completed");
   return payload;
+}
+
+/** How the person in this browser signed in: an account with a password, or a staff PIN. */
+export async function signInKind(): Promise<"PASSWORD" | "PIN"> {
+  if ((await authStatus()).authenticated) return "PASSWORD";
+  // The account's access cookie lasts an hour; the browser may still hold what renews it.
+  const renewed = await fetch("/api/seramet/public/auth/refresh", {
+    method: "POST",
+    credentials: "same-origin",
+  });
+  if (renewed.ok) return "PASSWORD";
+  if (renewed.status === 401) return "PIN";
+  throw new Error("Couldn't check how you signed in. Try again.");
+}
+
+export async function changeOwnPin(input: {
+  currentPin: string;
+  pin: string;
+  pinConfirmation: string;
+}) {
+  const response = await fetch("/api/seramet/public/employee/change-pin", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const payload = (await response.json().catch(() => ({}))) as { message?: string };
+  if (!response.ok) throw new Error(payload.message ?? "Your PIN was not changed. Try again.");
 }
 
 export async function enterRestaurant(restaurant: string | AuthRestaurant, path?: string) {
