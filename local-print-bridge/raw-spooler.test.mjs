@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRawSpooler } from "./raw-spooler.mjs";
@@ -116,22 +116,25 @@ test(
   { skip: process.platform !== "win32" || process.env.CI !== "true" },
   async (t) => {
     const directory = mkdtempSync(join(tmpdir(), "seramet-spool-"));
-    const port = join(directory, "paper.prn");
     const name = "Seramet CI's printer";
     const quoted = (value) => `'${value.replace(/'/g, "''")}'`;
     const powershell = (script) =>
       execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
         stdio: "pipe",
       });
+    // Paused, so each job stays in the spooler exactly as it was handed over.
     powershell(
       `$ErrorActionPreference='Stop'; Start-Service Spooler; Add-PrinterDriver -Name 'Generic / Text Only'; ` +
-        `Add-PrinterPort -Name ${quoted(port)}; ` +
-        `Add-Printer -Name ${quoted(name)} -DriverName 'Generic / Text Only' -PortName ${quoted(port)}`,
+        `Add-Printer -Name ${quoted(name)} -DriverName 'Generic / Text Only' -PortName 'LPT1:'; ` +
+        `$printer = Get-CimInstance Win32_Printer | Where-Object Name -eq ${quoted(name)}; ` +
+        `if ((Invoke-CimMethod -InputObject $printer -MethodName Pause).ReturnValue -ne 0) { throw 'Not paused' }`,
     );
     const spooler = createRawSpooler();
     t.after(() => {
       spooler.close();
-      powershell(`Remove-Printer -Name ${quoted(name)}`);
+      powershell(
+        `Get-PrintJob -PrinterName ${quoted(name)} | Remove-PrintJob; Remove-Printer -Name ${quoted(name)}`,
+      );
       rmSync(directory, { recursive: true, force: true });
     });
     const printer = { transport: "WINDOWS", osPrinterName: name };
@@ -155,16 +158,11 @@ test(
     for (let n = 0; n < 5; n += 1) after.push(await time(() => spooler.send(file, printer)));
     console.log(`Spool times in ms: per slip ${before}; helper first ${first}, then ${after}`);
     assert.ok(Math.max(...after) < Math.min(...before));
-    let paper = Buffer.alloc(0);
-    for (let wait = 0; wait < 50 && !paper.equals(slip); wait += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      try {
-        paper = readFileSync(port);
-      } catch {
-        // Not written yet.
-      }
-    }
-    assert.deepEqual(paper, slip);
+    // Three one-shot slips and six through the helper: each queued once, byte for byte.
+    const queue = join(process.env.SystemRoot, "System32", "spool", "PRINTERS");
+    const queued = readdirSync(queue).filter((entry) => /\.SPL$/i.test(entry));
+    assert.equal(queued.length, 9);
+    for (const entry of queued) assert.deepEqual(readFileSync(join(queue, entry)), slip);
     const missing = await spooler.send(file, { transport: "WINDOWS", osPrinterName: "No printer" });
     assert.equal(missing.stage, "NOT_SENT");
   },
