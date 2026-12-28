@@ -11,6 +11,10 @@ Accelerated local workflow tests, not an elapsed 14-hour load run. The browser c
 - Commands: `npx vitest run --maxWorkers=1 src/server/full-day-of-sales.test.ts src/server/end-of-day.test.ts`.
 - Accounting: `npx vitest run --maxWorkers=1 src/finance/full-day-simulation.test.ts`.
 
+## 1,000 orders, 2026-12-28 ([#445](https://github.com/Xmanuel01/seramet-connect/pull/445))
+
+`SERAMET_SIMULATION_ORDERS=1000 npx vitest run --maxWorkers=1 src/server/full-day-simulation.test.ts` (over an hour for both engines). Synthetic, in memory. Passed on SQLite and PostgreSQL with identical figures: 1,000 orders in one day (101 app orders, 31 cancelled, 16 item voids), two cashiers, KES 2,089,250 invoiced including KES 288,172.38 VAT, KES 794,150 cash, 916,250 M-Pesa, 250,400 card, 128,450 owed by the app, 1,350 refunded, variance zero. A sale after the close was refused. Command times: TD-445-COMMAND-TIME-GROWS.
+
 ## Report interpretation
 
 Sales per payment method lists enabled branch methods in configuration order, including zero activity, plus historical methods used in the period. Transactions count payment events, not receipts: split tenders count separately and one provider payment allocated to two invoices counts once. Credit charges are sales, not money received. A marketplace receivable or unallocated amount alone is not a payment. Drawer-only movements have no tender ID and are labelled separately.
@@ -23,12 +27,12 @@ Supplier payouts and petty cash are money out. A safe drop is an internal transf
 
 On 2026-12-21 the fresh browser journey passed in 3.1 minutes (base `ead91c7f` plus the low-memory settings, separate station, recall and ticket test corrections in this PR). Restaurant: Journey Grill mxwy5azr, Westlands. Owner registration and confirmation, onboarding, staff PIN sign-in, till and kitchen enrollment, two tables, bar station via owner KDS, chef preparation, local print bridge, conflict recovery, billing, payment, supervisor count and sign-off, Excel and closing PDF downloads all exercised. The separate **Bar page** was not used to complete service; see KI-382-bar. During supervisor close, management.view denials were logged; see KI-382-readiness. Neither issue is closed.
 
-| Browser order | Tender (simulated) | KES including VAT | Included VAT |
-| --- | --- | ---: | ---: |
-| Takeaway | Cash | 1,700 | 234.48 |
-| Dine-in | M-Pesa, manually recorded | 900 | 124.14 |
-| Own delivery | Card | 2,400 | 331.03 |
-| Total | Three receipts | 5,000 | 689.65 |
+| Browser order | Tender (simulated)        | KES including VAT | Included VAT |
+| ------------- | ------------------------- | ----------------: | -----------: |
+| Takeaway      | Cash                      |             1,700 |       234.48 |
+| Dine-in       | M-Pesa, manually recorded |               900 |       124.14 |
+| Own delivery  | Card                      |             2,400 |       331.03 |
+| Total         | Three receipts            |             5,000 |       689.65 |
 
 Read the saved SQLite close after the browser exited: business date 2026-12-21, day and drawer CLOSED, collected 500,000 minor units, tax 68,965 minor units, expected and counted 670,000 minor units each, variance zero. Opening float KES 5,000 plus cash KES 1,700. The workbook contained four sheets; Summary showed 9 items, mains 3,600, drinks 700, sides 700, no returns, KES 5,000 gross/net and receipts, and KES 900 matched M-Pesa. Tax is from the stored close, not an additional workbook charge. No STK prompt, marketplace sale, or actual settlement with a provider occurred. Screen captures and the original PDF and workbook are in the local ignored evidence directory; do not publish account data or device credentials.
 

@@ -209,3 +209,12 @@ projection, no double count and working-set efficiency in PostgreSQL.
 - **Why not fixed in #402:** audit events are synced records (`state:auditEvents`). A branch hub and cloud replay must produce identical records, or the cloud holds the command as `BUSINESS_DIVERGENCE`. Stamping the actor's role is safe only once both sides derive the same label.
 - **Next:** derive one role label deterministically, for example by ordered role id or a primary role on the user, in all three places. Then stamp `actor.role` on events created in `applyServerMutation`.
 - **Acceptance:** an order created by a "Shift lead" records "Shift lead". Hub and cloud replay of the same command give identical audit records in the hybrid replay tests.
+
+## TD-445-COMMAND-TIME-GROWS: Every till command gets slower as records build up
+
+- 2026-12-28, medium, **open**, [#445](https://github.com/Xmanuel01/seramet-connect/pull/445). Module: transactions. Base `7e876157`. Owner: transactions.
+- **Measured** (`src/server/full-day-simulation.test.ts`, one two-core machine with other work running, in-memory databases, so compare the ratio and not the times): median command 43 ms over 168 orders and 208 ms over 1,000 on SQLite; 331 ms over 1,000 on PostgreSQL. The slowest was 1.2 s. Closing took 0.8 s and the day report 0.02 s. The state reached 12.3 MB.
+- **Cause (read in the source):** `commitMutation` (`src/server/database/authoritative-transaction-repository.ts:465`) rebuilds the tenant's whole state for every command, and that read has no date limit. Reads for screens already use the smaller working set.
+- **Impact:** hypothesis, not measured in production: the same growth comes from many ordinary days as from one busy one, because old days are read too.
+- **Next:** measure live command times and row counts per restaurant, read-only, then let commands read the working set plus the records they touch.
+- **Acceptance:** the median at 1,000 orders stays within twice the median at 168, with every closing figure still matching.
