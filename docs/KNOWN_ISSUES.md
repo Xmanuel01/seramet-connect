@@ -43,6 +43,15 @@
 - Still true: the closing snapshot's Collections counts till bills only, so it can be lower than the report's money in.
 - Evidence: `src/server/end-of-day.test.ts`.
 
+## KI-435-SLOW-PRINTING: Slips take five to eight seconds to print
+
+- 2026-12-28, P1, partly fixed in the implementing PR, not released. Owner: printing. Found on `main` at `f1ba00e5`.
+- Observed (owner, Ngong). Audit times for one kitchen ticket (13:00 UTC): order saved to ticket claimed 1.7 s, claimed to print approved 1.9 s, approved to released by the bridge 2.7 s, released to settled 1.2 s. Approved to released since 20 Dec: median 2.4 s and longest 7.0 s at Ngong (7 slips), median 0.9 s at the other branch (50 slips).
+- Causes in code: the bridge opened a new secure connection for each release (`local-print-bridge/server.mjs`); it started PowerShell and compiled its spooler helper for each slip (`transports.mjs`); release and approval ran their database steps one after another, with a three-query transaction around single inserts (`src/server/printing-api.ts`); the till checked for the result every 250 ms. That the new connection is most of Ngong's 2.7 s is a hypothesis: the branch's line was not measured.
+- Fix (Print Bridge 3.11.0, each till PC must update): one connection kept open and opened ahead of the print, one spooler helper kept running, database reads together and single inserts. A slip given to the helper without an answer is still reported as uncertain and never sent again.
+- Open: a kitchen ticket still needs three trips to Seramet after the order is saved (claim, approve, release). Next: let the approval claim the ticket itself. Owner decision: whether a lost reply may leave a ticket held for review for five minutes, as a lost claim reply does today.
+- Evidence: `raw-spooler.test.mjs`, `reserve-client.test.mjs`, `printing-api.test.ts`. Acceptance: at Ngong on 3.11.0, approved to released is under 1 s for most slips, and no slip prints twice.
+
 ## KI-413-RECEIPT-LOGO-EDGES: Receipt logo prints faint between two vertical lines
 
 - 2026-12-25, P2, fixed in [PR #413](https://github.com/Xmanuel01/seramet-connect/pull/413) (`4a9fb9e2`), not released; physical print at Westlands pending. Owner: printing.
