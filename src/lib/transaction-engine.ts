@@ -1010,10 +1010,17 @@ function legacyBranchId(name: string) {
 function normalizeScopedRecord<T extends { tenantId?: string; branchId?: string; branch: string }>(
   record: T,
   fallbackTenantId: string,
+  scopes: Map<string, ReturnType<typeof resolveScope>>,
 ): T {
   const tenantId = record.tenantId ?? fallbackTenantId;
   try {
-    const scope = resolveScope(record.branchId ?? record.branch, tenantId);
+    // Records share a handful of branches; each is looked up once per call, not per record.
+    const key = JSON.stringify([tenantId, record.branchId ?? record.branch]);
+    let scope = scopes.get(key);
+    if (!scope) {
+      scope = resolveScope(record.branchId ?? record.branch, tenantId);
+      scopes.set(key, scope);
+    }
     return { ...record, ...scope };
   } catch {
     const name = record.branch.trim();
@@ -1044,8 +1051,9 @@ export function normalizeTransactionState(state: TransactionState): TransactionS
     ? clone(state.attendanceRecords)
     : [];
 
+  const scopes = new Map<string, ReturnType<typeof resolveScope>>();
   const scoped = <T extends { tenantId?: string; branchId?: string; branch: string }>(rows: T[]) =>
-    rows.map((record) => normalizeScopedRecord(record, tenantId));
+    rows.map((record) => normalizeScopedRecord(record, tenantId, scopes));
 
   return {
     ...state,
@@ -1075,7 +1083,11 @@ export function normalizeTransactionState(state: TransactionState): TransactionS
       : []
     ).map((record) =>
       record.branch
-        ? normalizeScopedRecord(record as ExternalTransaction & { branch: string }, tenantId)
+        ? normalizeScopedRecord(
+            record as ExternalTransaction & { branch: string },
+            tenantId,
+            scopes,
+          )
         : { ...record, tenantId },
     ),
     reconciliationMatches: (Array.isArray(state.reconciliationMatches)

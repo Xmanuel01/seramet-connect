@@ -3,6 +3,7 @@ import { authenticateSerametRequest, type SerametEnv, type ServerActor } from "@
 import { permissions } from "@/platform/permissions";
 import { HYBRID_POLICY_KEY } from "@/hybrid/rollout-contract";
 import { sha256Hex } from "@/hybrid/domain-events";
+import { commandRecordsCheck } from "@/server/database/command-records";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import type { D1Database } from "@/server/database/d1";
 import {
@@ -362,7 +363,14 @@ describe.sequential("hybrid Phase 2 cloud event and sync foundation", () => {
           return db.prepare(query);
         },
       };
-      await commitOrder(new D1AuthoritativeTransactionRepository(counting), key);
+      // The tests' own second run of each command reads the database too; count only the app's.
+      const verify = commandRecordsCheck.verify;
+      delete commandRecordsCheck.verify;
+      try {
+        await commitOrder(new D1AuthoritativeTransactionRepository(counting), key);
+      } finally {
+        if (verify) commandRecordsCheck.verify = verify;
+      }
       return prepared;
     };
     // Warm the same code path once so both measured commits update an existing order set.
