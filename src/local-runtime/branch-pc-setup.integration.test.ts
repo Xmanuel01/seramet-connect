@@ -14,6 +14,7 @@ import { setConfigurationRepositoryForTests } from "@/platform/repositories/conf
 import { authenticateSerametRequest } from "@/lib/seramet-auth";
 import { handleBranchActivationApi } from "@/server/branch-activation-api";
 import { handleHybridRolloutApi } from "@/server/hybrid-rollout-api";
+import { handleOfflineSalesApi } from "@/server/offline-sales-api";
 import { handleOperationsApi } from "@/server/operations-api";
 import {
   CLOUD_URL,
@@ -54,6 +55,7 @@ const setup = (localFetch?: typeof fetch, branchId = cloud.branchId) =>
         return (
           (await handleBranchActivationApi(request(), env)) ??
           (await handleHybridRolloutApi(request(), env)) ??
+          (await handleOfflineSalesApi(request(), env)) ??
           (await handleOperationsApi(request(), env)) ??
           (await cloud.fetch(`${CLOUD_URL}${path}`, init))
         );
