@@ -57,6 +57,7 @@ import {
 import { Logo } from "./Logo";
 import { mobileNavigationItems } from "./mobile-navigation";
 import { MobileMoreSheet } from "./MobileMoreSheet";
+import { ChangePasswordDialog } from "@/components/app/ChangePasswordDialog";
 import { MobileSettingsSheet } from "./MobileSettingsSheet";
 import { MobileSidePanel } from "./MobileSidePanel";
 import {
@@ -361,6 +362,7 @@ export function AppShell({
   const isActive = (item: NavItem, siblings: readonly NavItem[] = []) =>
     navItemIsActive(item, path, locationSearch, siblings);
   const navigate = useNavigate();
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const signOut = () => {
     clearInteractiveSignIn();
     void revokeAllBrowserSessions()
@@ -1294,9 +1296,12 @@ export function AppShell({
             >
               <HelpCircle className="h-[18px] w-[18px] text-muted-foreground" />
             </button>
-            <div
-              className="ml-1 hidden min-w-0 items-center gap-2 sm:flex"
+            <button
+              type="button"
+              onClick={() => setChangePasswordOpen(true)}
+              className="ml-1 hidden min-w-0 items-center gap-2 rounded-md text-left hover:bg-secondary sm:flex"
               title={`${operatorName} · ${lockedContext?.role ?? role}`}
+              aria-label="Change password or PIN"
             >
               <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">
                 {operatorInitials}
@@ -1307,9 +1312,15 @@ export function AppShell({
                   {lockedContext?.role ?? role}
                 </div>
               </div>
-            </div>
+            </button>
           </div>
         </header>
+
+        <ChangePasswordDialog
+          open={changePasswordOpen}
+          onOpenChange={setChangePasswordOpen}
+          onSignOut={signOut}
+        />
 
         <Dialog open={!!workflowAction} onOpenChange={(open) => !open && setWorkflowAction(null)}>
           <DialogContent className="max-w-[480px] border-border bg-card">
@@ -1425,6 +1436,10 @@ export function AppShell({
             theme={theme}
             onToggleTheme={toggleTheme}
             setupTo={setupItem?.to}
+            onChangePassword={() => {
+              setMobileSettingsOpen(false);
+              setChangePasswordOpen(true);
+            }}
             onSignOut={signOut}
           />
         )}

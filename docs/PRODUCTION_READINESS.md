@@ -55,6 +55,14 @@ def98e01d7b526faac391d52358c35b04f57a829. Check that head independently;
 refresh again if main advances. Require separate approval and successful
 deployment before authenticated marketplace smoke. No live acceptance claimed.
 
+## PRR-443-PASSWORD-RESET-LINK, 2026-12-28, open
+
+- **Owner and PR:** Xmanuel01, [#443](https://github.com/Xmanuel01/seramet-connect/pull/443). Module: account sign-in. Severity: medium.
+- **Blocker:** the Supabase project's allowed redirect addresses can't be read with the access used for this work. Whether `https://pos.seramet.co.ke/reset-password` is allowed is unknown.
+- **Impact if it is not:** the emailed link opens the site's default page and the password is not reset. Changing a password while signed in is not affected.
+- **Next step (owner):** in Supabase, Authentication > URL Configuration, add that address under Redirect URLs.
+- **Acceptance:** after release, one real owner account asks for a link, sets a new password from it and signs in; the old password is refused and other devices are signed out.
+
 ## PRR-330-BRIDGE-ROLLOUT, 2026-12-15, open
 
 Receipt-logo fix (KI-330-RECEIPT-LOGO-RASTER, [#330](https://github.com/Xmanuel01/seramet-connect/issues/330)) bumps the Windows print
@@ -499,7 +507,6 @@ or emulator. Local 51 bridge tests and logo probe passed; full exact-head CI,
 permission/persistence tests, browser preview and Windows installer acceptance
 required before protected deployment.
 
-
 Width follow-up (KI-424-TEXT-WIDTH): the 3.9.0 candidate advertises WIDE_TEXT;
 45 columns by default on eligible 80mm financial text routes and an adjustable
 42–46 per-printer setting. Older bridge feature negotiation retains 42. The receipt,
@@ -532,7 +539,6 @@ Owner follow-up: the same candidate also removes only the transient Invoices
 Delivery log panel and its local state. Preserve all four invoice delivery actions
 and durable server-side audit records. Disposable desktop/phone E2E assertions
 are added; exact updated-head CI and browser acceptance remain required.
-
 
 ## PRR-426 — Invoice success banner (2026-12-26, verification pending)
 

@@ -11,7 +11,10 @@ const staticRoutes = [
           ...readFileSync("src/routes/" + name, "utf8").matchAll(/createFileRoute\("([^"$]+)"\)/g),
         ].map((match) => match[1]!),
       )
-      .filter((path) => !["/login", "/staff-login", "/pos-login", "/register"].includes(path)),
+      .filter(
+        (path) =>
+          !["/login", "/staff-login", "/pos-login", "/register", "/reset-password"].includes(path),
+      ),
   ),
 ];
 

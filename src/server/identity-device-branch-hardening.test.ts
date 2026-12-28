@@ -310,7 +310,7 @@ describe.sequential("identity, device and branch hardening", () => {
       /temporary PIN/,
     );
     await expect(
-      service.completeTemporaryPin(setup.token, undefined, {
+      service.changeOwnPin(setup.token, undefined, {
         currentPin: "602947",
         pin: "830275",
         pinConfirmation: "830275",
