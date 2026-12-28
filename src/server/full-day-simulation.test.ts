@@ -22,6 +22,7 @@ import {
 } from "@/server/database/postgres-migration-compiler";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import { renderDailyClosingPdf } from "@/server/daily-closing-report";
+import { commandRecordsCheck } from "@/server/database/command-records";
 import { endOfDay } from "@/server/end-of-day";
 import { tradingHours } from "@/finance/end-of-day";
 
@@ -1053,5 +1054,101 @@ for (const engine of engines) {
       },
       900_000 * Math.ceil(targetOrders / usualOrders),
     );
+
+    // Everyday commands work on a selection of the records (TD-445-COMMAND-TIME-GROWS). Every
+    // command in these tests is also run on all of them, and any difference fails the test.
+    it("still knows everything about closed days, days later", async () => {
+      const reruns: string[] = [];
+      commandRecordsCheck.fellBack = (action, error) =>
+        reruns.push(`${action}: ${(error as Error).message}`);
+      try {
+        const closed = state;
+        const oldAppOrder = closed.orders.find((row) => row.externalSource)!;
+        const oldBill = closed.bills.find((row) => row.status === "PAID")!;
+        const oldOrder = closed.orders.find((row) => row.id === oldBill.orderIds[0])!;
+        expect({
+          app: oldAppOrder?.externalSource?.externalOrderId,
+          bill: oldBill?.id,
+          order: oldOrder?.id,
+        }).toEqual({
+          app: expect.any(String),
+          bill: expect.any(String),
+          order: expect.any(String),
+        });
+        const highest = (rows: { id: string }[]) =>
+          Math.max(...rows.map((row) => Number(/(\d+)$/.exec(row.id)?.[1] ?? 0)));
+
+        // Eleven idle days, then an ordinary sale paid in two parts.
+        vi.setSystemTime(at("10:00", "2026-12-30"));
+        const { order } = await placeOrder(eveningCashier, "Takeaway", pickLines("Takeaway"));
+        expect(highest([order])).toBe(highest(closed.orders) + 1);
+        await cook(order.id);
+        const invoice = await bill(eveningCashier, order.id);
+        expect(highest([invoice])).toBe(highest(closed.bills) + 1);
+        const settle = (invoiceId: string, amount: number, reference: string) =>
+          run(eveningCashier, "settleInvoice", {
+            input: {
+              tenantId,
+              invoiceId,
+              paymentMethodId: "mpesa",
+              amount,
+              reference,
+              cashier: eveningCashier.name,
+            },
+          });
+        await settle(invoice.id, 100, "LATER00001");
+        await settle(invoice.id, invoice.total - 100, "LATER00002");
+        expect(state.bills.find((row) => row.id === invoice.id)!.status).toBe("PAID");
+        expect(reruns).toEqual([]);
+
+        // A finished bill cannot be paid again, a closed day's order cannot change, and an app
+        // order number from a closed day is still recognised.
+        const orders = state.orders.length;
+        await expect(settle(oldBill.id, 100, "LATER00003")).rejects.toThrow();
+        const editedLines = [...oldOrder.lines, ...pickLines("Takeaway")];
+        await expect(
+          run(eveningCashier, "requestBillWithDraft", {
+            orderId: oldOrder.id,
+            draft: {
+              tenantId,
+              branchId,
+              branch: branchId,
+              customer: oldOrder.customer,
+              channel: oldOrder.channel,
+              cashier: eveningCashier.name,
+              financialOverride: pricing(editedLines).override,
+              lines: editedLines,
+            },
+          }),
+        ).rejects.toThrow();
+        await run(eveningCashier, "upsertAndSendKitchen", {
+          draft: {
+            tenantId,
+            branchId,
+            branch: branchId,
+            customer: "Glovo",
+            channel: "GLOVO",
+            cashier: eveningCashier.name,
+            waiter: eveningCashier.name,
+            financialOverride: pricing(pickLines("GLOVO")).override,
+            lines: pickLines("GLOVO"),
+          },
+          appOrder: {
+            externalOrderId: oldAppOrder.externalSource!.externalOrderId.toLowerCase(),
+          },
+        }).catch(() => undefined);
+        expect((await repo.loadState(tenantId)).orders).toHaveLength(orders);
+
+        // Nothing stored for the closed day changed.
+        const after = await repo.loadState(tenantId);
+        for (const key of ["orders", "bills", "payments", "receipts"] as const) {
+          const now = new Map(after[key].map((row) => [row.id, row] as const));
+          for (const row of closed[key])
+            if (row.id !== order.id) expect(now.get(row.id)).toEqual(row);
+        }
+      } finally {
+        delete commandRecordsCheck.fellBack;
+      }
+    }, 300_000);
   });
 }

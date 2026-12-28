@@ -13,7 +13,7 @@ Accelerated local workflow tests, not an elapsed 14-hour load run. The browser c
 
 ## 1,000 orders, 2026-12-28 ([#445](https://github.com/Xmanuel01/seramet-connect/pull/445))
 
-`SERAMET_SIMULATION_ORDERS=1000 npx vitest run --maxWorkers=1 src/server/full-day-simulation.test.ts` (over an hour for both engines). Synthetic, in memory. Passed on SQLite and PostgreSQL with identical figures: 1,000 orders in one day (101 app orders, 31 cancelled, 16 item voids), two cashiers, KES 2,089,250 invoiced including KES 288,172.38 VAT, KES 794,150 cash, 916,250 M-Pesa, 250,400 card, 128,450 owed by the app, 1,350 refunded, variance zero. A sale after the close was refused. Command times: TD-445-COMMAND-TIME-GROWS.
+`SERAMET_SIMULATION_ORDERS=1000 npx vitest run --maxWorkers=1 src/server/full-day-simulation.test.ts` (over an hour for both engines). Synthetic, in memory. Passed on SQLite and PostgreSQL with identical figures: 1,000 orders in one day (101 app orders, 31 cancelled, 16 item voids), two cashiers, KES 2,089,250 invoiced including KES 288,172.38 VAT, KES 794,150 cash, 916,250 M-Pesa, 250,400 card, 128,450 owed by the app, 1,350 refunded, variance zero. A sale after the close was refused. Command times: TD-445-COMMAND-TIME-GROWS. For timing, set `SERAMET_SKIP_COMMAND_CHECK=1`: otherwise every till command is also run on all records and compared.
 
 ## Report interpretation
 
