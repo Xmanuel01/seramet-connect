@@ -103,6 +103,11 @@ export class PrintJobStore {
       )
       .get().n;
   }
+  /** How the most recent job was sent, or null when none is kept. */
+  lastTransport() {
+    const row = this.db.prepare("SELECT payload FROM jobs ORDER BY rowid DESC LIMIT 1").get();
+    return row ? (JSON.parse(row.payload).target?.transport ?? null) : null;
+  }
   list() {
     return this.db
       .prepare("SELECT id,stage,outcome,updated_at FROM jobs ORDER BY rowid DESC LIMIT 100")
