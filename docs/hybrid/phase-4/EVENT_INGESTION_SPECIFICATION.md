@@ -11,7 +11,7 @@ In order; the first that fails answers:
 | Check                                                                       | Answer                                                        |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | Credential valid, not revoked, not expired                                  | 401 `CREDENTIAL_REQUIRED` / Phase 2 codes                     |
-| Platform switch `HYBRID_INGEST_ENABLED="true"`                              | 403 `INGESTION_DISABLED`                                      |
+| `HYBRID_INGEST_ENABLED` is not `"false"`                                    | 403 `INGESTION_DISABLED`                                      |
 | Tenant rollout policy grants `cloud-ingest` to this installation            | 403 `POLICY_DISABLED`                                         |
 | Restaurant in hybrid capture (`tenant_state_read_models.event_capture = 1`) | 409 `CAPTURE_OFF`                                             |
 | Rate limit `hybrid-ingest:<tenant>:<device>`, 60/min                        | 429 `RATE_LIMITED`                                            |

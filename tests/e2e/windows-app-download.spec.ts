@@ -137,7 +137,7 @@ test("the foot of the navigation connects this PC and turns offline sales on and
     return route.fulfill({ json: { ok: true, devices: connected ? [device] : [] } });
   });
   // The real switch is covered by scripts/test-offline-sales-browser.ts.
-  let approved = false;
+  let available = false;
   let state = "OFF";
   let heldForReview = 0;
   await context.route("**/api/seramet/branches/offline-sales", (route) => {
@@ -146,7 +146,7 @@ test("the foot of the navigation connects this PC and turns offline sales on and
       state = body.action === "on" ? "ON" : body.forced ? "OFF" : "STOPPING";
       if (body.forced) heldForReview = 2;
     }
-    return route.fulfill({ json: { ok: true, approved, state, pcId: "pc-1", heldForReview } });
+    return route.fulfill({ json: { ok: true, available, state, pcId: "pc-1", heldForReview } });
   });
   await page.keyboard.press("Escape");
   await button.click();
@@ -159,11 +159,11 @@ test("the foot of the navigation connects this PC and turns offline sales on and
   await expect(dialog.getByText("This PC, not seen yet")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("connected.png") });
 
-  // Not approved: it says so and offers nothing to press.
+  // Paused by Seramet: it says so and offers nothing to press.
   const sales = dialog.getByRole("region", { name: "Offline sales" });
-  await expect(sales.getByText(/hasn't approved offline sales/)).toBeVisible();
+  await expect(sales.getByText(/has paused new offline sales/)).toBeVisible();
   await expect(sales.getByRole("button")).toHaveCount(0);
-  approved = true;
+  available = true;
   await page.keyboard.press("Escape");
   await button.click();
   await sales.getByRole("button", { name: "Turn on offline sales" }).click();

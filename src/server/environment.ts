@@ -102,15 +102,15 @@ export type ProductionRuntimeEnv = {
   HYBRID_SYNC_MAX_RETENTION_DAYS?: string;
   HYBRID_SYNC_CREDENTIAL_DAYS?: string;
   /**
-   * Hybrid Phase 4 platform switch: "true" lets the cloud accept installations' offline commands
-   * for restaurants whose rollout also requests it (docs/hybrid/phase-4). Unset: off.
+   * Hybrid Phase 4 emergency stop: "false" refuses every installation's offline commands. Unset:
+   * accepted for branches whose rollout requests it (docs/hybrid/phase-4).
    */
   HYBRID_INGEST_ENABLED?: string;
   /**
-   * Branches the owner approved for offline sales: "tenantId:branchId", comma separated
-   * (docs/hybrid/phase-6/OFFLINE_SALES_TRIAL.md). Unset: none.
+   * "off" stops more branches from turning on offline sales; those already on carry on
+   * (docs/hybrid/phase-6/OFFLINE_SALES_TRIAL.md). Unset: open to every branch.
    */
-  HYBRID_OFFLINE_SALES_BRANCHES?: string;
+  HYBRID_OFFLINE_SALES?: string;
   /** Hybrid Phase 6: hubs below this runtime version raise SOFTWARE_OUTDATED (monitoring). */
   HYBRID_MINIMUM_RUNTIME_VERSION?: string;
   /** Hybrid Phase 6: balanced reconciled days required before monitored activation (1-90). */

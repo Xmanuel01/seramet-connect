@@ -20,8 +20,7 @@ unaffected until their branch is deliberately moved.
 | 8   | GENERAL_AVAILABILITY | Same                                                         | clean, another branch already at 6 or later                                 | **required**   |
 
 In production the step after DEVELOPMENT is SHADOW, because ISOLATED_TESTING is refused there.
-A branch the owner lists in `HYBRID_OFFLINE_SALES_BRANCHES` reaches PILOT when its manager turns on
-offline sales ([trial](OFFLINE_SALES_TRIAL.md)).
+Any branch reaches PILOT when its manager turns on offline sales ([trial](OFFLINE_SALES_TRIAL.md)).
 
 Rules: one stage at a time forward; any stage straight back to DEVELOPMENT (or any earlier stage)
 at once. Changes are compare-and-set on the record's revision and audited
@@ -43,7 +42,7 @@ Nothing in this list has been done. Each step needs the owner's approval for the
 under the existing release controls (`docs/PRODUCTION_READINESS.md`).
 
 1. **Review and merge** the release PR into `main` as dormant code. Every branch stays at
-   DEVELOPMENT; `HYBRID_INGEST_ENABLED` stays unset.
+   DEVELOPMENT; no branch sells offline until a manager turns it on.
 2. **Apply migrations 0048, 0049, 0050** to production (owner-dispatched release workflow, one
    transaction, backup first). Production is at schema 47 (`0047_user_staff_metrics`, applied 20 Dec 2026 09:07 UTC).
    Rollback: the migrations are additive; the release workflow's restore path applies.

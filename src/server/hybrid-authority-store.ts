@@ -59,28 +59,20 @@ export type EpochRow = {
 };
 
 /**
- * Branches the owner approved for offline sales, as "tenantId:branchId" separated by commas in the
- * Worker environment (HYBRID_OFFLINE_SALES_BRANCHES). Empty or unset: none.
+ * Offline sales are open to every branch of every restaurant; a manager turns them on per branch.
+ * HYBRID_OFFLINE_SALES="off" stops more branches from starting. Branches already selling through
+ * their PC carry on, so nothing they still have to send is refused.
  */
-export function offlineSalesApproved(
-  env: { HYBRID_OFFLINE_SALES_BRANCHES?: string },
-  scope: { tenantId: string; branchId: string },
-) {
-  return (env.HYBRID_OFFLINE_SALES_BRANCHES ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .includes(`${scope.tenantId}:${scope.branchId}`);
+export function offlineSalesAvailable(env: { HYBRID_OFFLINE_SALES?: string }) {
+  return env.HYBRID_OFFLINE_SALES !== "off";
 }
 
 /**
- * The platform switch for ingestion: on for every requesting branch when the Worker environment
- * says "true", otherwise only for a branch the owner approved for offline sales.
+ * The platform switch for ingestion: "false" refuses every PC's commands. Otherwise a branch's own
+ * rollout decides, which only turning on offline sales (or a platform administrator) requests.
  */
-export function ingestionPlatformEnabled(
-  env: { HYBRID_INGEST_ENABLED?: string; HYBRID_OFFLINE_SALES_BRANCHES?: string },
-  scope: { tenantId: string; branchId: string },
-) {
-  return env.HYBRID_INGEST_ENABLED === "true" || offlineSalesApproved(env, scope);
+export function ingestionPlatformEnabled(env: { HYBRID_INGEST_ENABLED?: string }) {
+  return env.HYBRID_INGEST_ENABLED !== "false";
 }
 
 export async function branchAuthority(
