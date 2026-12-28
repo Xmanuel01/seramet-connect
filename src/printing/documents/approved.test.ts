@@ -831,3 +831,31 @@ it("widens customer tables, wraps longer names and leaves prices aligned on 80mm
     SerametPrintService.createDocumentJob(narrow, order, "BILL").content,
   );
 });
+
+// Mona Swahili Ngong, 28 Dec 2026: the phone number wrapped to the start of a line, was taken for a
+// broken table border, and "Print invoice" refused every such delivery order.
+describe.each(PAPERS)("a delivery order's +254 phone number on %s", (paper) => {
+  it.each(["BILL", "INVOICE", "RECEIPT"] as const)("prints on the %s", (kind) => {
+    const { content } = SerametPrintService.createDocumentJob(
+      profileFor(paper),
+      baseOrder({
+        customer: "Test Customer",
+        deliveryDetails: [
+          {
+            recipientName: "Test Customer",
+            phone: "+254700000000",
+            address: "Piedmont Plaza",
+            doorNumber: "G6",
+          },
+        ],
+      }),
+      kind,
+    );
+    expect(content).toContain("2,850.00");
+    if (kind !== "RECEIPT") {
+      expect(content).toMatch(/^\+254700000000,/m);
+      expect(content).toContain("Piedmont");
+    }
+    expect(() => buildThermalLayout(content, paper)).not.toThrow();
+  });
+});
