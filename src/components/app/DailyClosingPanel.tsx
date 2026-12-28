@@ -361,7 +361,7 @@ export function DailyClosingPanel({
       : taskCount
         ? {
             tone: "text-warning",
-            text: `${taskCount} ${taskCount === 1 ? "thing" : "things"} to finish before you can close`,
+            text: `${taskCount} to finish`,
           }
         : { tone: "text-success", text: "Ready to close" };
 
@@ -428,15 +428,11 @@ export function DailyClosingPanel({
         ) : (
           !loading &&
           unavailable &&
-          !busy && (
-            <p className="text-sm text-muted-foreground">
-              Waiting for unsaved work to finish before the day can close.
-            </p>
-          )
+          !busy && <p className="text-sm text-muted-foreground">Waiting for unsaved work.</p>
         )}
         {!loading && !closedDay && !canCloseDay && (
           <p className="text-sm text-muted-foreground">
-            Someone who can close the day must do the final step.
+            You don&apos;t have access to close the day.
           </p>
         )}
         {openDays.length > 0 && (
@@ -482,17 +478,16 @@ export function DailyClosingPanel({
             {unpaidInvoices.count > 0 && (
               <p className="border-t border-border px-4 py-3 text-[13px] text-muted-foreground">
                 {unpaidInvoices.count} unpaid {unpaidInvoices.count === 1 ? "invoice" : "invoices"}{" "}
-                ({amount(unpaidInvoices.amountMinor)}) won&apos;t stop the close; the money stays
-                owed.{" "}
+                ({amount(unpaidInvoices.amountMinor)}) can wait.{" "}
                 <Link to="/invoices" className="font-semibold text-primary">
-                  See invoices
+                  View
                 </Link>
               </p>
             )}
             {otherChecks?.businessDate === date && (
               <details className="border-t border-border">
                 <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
-                  Other checks that won&apos;t stop the close
+                  Optional checks
                 </summary>
                 {otherChecks.content}
               </details>

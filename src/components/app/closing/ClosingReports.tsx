@@ -114,16 +114,14 @@ export function ClosingReports({
                 {canReviewMarketplace && !!snapshot.dailyReport?.marketplace?.length && (
                   <details className="w-full text-sm">
                     <summary className="cursor-pointer text-muted-foreground">
-                      Delivery apps for this close
+                      Delivery apps
                     </summary>
                     <MarketplaceReview rows={snapshot.dailyReport.marketplace} nameOf={nameOf} />
                   </details>
                 )}
                 {snapshot.dailyReport?.mpesa && (
                   <details className="w-full text-sm">
-                    <summary className="cursor-pointer text-muted-foreground">
-                      M-Pesa for this close
-                    </summary>
+                    <summary className="cursor-pointer text-muted-foreground">M-Pesa</summary>
                     <div className="mt-2">
                       <MpesaDaySummaryView
                         summary={snapshot.dailyReport.mpesa}
