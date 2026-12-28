@@ -91,6 +91,7 @@ import { handleOperationsApi } from "@/server/operations-api";
 import { handleOfflineSyncApi } from "@/server/offline-sync-api";
 import { handleHybridDeploymentApi } from "@/server/hybrid-deployment-api";
 import { handleBranchActivationApi } from "@/server/branch-activation-api";
+import { handleOfflineSalesApi } from "@/server/offline-sales-api";
 import { handleHybridRolloutApi } from "@/server/hybrid-rollout-api";
 import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
@@ -386,6 +387,8 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
     if (hybridDeploymentResponse) return hybridDeploymentResponse;
     const branchActivationResponse = await handleBranchActivationApi(request, env);
     if (branchActivationResponse) return branchActivationResponse;
+    const offlineSalesResponse = await handleOfflineSalesApi(request, env);
+    if (offlineSalesResponse) return offlineSalesResponse;
     const hybridRolloutResponse = await handleHybridRolloutApi(request, env);
     if (hybridRolloutResponse) return hybridRolloutResponse;
     const hybridSyncResponse = await handleHybridSyncApi(request, env);

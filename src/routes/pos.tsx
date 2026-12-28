@@ -455,6 +455,7 @@ function POS() {
     bridgeConfig,
     sendKitchenTickets,
     printCustomerDocument,
+    followHubKitchenTickets,
   } = useSerametPrintQueue(branchId);
 
   const selectedChannel =
@@ -1425,6 +1426,35 @@ function POS() {
         bypassed: true,
       };
     }
+    const ticketOrder = (obligation: (typeof newTickets)[number]) => ({
+      ...buildPrintOrder(tableNo),
+      orderId: authoritativeOrder.id,
+      lines: obligation.lines.map((line) => ({
+        id: line.id,
+        name: line.name,
+        category: line.category,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        productionStation: line.productionStation ?? "NONE",
+        ...(line.itemNote ? { itemNote: line.itemNote } : {}),
+      })),
+    });
+    // The branch's own PC claims, prints and settles its tickets, often before this answer.
+    const onHub = printBypass
+      ? null
+      : followHubKitchenTickets(
+          newTickets.map((item) => ({ obligationId: item.id, order: ticketOrder(item) })),
+          amendmentType,
+        );
+    if (onHub) {
+      setTrackedPrint({
+        jobIds: onHub.jobs.map((job) => job.id),
+        label: amendmentType === "ADDITION" ? "Kitchen amendment" : "Kitchen ticket",
+      });
+      setActiveOrderId(authoritativeOrder.id);
+      setSelectedTableNo(authoritativeOrder.table ?? tableNo ?? null);
+      return { order: authoritativeOrder, state: resultState.state, printResult: onHub };
+    }
     if (!obligations.length) {
       throw new Error("The kitchen ticket wasn't created. Check Printers before sending again.");
     }
@@ -1505,19 +1535,7 @@ function POS() {
           });
       };
       const next = sendKitchenTickets(
-        {
-          ...buildPrintOrder(tableNo),
-          orderId: authoritativeOrder.id,
-          lines: obligation.lines.map((line) => ({
-            id: line.id,
-            name: line.name,
-            category: line.category,
-            quantity: line.quantity,
-            unitPrice: line.unitPrice,
-            productionStation: line.productionStation ?? "NONE",
-            ...(line.itemNote ? { itemNote: line.itemNote } : {}),
-          })),
-        },
+        ticketOrder(obligation),
         obligation.kind === "ORIGINAL" ? "NEW" : "ADDITION",
         (job, outcome) => {
           completed.set(job.id, outcome);

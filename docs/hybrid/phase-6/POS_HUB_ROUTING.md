@@ -69,8 +69,11 @@ flowchart TD
 - Cash settles on the hub. M-Pesa, card and other external tenders are refused by the hub
   (Phase 3 tender rule); the screens show the refusal. Recording an M-Pesa reference offline
   (`payments/references`) has no screen yet.
-- Kitchen tickets, bar tickets and receipts print as today through the till's print bridge; their
-  print obligations and reprint records are hub commands.
+- While the hub holds the branch it prints kitchen and bar tickets, bills, invoices and receipts
+  itself (`POST print/document`, `src/lib/hub-printing.ts`), with or without internet. The screen
+  names the record; the hub draws it from its own copy with the layouts the cloud uses. Until
+  2026-12-28 these went through `/api/seramet/printing/authorize` and failed without internet.
+- Not there yet: the logo, image-mode layouts and the M-Pesa QR print only when selling online.
 - Day close, period close, suppliers, procurement, payroll, marketplace and guest orders need the
   cloud; under hub authority the screens refuse them with a clear message instead of sending them
   to the fenced cloud.
@@ -82,8 +85,8 @@ flowchart TD
    appears once. Allow the browser's local network prompt if Chrome or Edge shows one (an
    administrator can pre-approve the site through the browser's local network access policy).
 3. Ring a test sale and void it, then check it on another till.
-4. While online, open each selling page used on that till once (POS, orders, kitchen, bar,
-   pending, receipts, delivery, refunds) so its copy is saved for outages.
+4. While online, open the POS on that till and leave it for a minute: it saves the other selling
+   pages for outages by itself.
 
 ## Offline page
 
@@ -94,9 +97,10 @@ the cloud removes both parts at its next cloud start.
 
 1. **Copy of the selling pages** (`public/pos-offline-sw.js`, a service worker registered at `/`
    after a cloud start on a hub till). Selling pages (`/pos`, `/orders`, `/kitchen`, `/bar`,
-   `/pending`, `/receipts`, `/delivery`, `/refunds`): network first, with a 4-second limit, then
+   `/pending`, `/invoices`, `/receipts`, `/delivery`, `/refunds`): network first, with a 4-second limit, then
    the saved copy. Hashed build files (`/assets/*`): saved copy first. Icons and manifests:
-   network first. A new Seramet version drops the old version's build files. It never stores or
+   network first. A new Seramet version drops the old version's build files. The worker also saves the
+   selling pages nobody opened yet, with the files each names, once per version. It never stores or
    answers `/api/*`, other sites, writes, or any other page.
 2. **Start-up record** (`src/lib/pos-offline-shell.ts`, kept in the browser's IndexedDB): the
    signed-in person (no tokens) and the restaurant set-up the cloud returned at the last

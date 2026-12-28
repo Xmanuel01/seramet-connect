@@ -400,8 +400,8 @@ describe("guided onboarding", () => {
     const offline = runner(() => ({ ok: false, detail: "paper out" }));
     const second = await offline.onboard();
     const printers = second.results.find((step) => step.step === "PRINTERS")!;
-    // Branches with printers must reach them; a branch with none is warned, not blocked.
-    expect(["FAILED", "WARNING"]).toContain(printers.status);
+    // A printer that is off is reported; it doesn't stop the PC from connecting.
+    expect(printers.status).toBe("WARNING");
     expect(second.steps.find((step) => step.step === "DATA_DOWNLOADED")?.status).toBe("PASSED");
     expect(second.steps.find((step) => step.step === "MIGRATION_VERIFIED")?.status).toBe("PASSED");
 

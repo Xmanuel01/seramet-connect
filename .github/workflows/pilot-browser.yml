@@ -4,10 +4,13 @@ on:
   pull_request:
     paths:
       - "src/**"
+      - "public/**"
       - "tests/e2e/**"
       - "playwright.config.ts"
       - "scripts/seed-pilot-e2e.ts"
       - "scripts/run-pilot-e2e.mjs"
+      - "scripts/*offline-sales*"
+      - "scripts/build-local-runtime.mjs"
       - ".github/workflows/pilot-browser.yml"
       - "package*.json"
   workflow_dispatch:
@@ -51,3 +54,28 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e -- tests/e2e/mobile-all-pages.spec.ts
+
+  offline-sales:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/build-local-runtime.mjs
+      - run: npx vite build
+        env:
+          NITRO_PRESET: node-server
+      - run: npm run test:e2e -- offline-sales
+      - name: Retain screenshots of the disposable restaurant
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-sales-screenshots
+          path: .seramet/offline-sales/*.png
+          if-no-files-found: ignore
+          retention-days: 14

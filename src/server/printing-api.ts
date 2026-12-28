@@ -35,7 +35,12 @@ import {
   duplicateRich,
   type RichDocument,
 } from "@/printing/documents";
-import { billingRecordToPrintOrder, receiptRecordToPrintOrder } from "@/lib/print-order-adapter";
+import {
+  billingRecordToPrintOrder,
+  kitchenObligationToPrintOrder,
+  receiptRecordToPrintOrder,
+} from "@/lib/print-order-adapter";
+import { activeVatRatesBps } from "@/server/vat-rates";
 import type { D1Database } from "@/server/database/d1";
 import { resolveRuntimeConfiguration } from "@/server/environment";
 import { pairableBridgeId } from "@/lib/print-bridge-client-config";
@@ -1180,27 +1185,12 @@ export async function handlePrintingApi(
       (item) => item.id === obligation.orderId && item.branchId === actor.branchId,
     );
     if (!order) throw new SerametHttpError(404, "Authoritative order unavailable");
-    const printOrder: OrderForPrint = {
-      orderId: order.id,
-      branch: order.branch,
-      terminalId: actor.deviceId ?? "authorized-terminal",
-      kitchenObligationId: obligation.id,
-      orderType: order.channel,
-      requestedBy: obligation.kind === "REPRINT" ? actor.name : order.cashier,
-      cashier: order.cashier,
-      waiter: order.waiter ?? order.cashier,
-      createdAt: obligation.createdAt,
-      ...(order.table ? { table: order.table } : {}),
-      ...(order.customer ? { customer: order.customer } : {}),
-      ...(order.kitchenNote ? { kitchenNote: order.kitchenNote } : {}),
-      lines: obligation.lines.map((line) => ({
-        ...line,
-        productionStation: line.productionStation ?? "NONE",
-      })),
-      subtotal: order.subtotal,
-      tax: order.tax,
-      total: order.total,
-    };
+    const printOrder = kitchenObligationToPrintOrder(
+      obligation,
+      order,
+      actor.name,
+      actor.deviceId ?? "authorized-terminal",
+    );
     const plan = SerametPrintService.createProductionTicketJobs(
       profile,
       printOrder,
@@ -1568,25 +1558,6 @@ async function billPaymentQr(
   } catch {
     // The bill still prints, with the till and amount and no QR.
     return undefined;
-  }
-}
-
-/** Rates of the branch's active VAT rules, for the "VAT (16%)" label on bills and receipts. */
-async function activeVatRatesBps(db: D1Database, tenantId: string, branchId: string) {
-  const now = new Date().toISOString();
-  try {
-    const rows = await db
-      .prepare(
-        `SELECT rate_bps FROM tax_service_rules
-         WHERE tenant_id=? AND rule_type='TAX' AND active=1 AND (branch_id=? OR branch_id IS NULL)
-           AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)`,
-      )
-      .bind(tenantId, branchId, now, now)
-      .all<{ rate_bps: number }>();
-    return (rows.results ?? []).map((row) => Number(row.rate_bps)).filter(Number.isFinite);
-  } catch {
-    // The rate only labels the VAT row; without it the row prints as "VAT".
-    return [];
   }
 }
 

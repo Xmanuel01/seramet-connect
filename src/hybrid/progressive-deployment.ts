@@ -148,6 +148,13 @@ export const defaultGateThresholds: GateThresholds = {
 
 export type GateResult = { allowed: boolean; blockers: string[] };
 
+/** The stage after this one; a production branch goes straight from DEVELOPMENT to SHADOW. */
+export function nextStage(from: DeploymentStage, environment: string) {
+  return from === "DEVELOPMENT" && environment === "production"
+    ? "SHADOW"
+    : deploymentStages[stageIndex(from) + 1];
+}
+
 export function evaluateStageChange(input: {
   from: DeploymentStage;
   to: DeploymentStage;
@@ -160,12 +167,9 @@ export function evaluateStageChange(input: {
   // Going back is always allowed: it is how a branch is switched off.
   if (stageIndex(to) <= stageIndex(from)) return { allowed: true, blockers: [] };
   const blockers: string[] = [];
-  if (stageIndex(to) !== stageIndex(from) + 1)
-    blockers.push(
-      `Stages advance one at a time; the next stage after ${from} is ${
-        deploymentStages[stageIndex(from) + 1]
-      }`,
-    );
+  const next = nextStage(from, evidence.environment);
+  if (to !== next && to !== "ISOLATED_TESTING")
+    blockers.push(`Stages advance one at a time; the next stage after ${from} is ${next}`);
   if (OWNER_APPROVED.has(to) && !input.ownerApproval)
     blockers.push(`${to} hands sales to a branch hub and needs the owner's named approval`);
   const clean = () => {

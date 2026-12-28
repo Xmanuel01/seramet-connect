@@ -451,6 +451,10 @@
       "directHttp": "NOT_VERIFIED",
       "servicePostgres": "NOT_VERIFIED"
     },
+    "src/server/offline-sales-api.ts": {
+      "directHttp": "NOT_VERIFIED",
+      "servicePostgres": "NOT_VERIFIED"
+    },
     "src/server/offline-sync-api.ts": {
       "directHttp": "NOT_VERIFIED",
       "servicePostgres": "NOT_VERIFIED"

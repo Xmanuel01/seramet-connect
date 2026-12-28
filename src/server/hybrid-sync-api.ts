@@ -542,7 +542,7 @@ async function handleIngestionRoute(
   }
   // Every other Phase 4 route writes on the installation's behalf: it needs the restaurant in
   // hybrid capture, the rollout to request ingestion for this installation and the platform switch.
-  if (!ingestionPlatformEnabled(env))
+  if (!ingestionPlatformEnabled(env, device))
     throw new SyncProtocolError(
       403,
       "INGESTION_DISABLED",
@@ -791,7 +791,7 @@ async function handleAdminPhase4Route(
       return respond({ ok: true, ...(await branchAuthority(db, actor.tenantId, branchId!)) });
     if (request.method !== "POST") throw new SerametHttpError(405, "Method not allowed");
     if (action === "authority") {
-      if (!ingestionPlatformEnabled(env))
+      if (!ingestionPlatformEnabled(env, { tenantId: actor.tenantId, branchId: branchId! }))
         throw new SyncProtocolError(
           403,
           "INGESTION_DISABLED",

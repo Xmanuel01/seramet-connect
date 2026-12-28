@@ -12,10 +12,10 @@ import { assessReadiness } from "@/local-runtime/readiness";
  * token. Every local commit re-checks the epoch and token inside its own database transaction,
  * so a commit that raced a suspension fails instead of committing under a stale grant.
  *
- * A cloud lease cannot guarantee exclusive ownership once the network is gone, so Phase 3 does
- * not pretend to coordinate with the cloud: local authority is refused outright for a
- * production installation (until Phase 4 certifies ingestion and conflict handling), and even
- * under authority the installation only changes records it created itself (`local_owned_records`).
+ * A production installation never grants itself authority (`grant` is refused): it sells only under
+ * an epoch the cloud issued, which the cloud gives one approved branch at a time
+ * (docs/hybrid/phase-6/OFFLINE_SALES_TRIAL.md). Even under authority the installation only changes
+ * records it created itself (`local_owned_records`).
  */
 export type AuthorityMode = "SHADOW" | "LOCAL_AUTHORITY" | "SUSPENDED";
 
@@ -121,7 +121,7 @@ export class AuthorityService {
       throw new AuthorityError(
         403,
         "LOCAL_AUTHORITY_NOT_CERTIFIED",
-        "Local transaction authority is not certified for production installations yet",
+        "A production till sells offline only when Seramet online gives it the branch",
       );
     const reason = input.reason.trim();
     if (reason.length < 5 || reason.length > 300)
@@ -144,12 +144,6 @@ export class AuthorityService {
    * equal epoch than one already used here is refused, so an old grant can never be replayed.
    */
   receiveCloudEpoch(input: { epoch: number; fencingToken: string; grantedAt: string }) {
-    if (this.config.environment === "production")
-      throw new AuthorityError(
-        403,
-        "LOCAL_AUTHORITY_NOT_CERTIFIED",
-        "Local transaction authority is not certified for production installations yet",
-      );
     const installation = this.database.get<{ state: string }>(
       "SELECT state FROM local_installation WHERE id=1",
     );

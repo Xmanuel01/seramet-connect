@@ -17,6 +17,7 @@ import {
   type BranchPcSetup,
   type BranchPcStatus,
   type LocalApp,
+  type OfflineSales,
   type SetupStep,
 } from "@/lib/branch-pc-setup";
 import { windowsRuntimeDownloadPath, windowsRuntimeVersion } from "@/lib/windows-runtime-download";
@@ -71,7 +72,8 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
           </DialogDescription>
         </DialogHeader>
         <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
-          It can't take sales offline yet. Selling still needs the internet.
+          Selling needs the internet unless offline sales are turned on for the branch. M-Pesa and
+          card payments always need it.
         </p>
         <section aria-label="Download" className="space-y-2">
           <h3 className="text-sm font-semibold">1. Install the app on the branch's main PC</h3>
@@ -276,7 +278,7 @@ function ConnectThisPc({
           {status?.thisPcId === null
             ? "This PC was disconnected, so its copy no longer updates. To connect it again, uninstall the app, choose to remove its data, then reinstall it."
             : app.complete
-              ? "This PC is set up and its copy passed every check. Sales still need the internet."
+              ? "This PC is set up and its copy passed every check."
               : "This PC has its copy, but a check failed. Fix it, then check again."}
         </p>
       )}
@@ -312,6 +314,14 @@ function ConnectThisPc({
             </Btn>
           </form>
         )}
+      {status && status.pcs.length > 0 && busy !== "connecting" && (
+        <OfflineSalesSwitch
+          setup={setup}
+          branch={branch}
+          here={app?.state === "READY" && status.thisPcId !== null}
+          ready={app?.state === "READY" && app.complete}
+        />
+      )}
       {message && (
         <p role="alert" className="text-danger">
           {message}
@@ -344,6 +354,150 @@ function ConnectThisPc({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Lets a manager move an approved branch's sales to its PC, and back. Turning on happens on that
+ * PC; turning off works from any computer, in case the PC is broken.
+ */
+function OfflineSalesSwitch({
+  setup,
+  branch,
+  here,
+  ready,
+}: {
+  setup: BranchPcSetup;
+  branch: string;
+  here: boolean;
+  ready: boolean;
+}) {
+  const [sales, setSales] = useState<OfflineSales | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<"" | "off" | "forced">("");
+  const [message, setMessage] = useState("");
+  const state = sales?.state;
+  const moving = state === "STARTING" || state === "STOPPING";
+
+  const run = async (work: () => Promise<OfflineSales>) => {
+    setBusy(true);
+    setMessage("");
+    setConfirming("");
+    try {
+      setSales(await work());
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "That didn't work. Try again.");
+    }
+    setBusy(false);
+  };
+
+  useEffect(() => {
+    let current = true;
+    const look = () =>
+      setup
+        .offlineSales()
+        .then((next) => current && setSales(next))
+        .catch((error: Error) => current && setMessage(error.message));
+    void look();
+    if (!moving) return () => void (current = false);
+    const timer = window.setInterval(() => void look(), 3_000);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+    };
+  }, [setup, moving]);
+
+  if (!here && !message && (!sales || state === "OFF" || state === "NOT_ACCEPTED")) return null;
+  const pc = here ? "this PC" : "its main PC";
+  return (
+    <section aria-label="Offline sales" className="space-y-2 border-t border-border pt-3">
+      <h4 className="font-semibold">Offline sales</h4>
+      {sales && !sales.approved && state === "OFF" && (
+        <p className="text-muted-foreground">
+          Off. Seramet hasn't approved offline sales for {branch} yet, so selling needs the
+          internet.
+        </p>
+      )}
+      {here && sales?.approved && (state === "OFF" || state === "NOT_ACCEPTED") && (
+        <>
+          <p className="text-muted-foreground">
+            {state === "NOT_ACCEPTED"
+              ? "This PC didn't take over in time, so the branch still sells online. Install the latest Seramet app on it, then try again."
+              : `Off. When on, ${branch} sells cash through this PC, with or without internet, and this PC must stay on. The sales reach Seramet online when the internet is back.`}
+          </p>
+          <Btn
+            variant="primary"
+            disabled={busy || !ready}
+            onClick={() => void run(() => setup.setOfflineSales("on"))}
+          >
+            Turn on offline sales
+          </Btn>
+        </>
+      )}
+      {state === "STARTING" && (
+        <p role="status" className="flex items-center gap-2 font-medium">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Moving sales to {pc}. The branch keeps selling online until it's ready.
+        </p>
+      )}
+      {state === "ON" && (
+        <>
+          <p className="font-medium">
+            On. {branch} sells through {pc}.
+          </p>
+          <p className="text-muted-foreground">
+            Turn it off before the daily close, which needs the branch to be selling online.
+          </p>
+          {confirming !== "off" ? (
+            <Btn disabled={busy} onClick={() => setConfirming("off")}>
+              Turn off offline sales
+            </Btn>
+          ) : (
+            <Btn disabled={busy} onClick={() => void run(() => setup.setOfflineSales("off"))}>
+              Yes, go back to selling online
+            </Btn>
+          )}
+        </>
+      )}
+      {state === "STOPPING" && (
+        <>
+          <p role="status" className="flex items-center gap-2 font-medium">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Sending the last sales before going back online. Keep {pc} on and connected.
+          </p>
+          {confirming !== "forced" ? (
+            <Btn disabled={busy} onClick={() => setConfirming("forced")}>
+              The PC is broken or lost
+            </Btn>
+          ) : (
+            <>
+              <p className="text-muted-foreground">
+                The branch sells online straight away. Sales still on that PC won't be added by
+                themselves; a manager must review them if it comes back.
+              </p>
+              <Btn
+                disabled={busy}
+                onClick={() => void run(() => setup.setOfflineSales("off", true))}
+              >
+                Stop without that PC
+              </Btn>
+            </>
+          )}
+        </>
+      )}
+      {sales && sales.heldForReview > 0 && (
+        <p role="alert" className="text-danger">
+          {sales.heldForReview === 1
+            ? "1 sale from the PC needs a manager's review before it counts."
+            : `${sales.heldForReview} sales from the PC need a manager's review before they count.`}
+        </p>
+      )}
+      {message && (
+        <p role="alert" className="text-danger">
+          {message}
+        </p>
+      )}
+    </section>
   );
 }
 

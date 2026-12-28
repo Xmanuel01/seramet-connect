@@ -24,6 +24,7 @@ const SELLING_PAGES = [
   "/kitchen",
   "/bar",
   "/pending",
+  "/invoices",
   "/receipts",
   "/delivery",
   "/refunds",
@@ -201,6 +202,34 @@ async function saveCurrent(urls) {
   }
 }
 
+/**
+ * Saves the other selling pages and the files each one names, so a till can open them in an
+ * outage even if nobody opened them before it. A page already saved from this version is kept.
+ */
+async function saveSellingPages() {
+  const cache = await caches.open(CACHE);
+  const build = await currentBuild(cache);
+  for (const pathname of SELLING_PAGES) {
+    const key = new URL(pathname, self.location.origin).href;
+    try {
+      const saved = await cache.match(key);
+      if (saved && build && buildOf(await saved.text()) === build) continue;
+      const response = await fetch(new Request(key, { credentials: "same-origin" }));
+      if (!savable(response)) continue;
+      const html = await response.clone().text();
+      await savePage(cache, new URL(key), response);
+      for (const file of new Set(html.match(/\/assets\/[\w.-]+\.(?:js|css)/g) || [])) {
+        const href = new URL(file, self.location.origin).href;
+        if (await cache.match(href)) continue;
+        const asset = await fetch(href);
+        if (asset.ok && asset.type === "basic") await saveFile(cache, href, asset);
+      }
+    } catch {
+      /* Offline or refused: tried again the next time the till starts. */
+    }
+  }
+}
+
 self.addEventListener("install", () => self.skipWaiting());
 
 self.addEventListener("activate", (event) => {
@@ -215,7 +244,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   const data = event.data || {};
-  if (data.type === "save-current") event.waitUntil(saveCurrent(data.urls));
+  if (data.type === "save-current") event.waitUntil(saveCurrent(data.urls).then(saveSellingPages));
   if (data.type === "forget") event.waitUntil(caches.delete(CACHE));
 });
 

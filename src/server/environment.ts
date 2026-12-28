@@ -106,6 +106,11 @@ export type ProductionRuntimeEnv = {
    * for restaurants whose rollout also requests it (docs/hybrid/phase-4). Unset: off.
    */
   HYBRID_INGEST_ENABLED?: string;
+  /**
+   * Branches the owner approved for offline sales: "tenantId:branchId", comma separated
+   * (docs/hybrid/phase-6/OFFLINE_SALES_TRIAL.md). Unset: none.
+   */
+  HYBRID_OFFLINE_SALES_BRANCHES?: string;
   /** Hybrid Phase 6: hubs below this runtime version raise SOFTWARE_OUTDATED (monitoring). */
   HYBRID_MINIMUM_RUNTIME_VERSION?: string;
   /** Hybrid Phase 6: balanced reconciled days required before monitored activation (1-90). */
