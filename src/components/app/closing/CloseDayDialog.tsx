@@ -140,12 +140,12 @@ export function CloseDayDialog({
                         <div>
                           {drawer.expectedHidden ? (
                             <p className="text-muted-foreground">
-                              Count the cash without the expected figure (blind count). It opened
-                              with {formatMinor(balance.openingFloatMinor, code)}.
+                              Blind count. Opened with{" "}
+                              {formatMinor(balance.openingFloatMinor, code)}.
                             </p>
                           ) : (
                             <>
-                              <p className="text-muted-foreground">Should be in the drawer</p>
+                              <p className="text-muted-foreground">Expected</p>
                               <p className="num text-lg font-bold">
                                 {formatMinor(balance.expectedCashMinor, code)}
                               </p>

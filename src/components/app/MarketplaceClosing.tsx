@@ -164,7 +164,7 @@ export function MarketplaceClosing({
             search={{ tab: "settlements" }}
             className="font-semibold text-primary"
           >
-            App payouts and settlements
+            View payouts
           </Link>
         </p>
       )}
