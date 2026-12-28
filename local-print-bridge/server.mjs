@@ -11,10 +11,12 @@ import { PrintJobStore } from "./print-job-store.mjs";
 import { PrintJobRunner } from "./job-runner.mjs";
 import { verifyPrintAuthorization } from "./authorization.mjs";
 import { encodePrintDocument } from "./raster-renderer.mjs";
-import { sendTcp, sendWindows, sendWindowsRaw, deliverWithFallback } from "./transports.mjs";
+import { sendTcp, sendWindows, deliverWithFallback } from "./transports.mjs";
+import { createRawSpooler } from "./raw-spooler.mjs";
+import { createReserveClient } from "./reserve-client.mjs";
 import { createPrinterDiscovery } from "./printer-discovery.mjs";
 
-export const BRIDGE_VERSION = "3.10.0";
+export const BRIDGE_VERSION = "3.11.0";
 /**
  * Optional abilities the Seramet server may use, reported on /health so the
  * POS can tell the server what this bridge accepts. RICH_LOGO: the receipt
@@ -38,6 +40,7 @@ export async function createBridge(
     !config.branchId
   )
     throw new Error("BRIDGE_ENROLLMENT_REQUIRED");
+  let reserveClient;
   if (!consume) {
     const endpoint = new URL(config.authorizationEndpoint);
     if (
@@ -54,17 +57,8 @@ export async function createBridge(
       )
     )
       throw new Error("AUTHORITY_ENDPOINT_REQUIRED");
-    consume = async (authorization) => {
-      const response = await fetch(endpoint, {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(10000),
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ authorization }),
-      });
-      if (!response.ok || (await response.json()).reserved !== true)
-        throw new Error("DELIVERY_REQUIRES_RECONCILIATION");
-    };
+    reserveClient = createReserveClient(endpoint);
+    consume = (authorization) => reserveClient.reserve(authorization);
   }
   const scope = createHash("sha256")
     .update(JSON.stringify([config.tenantId, config.branchId, config.bridgeId]))
@@ -73,6 +67,7 @@ export async function createBridge(
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const store = new PrintJobStore(join(dataDir, "print-jobs.sqlite"));
   await chmod(join(dataDir, "print-jobs.sqlite"), 0o600);
+  const spooler = createRawSpooler();
   const runner = new PrintJobRunner(
     store,
     async (job) => {
@@ -93,7 +88,7 @@ export async function createBridge(
             if (profile && ["58mm", "80mm"].includes(profile.paperWidth)) {
               try {
                 await writeFile(`${base}.bin`, encodePrintDocument(job, profile), { mode: 0o600 });
-                const raw = await sendWindowsRaw(`${base}.bin`, target);
+                const raw = await spooler.send(`${base}.bin`, target);
                 if (raw.stage !== "NOT_SENT") return raw;
               } finally {
                 await unlink(`${base}.bin`).catch(() => undefined);
@@ -131,7 +126,9 @@ export async function createBridge(
     if (request.headers["access-control-request-private-network"] === "true")
       response.setHeader("Access-Control-Allow-Private-Network", "true");
     if (request.method === "OPTIONS") return reply(204, {});
-    if (request.url === "/health" && request.method === "GET")
+    if (request.url === "/health" && request.method === "GET") {
+      // The till asks this just before it has a print approved.
+      reserveClient?.warm();
       return reply(200, {
         ok: true,
         paired: true,
@@ -146,6 +143,7 @@ export async function createBridge(
         bridgeId: config.bridgeId,
         transportStatus: "UNKNOWN",
       });
+    }
     const supplied = Buffer.from(request.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "");
     const secret = Buffer.from(config.token);
     if (supplied.length !== secret.length || !timingSafeEqual(supplied, secret))
@@ -180,6 +178,7 @@ export async function createBridge(
         ...verifyPrintAuthorization(body.authorization, config),
         authorization: body.authorization,
       };
+      if (!deliver && job.target.transport === "WINDOWS") spooler.warm();
       const row = store.enqueue(job);
       if (
         body.retry === true &&
@@ -214,6 +213,9 @@ export async function createBridge(
   });
   server.requestTimeout = 10000;
   server.headersTimeout = 5000;
+  // Ready before the first slip of the day on a PC that prints through Windows.
+  if (!deliver && process.platform === "win32" && store.lastTransport() === "WINDOWS")
+    spooler.warm();
   runner.pump();
   return {
     server,
@@ -222,6 +224,8 @@ export async function createBridge(
     async close() {
       await new Promise((resolve) => server.close(resolve));
       await runner.stop();
+      spooler.close();
+      reserveClient?.close();
       store.close();
     },
   };

@@ -1088,7 +1088,7 @@ export const SerametLocalPrintBridge = {
                 ? "The print was cancelled."
                 : "This may not have printed. Check the printer before printing again.",
         };
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
     return {
       accepted: false,

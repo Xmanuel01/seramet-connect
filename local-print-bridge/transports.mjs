@@ -86,8 +86,7 @@ export function sendWindows(filePath, target, options = {}) {
 // printer's own monospace font, columns, bold and cutter, instead of letting a Windows
 // driver typeset the text in a large proportional font. Exit code 2 means nothing
 // reached the spooler, so a text fallback cannot duplicate the ticket.
-const RAW_SPOOL_SCRIPT = `$ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
+export const RAW_SPOOL_TYPE = `Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -124,7 +123,10 @@ public static class SerametRawSpool {
     return 0;
   }
 }
-'@
+'@`;
+
+const RAW_SPOOL_SCRIPT = `$ErrorActionPreference = 'Stop'
+${RAW_SPOOL_TYPE}
 exit ([SerametRawSpool]::Send($env:SERAMET_PRINTER_NAME, [IO.File]::ReadAllBytes($env:SERAMET_PRINT_FILE)))`;
 
 export function sendWindowsRaw(filePath, target, options = {}) {
