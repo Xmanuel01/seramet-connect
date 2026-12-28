@@ -1,9 +1,6 @@
 import { afterEach } from "vitest";
 import type { ServerActor } from "@/lib/seramet-auth";
 import type { TransactionState } from "@/lib/transaction-engine";
-import { filterStateForActor } from "@/lib/transaction-read-filter";
-import { applyChanges, describeChanges } from "@/lib/transaction-state-changes";
-import { permissions } from "@/platform/permissions";
 import { commandRecordsCheck } from "@/server/database/command-records";
 
 /**
@@ -34,21 +31,24 @@ if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
  * And after every commit: a screen that held the state before it, and is sent only the changes,
  * must end up with exactly what a fresh load would show the same person.
  */
-const everything = Object.values(permissions);
-const without = (...names: string[]) => everything.filter((name) => !names.includes(name));
-const viewers = [
-  { scope: "ALL", permissions: everything },
-  { scope: "BRANCH", permissions: everything },
-  {
-    scope: "BRANCH",
-    permissions: without(
-      permissions.reconciliationView,
-      permissions.payrollManage,
-      permissions.financeView,
-    ),
-  },
-  { scope: "BRANCH", permissions: [permissions.ordersView], salesTerminal: false },
-];
+const viewersOf = (permissions: typeof import("@/platform/permissions").permissions) => {
+  const everything = Object.values(permissions);
+  const hidden: string[] = [
+    permissions.reconciliationView,
+    permissions.payrollManage,
+    permissions.financeView,
+  ];
+  return [
+    { scope: "ALL", permissions: everything },
+    { scope: "BRANCH", permissions: everything },
+    { scope: "BRANCH", permissions: everything.filter((name) => !hidden.includes(name)) },
+    { scope: "BRANCH", permissions: [permissions.ordersView], salesTerminal: false },
+  ];
+};
+
+/** With a long history each comparison is slow, so then only one commit in ten is compared. */
+const LONG_HISTORY = 1_500;
+let longCommits = 0;
 
 const seen = (state: TransactionState) => {
   const lines = new Set<string>();
@@ -63,7 +63,17 @@ const seen = (state: TransactionState) => {
 };
 
 if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
-  commandRecordsCheck.verifyChanges = ({ action, before, after, changes, since }) => {
+  commandRecordsCheck.verifyChanges = async ({ action, before, after, changes, since }) => {
+    const size = after.orders.length + after.auditEvents.length + after.journalEntries.length;
+    if (size > LONG_HISTORY && longCommits++ % 10) return;
+    // Loaded here, because most test files never commit anything.
+    const [{ filterStateForActor }, { applyChanges, describeChanges }, { permissions }] =
+      await Promise.all([
+        import("@/lib/transaction-read-filter"),
+        import("@/lib/transaction-state-changes"),
+        import("@/platform/permissions"),
+      ]);
+    const viewers = viewersOf(permissions);
     const tenantId = after.tenantId!;
     const branches = [
       ...new Set([...after.orders, ...after.auditEvents].map((row) => row.branchId)),

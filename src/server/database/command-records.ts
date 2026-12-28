@@ -275,5 +275,5 @@ export const commandRecordsCheck: {
     after: TransactionState;
     changes: { keys: RecordKeys; state: TransactionState };
     since: number;
-  }) => void;
+  }) => Promise<void>;
 } = {};

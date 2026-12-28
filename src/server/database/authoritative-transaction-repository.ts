@@ -624,7 +624,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     if (changes && commandRecordsCheck.verifyChanges) {
       const whole = await this.loadState(input.actor.tenantId);
       if ((await this.revision(input.actor.tenantId)) === revision)
-        commandRecordsCheck.verifyChanges({
+        await commandRecordsCheck.verifyChanges({
           action: input.action,
           before: reconstructState(input.actor.tenantId, allRows ?? currentRows),
           after: whole,
