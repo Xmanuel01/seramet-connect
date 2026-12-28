@@ -2,31 +2,29 @@ import { randomUUID } from "node:crypto";
 import { writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { ServerActor } from "@/lib/seramet-auth";
-import type {
-  BillingRecord,
-  KitchenPrintObligation,
-  ReceiptRecord,
-  TransactionState,
-} from "@/lib/transaction-engine";
-import { permissions } from "@/platform/permissions";
+import type { KitchenPrintObligation, TransactionState } from "@/lib/transaction-engine";
 import {
-  renderProductionTicket,
-  renderSalesReceipt,
-  type PrintedDocument,
-} from "@/printing/documents";
+  billingRecordToPrintOrder,
+  kitchenObligationToPrintOrder,
+  receiptRecordToPrintOrder,
+} from "@/lib/print-order-adapter";
+import { SerametPrintService, type BranchHardwareProfile } from "@/lib/seramet-print-service";
+import { printAgentActor } from "@/hybrid/print-agent";
 import type { PrinterConfiguration } from "@/printing/printer-configuration";
 import { encodeEscPos, sendTcp, sendWindowsRaw } from "@/local-runtime/bridge-modules";
 import type { LocalCore } from "@/local-runtime/core";
 import { LocalCommandError } from "@/local-runtime/transaction-service";
+import { activeVatRatesBps } from "@/server/vat-rates";
 
 /**
  * Local printing (docs/hybrid/phase-3/PRINTING.md).
  *
  * One durable queue (`local_print_jobs`) in the runtime database. Kitchen and bar tickets come
  * from the kitchen print obligations every order commit already writes atomically with the
- * order; the worker claims them through the shared obligation lifecycle, renders them with the
- * shared Seramet KOT/BOT templates and sends ESC/POS bytes with the print bridge's own
- * transports (raw TCP, Windows spooler). A sale is complete when it commits; printing is a
+ * order; the worker claims them through the shared obligation lifecycle. Bills and receipts are
+ * asked for by the screen, by record only. Everything is rendered here from the branch's own
+ * records and print settings with the layouts the cloud uses, and sent as ESC/POS bytes with the print
+ * bridge's own transports (raw TCP, Windows spooler). A sale is complete when it commits; printing is a
  * separate outcome. A job that may have reached the printer is never resent automatically: it
  * is UNCERTAIN until a person reviews it, so a printer fault cannot duplicate a ticket.
  */
@@ -37,9 +35,11 @@ export type PrintTransport = (
   jobId: string,
 ) => Promise<DeliveryOutcome>;
 
-type PrinterRow = { id: string; name: string; printing: PrinterConfiguration };
+/** What a print job stores: the finished text and the kind of document it is. */
+type PrintedText = { kind: string; content: string };
+export type CustomerDocumentType = "BILL" | "INVOICE" | "RECEIPT";
 
-const stationRole = (station: string) => (station.toUpperCase() === "BAR" ? "BAR" : "KITCHEN");
+type PrinterRow = { id: string; name: string; printing: PrinterConfiguration };
 
 /**
  * A kitchen print job's key carries its claim token (`local:<obligation>[:<round>]`), so the
@@ -82,34 +82,22 @@ export class LocalPrintService {
   /** The device acting for the till when it claims kitchen tickets (audited as such). */
   private printAgent(): ServerActor {
     const installation = this.core.installation()!;
-    return {
-      id: `print-agent:${installation.device_id}`,
-      name: "Till printer",
+    return printAgentActor({
       tenantId: installation.tenant_id,
-      deviceId: installation.device_id,
-      roleIds: [],
-      permissions: [permissions.ordersUpdate],
-      assignedBranchIds: [installation.branch_id],
-      assignedBranches: [
-        { id: installation.branch_id, name: installation.branch_id, isPrimary: true },
-      ],
-      primaryBranchId: installation.branch_id,
-      branchScope: { type: "BRANCH", branchId: installation.branch_id },
       branchId: installation.branch_id,
-      branch: installation.branch_id,
-      role: "Device",
-      authLevel: "POS_PIN",
-      salesTerminal: true,
-    };
+      syncDeviceId: installation.device_id,
+      hardwareDeviceId: installation.device_id,
+    });
   }
 
+  /** The printers the cloud would print to: a new one works before anyone marks it active. */
   printers(): PrinterRow[] {
     const installation = this.core.installation();
     if (!installation) return [];
     return this.core.database
       .all<{ id: string; name: string; payload_json: string }>(
         `SELECT id, name, payload_json FROM hardware_devices
-         WHERE tenant_id=? AND branch_id=? AND lifecycle_state='ACTIVE' AND revoked_at IS NULL`,
+         WHERE tenant_id=? AND branch_id=? AND trust_status<>'REVOKED' AND lifecycle_state<>'RETIRED'`,
         installation.tenant_id,
         installation.branch_id,
       )
@@ -126,15 +114,15 @@ export class LocalPrintService {
       });
   }
 
-  private printerFor(role: string, station?: string) {
-    const candidates = this.printers().filter((printer) =>
-      printer.printing.roles.includes(role as never),
-    );
-    return (
-      candidates.find((printer) => station && printer.printing.stations?.includes(station)) ??
-      candidates.find((printer) => !printer.printing.stations?.length) ??
-      candidates[0]
-    );
+  /** The branch's print settings, sized for whichever printer gets the document. */
+  private profileFor(paperWidth?: PrinterConfiguration["paperWidth"]): BranchHardwareProfile {
+    const { tenant_id, branch_id } = this.core.installation()!;
+    const profile = SerametPrintService.getBranchHardwareProfile(branch_id, tenant_id);
+    if (paperWidth) {
+      for (const template of Object.values(profile.templateSettings)) template.width = paperWidth;
+      for (const route of Object.values(profile.documentRoutes)) route.template = paperWidth;
+    }
+    return profile;
   }
 
   private enqueue(input: {
@@ -142,7 +130,7 @@ export class LocalPrintService {
     sourceId: string;
     dedupeKey: string;
     printerId: string | null;
-    document: PrintedDocument;
+    document: PrintedText;
     createdBy: string;
     reprintOf?: string;
   }) {
@@ -187,6 +175,7 @@ export class LocalPrintService {
         Boolean(item.claimToken?.startsWith(`local:${item.id}:`)));
     // PENDING tickets, and tickets this till claimed but whose print job was never queued
     // because the process stopped between the claim and the enqueue (nothing was printed).
+    await this.core.transactions.loadConfiguration();
     const pending = (state.kitchenPrintObligations ?? []).filter(
       (item) =>
         (item.status === "PENDING" || ownClaim(item)) &&
@@ -195,10 +184,9 @@ export class LocalPrintService {
     );
     let queued = 0;
     for (const obligation of pending) {
-      const role = stationRole(obligation.station);
-      const printer = this.printerFor(role, obligation.station);
-      // No local printer for this station: leave the ticket for the existing browser path.
-      if (!printer) continue;
+      const ticket = this.kitchenTicket(obligation, state);
+      // No printer for this station (a kitchen screen, or not set up): the screen handles it.
+      if (!ticket) continue;
       let claimToken: string;
       if (obligation.status === "PENDING") {
         // A manager's RETRY review puts a ticket back to PENDING with a new updatedAt, so each
@@ -223,11 +211,11 @@ export class LocalPrintService {
       }
       if (
         this.enqueue({
-          kind: role === "BAR" ? "BOT" : "KOT",
+          kind: ticket.kind,
           sourceId: obligation.id,
           dedupeKey: kitchenDedupeKey(claimToken),
-          printerId: printer.id,
-          document: this.kitchenDocument(obligation, state, printer.printing),
+          printerId: ticket.printerId,
+          document: ticket.document,
           createdBy: agent.id,
         })
       )
@@ -236,120 +224,151 @@ export class LocalPrintService {
     return queued;
   }
 
-  private kitchenDocument(
-    obligation: KitchenPrintObligation,
-    state: TransactionState,
-    printer: PrinterConfiguration,
-  ) {
+  private kitchenTicket(obligation: KitchenPrintObligation, state: TransactionState) {
     const order = state.orders.find((row) => row.id === obligation.orderId);
-    const station = stationRole(obligation.station) === "BAR" ? "BAR" : "KITCHEN";
-    return renderProductionTicket(
-      {
-        station,
-        ticketNumber: obligation.id.split("-").at(-1) ?? obligation.id,
-        orderNumber: obligation.orderId,
-        orderType: order?.channel ?? "",
-        ...(order?.table ? { table: order.table } : {}),
-        ...(obligation.kind === "ADDITION" ? { round: 2 } : {}),
-        stationName: obligation.station,
-        branch: obligation.branch,
-        printedAt: new Date().toISOString().slice(11, 16),
-        lines: obligation.lines.map((line) => ({
-          name: line.name,
-          quantity: line.quantity,
-          ...(line.itemNote ? { note: line.itemNote } : {}),
-        })),
-        ...(order?.kitchenNote ? { note: order.kitchenNote } : {}),
-      },
-      { paper: printer.paperWidth },
-    );
+    if (!order) return null;
+    const agent = this.printAgent();
+    const plan = (paperWidth?: PrinterConfiguration["paperWidth"]) =>
+      SerametPrintService.createProductionTicketJobs(
+        this.profileFor(paperWidth),
+        kitchenObligationToPrintOrder(obligation, order, agent.name, agent.deviceId ?? agent.id),
+        [],
+        obligation.kind === "REPRINT"
+          ? "REPRINT"
+          : obligation.kind === "ORIGINAL"
+            ? "NEW"
+            : "ADDITION",
+      ).jobs.find((job) => job.kitchenDelivery !== "KDS_DISPLAY");
+    try {
+      const printer = this.printers().find((row) => row.id === plan()?.printerId);
+      const job = printer && plan(printer.printing.paperWidth);
+      if (!printer || !job) return null;
+      return {
+        printerId: printer.id,
+        kind: job.documentType === "BAR_TICKET" ? "BOT" : "KOT",
+        document: { kind: job.documentType as string, content: job.content },
+      };
+    } catch (error) {
+      // Two printers set to one station, say. The ticket stays pending and visible.
+      this.core.logger.warn("print.kitchen_route_failed", { message: (error as Error).message });
+      return null;
+    }
   }
 
-  /** Queues a paid receipt. The first print is deduplicated; reprints are explicit and marked. */
-  queueReceipt(input: { receiptId: string; actor: ServerActor; reprintReason?: string }) {
+  /**
+   * Prints a bill, invoice or receipt of this branch. The caller names a record, never its text.
+   * Asking again for one that failed sends it again; a further copy is marked, and a further
+   * receipt also needs a reason, which is recorded on the receipt.
+   */
+  async printCustomerDocument(input: {
+    documentType: CustomerDocumentType;
+    recordId: string;
+    actor: ServerActor;
+    reprintReason?: string;
+  }): Promise<{ jobIds: string[]; queued: boolean }> {
+    const { documentType, recordId, actor } = input;
     const installation = this.core.installation()!;
-    const row = this.core.database.get<{ payload_json: string }>(
-      "SELECT payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='state:receipts' AND entity_id=?",
+    await this.core.transactions.loadConfiguration();
+    const state = await this.core.transactions.repository.loadState(installation.tenant_id);
+    const mine = (row: { id: string; branchId?: string }) =>
+      row.id === recordId && row.branchId === installation.branch_id;
+    const receipt = documentType === "RECEIPT" ? state.receipts.find(mine) : undefined;
+    const bill = documentType === "RECEIPT" ? undefined : state.bills.find(mine);
+    const order = receipt
+      ? receiptRecordToPrintOrder(receipt, state)
+      : bill
+        ? billingRecordToPrintOrder(bill, state.payments, state.orders)
+        : null;
+    if (!order)
+      throw receipt || documentType !== "RECEIPT"
+        ? new LocalCommandError(404, "DOCUMENT_NOT_FOUND", "This bill isn't on the branch's PC")
+        : new LocalCommandError(404, "RECEIPT_NOT_FOUND", "Receipt not found");
+    order.taxRatesBps = await activeVatRatesBps(
+      this.core.database,
       installation.tenant_id,
-      input.receiptId,
+      installation.branch_id,
     );
-    if (!row) throw new LocalCommandError(404, "RECEIPT_NOT_FOUND", "Receipt not found");
-    const receipt = JSON.parse(row.payload_json) as ReceiptRecord;
-    const printer = this.printerFor("RECEIPT") ?? this.printerFor("FRONT");
-    const identity = this.core.database.get<{ trading_name: string }>(
-      "SELECT trading_name FROM tenants WHERE id=?",
-      installation.tenant_id,
+    const route = SerametPrintService.resolvePrinter(this.profileFor(), documentType);
+    const printer = this.printers().find((row) => row.id === route.printer?.id);
+    if (!printer)
+      throw new LocalCommandError(
+        409,
+        "PRINTER_NOT_CONFIGURED",
+        `No printer is set up for ${documentType.toLowerCase()}s. Open Printers and choose one.`,
+      );
+
+    const reason = input.reprintReason?.trim();
+    const jobs = this.core.database.all<{ id: string; status: string }>(
+      "SELECT id, status FROM local_print_jobs WHERE source_id=? AND kind=? ORDER BY created_at",
+      recordId,
+      documentType,
     );
-    // The bill carries the items and the totals the engine computed; the receipt repeats them.
-    const billRow = this.core.database.get<{ payload_json: string }>(
-      "SELECT payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='state:bills' AND entity_id=?",
-      installation.tenant_id,
-      receipt.invoiceId,
-    );
-    const bill = billRow ? (JSON.parse(billRow.payload_json) as BillingRecord) : undefined;
-    const components = bill?.financialComponents;
-    const major = (minor: number | undefined) => (minor ?? 0) / 100;
-    const previous = this.core.database.get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM local_print_jobs WHERE source_id=? AND kind='RECEIPT'",
-      input.receiptId,
-    );
-    const copy = Number(previous?.n ?? 0);
-    if (copy > 0 && !input.reprintReason?.trim())
-      throw new LocalCommandError(400, "REPRINT_REASON_REQUIRED", "Give a reason for the reprint");
-    const document = renderSalesReceipt(
-      {
-        business: { name: identity?.trading_name ?? "", branch: receipt.branch },
-        tax: { vatRegistered: (bill?.tax ?? 0) !== 0, pricesIncludeVat: false },
-        receiptNumber: receipt.id,
-        billNumber: receipt.invoiceId,
-        orderNumber: receipt.orderId,
-        cashier: receipt.cashier,
-        issuedAt: receipt.issuedAt.slice(0, 16).replace("T", " "),
-        lines: (bill?.lines ?? []).map((line) => ({
-          name: line.name,
-          quantity: line.quantity,
-          unitPrice: line.unitPrice,
-          ...(line.itemNote ? { note: line.itemNote } : {}),
-        })),
-        totals: {
-          subtotal: bill?.subtotal ?? receipt.total,
-          deliveryCharge: major(components?.deliveryChargeMinor),
-          serviceCharge: major(components?.serviceChargeMinor),
-          discount: major(components?.discountsMinor),
-          ...((bill?.tax ?? 0) !== 0 ? { vat: bill!.tax } : {}),
-          levies: [],
-          total: bill?.total ?? receipt.total,
-        },
-        payments: receipt.paymentBreakdown.map((payment) => ({
-          method: String(payment.method),
-          amount: payment.amount,
-          ...(payment.reference ? { reference: payment.reference } : {}),
-        })),
-        // Locally recorded documents are not fiscalised; never print a validation that did not happen.
-        footerMessage: "Recorded on the local till. Tax validation pending.",
-      },
-      {
-        paper: printer?.printing.paperWidth ?? "80mm",
-        ...(copy > 0
-          ? {
-              copy: {
-                number: copy,
-                at: new Date().toISOString().slice(0, 16).replace("T", " "),
-                by: input.actor.name,
-              },
-            }
-          : {}),
-      },
-    );
-    return this.enqueue({
-      kind: "RECEIPT",
-      sourceId: receipt.id,
-      dedupeKey: copy > 0 ? `receipt:${receipt.id}:copy:${copy}` : `receipt:${receipt.id}`,
-      printerId: printer?.id ?? null,
-      document,
-      createdBy: input.actor.id,
-      ...(copy > 0 ? { reprintOf: `receipt:${receipt.id}` } : {}),
-    });
+    if (jobs.length && !reason) {
+      const failed = jobs.filter((job) => job.status === "FAILED").map((job) => job.id);
+      if (failed.length) {
+        for (const id of failed) this.requeue(id);
+        return { jobIds: failed, queued: true };
+      }
+      const waiting = jobs.filter((job) => ["PENDING", "PRINTING"].includes(job.status));
+      if (waiting.length) return { jobIds: waiting.map((job) => job.id), queued: false };
+      if (documentType === "RECEIPT")
+        throw new LocalCommandError(
+          400,
+          "REPRINT_REASON_REQUIRED",
+          "This receipt was already sent to the printer. Print a copy from Receipts, with a reason",
+        );
+    }
+    const copy = jobs.length > 0 || Boolean(reason);
+    const round = randomUUID();
+    if (receipt && reason)
+      await this.core.transactions.execute({
+        actor,
+        action: "recordReceiptReprint",
+        payload: { receiptId: receipt.id, reason },
+        idempotencyKey: `PRINT-REPRINT:${round}`,
+      });
+
+    const profile = this.profileFor(printer.printing.paperWidth);
+    // Locally recorded documents are not fiscalised; never print a validation that did not happen.
+    if (receipt)
+      profile.printIdentity = {
+        ...profile.printIdentity,
+        footerMessage: [
+          profile.printIdentity.footerMessage,
+          "Recorded on the local till. Tax validation pending.",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
+    const rendered = SerametPrintService.createDocumentJob(profile, order, documentType);
+    const content = copy
+      ? SerametPrintService.formatDuplicateCopy(
+          rendered.content,
+          printer.printing.paperWidth,
+          actor.name,
+        )
+      : rendered.content;
+    const base = `${documentType.toLowerCase()}:${recordId}${copy ? `:copy:${round}` : ""}`;
+    const jobIds: string[] = [];
+    for (let index = 0; index < Math.max(1, printer.printing.copies); index += 1) {
+      const dedupeKey = index ? `${base}#${index + 1}` : base;
+      this.enqueue({
+        kind: documentType,
+        sourceId: recordId,
+        dedupeKey,
+        printerId: printer.id,
+        document: { kind: documentType, content },
+        createdBy: actor.id,
+        ...(copy ? { reprintOf: `${documentType.toLowerCase()}:${recordId}` } : {}),
+      });
+      jobIds.push(
+        this.core.database.get<{ id: string }>(
+          "SELECT id FROM local_print_jobs WHERE dedupe_key=?",
+          dedupeKey,
+        )!.id,
+      );
+    }
+    return { jobIds, queued: true };
   }
 
   /** Sends due jobs one at a time. */
@@ -384,7 +403,7 @@ export class LocalPrintService {
         );
         let outcome: DeliveryOutcome;
         try {
-          const document = JSON.parse(job.document_json) as PrintedDocument;
+          const document = JSON.parse(job.document_json) as PrintedText;
           const bytes = encodeEscPos(
             document.content,
             {
@@ -503,14 +522,23 @@ export class LocalPrintService {
           "Review this kitchen ticket to print it again",
         );
     }
-    const result = this.core.database.run(
-      "UPDATE local_print_jobs SET status='PENDING', next_attempt_at=?, last_error=NULL, updated_at=? WHERE id=? AND status IN ('UNCERTAIN','FAILED')",
-      new Date().toISOString(),
-      new Date().toISOString(),
-      jobId,
+    const changed = this.requeue(jobId);
+    this.core.logger.info("print.retry", { jobId, actorId, changed });
+    return changed;
+  }
+
+  private requeue(jobId: string) {
+    const stamp = new Date().toISOString();
+    return (
+      Number(
+        this.core.database.run(
+          "UPDATE local_print_jobs SET status='PENDING', attempts=0, next_attempt_at=?, last_error=NULL, updated_at=? WHERE id=? AND status IN ('UNCERTAIN','FAILED')",
+          stamp,
+          stamp,
+          jobId,
+        ).changes,
+      ) > 0
     );
-    this.core.logger.info("print.retry", { jobId, actorId, changed: Number(result.changes) });
-    return Number(result.changes) > 0;
   }
 
   list(limit = 50) {

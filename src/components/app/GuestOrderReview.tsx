@@ -54,6 +54,9 @@ function ReviewQueue() {
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // No answer at all: guest orders can't arrive or be reviewed without internet, and this card
+  // sits over the till's Place Order and Bill buttons, so it stays away until Seramet answers.
+  const [unreachable, setUnreachable] = useState(false);
   const refreshRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     let stopped = false;
@@ -88,11 +91,15 @@ function ReviewQueue() {
         if (stopped) return;
         setOrders(result.orders);
         setError("");
+        setUnreachable(false);
         failures = 0;
         nextAllowed = Date.now() + 5_000;
       } catch (cause) {
         if (stopped) return;
         failures++;
+        setUnreachable(
+          cause instanceof TypeError || (cause instanceof Error && cause.name === "AbortError"),
+        );
         setError(cause instanceof Error ? cause.message : "Guest order alerts unavailable");
         nextAllowed = Date.now() + Math.min(120_000, 15_000 * 2 ** Math.min(failures, 3));
       } finally {
@@ -127,7 +134,7 @@ function ReviewQueue() {
   };
   return (
     <>
-      {(orders.length > 0 || error || notice) && (
+      {!unreachable && (orders.length > 0 || error || notice) && (
         <div
           className="fixed bottom-4 right-4 z-40 max-w-[min(92vw,380px)] rounded-xl border border-border bg-card p-3 shadow-xl"
           role="status"

@@ -9,7 +9,7 @@ import { z } from "zod";
  * the cloud enrollment and bootstrap, never from this file. Values are technical bounds with
  * documented defaults; an installation overrides them in its protected configuration file.
  */
-export const LOCAL_RUNTIME_VERSION = "0.5.4";
+export const LOCAL_RUNTIME_VERSION = "0.5.5";
 export const LOCAL_API_VERSION = 1;
 
 const minutes = (fallback: number, max: number) =>
@@ -50,7 +50,7 @@ export const runtimeConfigSchema = z
     allowedOrigins: z.array(z.string().url()).max(10).default(["https://pos.seramet.co.ke"]),
     /** Cloud base URL for synchronisation, e.g. https://pos.seramet.co.ke. */
     cloudBaseUrl: z.string().url().optional(),
-    /** Installation environment; local transaction authority can never be granted in production. */
+    /** Installation environment; a production installation sells only under the cloud's grant. */
     environment: z
       .enum(["development", "test", "certification", "production"])
       .default("production"),

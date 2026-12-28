@@ -44,7 +44,7 @@ const PRINTER = {
   cutter: "partial",
   emphasis: true,
   roles: ["KITCHEN", "BAR", "RECEIPT", "FRONT"],
-  stations: [],
+  stations: ["KITCHEN", "BAR"],
   copies: 1,
   enabled: true,
   kitchenMode: "PRINTER_ONLY",
@@ -154,7 +154,7 @@ beforeEach(async () => {
   await cloud.db
     .prepare(
       `INSERT INTO hardware_devices (tenant_id,id,branch_id,device_type,name,trust_status,lifecycle_state,registered_at,payload_json)
-       VALUES (?,?,?,'PRINTER','Kitchen printer','ACTIVE','ACTIVE',?,?)`,
+       VALUES (?,?,?,'PRINTER','Kitchen printer','ACTIVE','ACTIVATION_PENDING',?,?)`,
     )
     .bind(
       cloud.tenantId,

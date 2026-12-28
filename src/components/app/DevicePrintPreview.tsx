@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useHubExecution } from "@/hooks/use-hub-execution";
+import { isHubMode } from "@/lib/hybrid-hub-client";
 import { emulateEscPos } from "../../../printing-core/escpos-preview.mjs";
 import {
   SerametLocalPrintBridge,
@@ -6,8 +8,30 @@ import {
   type PrintJob,
 } from "@/lib/seramet-print-service";
 
+/**
+ * What this document will say. While the branch sells through its own PC that PC prints it, and
+ * the cloud, which draws the exact proof, may not have the sale or be reachable: show the text.
+ */
+export function DevicePrintPreview(props: {
+  job: PrintJob;
+  endpoint: string;
+  refreshKey?: unknown;
+}) {
+  const { execution } = useHubExecution();
+  if (!execution || !isHubMode(execution.mode)) return <DeviceProof {...props} />;
+  return (
+    <pre
+      data-testid="document-preview"
+      aria-label="Print preview"
+      className="mx-auto w-fit max-w-full overflow-x-auto border border-neutral-300 bg-white p-3 font-mono text-[11px] leading-tight text-black"
+    >
+      {props.job.content}
+    </pre>
+  );
+}
+
 /** A read-only device proof: same encoder bytes as the authorized print path. */
-export function DevicePrintPreview({
+function DeviceProof({
   job,
   endpoint,
   refreshKey,

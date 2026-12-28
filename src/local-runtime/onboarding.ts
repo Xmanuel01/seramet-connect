@@ -145,11 +145,16 @@ function probeWindows(name: string) {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        // The name is passed as an argument, never interpolated into the script.
-        "param($n) $p = Get-Printer -Name $n -ErrorAction Stop; Write-Output $p.PrinterStatus",
-        name,
+        // The name travels as an environment value, never as script text. (Words after -Command
+        // join the script, so an argument would never reach it.)
+        "$p = Get-Printer -Name $env:SERAMET_PRINTER_NAME -ErrorAction Stop; Write-Output $p.PrinterStatus",
       ],
-      { timeout: 10_000, windowsHide: true },
+      // Loading the printer commands takes several seconds on a cold PC.
+      {
+        timeout: 30_000,
+        windowsHide: true,
+        env: { ...process.env, SERAMET_PRINTER_NAME: name },
+      },
       (error, stdout) => {
         if (error) resolve({ ok: false, detail: `Windows has no printer called "${name}"` });
         else {
@@ -221,7 +226,9 @@ async function runStep(
       const failed = results.filter((result) => !result.ok);
       return failed.length
         ? {
-            status: "FAILED",
+            // A printer that is off or belongs to another PC must not stop a PC connecting:
+            // no sale depends on it, and each print reports its own outcome.
+            status: "WARNING",
             detail: failed.map((result) => `${result.printer.name}: ${result.detail}`).join("; "),
           }
         : { status: "PASSED", detail: `${results.length} printer(s) reachable` };

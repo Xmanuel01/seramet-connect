@@ -7,7 +7,7 @@ const fixture = JSON.parse(readFileSync(".seramet/e2e-fixture.json", "utf8")) as
   trustedAccessToken: string;
 };
 
-test("the foot of the navigation offers the Windows app and says what it can't do yet", async ({
+test("the foot of the navigation connects this PC and turns offline sales on and off", async ({
   context,
   page,
 }, testInfo) => {
@@ -37,10 +37,12 @@ test("the foot of the navigation offers the Windows app and says what it can't d
   await page.screenshot({ path: testInfo.outputPath("nav.png") });
   await button.click();
   const dialog = page.getByRole("dialog", { name: "Seramet for Windows" });
-  await expect(dialog.getByText("It can't take sales offline yet.")).toBeVisible();
+  await expect(
+    dialog.getByText(/Selling needs the internet unless offline sales are turned on/),
+  ).toBeVisible();
   await expect(dialog.getByRole("link", { name: "Download for Windows" })).toHaveAttribute(
     "href",
-    /\/windows-runtime-v[\d.]+\/Seramet-[\d.]+\.exe$/,
+    "/__seramet/download/windows",
   );
   // No app on this machine: nothing to connect yet.
   await expect(dialog.getByText("The Seramet app isn't answering on this computer.")).toBeVisible();
@@ -134,6 +136,18 @@ test("the foot of the navigation offers the Windows app and says what it can't d
     };
     return route.fulfill({ json: { ok: true, devices: connected ? [device] : [] } });
   });
+  // The real switch is covered by scripts/test-offline-sales-browser.ts.
+  let approved = false;
+  let state = "OFF";
+  let heldForReview = 0;
+  await context.route("**/api/seramet/branches/offline-sales", (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as { action: string; forced?: boolean };
+      state = body.action === "on" ? "ON" : body.forced ? "OFF" : "STOPPING";
+      if (body.forced) heldForReview = 2;
+    }
+    return route.fulfill({ json: { ok: true, approved, state, pcId: "pc-1", heldForReview } });
+  });
   await page.keyboard.press("Escape");
   await button.click();
   await dialog.getByLabel("Name for this PC").fill("Front desk");
@@ -144,6 +158,30 @@ test("the foot of the navigation offers the Windows app and says what it can't d
   ).toBeVisible();
   await expect(dialog.getByText("This PC, not seen yet")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("connected.png") });
+
+  // Not approved: it says so and offers nothing to press.
+  const sales = dialog.getByRole("region", { name: "Offline sales" });
+  await expect(sales.getByText(/hasn't approved offline sales/)).toBeVisible();
+  await expect(sales.getByRole("button")).toHaveCount(0);
+  approved = true;
+  await page.keyboard.press("Escape");
+  await button.click();
+  await sales.getByRole("button", { name: "Turn on offline sales" }).click();
+  await expect(sales.getByText(/^On\./)).toBeVisible();
+  // The PC the branch sells through can't be disconnected by accident.
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await dialog
+    .getByRole("button", { name: /^Yes|^Disconnect/ })
+    .first()
+    .click();
+  await expect(dialog.getByText(/Turn off offline sales first/)).toBeVisible();
+  await sales.getByRole("button", { name: "Turn off offline sales" }).click();
+  await sales.getByRole("button", { name: "Yes, go back to selling online" }).click();
+  await expect(sales.getByText(/Sending the last sales/)).toBeVisible();
+  await sales.getByRole("button", { name: "The PC is broken or lost" }).click();
+  await sales.getByRole("button", { name: "Stop without that PC" }).click();
+  await expect(sales.getByRole("alert")).toHaveText(/2 sales from the PC need a manager's review/);
+  await page.screenshot({ path: testInfo.outputPath("offline-sales.png") });
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Collapse navigation" }).click();
   await expect(button).toBeInViewport();

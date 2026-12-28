@@ -135,6 +135,124 @@ function thresholds(env: Record<string, unknown>): GateThresholds {
   };
 }
 
+/** One stage move inside the caller's transaction, with its gate, compare-and-set and audit. */
+export async function changeStageIn(
+  tx: D1Database,
+  env: SerametEnv,
+  actor: ServerActor,
+  tenantId: string,
+  input: DeploymentUpdate,
+) {
+  const tenant = await tx
+    .prepare("SELECT id FROM tenants WHERE id=? AND active=1")
+    .bind(tenantId)
+    .first();
+  if (!tenant) throw new SerametHttpError(404, "Active restaurant not found");
+  const branch = await tx
+    .prepare(
+      "SELECT id FROM branches WHERE tenant_id=? AND id=? AND active=1 AND lifecycle_state='ACTIVE'",
+    )
+    .bind(tenantId, input.branchId)
+    .first();
+  if (!branch) throw new SerametHttpError(403, "Branch is not active in this restaurant");
+  let stored: Awaited<ReturnType<typeof readDeploymentRecord>>;
+  try {
+    stored = await readDeploymentRecord(tx, tenantId);
+  } catch {
+    // An unreadable record may only be reset by moving a branch back to DEVELOPMENT.
+    if (input.toStage !== "DEVELOPMENT")
+      throw new SerametHttpError(503, "Deployment record is invalid; move branches back first");
+    stored = { record: null, raw: null };
+  }
+  const current = stored.record ?? emptyDeployment();
+  if (current.revision !== input.expectedRevision)
+    throw new SerametHttpError(409, "Deployment revision changed; refresh and retry");
+  const from = branchStage(stored.record, input.branchId);
+  const evidence = await collectDeploymentEvidence(
+    tx,
+    env,
+    tenantId,
+    input.branchId,
+    stored.record,
+  );
+  const gate = evaluateStageChange({
+    from,
+    to: input.toStage,
+    evidence,
+    ownerApproval: input.ownerApproval,
+    thresholds: thresholds(env as unknown as Record<string, unknown>),
+  });
+  if (!gate.allowed)
+    return { ok: false as const, status: 409, from, to: input.toStage, gate, evidence };
+  const stamp = new Date().toISOString();
+  const next: DeploymentRecord = {
+    protocolVersion: DEPLOYMENT_PROTOCOL_VERSION,
+    revision: current.revision + 1,
+    branches: [
+      ...current.branches.filter((entry) => entry.branchId !== input.branchId),
+      {
+        branchId: input.branchId,
+        stage: input.toStage,
+        changedAt: stamp,
+        changedBy: actor.id,
+        reason: input.reason,
+        ...(input.ownerApproval ? { ownerApproval: input.ownerApproval } : {}),
+      },
+    ].sort((left, right) => (left.branchId < right.branchId ? -1 : 1)),
+  };
+  const json = JSON.stringify(next);
+  const written =
+    stored.raw === null
+      ? await tx
+          .prepare(
+            `INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at)
+               VALUES (?,?,1,?,?,?)
+               ON CONFLICT(tenant_id,key) DO UPDATE SET configuration_json=excluded.configuration_json,
+                 updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+          )
+          .bind(tenantId, DEPLOYMENT_KEY, json, actor.id, stamp)
+          .run()
+      : await tx
+          .prepare(
+            `UPDATE feature_flags SET configuration_json=?, updated_by=?, updated_at=?
+               WHERE tenant_id=? AND key=? AND configuration_json=?`,
+          )
+          .bind(json, actor.id, stamp, tenantId, DEPLOYMENT_KEY, stored.raw)
+          .run();
+  if (!written.success || written.meta?.changes !== 1)
+    throw new SerametHttpError(409, "Deployment revision changed; refresh and retry");
+  const audit = await tx
+    .prepare(
+      `INSERT INTO audit_events (tenant_id,id,branch_id,actor_id,device_id,action,entity_type,entity_id,reason,correlation_id,session_id,metadata_json,created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .bind(
+      tenantId,
+      crypto.randomUUID(),
+      input.branchId,
+      actor.id,
+      null,
+      "HYBRID_DEPLOYMENT_STAGE_CHANGED",
+      "FEATURE_FLAG",
+      DEPLOYMENT_KEY,
+      input.reason,
+      crypto.randomUUID(),
+      actor.sessionId ?? null,
+      JSON.stringify({
+        actorTenantId: actor.tenantId,
+        from,
+        to: input.toStage,
+        evidence,
+        ownerApproval: input.ownerApproval ?? null,
+      }),
+      stamp,
+    )
+    .run();
+  if (!audit.success || audit.meta?.changes !== 1)
+    throw new SerametHttpError(503, "Deployment audit could not be recorded");
+  return { ok: true as const, status: 200, from, to: input.toStage, record: next, evidence };
+}
+
 async function changeStage(
   db: D1Database,
   env: SerametEnv,
@@ -143,116 +261,7 @@ async function changeStage(
   input: DeploymentUpdate,
 ) {
   if (!db.transaction) throw new SerametHttpError(503, "Transactional storage unavailable");
-  return db.transaction(async (tx) => {
-    const tenant = await tx
-      .prepare("SELECT id FROM tenants WHERE id=? AND active=1")
-      .bind(tenantId)
-      .first();
-    if (!tenant) throw new SerametHttpError(404, "Active restaurant not found");
-    const branch = await tx
-      .prepare(
-        "SELECT id FROM branches WHERE tenant_id=? AND id=? AND active=1 AND lifecycle_state='ACTIVE'",
-      )
-      .bind(tenantId, input.branchId)
-      .first();
-    if (!branch) throw new SerametHttpError(403, "Branch is not active in this restaurant");
-    let stored: Awaited<ReturnType<typeof readDeploymentRecord>>;
-    try {
-      stored = await readDeploymentRecord(tx, tenantId);
-    } catch {
-      // An unreadable record may only be reset by moving a branch back to DEVELOPMENT.
-      if (input.toStage !== "DEVELOPMENT")
-        throw new SerametHttpError(503, "Deployment record is invalid; move branches back first");
-      stored = { record: null, raw: null };
-    }
-    const current = stored.record ?? emptyDeployment();
-    if (current.revision !== input.expectedRevision)
-      throw new SerametHttpError(409, "Deployment revision changed; refresh and retry");
-    const from = branchStage(stored.record, input.branchId);
-    const evidence = await collectDeploymentEvidence(
-      tx,
-      env,
-      tenantId,
-      input.branchId,
-      stored.record,
-    );
-    const gate = evaluateStageChange({
-      from,
-      to: input.toStage,
-      evidence,
-      ownerApproval: input.ownerApproval,
-      thresholds: thresholds(env as unknown as Record<string, unknown>),
-    });
-    if (!gate.allowed)
-      return { ok: false as const, status: 409, from, to: input.toStage, gate, evidence };
-    const stamp = new Date().toISOString();
-    const next: DeploymentRecord = {
-      protocolVersion: DEPLOYMENT_PROTOCOL_VERSION,
-      revision: current.revision + 1,
-      branches: [
-        ...current.branches.filter((entry) => entry.branchId !== input.branchId),
-        {
-          branchId: input.branchId,
-          stage: input.toStage,
-          changedAt: stamp,
-          changedBy: actor.id,
-          reason: input.reason,
-          ...(input.ownerApproval ? { ownerApproval: input.ownerApproval } : {}),
-        },
-      ].sort((left, right) => (left.branchId < right.branchId ? -1 : 1)),
-    };
-    const json = JSON.stringify(next);
-    const written =
-      stored.raw === null
-        ? await tx
-            .prepare(
-              `INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at)
-               VALUES (?,?,1,?,?,?)
-               ON CONFLICT(tenant_id,key) DO UPDATE SET configuration_json=excluded.configuration_json,
-                 updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
-            )
-            .bind(tenantId, DEPLOYMENT_KEY, json, actor.id, stamp)
-            .run()
-        : await tx
-            .prepare(
-              `UPDATE feature_flags SET configuration_json=?, updated_by=?, updated_at=?
-               WHERE tenant_id=? AND key=? AND configuration_json=?`,
-            )
-            .bind(json, actor.id, stamp, tenantId, DEPLOYMENT_KEY, stored.raw)
-            .run();
-    if (!written.success || written.meta?.changes !== 1)
-      throw new SerametHttpError(409, "Deployment revision changed; refresh and retry");
-    const audit = await tx
-      .prepare(
-        `INSERT INTO audit_events (tenant_id,id,branch_id,actor_id,device_id,action,entity_type,entity_id,reason,correlation_id,session_id,metadata_json,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .bind(
-        tenantId,
-        crypto.randomUUID(),
-        input.branchId,
-        actor.id,
-        null,
-        "HYBRID_DEPLOYMENT_STAGE_CHANGED",
-        "FEATURE_FLAG",
-        DEPLOYMENT_KEY,
-        input.reason,
-        crypto.randomUUID(),
-        actor.sessionId ?? null,
-        JSON.stringify({
-          actorTenantId: actor.tenantId,
-          from,
-          to: input.toStage,
-          evidence,
-          ownerApproval: input.ownerApproval ?? null,
-        }),
-        stamp,
-      )
-      .run();
-    if (!audit.success || audit.meta?.changes !== 1)
-      throw new SerametHttpError(503, "Deployment audit could not be recorded");
-    return { ok: true as const, status: 200, from, to: input.toStage, record: next, evidence };
-  });
+  return db.transaction((tx) => changeStageIn(tx, env, actor, tenantId, input));
 }
 
 export async function handleHybridDeploymentApi(

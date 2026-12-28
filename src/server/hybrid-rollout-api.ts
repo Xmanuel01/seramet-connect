@@ -17,6 +17,7 @@ import {
   requestedCapabilities,
   rolloutPolicySchema,
   rolloutUpdateSchema,
+  type HybridCapability,
   type PersistedRollout,
   type RolloutUpdate,
 } from "@/hybrid/rollout-contract";
@@ -152,6 +153,19 @@ async function writeHybridRollout(
   return db.transaction((tx) => applyHybridRollout(tx, actor, tenantId, input));
 }
 
+/** Whether every capability is requested for a branch; an unreadable record requests none. */
+export async function branchCapabilitiesOn(
+  db: D1Database,
+  tenantId: string,
+  branchId: string,
+  capabilities: readonly HybridCapability[],
+) {
+  const record = await readRolloutRecord(db, tenantId);
+  if (record.corrupt) return false;
+  const requested = requestedCapabilities(record.rollout, { tenantId, branchId });
+  return capabilities.every((capability) => requested[capability]);
+}
+
 /** Whether a branch may connect a PC that follows the cloud. */
 export async function branchSyncState(db: D1Database, tenantId: string, branchId: string) {
   const record = await readRolloutRecord(db, tenantId);
@@ -165,13 +179,32 @@ export async function branchSyncState(db: D1Database, tenantId: string, branchId
  * transaction. A platform switch-off, for the restaurant or the branch, always wins.
  */
 export async function allowBranchSync(tx: D1Database, actor: ServerActor, branchId: string) {
+  await allowBranchCapabilities(
+    tx,
+    actor,
+    branchId,
+    ["cloud-sync"],
+    "Branch activated with the emailed code",
+  );
+}
+
+/** Adds capabilities for one branch inside the caller's transaction; a switch-off always wins. */
+export async function allowBranchCapabilities(
+  tx: D1Database,
+  actor: ServerActor,
+  branchId: string,
+  capabilities: readonly HybridCapability[],
+  reason: string,
+) {
   const record = await readValidRolloutRecord(tx, actor.tenantId);
   const { rollout } = record;
   const scope = { tenantId: actor.tenantId, branchId };
-  if (requestedCapabilities(rollout, scope)["cloud-sync"]) return;
+  const requested = requestedCapabilities(rollout, scope);
+  const missing = capabilities.filter((capability) => !requested[capability]);
+  if (!missing.length) return;
   const denied = rollout.policy.rules.some(
     (rule) =>
-      rule.capability === "cloud-sync" &&
+      missing.includes(rule.capability) &&
       !rule.enabled &&
       !rule.deviceId &&
       (!rule.branchId || rule.branchId === branchId),
@@ -184,8 +217,11 @@ export async function allowBranchSync(tx: D1Database, actor: ServerActor, branch
   await applyHybridRollout(tx, actor, actor.tenantId, {
     expectedRevision: rollout.policy.revision,
     enabled: true,
-    rules: [...rollout.policy.rules, { capability: "cloud-sync", branchId, enabled: true }],
-    reason: "Branch activated with the emailed code",
+    rules: [
+      ...rollout.policy.rules,
+      ...missing.map((capability) => ({ capability, branchId, enabled: true })),
+    ],
+    reason,
   });
 }
 

@@ -15,6 +15,7 @@ import {
   financialTextColumns,
   type PrinterConfiguration,
 } from "@/printing/printer-configuration";
+import { runStandalone } from "@/server/database/d1";
 import { loadStateRecords, type TransactionRepository } from "@/lib/seramet-repository";
 import { SerametPrintService, type OrderForPrint } from "@/lib/seramet-print-service";
 import { PlatformConfigurationError } from "@/platform/repositories/configuration-repository";
@@ -34,7 +35,12 @@ import {
   duplicateRich,
   type RichDocument,
 } from "@/printing/documents";
-import { billingRecordToPrintOrder, receiptRecordToPrintOrder } from "@/lib/print-order-adapter";
+import {
+  billingRecordToPrintOrder,
+  kitchenObligationToPrintOrder,
+  receiptRecordToPrintOrder,
+} from "@/lib/print-order-adapter";
+import { activeVatRatesBps } from "@/server/vat-rates";
 import type { D1Database } from "@/server/database/d1";
 import { resolveRuntimeConfiguration } from "@/server/environment";
 import { pairableBridgeId } from "@/lib/print-bridge-client-config";
@@ -364,12 +370,36 @@ async function reserveDelivery(
   )
     throw new SerametHttpError(403, "Invalid delivery evidence");
   const identity = await deliveryIdentity(job);
-  const grant = await db
-    .prepare(
-      "SELECT metadata_json,actor_id FROM audit_events WHERE tenant_id=? AND branch_id=? AND id=? AND action='PRINT_DELIVERY_AUTHORIZED'",
-    )
-    .bind(job.tenantId, job.branchId, identity.grantId)
-    .first<{ metadata_json: string; actor_id: string }>();
+  const kitchenTicket = ["FOOD_KOT", "BAR_TICKET", "DISPATCH_TICKET"].includes(
+    String(job.documentType),
+  );
+  const fallbackId =
+    job.fallbackTarget && typeof job.fallbackTarget === "object"
+      ? ((job.fallbackTarget as { id?: string }).id ?? "")
+      : undefined;
+  const readPrinter = (id: string) =>
+    db
+      .prepare(
+        "SELECT payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=? AND device_type='PRINTER' AND trust_status<>'REVOKED'",
+      )
+      .bind(job.tenantId, job.branchId, id)
+      .first<{ payload_json: string }>();
+  // A slip waits on this request, so everything it checks is read at once and judged below.
+  const [grant, state, configured, fallbackRow] = await Promise.all([
+    db
+      .prepare(
+        "SELECT metadata_json,actor_id FROM audit_events WHERE tenant_id=? AND branch_id=? AND id=? AND action='PRINT_DELIVERY_AUTHORIZED'",
+      )
+      .bind(job.tenantId, job.branchId, identity.grantId)
+      .first<{ metadata_json: string; actor_id: string }>(),
+    kitchenTicket
+      ? loadStateRecords(repository, job.tenantId, [
+          { collection: "kitchenPrintObligations", id: String(job.sourceRecordId) },
+        ])
+      : undefined,
+    readPrinter(job.target.id),
+    fallbackId === undefined ? undefined : readPrinter(fallbackId),
+  ]);
   const metadata = grant ? JSON.parse(grant.metadata_json) : null;
   if (
     !metadata ||
@@ -377,11 +407,8 @@ async function reserveDelivery(
     metadata.attempt !== job.deliveryAttempt
   )
     throw new SerametHttpError(403, "Unissued delivery evidence");
-  if (["FOOD_KOT", "BAR_TICKET", "DISPATCH_TICKET"].includes(String(job.documentType))) {
-    const state = await loadStateRecords(repository, job.tenantId, [
-      { collection: "kitchenPrintObligations", id: String(job.sourceRecordId) },
-    ]);
-    const obligation = state.kitchenPrintObligations?.find(
+  if (kitchenTicket) {
+    const obligation = state?.kitchenPrintObligations?.find(
       (item) => item.id === job.sourceRecordId && item.branchId === job.branchId,
     );
     if (
@@ -392,12 +419,6 @@ async function reserveDelivery(
     )
       throw new SerametHttpError(409, "KOT claim is no longer active; reconcile before recovery");
   }
-  const configured = await db
-    .prepare(
-      "SELECT payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=? AND device_type='PRINTER' AND trust_status<>'REVOKED'",
-    )
-    .bind(job.tenantId, job.branchId, job.target.id)
-    .first<{ payload_json: string }>();
   const printer = printerConfigurationSchema.safeParse(
     configured ? JSON.parse(configured.payload_json).printing : null,
   );
@@ -408,22 +429,15 @@ async function reserveDelivery(
     job.printerConfigurationHash !== (await digest({ ...printer.data, id: job.target.id }))
   )
     throw new SerametHttpError(409, "Printer configuration changed; reconcile before recovery");
-  if (job.fallbackTarget && typeof job.fallbackTarget === "object") {
-    const target = job.fallbackTarget as { id?: string };
-    const row = await db
-      .prepare(
-        "SELECT payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=? AND device_type='PRINTER' AND trust_status<>'REVOKED'",
-      )
-      .bind(job.tenantId, job.branchId, target.id ?? "")
-      .first<{ payload_json: string }>();
+  if (fallbackId !== undefined) {
     const fallback = printerConfigurationSchema.safeParse(
-      row ? JSON.parse(row.payload_json).printing : null,
+      fallbackRow ? JSON.parse(fallbackRow.payload_json).printing : null,
     );
     if (
       !fallback.success ||
       !fallback.data.enabled ||
       fallback.data.bridgeId !== job.bridgeId ||
-      job.fallbackConfigurationHash !== (await digest({ ...fallback.data, id: target.id }))
+      job.fallbackConfigurationHash !== (await digest({ ...fallback.data, id: fallbackId }))
     )
       throw new SerametHttpError(409, "Fallback configuration changed; reconcile before recovery");
   }
@@ -432,14 +446,17 @@ async function reserveDelivery(
     tenantId: job.tenantId,
     branchId: job.branchId,
   } as ServerActor;
-  const consumed = await auditStatement(
-    db,
-    actor,
-    `${identity.slotPrefix}${job.deliveryAttempt}`,
-    "PRINT_DELIVERY_RESERVED",
-    job.id,
-    { grantId: identity.grantId },
-  ).run();
+  // One insert decides which request releases the slip; the primary key refuses every other one.
+  const consumed = await runStandalone(
+    auditStatement(
+      db,
+      actor,
+      `${identity.slotPrefix}${job.deliveryAttempt}`,
+      "PRINT_DELIVERY_RESERVED",
+      job.id,
+      { grantId: identity.grantId },
+    ),
+  );
   if (consumed.meta?.changes !== 1)
     throw new SerametHttpError(
       409,
@@ -454,28 +471,35 @@ export async function authorizeDelivery(
   job: Record<string, unknown>,
 ): Promise<Delivery> {
   const identity = await deliveryIdentity(job);
-  const prior = await db
-    .prepare(
-      "SELECT COUNT(*) n FROM audit_events WHERE tenant_id=? AND branch_id=? AND action='PRINT_DELIVERY_RESERVED' AND id IN (?,?,?)",
-    )
-    .bind(
-      actor.tenantId,
-      actor.branchId,
-      `${identity.slotPrefix}0`,
-      `${identity.slotPrefix}1`,
-      `${identity.slotPrefix}2`,
-    )
-    .first<{ n: number }>();
-  const attempt = job.recoveryId ? Number(prior?.n ?? 0) : 0;
+  // Only a recovery print counts the attempts before it.
+  const prior = job.recoveryId
+    ? await db
+        .prepare(
+          "SELECT COUNT(*) n FROM audit_events WHERE tenant_id=? AND branch_id=? AND action='PRINT_DELIVERY_RESERVED' AND id IN (?,?,?)",
+        )
+        .bind(
+          actor.tenantId,
+          actor.branchId,
+          `${identity.slotPrefix}0`,
+          `${identity.slotPrefix}1`,
+          `${identity.slotPrefix}2`,
+        )
+        .first<{ n: number }>()
+    : null;
+  const attempt = Number(prior?.n ?? 0);
   if (attempt > 2)
     throw new SerametHttpError(
       409,
       "Delivery attempt limit reached; reconcile without another automatic attempt",
     );
-  await auditStatement(db, actor, identity.grantId, "PRINT_DELIVERY_AUTHORIZED", String(job.id), {
-    fingerprint: identity.fingerprint,
-    attempt,
-  }).run();
+  const issued = await runStandalone(
+    auditStatement(db, actor, identity.grantId, "PRINT_DELIVERY_AUTHORIZED", String(job.id), {
+      fingerprint: identity.fingerprint,
+      attempt,
+    }),
+  );
+  if (issued.meta?.changes === 1) return deliverySchema.parse({ ...job, deliveryAttempt: attempt });
+  // Already issued: the first grant stands, and only for the same document.
   const saved = await db
     .prepare("SELECT metadata_json FROM audit_events WHERE tenant_id=? AND branch_id=? AND id=?")
     .bind(actor.tenantId, actor.branchId, identity.grantId)
@@ -1084,12 +1108,29 @@ export async function handlePrintingApi(
       input.copyIndex !== 0)
   )
     throw new SerametHttpError(400, "Invalid read-only print preview request");
-  const row = await db
-    .prepare(
-      "SELECT payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=? AND device_type='PRINTER' AND trust_status<>'REVOKED'",
-    )
-    .bind(actor.tenantId, actor.branchId, input.printerId)
-    .first<{ payload_json: string }>();
+  const recordCollection = ["FOOD_KOT", "BAR_TICKET", "DISPATCH_TICKET"].includes(
+    input.documentType,
+  )
+    ? "kitchenPrintObligations"
+    : input.documentType === "RECEIPT"
+      ? "receipts"
+      : "bills";
+  const [row, state] = await Promise.all([
+    db
+      .prepare(
+        "SELECT payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=? AND device_type='PRINTER' AND trust_status<>'REVOKED'",
+      )
+      .bind(actor.tenantId, actor.branchId, input.printerId)
+      .first<{ payload_json: string }>(),
+    // One document is rendered, so only that record and what it links to is read: a kitchen
+    // ticket with its order, a receipt with its bill, order and payments, or a bill with its
+    // orders and payments. The record may be old; it is read by key, not from the working set.
+    loadStateRecords(
+      repository,
+      actor.tenantId,
+      input.documentType === "TEST" ? [] : [{ collection: recordCollection, id: input.recordId }],
+    ),
+  ]);
   const parsedConfig = printerConfigurationSchema.safeParse(
     row ? JSON.parse(row.payload_json).printing : null,
   );
@@ -1112,25 +1153,6 @@ export async function handlePrintingApi(
   }
   if (input.copyIndex >= printer.copies)
     throw new SerametHttpError(400, "Printer copy limit exceeded");
-  // One document is rendered, so only that record and what it links to is read: a kitchen
-  // ticket with its order, a receipt with its bill, order and payments, or a bill with its
-  // orders and payments. The record may be old; it is read by key, not from the working set.
-  const state = await loadStateRecords(
-    repository,
-    actor.tenantId,
-    input.documentType === "TEST"
-      ? []
-      : [
-          {
-            collection: ["FOOD_KOT", "BAR_TICKET", "DISPATCH_TICKET"].includes(input.documentType)
-              ? "kitchenPrintObligations"
-              : input.documentType === "RECEIPT"
-                ? "receipts"
-                : "bills",
-            id: input.recordId,
-          },
-        ],
-  );
   const logoKind = input.documentType === "TEST" ? (input.testKind ?? "BILL") : input.documentType;
   const mode = input.testRenderingMode ?? printer.renderingMode;
   const textColumns = LOGO_DOCUMENT_TYPES.includes(logoKind)
@@ -1163,27 +1185,12 @@ export async function handlePrintingApi(
       (item) => item.id === obligation.orderId && item.branchId === actor.branchId,
     );
     if (!order) throw new SerametHttpError(404, "Authoritative order unavailable");
-    const printOrder: OrderForPrint = {
-      orderId: order.id,
-      branch: order.branch,
-      terminalId: actor.deviceId ?? "authorized-terminal",
-      kitchenObligationId: obligation.id,
-      orderType: order.channel,
-      requestedBy: obligation.kind === "REPRINT" ? actor.name : order.cashier,
-      cashier: order.cashier,
-      waiter: order.waiter ?? order.cashier,
-      createdAt: obligation.createdAt,
-      ...(order.table ? { table: order.table } : {}),
-      ...(order.customer ? { customer: order.customer } : {}),
-      ...(order.kitchenNote ? { kitchenNote: order.kitchenNote } : {}),
-      lines: obligation.lines.map((line) => ({
-        ...line,
-        productionStation: line.productionStation ?? "NONE",
-      })),
-      subtotal: order.subtotal,
-      tax: order.tax,
-      total: order.total,
-    };
+    const printOrder = kitchenObligationToPrintOrder(
+      obligation,
+      order,
+      actor.name,
+      actor.deviceId ?? "authorized-terminal",
+    );
     const plan = SerametPrintService.createProductionTicketJobs(
       profile,
       printOrder,
@@ -1551,25 +1558,6 @@ async function billPaymentQr(
   } catch {
     // The bill still prints, with the till and amount and no QR.
     return undefined;
-  }
-}
-
-/** Rates of the branch's active VAT rules, for the "VAT (16%)" label on bills and receipts. */
-async function activeVatRatesBps(db: D1Database, tenantId: string, branchId: string) {
-  const now = new Date().toISOString();
-  try {
-    const rows = await db
-      .prepare(
-        `SELECT rate_bps FROM tax_service_rules
-         WHERE tenant_id=? AND rule_type='TAX' AND active=1 AND (branch_id=? OR branch_id IS NULL)
-           AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)`,
-      )
-      .bind(tenantId, branchId, now, now)
-      .all<{ rate_bps: number }>();
-    return (rows.results ?? []).map((row) => Number(row.rate_bps)).filter(Number.isFinite);
-  } catch {
-    // The rate only labels the VAT row; without it the row prints as "VAT".
-    return [];
   }
 }
 
