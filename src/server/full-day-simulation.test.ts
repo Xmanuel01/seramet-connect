@@ -8,7 +8,10 @@ import type { TransactionState } from "@/lib/transaction-engine";
 import { vatTotals } from "@/lib/vat-rules";
 import { posInvoicePricing } from "@/payments/pos-invoice-components";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
-import { setConfigurationRepositoryForTests } from "@/platform/repositories/configuration-repository";
+import {
+  getConfigurationRepository,
+  setConfigurationRepositoryForTests,
+} from "@/platform/repositories/configuration-repository";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import type { D1Database } from "@/server/database/d1";
 import { createMigratedTestDatabase, migrationFiles } from "@/server/database/sqlite-test-adapter";
@@ -19,6 +22,8 @@ import {
 } from "@/server/database/postgres-migration-compiler";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import { renderDailyClosingPdf } from "@/server/daily-closing-report";
+import { endOfDay } from "@/server/end-of-day";
+import { tradingHours } from "@/finance/end-of-day";
 
 /**
  * Full-day certification: one trading day at one branch, from opening float to the
@@ -34,6 +39,7 @@ import { renderDailyClosingPdf } from "@/server/daily-closing-report";
  *
  * Synthetic data only, in an in-memory database. Never point this at production.
  * Set SERAMET_SIMULATION_OUT=<dir> to also write the closing PDF and a JSON summary.
+ * Set SERAMET_SIMULATION_ORDERS=1000 to trade a busier day in the same hourly pattern.
  */
 
 const tenantId = "sim-tenant";
@@ -106,6 +112,22 @@ const demand: Record<number, number> = {
   21: 10,
   22: 5,
 };
+
+const usualOrders = Object.values(demand).reduce((sum, orders) => sum + orders, 0);
+const targetOrders = Number(process.env["SERAMET_SIMULATION_ORDERS"] ?? usualOrders);
+if (!Number.isInteger(targetOrders) || targetOrders < usualOrders)
+  throw new Error(`SERAMET_SIMULATION_ORDERS must be a whole number from ${usualOrders}`);
+
+/** Orders in one hour, scaled so the hours add up to exactly `targetOrders`. */
+function ordersInHour(hour: number) {
+  const before = (until: number) =>
+    Object.entries(demand).reduce(
+      (sum, [key, orders]) => (Number(key) < until ? sum + orders : sum),
+      0,
+    );
+  const share = (orders: number) => Math.round((orders * targetOrders) / usualOrders);
+  return share(before(hour + 1)) - share(before(hour));
+}
 
 type Engine = { name: string; open(): Promise<{ db: D1Database; close(): Promise<void> }> };
 
@@ -534,465 +556,502 @@ for (const engine of engines) {
       return roll < 0.38 ? "CASH" : roll < 0.85 ? "MPESA" : "CARD";
     };
 
-    it("trades a full day and closes it with figures that match every sale and payment", async () => {
-      // 07:00 The morning cashier counts KES 5,000 float into the drawer.
-      vi.setSystemTime(at("07:00"));
-      await run(morningCashier, "openPaymentDrawer", {
-        input: {
-          tenantId,
-          branchId,
-          employeeId: morningCashier.id,
-          openingFloatMinor: 500_000,
-          currency,
-          deviceId: `${branchId}-POS-1`,
-          actor: morningCashier.name,
-        },
-      });
-      ledger.drawers[morningCashier.id] = { floatMinor: 500_000, cashMinor: 0, outMinor: 0 };
+    it(
+      "trades a full day and closes it with figures that match every sale and payment",
+      async () => {
+        // 07:00 The morning cashier counts KES 5,000 float into the drawer.
+        vi.setSystemTime(at("07:00"));
+        await run(morningCashier, "openPaymentDrawer", {
+          input: {
+            tenantId,
+            branchId,
+            employeeId: morningCashier.id,
+            openingFloatMinor: 500_000,
+            currency,
+            deviceId: `${branchId}-POS-1`,
+            actor: morningCashier.name,
+          },
+        });
+        ledger.drawers[morningCashier.id] = { floatMinor: 500_000, cashMinor: 0, outMinor: 0 };
 
-      let cashier = morningCashier;
-      let sequence = 0;
-      let merges = 0;
-      const pendingMerge: {
-        orderId: string;
-        priced: ReturnType<typeof pricing>;
-        lines: ReturnType<typeof pickLines>;
-      }[] = [];
-      const cashReceipts: { receiptId: string; amountMinor: number; cashierId: string }[] = [];
-      const events: string[] = [];
+        let cashier = morningCashier;
+        let sequence = 0;
+        let merges = 0;
+        const pendingMerge: {
+          orderId: string;
+          priced: ReturnType<typeof pricing>;
+          lines: ReturnType<typeof pickLines>;
+        }[] = [];
+        const cashReceipts: { receiptId: string; amountMinor: number; cashierId: string }[] = [];
+        const events: string[] = [];
 
-      for (let hour = 7; hour <= 22; hour += 1) {
-        // 15:00 Shift change: the supervisor counts and closes the morning drawer, and the
-        // evening cashier opens their own.
-        if (hour === 15) {
-          vi.setSystemTime(at("15:00"));
-          const morning = drawerFor(morningCashier);
-          const expected = ledger.drawers[morningCashier.id]!;
-          const expectedMinor = expected.floatMinor + expected.cashMinor - expected.outMinor;
-          expect(morning.expectedCashMinor).toBe(expectedMinor);
-          await run(supervisor, "closeCashierShift", {
-            drawerSessionId: morning.id,
-            countedByCurrency: { KES: expectedMinor },
-          });
-          await run(eveningCashier, "openPaymentDrawer", {
-            input: {
-              tenantId,
-              branchId,
-              employeeId: eveningCashier.id,
-              openingFloatMinor: 300_000,
-              currency,
-              deviceId: `${branchId}-POS-1`,
-              actor: eveningCashier.name,
-            },
-          });
-          ledger.drawers[eveningCashier.id] = { floatMinor: 300_000, cashMinor: 0, outMinor: 0 };
-          cashier = eveningCashier;
-          events.push(
-            "15:00 shift change: morning drawer counted and closed, evening drawer opened",
-          );
-        }
-        const orders = demand[hour]!;
-        for (let index = 0; index < orders; index += 1) {
-          sequence += 1;
-          vi.setSystemTime(
-            at(
-              `${String(hour).padStart(2, "0")}:${String(Math.floor((60 / orders) * index)).padStart(2, "0")}`,
-            ),
-          );
-          const roll = random();
-          const channel = roll < 0.5 ? "DINE_IN" : roll < 0.88 ? "TAKEAWAY" : "GLOVO";
-          const lines = pickLines(channel);
-
-          if (channel === "GLOVO") {
-            const { order, priced } = await placeOrder(
-              cashier,
-              "GLOVO",
-              lines,
-              `G-${100000 + sequence}`,
-            );
-            advance(12);
-            await cook(order.id);
-            const appBill = state.bills.find((row) => row.orderIds.includes(order.id))!;
-            expect(appBill.status).toBe("PROVIDER_RECEIVABLE");
-            ledger.appOwedMinor += priced.itemsMinor;
-            ledger.appInvoices += 1;
-            recordSale(priced, lines);
-            continue;
-          }
-
-          const { order, priced } = await placeOrder(cashier, channel, lines);
-
-          // A wrong order is cancelled before the kitchen starts on it (about 1 in 30).
-          if (sequence % 30 === 7) {
-            await run(supervisor, "cancelOrder", {
-              orderId: order.id,
-              input: { reason: "Rung up on the wrong table" },
+        for (let hour = 7; hour <= 22; hour += 1) {
+          // 15:00 Shift change: the supervisor counts and closes the morning drawer, and the
+          // evening cashier opens their own.
+          if (hour === 15) {
+            vi.setSystemTime(at("15:00"));
+            const morning = drawerFor(morningCashier);
+            const expected = ledger.drawers[morningCashier.id]!;
+            const expectedMinor = expected.floatMinor + expected.cashMinor - expected.outMinor;
+            expect(morning.expectedCashMinor).toBe(expectedMinor);
+            await run(supervisor, "closeCashierShift", {
+              drawerSessionId: morning.id,
+              countedByCurrency: { KES: expectedMinor },
             });
-            ledger.cancelledOrders += 1;
-            events.push(`${order.id} cancelled before cooking`);
-            continue;
-          }
-          advance(channel === "DINE_IN" ? 18 : 10);
-          await cook(order.id);
-          advance(channel === "DINE_IN" ? 25 : 2);
-
-          // Two tables share one bill at lunch and at dinner.
-          if (
-            channel === "DINE_IN" &&
-            (pendingMerge.length ||
-              (sequence >= 60 && merges === 0) ||
-              (sequence >= 150 && merges === 1))
-          ) {
-            pendingMerge.push({ orderId: order.id, priced, lines });
-            if (pendingMerge.length === 2) {
-              merges += 1;
-              const [first, second] = pendingMerge.splice(0);
-              const billA = await bill(cashier, first!.orderId);
-              const billB = await bill(cashier, second!.orderId);
-              await run(cashier, "mergeBills", {
-                billIds: [billA.id, billB.id],
-                reason: "Customer requested one bill",
-              });
-              const merged = state.bills.find((row) => row.sourceBillIds?.includes(billA.id))!;
-              const total = first!.priced.itemsMinor + second!.priced.itemsMinor;
-              expect(minor(merged.total)).toBe(total);
-              recordSale(
-                { itemsMinor: total, vatMinor: first!.priced.vatMinor + second!.priced.vatMinor },
-                [...first!.lines, ...second!.lines],
-              );
-              await pay(cashier, merged.id, "MPESA", total);
-              for (const id of [first!.orderId, second!.orderId])
-                expect(state.orders.find((row) => row.id === id)!.status).toBe("PAID");
-              events.push(`${billA.id} + ${billB.id} merged and paid by M-Pesa`);
-            }
-            continue;
-          }
-
-          const invoice = await bill(cashier, order.id);
-          expect(minor(invoice.total)).toBe(priced.itemsMinor);
-          expect(minor(invoice.tax)).toBe(priced.vatMinor);
-
-          // A table splits its bill: part M-Pesa, the rest cash (about 1 in 25).
-          if (sequence % 25 === 11 && priced.itemsMinor >= 40_000) {
-            const firstPart = Math.floor(priced.itemsMinor / 2 / 100) * 100;
-            await run(cashier, "splitBill", {
-              billId: invoice.id,
-              splits: [
-                { label: "Guest 1", amount: firstPart / 100 },
-                { label: "Guest 2", amount: (priced.itemsMinor - firstPart) / 100 },
-              ],
-            });
-            const parts = state.bills.filter((row) => row.splitFromBillId === invoice.id);
-            expect(parts).toHaveLength(2);
-            recordSale(priced, lines);
-            // A split invoice counts as two invoices.
-            ledger.invoices += 1;
-            await pay(cashier, parts[0]!.id, "MPESA", firstPart);
-            await pay(cashier, parts[1]!.id, "CASH", priced.itemsMinor - firstPart);
-            expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
-            events.push(`${invoice.id} split in two and paid by M-Pesa and cash`);
-            continue;
-          }
-
-          // An item the guest did not get comes off an issued bill (about 1 in 40).
-          if (sequence % 40 === 19 && lines.length > 1) {
-            const removed = invoice.lines[invoice.lines.length - 1]!;
-            const kept = lines.slice(0, -1);
-            await run(supervisor, "voidOrder", {
-              invoiceId: invoice.id,
-              lineIds: [removed.id],
-              reason: "Item never came out",
-            });
-            const corrected = state.bills.find((row) => row.replacesBillId === invoice.id)!;
-            const keptPriced = pricing(kept);
-            ledger.voidedInvoices += 1;
-            events.push(
-              `${invoice.id} line "${removed.name}" voided; corrected ${corrected.id} total ${corrected.total} tax ${corrected.tax} (expected VAT ${keptPriced.vatMinor / 100})`,
-            );
-            expect(minor(corrected.total)).toBe(keptPriced.itemsMinor);
-            recordSale(
-              { itemsMinor: minor(corrected.total), vatMinor: minor(corrected.tax) },
-              kept,
-            );
-            const method = chooseMethod();
-            await pay(cashier, corrected.id, method, minor(corrected.total));
-            continue;
-          }
-
-          recordSale(priced, lines);
-          const method = chooseMethod();
-          await pay(cashier, invoice.id, method, priced.itemsMinor);
-          const receipt = state.receipts.find((row) => row.invoiceId === invoice.id)!;
-          if (method === "CASH")
-            cashReceipts.push({
-              receiptId: receipt.id,
-              amountMinor: priced.itemsMinor,
-              cashierId: cashier.id,
-            });
-        }
-
-        // Cash leaves the drawer during the day.
-        if (hour === 10) {
-          // The cashier asks; the supervisor approves before the cash leaves the drawer.
-          await run(cashier, "recordDrawerCashMovement", {
-            drawerSessionId: drawerFor(cashier).id,
-            type: "PAID_OUT",
-            amountMinor: 120_000,
-            reason: "Charcoal and gas",
-          });
-          const request = state.paymentOperations!.cashRequests![0]!;
-          expect(request.status).toBe("PENDING");
-          await run(supervisor, "decideDrawerPayout", {
-            requestId: request.id,
-            decision: "APPROVE",
-          });
-          ledger.drawers[cashier.id]!.outMinor += 120_000;
-          events.push("10:xx KES 1,200 paid out for charcoal and gas, approved by the supervisor");
-        }
-        if (hour === 13 || hour === 20) {
-          const drawer = ledger.drawers[cashier.id]!;
-          const drop =
-            Math.floor(
-              (drawer.floatMinor + drawer.cashMinor - drawer.outMinor - 300_000) / 100_000,
-            ) * 100_000;
-          if (drop > 0) {
-            await run(cashier, "recordDrawerCashMovement", {
-              drawerSessionId: drawerFor(cashier).id,
-              type: "CASH_DROP",
-              amountMinor: drop,
-              reason: "Safe drop",
-            });
-            drawer.outMinor += drop;
-            events.push(`${hour}:xx safe drop KES ${drop / 100}`);
-          }
-        }
-        // A guest returns a cold dish: the refund is requested, approved and paid out of the
-        // drawer that took the sale. At 14:00 the whole sale, at 21:00 part of one. (M-Pesa
-        // collections stay PENDING until the provider confirms them, and an unconfirmed
-        // collection cannot be refunded, so the day's refunds are cash.)
-        if (hour === 14 || hour === 21) {
-          const target = cashReceipts.find(
-            (row) => row.cashierId === cashier.id && row.amountMinor >= 30_000,
-          );
-          if (target) {
-            const receipt = state.receipts.find((row) => row.id === target.receiptId)!;
-            const amountMinor = hour === 14 ? target.amountMinor : 30_000;
-            const method = "CASH";
-            const refundCashier = cashier;
-            await run(refundCashier, "requestRefund", {
+            await run(eveningCashier, "openPaymentDrawer", {
               input: {
                 tenantId,
                 branchId,
-                branch: receipt.branch,
-                orderId: receipt.orderId,
-                invoiceId: receipt.invoiceId,
-                receiptId: receipt.id,
-                amount: amountMinor / 100,
-                method,
-                reason: "Dish sent back cold",
-                requestedBy: refundCashier.name,
-                requestKey: `sim-refund-${hour}`,
+                employeeId: eveningCashier.id,
+                openingFloatMinor: 300_000,
+                currency,
+                deviceId: `${branchId}-POS-1`,
+                actor: eveningCashier.name,
               },
             });
-            const refund = state.refunds.find((row) => row.requestKey === `sim-refund-${hour}`)!;
-            await run(supervisor, "approveRefund", { refundId: refund.id, branchId });
-            await run(supervisor, "payOutRefund", { refundId: refund.id, branchId });
-            expect(state.refunds.find((row) => row.id === refund.id)!.status).toBe("COMPLETED");
-            ledger.refundsMinor += amountMinor;
-            if (method === "CASH") ledger.drawers[refundCashier.id]!.outMinor += amountMinor;
-            events.push(`${hour}:xx ${method} refund of KES ${amountMinor / 100} completed`);
+            ledger.drawers[eveningCashier.id] = { floatMinor: 300_000, cashMinor: 0, outMinor: 0 };
+            cashier = eveningCashier;
+            events.push(
+              "15:00 shift change: morning drawer counted and closed, evening drawer opened",
+            );
+          }
+          const orders = ordersInHour(hour);
+          for (let index = 0; index < orders; index += 1) {
+            sequence += 1;
+            vi.setSystemTime(
+              at(
+                `${String(hour).padStart(2, "0")}:${String(Math.floor((60 / orders) * index)).padStart(2, "0")}`,
+              ),
+            );
+            const roll = random();
+            const channel = roll < 0.5 ? "DINE_IN" : roll < 0.88 ? "TAKEAWAY" : "GLOVO";
+            const lines = pickLines(channel);
+
+            if (channel === "GLOVO") {
+              const { order, priced } = await placeOrder(
+                cashier,
+                "GLOVO",
+                lines,
+                `G-${100000 + sequence}`,
+              );
+              advance(12);
+              await cook(order.id);
+              const appBill = state.bills.find((row) => row.orderIds.includes(order.id))!;
+              expect(appBill.status).toBe("PROVIDER_RECEIVABLE");
+              ledger.appOwedMinor += priced.itemsMinor;
+              ledger.appInvoices += 1;
+              recordSale(priced, lines);
+              continue;
+            }
+
+            const { order, priced } = await placeOrder(cashier, channel, lines);
+
+            // A wrong order is cancelled before the kitchen starts on it (about 1 in 30).
+            if (sequence % 30 === 7) {
+              await run(supervisor, "cancelOrder", {
+                orderId: order.id,
+                input: { reason: "Rung up on the wrong table" },
+              });
+              ledger.cancelledOrders += 1;
+              events.push(`${order.id} cancelled before cooking`);
+              continue;
+            }
+            advance(channel === "DINE_IN" ? 18 : 10);
+            await cook(order.id);
+            advance(channel === "DINE_IN" ? 25 : 2);
+
+            // Two tables share one bill at lunch and at dinner.
+            if (
+              channel === "DINE_IN" &&
+              (pendingMerge.length ||
+                (sequence >= 60 && merges === 0) ||
+                (sequence >= 150 && merges === 1))
+            ) {
+              pendingMerge.push({ orderId: order.id, priced, lines });
+              if (pendingMerge.length === 2) {
+                merges += 1;
+                const [first, second] = pendingMerge.splice(0);
+                const billA = await bill(cashier, first!.orderId);
+                const billB = await bill(cashier, second!.orderId);
+                await run(cashier, "mergeBills", {
+                  billIds: [billA.id, billB.id],
+                  reason: "Customer requested one bill",
+                });
+                const merged = state.bills.find((row) => row.sourceBillIds?.includes(billA.id))!;
+                const total = first!.priced.itemsMinor + second!.priced.itemsMinor;
+                expect(minor(merged.total)).toBe(total);
+                recordSale(
+                  { itemsMinor: total, vatMinor: first!.priced.vatMinor + second!.priced.vatMinor },
+                  [...first!.lines, ...second!.lines],
+                );
+                await pay(cashier, merged.id, "MPESA", total);
+                for (const id of [first!.orderId, second!.orderId])
+                  expect(state.orders.find((row) => row.id === id)!.status).toBe("PAID");
+                events.push(`${billA.id} + ${billB.id} merged and paid by M-Pesa`);
+              }
+              continue;
+            }
+
+            const invoice = await bill(cashier, order.id);
+            expect(minor(invoice.total)).toBe(priced.itemsMinor);
+            expect(minor(invoice.tax)).toBe(priced.vatMinor);
+
+            // A table splits its bill: part M-Pesa, the rest cash (about 1 in 25).
+            if (sequence % 25 === 11 && priced.itemsMinor >= 40_000) {
+              const firstPart = Math.floor(priced.itemsMinor / 2 / 100) * 100;
+              await run(cashier, "splitBill", {
+                billId: invoice.id,
+                splits: [
+                  { label: "Guest 1", amount: firstPart / 100 },
+                  { label: "Guest 2", amount: (priced.itemsMinor - firstPart) / 100 },
+                ],
+              });
+              const parts = state.bills.filter((row) => row.splitFromBillId === invoice.id);
+              expect(parts).toHaveLength(2);
+              recordSale(priced, lines);
+              // A split invoice counts as two invoices.
+              ledger.invoices += 1;
+              await pay(cashier, parts[0]!.id, "MPESA", firstPart);
+              await pay(cashier, parts[1]!.id, "CASH", priced.itemsMinor - firstPart);
+              expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
+              events.push(`${invoice.id} split in two and paid by M-Pesa and cash`);
+              continue;
+            }
+
+            // An item the guest did not get comes off an issued bill (about 1 in 40).
+            if (sequence % 40 === 19 && lines.length > 1) {
+              const removed = invoice.lines[invoice.lines.length - 1]!;
+              const kept = lines.slice(0, -1);
+              await run(supervisor, "voidOrder", {
+                invoiceId: invoice.id,
+                lineIds: [removed.id],
+                reason: "Item never came out",
+              });
+              const corrected = state.bills.find((row) => row.replacesBillId === invoice.id)!;
+              const keptPriced = pricing(kept);
+              ledger.voidedInvoices += 1;
+              events.push(
+                `${invoice.id} line "${removed.name}" voided; corrected ${corrected.id} total ${corrected.total} tax ${corrected.tax} (expected VAT ${keptPriced.vatMinor / 100})`,
+              );
+              expect(minor(corrected.total)).toBe(keptPriced.itemsMinor);
+              recordSale(
+                { itemsMinor: minor(corrected.total), vatMinor: minor(corrected.tax) },
+                kept,
+              );
+              const method = chooseMethod();
+              await pay(cashier, corrected.id, method, minor(corrected.total));
+              continue;
+            }
+
+            recordSale(priced, lines);
+            const method = chooseMethod();
+            await pay(cashier, invoice.id, method, priced.itemsMinor);
+            const receipt = state.receipts.find((row) => row.invoiceId === invoice.id)!;
+            if (method === "CASH")
+              cashReceipts.push({
+                receiptId: receipt.id,
+                amountMinor: priced.itemsMinor,
+                cashierId: cashier.id,
+              });
+          }
+
+          // Cash leaves the drawer during the day.
+          if (hour === 10) {
+            // The cashier asks; the supervisor approves before the cash leaves the drawer.
+            await run(cashier, "recordDrawerCashMovement", {
+              drawerSessionId: drawerFor(cashier).id,
+              type: "PAID_OUT",
+              amountMinor: 120_000,
+              reason: "Charcoal and gas",
+            });
+            const request = state.paymentOperations!.cashRequests![0]!;
+            expect(request.status).toBe("PENDING");
+            await run(supervisor, "decideDrawerPayout", {
+              requestId: request.id,
+              decision: "APPROVE",
+            });
+            ledger.drawers[cashier.id]!.outMinor += 120_000;
+            events.push(
+              "10:xx KES 1,200 paid out for charcoal and gas, approved by the supervisor",
+            );
+          }
+          if (hour === 13 || hour === 20) {
+            const drawer = ledger.drawers[cashier.id]!;
+            const drop =
+              Math.floor(
+                (drawer.floatMinor + drawer.cashMinor - drawer.outMinor - 300_000) / 100_000,
+              ) * 100_000;
+            if (drop > 0) {
+              await run(cashier, "recordDrawerCashMovement", {
+                drawerSessionId: drawerFor(cashier).id,
+                type: "CASH_DROP",
+                amountMinor: drop,
+                reason: "Safe drop",
+              });
+              drawer.outMinor += drop;
+              events.push(`${hour}:xx safe drop KES ${drop / 100}`);
+            }
+          }
+          // A guest returns a cold dish: the refund is requested, approved and paid out of the
+          // drawer that took the sale. At 14:00 the whole sale, at 21:00 part of one. (M-Pesa
+          // collections stay PENDING until the provider confirms them, and an unconfirmed
+          // collection cannot be refunded, so the day's refunds are cash.)
+          if (hour === 14 || hour === 21) {
+            const target = cashReceipts.find(
+              (row) => row.cashierId === cashier.id && row.amountMinor >= 30_000,
+            );
+            if (target) {
+              const receipt = state.receipts.find((row) => row.id === target.receiptId)!;
+              const amountMinor = hour === 14 ? target.amountMinor : 30_000;
+              const method = "CASH";
+              const refundCashier = cashier;
+              await run(refundCashier, "requestRefund", {
+                input: {
+                  tenantId,
+                  branchId,
+                  branch: receipt.branch,
+                  orderId: receipt.orderId,
+                  invoiceId: receipt.invoiceId,
+                  receiptId: receipt.id,
+                  amount: amountMinor / 100,
+                  method,
+                  reason: "Dish sent back cold",
+                  requestedBy: refundCashier.name,
+                  requestKey: `sim-refund-${hour}`,
+                },
+              });
+              const refund = state.refunds.find((row) => row.requestKey === `sim-refund-${hour}`)!;
+              await run(supervisor, "approveRefund", { refundId: refund.id, branchId });
+              await run(supervisor, "payOutRefund", { refundId: refund.id, branchId });
+              expect(state.refunds.find((row) => row.id === refund.id)!.status).toBe("COMPLETED");
+              ledger.refundsMinor += amountMinor;
+              if (method === "CASH") ledger.drawers[refundCashier.id]!.outMinor += amountMinor;
+              events.push(`${hour}:xx ${method} refund of KES ${amountMinor / 100} completed`);
+            }
           }
         }
-      }
 
-      // 23:30 The supervisor counts the evening drawer and closes the day.
-      vi.setSystemTime(at("23:30"));
-      const evening = drawerFor(eveningCashier);
-      const eveningLedger = ledger.drawers[eveningCashier.id]!;
-      const eveningExpected =
-        eveningLedger.floatMinor + eveningLedger.cashMinor - eveningLedger.outMinor;
-      expect(evening.expectedCashMinor).toBe(eveningExpected);
-      const closeStarted = performance.now();
-      await run(supervisor, "closeBusinessDay", {
-        businessDate,
-        drawerCounts: [
-          { drawerSessionId: evening.id, countedByCurrency: { KES: eveningExpected } },
-        ],
-        confirmed: true,
-      });
-      const closeMs = performance.now() - closeStarted;
-      const day = state.paymentOperations!.dayCloses.find(
-        (row) => row.businessDate === businessDate,
-      )!;
-      expect(day.status).toBe("CLOSED");
-      const snapshot = day.snapshot!;
-
-      // Every figure on the closed day against the test's own ledger.
-      expect(snapshot.invoicedMinor).toBe(ledger.invoicedMinor);
-      expect(snapshot.collectedMinor).toBe(ledger.paidAtTillMinor);
-      expect(snapshot.refundsMinor).toBe(ledger.refundsMinor);
-      expect(snapshot.cashVarianceMinor).toBe(0);
-      expect(snapshot.taxMinor).toBe(ledger.vatMinor);
-      const tenders = Object.fromEntries(
-        snapshot.tenders.map((row) => [row.method, row.amountMinor]),
-      );
-      for (const method of ["CASH", "MPESA", "CARD"])
-        expect(tenders[method] ?? 0).toBe(ledger.tenders[method]);
-      // Nothing left open, nothing silently settled.
-      expect(
-        state.orders
-          .filter(
-            (row) =>
-              row.businessDate === businessDate &&
-              !["PAID", "CANCELLED", "SERVED", "SENT_TO_KITCHEN", "READY", "COMPLETED"].includes(
-                row.status,
-              ),
-          )
-          .map((row) => `${row.id}:${row.status}`),
-      ).toEqual([]);
-      expect(
-        state.bills.filter((row) => row.businessDate === businessDate && row.status === "OPEN"),
-      ).toEqual([]);
-      expect(snapshot.dailyReport!.drawers).toHaveLength(2);
-
-      // The delivery app owes what its orders came to, and every app order was handed over.
-      const apps = snapshot.dailyReport!.marketplace ?? [];
-      expect(apps).toHaveLength(1);
-      expect(apps[0]).toMatchObject({
-        received: ledger.appInvoices,
-        fulfilled: ledger.appInvoices,
-        openOrderIds: [],
-        grossMinor: ledger.appOwedMinor,
-        outstandingMinor: ledger.appOwedMinor,
-      });
-      // Till sales plus what the app owes make up the day's sales.
-      expect(ledger.paidAtTillMinor + ledger.appOwedMinor).toBe(ledger.invoicedMinor);
-
-      // The end-of-day PDF renders from the closed day.
-      const pdf = await renderDailyClosingPdf(snapshot);
-      expect(pdf.byteLength).toBeGreaterThan(2_000);
-
-      // After the close: a late sale on the closed date is not filed under it.
-      vi.setSystemTime(at("23:45"));
-      let lateOutcome: string;
-      try {
-        await run(eveningCashier, "upsertAndSendKitchen", {
-          draft: {
-            tenantId,
-            branchId,
-            branch: branchId,
-            customer: "Walk-in",
-            channel: "TAKEAWAY",
-            cashier: eveningCashier.name,
-            financialOverride: pricing([{ unitPrice: 250, quantity: 1 }]).override,
-            lines: [
-              {
-                id: "late-line",
-                productId: "product-Soda",
-                name: "Soda 500ml",
-                category: "Drinks",
-                quantity: 1,
-                unitPrice: 250,
-                productionStation: "BAR",
-              },
-            ],
-          },
+        // 23:30 The supervisor counts the evening drawer and closes the day.
+        vi.setSystemTime(at("23:30"));
+        const evening = drawerFor(eveningCashier);
+        const eveningLedger = ledger.drawers[eveningCashier.id]!;
+        const eveningExpected =
+          eveningLedger.floatMinor + eveningLedger.cashMinor - eveningLedger.outMinor;
+        expect(evening.expectedCashMinor).toBe(eveningExpected);
+        const closeStarted = performance.now();
+        await run(supervisor, "closeBusinessDay", {
+          businessDate,
+          drawerCounts: [
+            { drawerSessionId: evening.id, countedByCurrency: { KES: eveningExpected } },
+          ],
+          confirmed: true,
         });
-        const late = state.orders[state.orders.length - 1]!;
-        lateOutcome = `accepted with business date ${late.businessDate}`;
-      } catch (error) {
-        lateOutcome = `refused: ${error instanceof Error ? error.message : String(error)}`;
-      }
-      const closedAgain = state.paymentOperations!.dayCloses.find(
-        (row) => row.businessDate === businessDate,
-      )!;
-      // Whatever happens to the late sale, the closed day's figures never change.
-      expect(closedAgain.status).toBe("CLOSED");
-      expect(closedAgain.snapshot!.invoicedMinor).toBe(ledger.invoicedMinor);
+        const closeMs = performance.now() - closeStarted;
+        const day = state.paymentOperations!.dayCloses.find(
+          (row) => row.businessDate === businessDate,
+        )!;
+        expect(day.status).toBe("CLOSED");
+        expect(ledger.ordersPlaced).toBe(targetOrders);
+        const snapshot = day.snapshot!;
 
-      // Next morning 07:05: a sale belongs to the next trading day.
-      vi.setSystemTime(at("07:05", "2026-12-19"));
-      await run(morningCashier, "openPaymentDrawer", {
-        input: {
+        // Every figure on the closed day against the test's own ledger.
+        expect(snapshot.invoicedMinor).toBe(ledger.invoicedMinor);
+        expect(snapshot.collectedMinor).toBe(ledger.paidAtTillMinor);
+        expect(snapshot.refundsMinor).toBe(ledger.refundsMinor);
+        expect(snapshot.cashVarianceMinor).toBe(0);
+        expect(snapshot.taxMinor).toBe(ledger.vatMinor);
+        const tenders = Object.fromEntries(
+          snapshot.tenders.map((row) => [row.method, row.amountMinor]),
+        );
+        for (const method of ["CASH", "MPESA", "CARD"])
+          expect(tenders[method] ?? 0).toBe(ledger.tenders[method]);
+        // Nothing left open, nothing silently settled.
+        expect(
+          state.orders
+            .filter(
+              (row) =>
+                row.businessDate === businessDate &&
+                !["PAID", "CANCELLED", "SERVED", "SENT_TO_KITCHEN", "READY", "COMPLETED"].includes(
+                  row.status,
+                ),
+            )
+            .map((row) => `${row.id}:${row.status}`),
+        ).toEqual([]);
+        expect(
+          state.bills.filter((row) => row.businessDate === businessDate && row.status === "OPEN"),
+        ).toEqual([]);
+        expect(snapshot.dailyReport!.drawers).toHaveLength(2);
+
+        // The delivery app owes what its orders came to, and every app order was handed over.
+        const apps = snapshot.dailyReport!.marketplace ?? [];
+        expect(apps).toHaveLength(1);
+        expect(apps[0]).toMatchObject({
+          received: ledger.appInvoices,
+          fulfilled: ledger.appInvoices,
+          openOrderIds: [],
+          grossMinor: ledger.appOwedMinor,
+          outstandingMinor: ledger.appOwedMinor,
+        });
+        // Till sales plus what the app owes make up the day's sales.
+        expect(ledger.paidAtTillMinor + ledger.appOwedMinor).toBe(ledger.invoicedMinor);
+
+        // The End of day report on Period Close shows the same day.
+        const reportStarted = performance.now();
+        const report = endOfDay(state, {
           tenantId,
           branchId,
-          employeeId: morningCashier.id,
-          openingFloatMinor: 500_000,
+          branch: "Simulation Branch",
           currency,
-          deviceId: `${branchId}-POS-1`,
-          actor: morningCashier.name,
-        },
-      });
-      const { order: morningOrder } = await placeOrder(morningCashier, "TAKEAWAY", [
-        {
-          id: "next-day-line",
-          productId: "product-Masala Tea",
-          name: "Masala Tea",
-          category: "Drinks",
-          quantity: 1,
-          unitPrice: 250,
-          productionStation: "KITCHEN",
-        },
-      ]);
-      expect(morningOrder.businessDate).toBe("2026-12-19");
+          timeZone: "Africa/Nairobi",
+          ...tradingHours(businessDate, 0),
+          businessDate,
+          cutoff: 0,
+          methods: getConfigurationRepository().listPaymentMethods(tenantId, false),
+          users: new Map(),
+        });
+        const reportMs = performance.now() - reportStarted;
+        const [sales, byMethod] = report.sections.Summary;
+        const figure = (rows: typeof sales.rows, label: string) =>
+          rows.find((row) => row[0] === label)?.at(-1);
+        expect(figure(sales!.rows, "Total sales (gross)")).toEqual({ minor: ledger.invoicedMinor });
+        expect(figure(sales!.rows, "Less: sales returns")).toEqual({ minor: ledger.refundsMinor });
+        for (const [label, minorUnits] of [
+          ["Cash", ledger.tenders["CASH"]],
+          ["M-Pesa", ledger.tenders["MPESA"]],
+          ["Card", ledger.tenders["CARD"]],
+          ["Owed by delivery apps", ledger.appOwedMinor],
+        ] as const)
+          expect(figure(byMethod!.rows, label)).toEqual({ minor: minorUnits });
 
-      // Results for the certification record.
-      const sorted = timings.map((row) => row.ms).sort((a, b) => a - b);
-      const percentile = (p: number) =>
-        sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]!;
-      const summary = {
-        engine: engine.name,
-        businessDate,
-        ordersPlaced: ledger.ordersPlaced,
-        tillInvoices: ledger.invoices - ledger.appInvoices,
-        appOrders: ledger.appInvoices,
-        cancelledOrders: ledger.cancelledOrders,
-        lineVoids: ledger.voidedInvoices,
-        commands: timings.length,
-        expected: {
-          salesKES: ledger.invoicedMinor / 100,
-          vatKES: ledger.vatMinor / 100,
-          takenAtTillKES: ledger.paidAtTillMinor / 100,
-          owedByAppKES: ledger.appOwedMinor / 100,
-          refundsKES: ledger.refundsMinor / 100,
-          tendersKES: Object.fromEntries(
-            Object.entries(ledger.tenders).map(([k, v]) => [k, v / 100]),
-          ),
-        },
-        closed: {
-          invoicedKES: snapshot.invoicedMinor / 100,
-          settledKES: snapshot.settledMinor / 100,
-          collectedKES: snapshot.collectedMinor / 100,
-          netRevenueKES: snapshot.netRevenueMinor / 100,
-          taxKES: snapshot.taxMinor / 100,
-          refundsKES: snapshot.refundsMinor / 100,
-          cashVarianceKES: snapshot.cashVarianceMinor / 100,
-          invoiceCount: snapshot.invoiceCount,
-          receiptCount: snapshot.receiptCount,
-          tenders: snapshot.tenders,
-        },
-        marketplace: snapshot.dailyReport!.marketplace ?? [],
-        cashMovements: snapshot
-          .dailyReport!.cashMovements.filter((row) => row.type !== "SALE")
-          .map((row) => [row.type, row.amountMinor / 100]),
-        lateSaleAfterClose: lateOutcome,
-        nextDayOrderBusinessDate: morningOrder.businessDate,
-        timingMs: {
-          p50: Math.round(percentile(50)),
-          p95: Math.round(percentile(95)),
-          max: Math.round(sorted[sorted.length - 1]!),
-          closeBusinessDay: Math.round(closeMs),
-        },
-        events,
-      };
-      console.log(JSON.stringify(summary, null, 2));
-      const out = process.env["SERAMET_SIMULATION_OUT"];
-      if (out) {
-        mkdirSync(out, { recursive: true });
-        const slug = engine.name.startsWith("SQLite") ? "sqlite" : "postgres";
-        writeFileSync(resolve(out, `full-day-${slug}.json`), JSON.stringify(summary, null, 2));
-        writeFileSync(resolve(out, `full-day-${slug}-closing-report.pdf`), pdf);
-      }
-    }, 900_000);
+        // The end-of-day PDF renders from the closed day.
+        const pdf = await renderDailyClosingPdf(snapshot);
+        expect(pdf.byteLength).toBeGreaterThan(2_000);
+
+        // After the close: a late sale on the closed date is not filed under it.
+        vi.setSystemTime(at("23:45"));
+        let lateOutcome: string;
+        try {
+          await run(eveningCashier, "upsertAndSendKitchen", {
+            draft: {
+              tenantId,
+              branchId,
+              branch: branchId,
+              customer: "Walk-in",
+              channel: "TAKEAWAY",
+              cashier: eveningCashier.name,
+              financialOverride: pricing([{ unitPrice: 250, quantity: 1 }]).override,
+              lines: [
+                {
+                  id: "late-line",
+                  productId: "product-Soda",
+                  name: "Soda 500ml",
+                  category: "Drinks",
+                  quantity: 1,
+                  unitPrice: 250,
+                  productionStation: "BAR",
+                },
+              ],
+            },
+          });
+          const late = state.orders[state.orders.length - 1]!;
+          lateOutcome = `accepted with business date ${late.businessDate}`;
+        } catch (error) {
+          lateOutcome = `refused: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        const closedAgain = state.paymentOperations!.dayCloses.find(
+          (row) => row.businessDate === businessDate,
+        )!;
+        // Whatever happens to the late sale, the closed day's figures never change.
+        expect(closedAgain.status).toBe("CLOSED");
+        expect(closedAgain.snapshot!.invoicedMinor).toBe(ledger.invoicedMinor);
+
+        // Next morning 07:05: a sale belongs to the next trading day.
+        vi.setSystemTime(at("07:05", "2026-12-19"));
+        await run(morningCashier, "openPaymentDrawer", {
+          input: {
+            tenantId,
+            branchId,
+            employeeId: morningCashier.id,
+            openingFloatMinor: 500_000,
+            currency,
+            deviceId: `${branchId}-POS-1`,
+            actor: morningCashier.name,
+          },
+        });
+        const { order: morningOrder } = await placeOrder(morningCashier, "TAKEAWAY", [
+          {
+            id: "next-day-line",
+            productId: "product-Masala Tea",
+            name: "Masala Tea",
+            category: "Drinks",
+            quantity: 1,
+            unitPrice: 250,
+            productionStation: "KITCHEN",
+          },
+        ]);
+        expect(morningOrder.businessDate).toBe("2026-12-19");
+
+        // Results for the certification record.
+        const sorted = timings.map((row) => row.ms).sort((a, b) => a - b);
+        const percentile = (p: number) =>
+          sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]!;
+        const summary = {
+          engine: engine.name,
+          businessDate,
+          ordersPlaced: ledger.ordersPlaced,
+          tillInvoices: ledger.invoices - ledger.appInvoices,
+          appOrders: ledger.appInvoices,
+          cancelledOrders: ledger.cancelledOrders,
+          lineVoids: ledger.voidedInvoices,
+          commands: timings.length,
+          expected: {
+            salesKES: ledger.invoicedMinor / 100,
+            vatKES: ledger.vatMinor / 100,
+            takenAtTillKES: ledger.paidAtTillMinor / 100,
+            owedByAppKES: ledger.appOwedMinor / 100,
+            refundsKES: ledger.refundsMinor / 100,
+            tendersKES: Object.fromEntries(
+              Object.entries(ledger.tenders).map(([k, v]) => [k, v / 100]),
+            ),
+          },
+          closed: {
+            invoicedKES: snapshot.invoicedMinor / 100,
+            settledKES: snapshot.settledMinor / 100,
+            collectedKES: snapshot.collectedMinor / 100,
+            netRevenueKES: snapshot.netRevenueMinor / 100,
+            taxKES: snapshot.taxMinor / 100,
+            refundsKES: snapshot.refundsMinor / 100,
+            cashVarianceKES: snapshot.cashVarianceMinor / 100,
+            invoiceCount: snapshot.invoiceCount,
+            receiptCount: snapshot.receiptCount,
+            tenders: snapshot.tenders,
+          },
+          marketplace: snapshot.dailyReport!.marketplace ?? [],
+          cashMovements: snapshot
+            .dailyReport!.cashMovements.filter((row) => row.type !== "SALE")
+            .map((row) => [row.type, row.amountMinor / 100]),
+          lateSaleAfterClose: lateOutcome,
+          nextDayOrderBusinessDate: morningOrder.businessDate,
+          timingMs: {
+            p50: Math.round(percentile(50)),
+            p95: Math.round(percentile(95)),
+            max: Math.round(sorted[sorted.length - 1]!),
+            closeBusinessDay: Math.round(closeMs),
+            endOfDayReport: Math.round(reportMs),
+            stateMB: Math.round(JSON.stringify(state).length / 104_857.6) / 10,
+          },
+          events,
+        };
+        console.log(JSON.stringify(summary, null, 2));
+        const out = process.env["SERAMET_SIMULATION_OUT"];
+        if (out) {
+          mkdirSync(out, { recursive: true });
+          const slug = engine.name.startsWith("SQLite") ? "sqlite" : "postgres";
+          writeFileSync(resolve(out, `full-day-${slug}.json`), JSON.stringify(summary, null, 2));
+          writeFileSync(resolve(out, `full-day-${slug}-closing-report.pdf`), pdf);
+        }
+      },
+      900_000 * Math.ceil(targetOrders / usualOrders),
+    );
   });
 }
