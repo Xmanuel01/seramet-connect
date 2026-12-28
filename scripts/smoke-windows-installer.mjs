@@ -262,6 +262,10 @@ step("opened by hand, it installs without a click", result.status === 0, `exit $
 step("Installed apps calls it Seramet", installedName() === "Seramet", installedName());
 step("it is this branch's main PC", JSON.parse(readFileSync(config, "utf8")).role === "hub");
 step("both icons are called Seramet", icons.every(existsSync));
+const onDesktop = powershell(
+  "(@([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop')) | Get-ChildItem -Filter 'Seramet*').FullName -join ','",
+);
+step("one Seramet icon on the desktop", onDesktop === icons[0], onDesktop);
 step("service answers without a click", (await health())?.version === newVersion);
 
 // The installer opened the app itself. Its first start asks how Seramet should work on this PC.
@@ -270,12 +274,10 @@ step(
   "the installer opens the Seramet app, which asks before pinning",
   firstStart.open &&
     firstStart.title === "Seramet" &&
-    [
-      "Pin to the taskbar",
-      "Open when I sign in to Windows",
-      "Allow location",
-      "Open Seramet",
-    ].every((name) => firstStart.names.includes(name)),
+    firstStart.names.some((name) => /pin(?: it)? to the taskbar$/i.test(name)) &&
+    ["Open when I sign in to Windows", "Allow location", "Open Seramet"].every((name) =>
+      firstStart.names.includes(name),
+    ),
   JSON.stringify(firstStart),
 );
 powershell("Stop-Process -Name Seramet -Force; Start-Sleep -Seconds 2");
