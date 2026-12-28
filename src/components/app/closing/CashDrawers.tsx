@@ -68,7 +68,7 @@ export function CashDrawers({
                       "Cash in, less cash out",
                       balance.expectedCashMinor - balance.openingFloatMinor,
                     ],
-                    ["Should be in the drawer", balance.expectedCashMinor],
+                    ["Expected", balance.expectedCashMinor],
                   );
                   if (balance.countedCashMinor !== undefined)
                     rows.push(
@@ -99,8 +99,7 @@ export function CashDrawers({
 export function AppCashNote({ amount }: { amount: string }) {
   return (
     <p className="m-4 rounded-md bg-warning-soft px-3 py-2 text-[13px] text-warning">
-      {amount} cash was also taken for delivery-app orders. The expected figure leaves it out, so
-      the count can come out higher by that much.
+      Expected leaves out {amount} cash from app orders, so the count may be over by that much.
     </p>
   );
 }

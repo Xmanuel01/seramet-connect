@@ -110,7 +110,7 @@ test("Period Close names the app orders stopping the day and marks them handed o
     closing.getByRole("heading", { name: "3 delivery-app orders not handed over" }),
   ).toBeVisible();
   await expect(close).toBeDisabled();
-  await expect(closing.getByText(/things to finish before you can close/)).toBeVisible();
+  await expect(closing.getByText(/^\d+ to finish$/)).toBeVisible();
   // The app is shown by name, never by the id its orders are booked under.
   await expect(
     closing
