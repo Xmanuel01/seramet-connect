@@ -211,17 +211,16 @@ export class PosInvoiceLedger {
     // A restaurant set up before this account joined the standard chart gets it with its first
     // rider fee. One that is mapped but unapproved or unusable is Finance's decision: refused below.
     const statements: D1PreparedStatement[] = [];
-    if (
-      postingKeys.includes("DELIVERY_PAYABLE") &&
-      !this.createdRiderAccountId &&
-      !(rows.results ?? []).some((row) => row.mapping_key === "DELIVERY_PAYABLE")
-    ) {
+    const riderUnmapped = !(rows.results ?? []).some(
+      (row) => row.mapping_key === "DELIVERY_PAYABLE",
+    );
+    if (postingKeys.includes("DELIVERY_PAYABLE") && riderUnmapped && !this.createdRiderAccountId) {
       const created = await standardAccountStatements(this.db, input, RIDER_DELIVERY_ACCOUNT);
       this.createdRiderAccountId = created.accountId;
       statements.push(...created.statements);
     }
     const selected = postingKeys.map((key) => {
-      if (key === "DELIVERY_PAYABLE" && this.createdRiderAccountId)
+      if (key === "DELIVERY_PAYABLE" && riderUnmapped && this.createdRiderAccountId)
         return [key, this.createdRiderAccountId] as const;
       const candidates = (rows.results ?? []).filter((row) => row.mapping_key === key);
       const mapping =

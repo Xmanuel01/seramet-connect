@@ -230,6 +230,41 @@ describe("authoritative invoice recognition", () => {
     ]);
   });
 
+  it("keeps another branch's own rider account in the save that creates the standard one", async () => {
+    const stamp = new Date().toISOString();
+    await db
+      .prepare(
+        "INSERT INTO branches (tenant_id,id,code,name,timezone,business_day_cutoff_minutes,active,payload_json) VALUES (?,'other','other','Other','Africa/Nairobi',240,1,'{}')",
+      )
+      .bind(tenantId)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO accounts (tenant_id,id,branch_id,code,name,account_type,currency,active,payload_json) VALUES (?,'other-rider','other','R2','Other riders','LIABILITY','KES',1,'{}')",
+      )
+      .bind(tenantId)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO setup_account_mappings (tenant_id,id,branch_id,scope_key,mapping_key,requirement,account_id,status,finance_signoff_status,updated_by,updated_at) VALUES (?,'other-rider','other','BRANCH:other','DELIVERY_PAYABLE','REQUIRED','other-rider','CONFIGURED','APPROVED',?,?)",
+      )
+      .bind(tenantId, actor.id, stamp)
+      .run();
+    const state = createEmptyTransactionState(tenantId);
+    state.bills.push(riderFeeBill(), {
+      ...riderFeeBill("invoice-2"),
+      branchId: "other",
+      branch: "other",
+    });
+    await repo.saveState(state, actor, "Rider fees in two branches");
+    expect(await movements()).toEqual(
+      expect.arrayContaining([
+        { account_id: "account-standard-2300", balance: -15000 },
+        { account_id: "other-rider", balance: -15000 },
+      ]),
+    );
+  });
+
   it("leaves an account already using code 2300 for something else alone", async () => {
     await db
       .prepare(
