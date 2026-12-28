@@ -71,17 +71,19 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
           </DialogDescription>
         </DialogHeader>
         <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
-          It can't take sales offline yet. Keep selling in the browser as you do today.
+          It can't take sales offline yet. Selling still needs the internet.
         </p>
         <section aria-label="Download" className="space-y-2">
           <h3 className="text-sm font-semibold">1. Install the app on the branch's main PC</h3>
           <p className="text-sm text-muted-foreground">
             Needs 64-bit Windows 10 or 11 and an administrator. Open the download and it installs by
-            itself, then opens Seramet. Windows will warn that it doesn't recognise the app, because
-            it isn't signed yet: choose More info, then Run anyway.
+            itself, then opens Seramet in its own window. Windows will warn that it doesn't
+            recognise the app, because it isn't signed yet: choose More info, then Run anyway.
           </p>
           <p className="text-sm text-muted-foreground">
-            After that, open Seramet from its icon on the desktop.
+            The first time, it asks whether to pin it to the taskbar. After that, open Seramet from
+            the taskbar, desktop or Start menu. Sign in once in the app; it does not share the
+            browser's sign-in.
           </p>
           <a
             href={windowsRuntimeDownloadUrl}
@@ -274,7 +276,7 @@ function ConnectThisPc({
           {status?.thisPcId === null
             ? "This PC was disconnected, so its copy no longer updates. To connect it again, uninstall the app, choose to remove its data, then reinstall it."
             : app.complete
-              ? "This PC is set up and its copy passed every check. Sales still go through the browser."
+              ? "This PC is set up and its copy passed every check. Sales still need the internet."
               : "This PC has its copy, but a check failed. Fix it, then check again."}
         </p>
       )}

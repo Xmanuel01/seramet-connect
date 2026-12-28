@@ -18,8 +18,12 @@ export function InstallSeramet({ className = "" }: { className?: string }) {
   useEffect(() => {
     const navigatorWithStandalone = navigator as Navigator & { standalone?: boolean };
     const media = window.matchMedia("(display-mode: standalone)");
+    // The Windows app (installer/windows/app) is already installed; its window has this object.
+    const windowsApp = Boolean(
+      (window as Window & { chrome?: { webview?: unknown } }).chrome?.webview,
+    );
     const updateMode = () =>
-      setStandalone(media.matches || navigatorWithStandalone.standalone === true);
+      setStandalone(windowsApp || media.matches || navigatorWithStandalone.standalone === true);
     const ua = navigator.userAgent;
     setPlatform(
       /iPhone|iPad|iPod/i.test(ua) ||

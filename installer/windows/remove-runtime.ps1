@@ -39,8 +39,16 @@ foreach ($name in @("Seramet hub devices (TCP)", "Seramet hub discovery (UDP)"))
   Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 }
 foreach ($folder in @("CommonDesktopDirectory", "CommonPrograms")) {
-  $icon = Join-Path ([Environment]::GetFolderPath($folder)) "Seramet.url"
-  if (Test-Path $icon) { Remove-Item -Force $icon -ErrorAction SilentlyContinue }
+  foreach ($name in @("Seramet.lnk", "Seramet.url")) {
+    $icon = Join-Path ([Environment]::GetFolderPath($folder)) $name
+    if (Test-Path $icon) { Remove-Item -Force $icon -ErrorAction SilentlyContinue }
+  }
+}
+Remove-Item -Path "HKLM:\Software\Seramet" -Recurse -Force -ErrorAction SilentlyContinue
+# "Open when I sign in" and the first-start answers of everyone signed in to this PC now.
+foreach ($person in @(Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "S-1-5-21-[\d-]+$" })) {
+  Remove-ItemProperty -Path "Registry::$($person.Name)\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Seramet" -ErrorAction SilentlyContinue
+  Remove-Item -Path "Registry::$($person.Name)\Software\Seramet\App" -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 if ($RemoveData -and (Test-Path $dataDir)) {
