@@ -924,6 +924,7 @@ function POS() {
   const subtotalMinor = items.reduce((sum, line) => sum + (line.p.priceMinor ?? 0) * line.qty, 0);
   // A saved menu shows at once, but orders wait for the current one so no old price is charged.
   const checkingPrices = !operationalMenu.fresh;
+  const menuUnavailable = operationalMenu.status === "error";
   // Items added from a saved menu that the current menu no longer has: kept visible and
   // flagged, never silently dropped, and nothing is sent until the cashier removes them.
   const knownNames = useRef(new Map<string, string>());
@@ -946,7 +947,9 @@ function POS() {
     deliveryAmountInput.current && !deliveryAmountInput.current.checkValidity()
       ? "Enter a valid delivery amount before saving the order."
       : checkingPrices
-        ? "Checking the latest prices. Try again in a moment."
+        ? menuUnavailable
+          ? "Couldn't check the latest prices. Reconnect to place orders."
+          : "Checking the latest prices. Try again in a moment."
         : missingLines.length
           ? `${missingLines.map((line) => line.name).join(", ")} is no longer on the menu. Remove it first.`
           : null;
@@ -2407,7 +2410,9 @@ function POS() {
             )}
             {operationalMenu.status === "error" && (
               <div className="mb-3 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-[12px] font-semibold text-warning">
-                Authoritative menu unavailable: {operationalMenu.error}
+                {branchMenu.length
+                  ? "Couldn't check the latest prices. This menu is the last one saved on this device."
+                  : "Couldn't load the menu. Check the internet, then reopen this page."}
               </div>
             )}
             {operationalMenu.status === "ready" && branchMenu.length === 0 && (
@@ -2792,7 +2797,9 @@ function POS() {
                   {orderActionBusy
                     ? "Working..."
                     : checkingPrices
-                      ? "Checking prices…"
+                      ? menuUnavailable
+                        ? "Reconnect to order"
+                        : "Checking prices…"
                       : "Place Order"}
                 </Btn>
                 <Btn
