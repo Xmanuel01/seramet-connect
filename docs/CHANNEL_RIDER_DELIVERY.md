@@ -17,7 +17,7 @@
 - These are **invoiced fees before refunds and rider settlements**, not proof that a rider has been paid. This change does not implement automatic payouts, fee retention/remittance decisions or net payout reconciliation.
 - Existing delivery-as-product items and historical records are not automatically converted or deleted. Do not add both an old delivery menu item and a separate fee to a new order.
 - Disabling rider delivery does not rewrite existing orders. An editable held order retains its visible saved fee until explicitly removed; clearing the fee stays consistent after JSON transport and reload.
-- Existing approved `DELIVERY_PAYABLE` / `DELIVERY_FEES` ledger mappings are required for invoice posting where applicable. No production accounts or mappings are created automatically.
+- Existing approved `DELIVERY_PAYABLE` / `DELIVERY_FEES` ledger mappings are required for invoice posting where applicable. A restaurant with no `DELIVERY_PAYABLE` mapping at all (set up before it joined the standard chart) gets the standard "Rider delivery payable" account (2300) with its first rider fee; one that is mapped but not approved is still refused.
 - The integration target is Seramet's existing Delivery/Riders views. A separate external rider application has not been identified or connected.
 
 ## Release and verification

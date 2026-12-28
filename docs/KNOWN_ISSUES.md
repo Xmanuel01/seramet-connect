@@ -1,5 +1,13 @@
 # Known issues and evidence
 
+## KI-435-RIDER-ACCOUNT-MISSING: Orders with a rider delivery fee refused in older restaurants
+
+- 2026-12-28, P1, fixed in the candidate, not released. Owner: finance. Affects `src/server/database/pos-invoice-ledger.ts` on `main` at `7de69ef2`.
+- Observed (owner photo): "Order not saved: this branch's books have no approved rider delivery payable account in KES."
+- Cause: account 2300 joined the standard chart after some restaurants were set up. A read-only check found three of four live restaurants without a `DELIVERY_PAYABLE` mapping.
+- Fix: with no mapping at all, the first rider fee creates the standard account and its mapping in the same transaction as the invoice, as till payouts already do. A mapping that is pending, rejected or unusable is still refused.
+- Evidence: `pos-invoice-ledger.test.ts`. Acceptance: the refused order saves on the live till and its fee shows as owed to the rider.
+
 ## KI-435-APP-CASH-DRAWER: Cash taken for app orders is missing from the drawer's expected cash
 
 - 2026-12-27, P1, **open**, [#435](https://github.com/Xmanuel01/seramet-connect/issues/435). Owner: payments. Found on `main` at `b30ed0f7`.
@@ -706,7 +714,6 @@ desired size/ink, and print a non-financial test bill and a duplicate receipt wi
 operator. If fine logo parts are absent from the stored 1-bit bitmap, re-upload a
 clean high-contrast source; TD-330-LOGO-ASSET remains open. See PRR-424.
 
-
 ### KI-424-TEXT-WIDTH — 2026-12-26, medium, candidate / physical acceptance pending
 
 Owner follow-up to #424: the 80mm receipt has excessive side margins and long item
@@ -762,7 +769,6 @@ preview, A4 PDF, email and WhatsApp actions remain. Server-side delivery and aud
 records are out of scope and untouched. The desktop/phone invoice browser test
 now checks that this panel is absent and all four actions remain visible.
 
-
 Owner follow-up [#430](https://github.com/Xmanuel01/seramet-connect/issues/430),
 2026-12-26 — `KI-430-INVOICE-COLLECTION-FILTER` (medium, candidate).
 On main `fab89cc68964f3670808379bcb72a80af23dc18a`, `src/routes/invoices.tsx:345-361`
@@ -782,7 +788,6 @@ provider reconciliation, receipts and collection actions are not changed.
 25 targeted document API, actual marketplace collection, ordinary accounting and
 document query tests passed; typecheck and targeted ESLint passed on the reconstructed
 current runtime source tree. See PRR-430; no production verification or deployment.
-
 
 ### KI-426-INVOICE-SUCCESS-NOTICE — 2026-12-26, low, candidate / browser acceptance pending
 
