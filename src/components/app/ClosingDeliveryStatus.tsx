@@ -56,10 +56,10 @@ export function ClosingDeliveryStatus({
   }, [tenantId, branchId, dayId, revision, refresh]);
   const labels = {
     QUEUED: "Email queued",
-    CONFIGURATION_REQUIRED: "Email requires provider configuration",
-    DELIVERY_FAILED: "Email delivery failed - review required",
-    RECONCILIATION_REQUIRED: "Email outcome uncertain - check provider records before retrying",
-    PROVIDER_ACCEPTED: "Email accepted by provider; inbox delivery unconfirmed",
+    CONFIGURATION_REQUIRED: "Email not set up",
+    DELIVERY_FAILED: "Email failed",
+    RECONCILIATION_REQUIRED: "Email unconfirmed, check before resending",
+    PROVIDER_ACCEPTED: "Email sent, delivery not confirmed",
   };
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status">
@@ -70,10 +70,11 @@ export function ClosingDeliveryStatus({
           : deliveries.length
             ? deliveries.map((d) => (
                 <span key={`${d.revision}:${d.recipientUserId}`}>
-                  Revision {d.revision}: {labels[d.status]}
+                  {d.revision !== revision && `Revision ${d.revision}: `}
+                  {labels[d.status]}
                 </span>
               ))
-            : "No email recipients configured for this close"}
+            : "No email recipients"}
       <Btn
         aria-label="Refresh email status"
         title="Refresh email status"

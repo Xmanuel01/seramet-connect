@@ -18,31 +18,29 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
 const copy: Record<
   CloseTaskKey,
-  { title: (count: number) => string; help: string; fix?: { label: string; link: FixLink } }
+  { title: (count: number) => string; help?: string; fix?: { label: string; link: FixLink } }
 > = {
   "app-orders": {
     title: (n) =>
       plural(n, "delivery-app order not handed over", "delivery-app orders not handed over"),
-    help: "Tick the ones the rider has taken. The app still owes you the money.",
+    help: "Tick the ones the rider has taken.",
   },
   orders: {
     title: (n) => plural(n, "order still open", "orders still open"),
-    help: "Serve and bill them, take payment, or cancel them with a reason.",
+    help: "Serve and bill, or cancel.",
     fix: { label: "Open Orders", link: { to: "/orders" } },
   },
   invoices: {
     title: (n) => plural(n, "invoice not finished", "invoices not finished"),
-    help: "Issue, settle or void them.",
     fix: { label: "Open Invoices", link: { to: "/invoices" } },
   },
   refunds: {
     title: (n) => plural(n, "refund not finished", "refunds not finished"),
-    help: "Approve, reject or pay out each refund.",
     fix: { label: "Open Refunds", link: { to: "/refunds" } },
   },
   payments: {
     title: (n) => plural(n, "payment not confirmed", "payments not confirmed"),
-    help: "Check whether the money arrived, then confirm or cancel.",
+    help: "Check the money arrived first.",
     fix: {
       label: "Open Payments",
       link: { to: "/payment-control", search: { tab: "payments" } },
@@ -51,15 +49,14 @@ const copy: Record<
   "earlier-drawers": {
     title: (n) =>
       plural(n, "drawer from an earlier day is open", "drawers from earlier days are open"),
-    help: "Someone who can close the day must count and end it under Cash drawers.",
+    help: "Count and end it under Cash drawers.",
   },
   shifts: {
     title: (n) => plural(n, "cashier shift still open", "cashier shifts still open"),
-    help: "Count and end each cashier's shift under Cash drawers.",
+    help: "Count and end each one under Cash drawers.",
   },
   "drawer-review": {
     title: (n) => plural(n, "cash count needs approval", "cash counts need approval"),
-    help: "Approve the cash difference first.",
     fix: {
       label: "Open Cash drawers",
       link: { to: "/payment-control", search: { tab: "cash-drawers" } },
@@ -68,7 +65,6 @@ const copy: Record<
   "drawer-dates": {
     title: (n) =>
       plural(n, "drawer holds cash from a later day", "drawers hold cash from a later day"),
-    help: "This day can't close while the drawer includes a later day's cash.",
     fix: {
       label: "Open Cash drawers",
       link: { to: "/payment-control", search: { tab: "cash-drawers" } },
@@ -76,7 +72,6 @@ const copy: Record<
   },
   payouts: {
     title: (n) => plural(n, "pay-out waiting for approval", "pay-outs waiting for approval"),
-    help: "Approve or reject the cash request before the drawer is counted.",
     fix: {
       label: "Open Cash drawers",
       link: { to: "/payment-control", search: { tab: "cash-drawers" } },
@@ -84,7 +79,6 @@ const copy: Record<
   },
   exceptions: {
     title: (n) => plural(n, "payment problem", "payment problems"),
-    help: "Resolve it in the reconciliation list.",
     fix: {
       label: "Open Reconciliation",
       link: { to: "/payment-control", search: { tab: "bank" } },
@@ -92,12 +86,10 @@ const copy: Record<
   },
   journals: {
     title: (n) => plural(n, "accounting entry not finished", "accounting entries not finished"),
-    help: "Post or correct the entry in the ledger.",
     fix: { label: "Open Ledger", link: { to: "/general-ledger" } },
   },
   settlements: {
     title: (n) => plural(n, "app payout not posted", "app payouts not posted"),
-    help: "Match and post the payout.",
     fix: {
       label: "Open Settlements",
       link: { to: "/payment-control", search: { tab: "settlements" } },
@@ -124,7 +116,7 @@ export function DayCloseTasks({
     return (
       <p className="flex items-center gap-2 p-4 text-sm">
         <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0 text-success" />
-        Nothing is stopping this day from closing.
+        Nothing left to finish.
       </p>
     );
   return (
@@ -144,7 +136,7 @@ export function DayCloseTasks({
                 />
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold">{title(task.items.length)}</h3>
-                  <p className="text-[13px] text-muted-foreground">{help}</p>
+                  {help && <p className="text-[13px] text-muted-foreground">{help}</p>}
                 </div>
               </div>
               {pickable ? (
