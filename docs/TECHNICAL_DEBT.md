@@ -212,9 +212,13 @@ projection, no double count and working-set efficiency in PostgreSQL.
 
 ## TD-445-COMMAND-TIME-GROWS: Every till command gets slower as records build up
 
-- 2026-12-28, medium, **open**, [#445](https://github.com/Xmanuel01/seramet-connect/pull/445). Module: transactions. Base `7e876157`. Owner: transactions.
+- 2026-12-28, medium, **partly fixed**, [#445](https://github.com/Xmanuel01/seramet-connect/pull/445). Module: transactions. Base `7e876157`. Owner: transactions.
 - **Measured** (`src/server/full-day-simulation.test.ts`, one two-core machine with other work running, in-memory databases, so compare the ratio and not the times): median command 43 ms over 168 orders and 208 ms over 1,000 on SQLite; 331 ms over 1,000 on PostgreSQL. The slowest was 1.2 s. Closing took 0.8 s and the day report 0.02 s. The state reached 12.3 MB.
 - **Cause (read in the source):** `commitMutation` (`src/server/database/authoritative-transaction-repository.ts:465`) rebuilds the tenant's whole state for every command, and that read has no date limit. Reads for screens already use the smaller working set.
 - **Impact:** hypothesis, not measured in production: the same growth comes from many ordinary days as from one busy one, because old days are read too.
-- **Next:** measure live command times and row counts per restaurant, read-only, then let commands read the working set plus the records they touch.
+- **Measured live, 2026-12-28, read-only:** about 56 orders in all, the largest restaurant 34 orders and 0.33 MB (about 10 KB an order). The history read averaged 7.4 ms (slowest 1.4 s) over 20,053 calls. No slowdown yet; with steady trade it would arrive within months (estimate).
+- **Partly fixed, #PRNUM:** everyday till commands (list and rules in `src/server/database/command-records.ts`) now run the rules, comparison and hashing on the records they concern, and leave closed ones as stored. Anything else, and any command that fails on the selection, runs on all records as before. `before_hash`/`after_hash` in `audit_events` cover the selection for those commands. Every Vitest run also executes each such command both ways and fails on any difference (`src/test/verify-command-records.ts`).
+- **Result, old and new run side by side on one two-core machine, SQLite, median command:** 75 to 45 ms at 168 orders, 358 to 190 ms at 1,000. New code on PostgreSQL, run alone: 58 ms at 168, 193 ms at 1,000. Rules and saving are under 4% of a command at 500 orders. **The acceptance ratio is not met** (about 4 times, not 2).
+- **What still grows:** each command reads the whole history, `mutateTransactions` loads it once more, and the response sends all of it, because screens (order history, invoices) read from that copy.
+- **Next:** answer a command with only the changed records when the till already holds the base revision, then select the records in SQL. Needs a client change and full-copy fallback for older app versions.
 - **Acceptance:** the median at 1,000 orders stays within twice the median at 168, with every closing figure still matching.

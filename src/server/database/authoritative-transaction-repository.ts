@@ -12,6 +12,7 @@ import { withCachedSchemaCheck } from "@/server/database/schema-check-cache";
 import {
   createEmptyTransactionState,
   normalizeTransactionState,
+  transactionRecordIdNamespace,
   type TransactionLine,
   type TransactionState,
 } from "@/lib/transaction-engine";
@@ -41,6 +42,11 @@ import { PosInvoiceLedger } from "@/server/database/pos-invoice-ledger";
 import { transactionFollowupJob, type TransactionFollowup } from "@/lib/transaction-followup";
 import { deriveDomainEvents, type RecordChange, type RecordSnapshot } from "@/hybrid/domain-events";
 import { withReplayContext } from "@/hybrid/replay-context";
+import {
+  commandRecordsCheck,
+  isSelectiveCommand,
+  selectCommandRecords,
+} from "@/server/database/command-records";
 
 const ROOT_ENTITY = "state:root";
 const IDEMPOTENCY_ENTITY = "system:api-idempotency";
@@ -475,11 +481,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       return { ...(await this.replayState(input.actor.tenantId, cached)), duplicate: true };
     }
 
-    const {
-      state: current,
-      rows: currentRows,
-      revision: baseRevision,
-    } = await this.loadStateAtStableRevision(input.actor.tenantId);
+    const { rows, revision: baseRevision } = await this.loadRowsAtStableRevision(
+      input.actor.tenantId,
+    );
     if (input.expectedRevision !== undefined && input.expectedRevision !== baseRevision) {
       throw new ServerOperationError(
         "CONFLICT",
@@ -487,40 +491,32 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         "Authoritative state changed concurrently; reload and retry the command",
       );
     }
-    const authoritative = await this.authoritativeMutationInput(current, input);
-    // Hybrid replay (Phase 4): the same rules under the till's clock, identifier stream and
-    // record namespace, so a command committed offline produces the same records here.
-    const apply = () => applyServerMutation(current, input.action, authoritative, input.actor);
-    const next = businessRuleErrors(() =>
-      input.replayContext ? withReplayContext(input.replayContext, apply) : apply(),
-    );
-    input.validateTransition?.(current, next);
-    if (input.verifyTransition) await input.verifyTransition(current, next);
-    const orderId = mutationOrderId(current, next, input.action, input.payload);
-    const followup = input.prepareFollowup?.(current, next);
-    const followupJobIds: string[] = [];
     try {
-      const revision = await this.persistState({
-        state: next,
-        actor: input.actor,
-        action: input.action,
-        idempotencyKey: input.idempotencyKey,
-        requestHash: input.requestHash,
-        correlationId: input.correlationId,
-        reason: `Mutation ${input.action}`,
-        requiredBaseRevision: baseRevision,
-        currentRows,
-        guards: input.guards,
-        orderId,
-        followup,
-        followupJobIds,
-        ...(input.deviceId ? { deviceId: input.deviceId } : {}),
-        ...(input.additionalStatements ? { additionalStatements: input.additionalStatements } : {}),
-        writer: input.hybridWriter
-          ? { kind: "hybrid-holder", ...input.hybridWriter }
-          : { kind: "interactive" },
-      });
-      return { state: next, revision, duplicate: false, orderId, followupJobIds };
+      // Replays and branch hubs hand the state to their own checks, so they always get all of it.
+      if (
+        isSelectiveCommand(input.action) &&
+        !input.replayContext &&
+        !input.hybridWriter &&
+        !input.verifyTransition &&
+        !input.additionalStatements
+      ) {
+        const { selected, untouched } = selectCommandRecords(rows, input.payload);
+        if (untouched.length) {
+          const result = await this.commitOnRecords(input, selected, baseRevision, rows).catch(
+            // Whatever the reason, the answer comes from all the records, as it always has.
+            (error: unknown) => {
+              commandRecordsCheck.fellBack?.(input.action, error);
+              return undefined;
+            },
+          );
+          if (result)
+            return {
+              ...result,
+              state: joinUntouched(input.actor.tenantId, result.state, untouched, rows),
+            };
+        }
+      }
+      return await this.commitOnRecords(input, rows, baseRevision);
     } catch (error) {
       const duplicate = await this.readMutationCommit(input.actor.tenantId, input.idempotencyKey);
       if (duplicate) {
@@ -554,6 +550,113 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       }
       throw error;
     }
+  }
+
+  /** Runs the command's rules on the given records and commits what they change. */
+  private async commitOnRecords(
+    input: TransactionMutationCommit,
+    currentRows: AuthoritativeRow[],
+    baseRevision: number,
+    allRows?: AuthoritativeRow[],
+  ): Promise<TransactionMutationResult> {
+    if (allRows && commandRecordsCheck.verify)
+      await this.compareWithAllRecords(input, currentRows, allRows);
+    const current = reconstructState(input.actor.tenantId, currentRows);
+    const authoritative = await this.authoritativeMutationInput(current, input);
+    // Hybrid replay (Phase 4): the same rules under the till's clock, identifier stream and
+    // record namespace, so a command committed offline produces the same records here.
+    const apply = () => applyServerMutation(current, input.action, authoritative, input.actor);
+    const next = businessRuleErrors(() =>
+      input.replayContext ? withReplayContext(input.replayContext, apply) : apply(),
+    );
+    input.validateTransition?.(current, next);
+    if (input.verifyTransition) await input.verifyTransition(current, next);
+    const orderId = mutationOrderId(current, next, input.action, input.payload);
+    const followup = input.prepareFollowup?.(current, next);
+    const followupJobIds: string[] = [];
+    const revision = await this.persistState({
+      state: next,
+      actor: input.actor,
+      action: input.action,
+      idempotencyKey: input.idempotencyKey,
+      requestHash: input.requestHash,
+      correlationId: input.correlationId,
+      reason: `Mutation ${input.action}`,
+      requiredBaseRevision: baseRevision,
+      currentRows,
+      guards: input.guards,
+      orderId,
+      followup,
+      followupJobIds,
+      ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+      ...(input.additionalStatements ? { additionalStatements: input.additionalStatements } : {}),
+      writer: input.hybridWriter
+        ? { kind: "hybrid-holder", ...input.hybridWriter }
+        : { kind: "interactive" },
+    });
+    return { state: next, revision, duplicate: false, orderId, followupJobIds };
+  }
+
+  /** Tests only: what the rules change on the selected records, and on every record. */
+  private async compareWithAllRecords(
+    input: TransactionMutationCommit,
+    selected: AuthoritativeRow[],
+    all: AuthoritativeRow[],
+  ) {
+    const context = {
+      clock: new Date().toISOString(),
+      uuidSeed: `check:${input.idempotencyKey}`.slice(0, 200),
+      ...(transactionRecordIdNamespace()
+        ? { recordNamespace: transactionRecordIdNamespace()! }
+        : {}),
+    };
+    const run = async (rows: AuthoritativeRow[]) => {
+      const before = reconstructState(input.actor.tenantId, rows);
+      try {
+        const payload = await this.authoritativeMutationInput(before, {
+          ...input,
+          payload: structuredClone(input.payload),
+        });
+        return withReplayContext(context, () =>
+          applyServerMutation(before, input.action, payload, input.actor),
+        );
+      } catch (error) {
+        return `refused: ${(error as Error).message}`;
+      }
+    };
+    const changes = (rows: AuthoritativeRow[], after: TransactionState | string) => {
+      if (typeof after === "string") return [after];
+      const stored = new Map(
+        rows.map((row) => [`${row.entity_type}:${row.entity_id}`, row.payload_json]),
+      );
+      const kept = new Set<string>();
+      const changed = flattenState(after).flatMap((entity) => {
+        const key = `${entity.entityType}:${entity.entityId}`;
+        kept.add(key);
+        return stored.get(key) === entity.payloadJson ? [] : [`${key} ${entity.payloadJson}`];
+      });
+      const removed = [...stored.keys()].filter((key) => !kept.has(key));
+      return [...changed, ...removed.map((key) => `removed ${key}`)].sort();
+    };
+    const everything = (state: TransactionState | string) =>
+      typeof state === "string"
+        ? [state]
+        : flattenState(state).map((e) => `${e.entityType}:${e.entityId} ${e.payloadJson}`);
+    const chosen = new Set(selected);
+    const untouched = all.filter((row) => !chosen.has(row));
+    const selective = await run(selected);
+    const complete = await run(all);
+    commandRecordsCheck.verify?.({
+      action: input.action,
+      selective: changes(selected, selective),
+      complete: changes(all, complete),
+      returned: everything(
+        typeof selective === "string"
+          ? selective
+          : joinUntouched(input.actor.tenantId, selective, untouched, all),
+      ),
+      expected: everything(complete),
+    });
   }
 
   async revision(tenantId: string) {
@@ -927,6 +1030,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           input.deviceId ?? null,
           input.action,
           input.idempotencyKey,
+          // Of the records the command worked on: all of them, or its selection.
           await sha256(JSON.stringify(currentDomainRows.map((row) => row.payload_json))),
           await sha256(JSON.stringify(input.state)),
           input.reason,
@@ -1051,15 +1155,15 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
   }
 
   private async loadStateAtStableRevision(tenantId: string) {
+    const { rows, revision } = await this.loadRowsAtStableRevision(tenantId);
+    return { state: reconstructState(tenantId, rows), rows, revision };
+  }
+
+  private async loadRowsAtStableRevision(tenantId: string) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const snapshot = await this.currentSnapshot(tenantId);
       const after = await this.revision(tenantId);
-      if (snapshot.revision === after)
-        return {
-          state: reconstructState(tenantId, snapshot.rows),
-          rows: snapshot.rows,
-          revision: after,
-        };
+      if (snapshot.revision === after) return { rows: snapshot.rows, revision: after };
     }
     throw new ServerOperationError(
       "CONFLICT",
@@ -4320,6 +4424,10 @@ function entityFromRecord(
 }
 
 function reconstructState(tenantId: string, rows: AuthoritativeRow[]) {
+  return normalizeTransactionState(storedState(tenantId, rows));
+}
+
+function storedState(tenantId: string, rows: AuthoritativeRow[]) {
   const state = createEmptyTransactionState(tenantId);
   state.schemaVersion = 3;
   state.paymentOperations = emptyPaymentOperationsState();
@@ -4336,6 +4444,60 @@ function reconstructState(tenantId: string, rows: AuthoritativeRow[]) {
       if (paymentCollections.includes(key)) (state.paymentOperations[key] as never[]).push(value);
     }
   }
+  return state;
+}
+
+/**
+ * The whole state after a command that worked on some of the records: its result, plus the
+ * records it left alone, in the order they would have had (new ones first, then as stored).
+ */
+function joinUntouched(
+  tenantId: string,
+  worked: TransactionState,
+  untouched: AuthoritativeRow[],
+  rows: AuthoritativeRow[],
+): TransactionState {
+  const leftAlone = new Set(untouched);
+  const workedRecords = new Map<string, unknown>();
+  const collect = (entityType: string, values: unknown) => {
+    for (const value of (values ?? []) as Array<{ id: string }>)
+      workedRecords.set(`${entityType}:${value.id}`, value);
+  };
+  for (const key of transactionCollections) collect(`state:${key}`, worked[key]);
+  for (const key of paymentCollections) collect(`payments:${key}`, worked.paymentOperations?.[key]);
+
+  // One pass over the stored order; what is left of the worked records afterwards is new.
+  const stored = new Map<string, unknown[]>();
+  for (const row of rows) {
+    let value: unknown;
+    if (leftAlone.has(row)) value = JSON.parse(row.payload_json);
+    else {
+      const key = `${row.entity_type}:${row.entity_id}`;
+      value = workedRecords.get(key);
+      workedRecords.delete(key);
+    }
+    if (value === undefined) continue;
+    const list = stored.get(row.entity_type);
+    if (list) list.push(value);
+    else stored.set(row.entity_type, [value]);
+  }
+  const join = (entityType: string, values: unknown) => [
+    ...((values ?? []) as Array<{ id: string }>).filter((value) =>
+      workedRecords.has(`${entityType}:${value.id}`),
+    ),
+    ...(stored.get(entityType) ?? []),
+  ];
+  const state = {
+    ...worked,
+    tenantId,
+    paymentOperations: { ...worked.paymentOperations! },
+  };
+  for (const key of transactionCollections) state[key] = join(`state:${key}`, worked[key]) as never;
+  for (const key of paymentCollections)
+    state.paymentOperations[key] = join(
+      `payments:${key}`,
+      worked.paymentOperations?.[key],
+    ) as never;
   return normalizeTransactionState(state);
 }
 
