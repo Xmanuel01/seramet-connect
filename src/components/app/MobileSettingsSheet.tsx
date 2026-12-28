@@ -1,6 +1,16 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, LogOut, Moon, RefreshCw, Settings, Store, Sun, X } from "lucide-react";
+import {
+  ChevronRight,
+  KeyRound,
+  LogOut,
+  Moon,
+  RefreshCw,
+  Settings,
+  Store,
+  Sun,
+  X,
+} from "lucide-react";
 import { InstallSeramet } from "@/components/app/InstallSeramet";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -17,6 +27,7 @@ type Props = {
   onToggleTheme: () => void;
   /** Restaurant setup page, when the signed-in person may open it. */
   setupTo?: string;
+  onChangePassword: () => void;
   onSignOut: () => void;
 };
 
@@ -47,6 +58,7 @@ export function MobileSettingsSheet({
   theme,
   onToggleTheme,
   setupTo,
+  onChangePassword,
   onSignOut,
 }: Props) {
   const close = () => onOpenChange(false);
@@ -133,6 +145,12 @@ export function MobileSettingsSheet({
                 <span className="flex-1 text-left">Reload Seramet</span>
               </button>
               <InstallSeramet className="seramet-settings-install px-3.5 py-3" />
+            </Group>
+            <Group label="Account">
+              <button type="button" className="seramet-settings-row" onClick={onChangePassword}>
+                <KeyRound className="h-5 w-5" aria-hidden="true" />
+                <span className="flex-1 text-left">Change password or PIN</span>
+              </button>
             </Group>
             <Group>
               <button

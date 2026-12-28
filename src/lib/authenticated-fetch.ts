@@ -37,7 +37,8 @@ function isPublicAuthRequest(input: RequestInfo | URL) {
 function redirectToLogin() {
   if (typeof window === "undefined") return;
   clearInteractiveSignIn();
-  if (["/login", "/pos-login", "/register"].includes(window.location.pathname)) return;
+  if (["/login", "/pos-login", "/register", "/reset-password"].includes(window.location.pathname))
+    return;
 
   window.location.replace("/pos-login?reason=session-expired");
 }
