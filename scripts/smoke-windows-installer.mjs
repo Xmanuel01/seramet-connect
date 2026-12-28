@@ -95,9 +95,77 @@ async function health() {
 }
 
 const newVersion = JSON.parse(readFileSync(join(out, "BUILD.json"), "utf8")).version;
-const icons = ["CommonDesktopDirectory", "CommonPrograms"].map((folder) =>
-  join(powershell(`[Environment]::GetFolderPath('${folder}')`), "Seramet.url"),
+const iconFolders = ["CommonDesktopDirectory", "CommonPrograms"].map((folder) =>
+  powershell(`[Environment]::GetFolderPath('${folder}')`),
 );
+const icons = iconFolders.map((folder) => join(folder, "Seramet.lnk"));
+// Versions before 0.5.4 made these web links instead.
+const oldIcons = iconFolders.map((folder) => join(folder, "Seramet.url"));
+const app = join(appDir, "Seramet.exe");
+const appsOpen = () =>
+  Number(powershell("@(Get-Process -Name Seramet -ErrorAction SilentlyContinue).Count"));
+/** What a person would see in the Seramet window, with a picture; presses a button by its name. */
+const lookAtApp = (picture, press = "") => {
+  const seen = run("powershell.exe", [
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    resolve("scripts/smoke-windows-app.ps1"),
+    "-Picture",
+    join(out, "screenshots", picture),
+    ...(press ? ["-Press", press] : []),
+  ]);
+  if (seen.stderr) console.log(seen.stderr);
+  console.log(seen.stdout.split(/\r?\n/).find((line) => line.startsWith("PICTURE ")) ?? "");
+  try {
+    return JSON.parse(seen.stdout.trim().split(/\r?\n/).at(-1));
+  } catch {
+    return { open: false, title: "", names: [], pressed: false };
+  }
+};
+/** The page inside the app: where it is, and whether it can reach the hub on this PC. */
+async function pageInApp(address) {
+  let target;
+  for (let attempt = 0; attempt < 30 && !target; attempt++) {
+    try {
+      const targets = await (await fetch("http://127.0.0.1:9333/json/list")).json();
+      target = targets.find((item) => item.type === "page" && item.url.startsWith(address));
+    } catch {
+      // not yet
+    }
+    if (!target) await sleep(1_000);
+  }
+  if (!target) return null;
+  await sleep(5_000);
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((done, failed) => {
+    socket.onopen = done;
+    socket.onerror = () => failed(new Error("The app's page did not answer"));
+  });
+  const answer = new Promise((done) => {
+    socket.onmessage = (event) => done(JSON.parse(event.data));
+  });
+  socket.send(
+    JSON.stringify({
+      id: 1,
+      method: "Runtime.evaluate",
+      params: {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `(async () => ({
+          url: location.href,
+          title: document.title,
+          inApp: Boolean(window.chrome && window.chrome.webview),
+          hub: await fetch("http://127.0.0.1:47821/local/v1/health").then((r) => r.json()).then((h) => h.service, (e) => String(e)),
+        }))()`,
+      },
+    }),
+  );
+  const page = (await answer).result?.result?.value ?? null;
+  socket.close();
+  return page;
+}
 let result;
 
 // The printer service answers on this port and is running from the installation folder.
@@ -172,7 +240,10 @@ for (const [published, publishedName] of [
     "upgrade backed up the data first",
     readdirSync(join(dataDir, "backups")).some((name) => /\.(srmbak|sqlite)$/.test(name)),
   );
-  step("upgrade added the Seramet icons", icons.every(existsSync));
+  step(
+    "upgrade put the app where the web links were",
+    icons.every(existsSync) && !oldIcons.some(existsSync),
+  );
   result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
   step("uninstall after upgrade exits 0", result.status === 0, `exit ${result.status}`);
   // uninstallFrom runs Uninstall.exe in place, so only that file may still be there.
@@ -191,9 +262,75 @@ step("opened by hand, it installs without a click", result.status === 0, `exit $
 step("Installed apps calls it Seramet", installedName() === "Seramet", installedName());
 step("it is this branch's main PC", JSON.parse(readFileSync(config, "utf8")).role === "hub");
 step("both icons are called Seramet", icons.every(existsSync));
+const onDesktop = powershell(
+  "(@([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop')) | Get-ChildItem -Filter 'Seramet*').FullName -join ','",
+);
+step("one Seramet icon on the desktop", onDesktop === icons[0], onDesktop);
 step("service answers without a click", (await health())?.version === newVersion);
+
+// The installer opened the app itself. Its first start asks how Seramet should work on this PC.
+const firstStart = lookAtApp("first-start.png");
+step(
+  "the installer opens the Seramet app, which asks before pinning",
+  firstStart.open &&
+    firstStart.title === "Seramet" &&
+    firstStart.names.some((name) => /pin(?: it)? to the taskbar$/i.test(name)) &&
+    ["Open when I sign in to Windows", "Allow location", "Open Seramet"].every((name) =>
+      firstStart.names.includes(name),
+    ),
+  JSON.stringify(firstStart),
+);
+powershell("Stop-Process -Name Seramet -Force; Start-Sleep -Seconds 2");
+// Opened again the way a person does, with a way for this test to look inside the page.
+// The runner is an administrator, and the engine then takes such settings only from here.
+const enginePolicy =
+  "HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
+powershell(
+  `New-Item -Path '${enginePolicy}' -Force | Out-Null; Set-ItemProperty -Path '${enginePolicy}' -Name 'Seramet.exe' -Value '--remote-debugging-port=9333 --remote-allow-origins=*'`,
+);
+const openApp = () => spawn(app, [], { detached: true, stdio: "ignore" }).unref();
+openApp();
+step("Open Seramet can be pressed", lookAtApp("first-start-again.png", "Open Seramet").pressed);
+const liveAddress = JSON.parse(readFileSync(config, "utf8")).allowedOrigins[0];
+const page = await pageInApp(liveAddress);
+const opened = lookAtApp("app.png");
+if (!page)
+  console.log(
+    powershell(
+      "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Select-Object -First 1 -ExpandProperty CommandLine; Get-NetTCPConnection -LocalPort 9333 -ErrorAction SilentlyContinue | Format-List LocalAddress,State; exit 0",
+    ),
+    await fetch("http://127.0.0.1:9333/json/list").then((r) => r.text(), String),
+  );
+console.log(`In the window: ${opened.names.slice(0, 40).join(" | ")}`);
+const appLog = join(process.env.LOCALAPPDATA, "Seramet", "App", "app.log");
+console.log(`----- ${appLog}\n${existsSync(appLog) ? readFileSync(appLog, "utf8") : "missing"}`);
+step(
+  "the app shows Seramet in its own window",
+  page?.inApp === true && /Seramet/.test(page.title) && opened.title === "Seramet",
+  JSON.stringify(page),
+);
+step("the app reaches the hub on this PC", page?.hub === "seramet-local-runtime", page?.hub);
+const answers = (name) =>
+  powershell(
+    `[string](Get-ItemProperty 'HKCU:\\Software\\Seramet\\App' -ErrorAction SilentlyContinue).${name}`,
+  );
+step("the first-start answers are kept", answers("SetUp") === "1" && answers("Location") === "0");
+step("Windows was asked to pin it", /Pin to taskbar: /.test(readFileSync(appLog, "utf8")));
+openApp();
+await sleep(3_000);
+step("opening it again uses the same window", appsOpen() === 1, String(appsOpen()));
+powershell(`Remove-Item -Path '${enginePolicy}' -Recurse -Force`);
+result = run(setup, ["/S"]);
+step(
+  "an upgrade closes the open app and replaces it",
+  result.status === 0 && appsOpen() === 0,
+  `exit ${result.status}, open ${appsOpen()}`,
+);
 result = uninstallFrom(appDir, ["/S", "/REMOVEDATA=1"]);
-step("clean after the hands-off install", result.status === 0 && !existsSync(dataDir));
+step(
+  "clean after the hands-off install",
+  result.status === 0 && !existsSync(dataDir) && !existsSync(app) && answers("SetUp") === "",
+);
 
 // 2. Fresh install as a hub with branch devices allowed.
 result = run(setup, ["/S", "/ROLE=hub", "/LAN=1", "/ENV=test"]);
@@ -202,13 +339,15 @@ step("runtime installed", existsSync(exe));
 step("configuration written", existsSync(config));
 const address = JSON.parse(readFileSync(config, "utf8")).allowedOrigins[0];
 for (const icon of icons) {
-  const text = existsSync(icon) ? readFileSync(icon, "utf8") : "";
-  step(
-    `Seramet icon opens Seramet: ${icon}`,
-    text.includes(`URL=${address}\r\n`) && text.includes(join(appDir, "seramet.ico")),
-    text,
+  const target = powershell(
+    `(New-Object -ComObject WScript.Shell).CreateShortcut('${icon}').TargetPath`,
   );
+  step(`Seramet icon opens the app: ${icon}`, target === app && existsSync(app), target);
 }
+step(
+  "the app is told which address to open",
+  powershell("(Get-ItemProperty 'HKLM:\\Software\\Seramet').AppUrl") === address,
+);
 step("icon picture installed", existsSync(join(appDir, "seramet.ico")));
 const answer = await health();
 step(

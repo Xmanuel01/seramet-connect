@@ -4,7 +4,7 @@
 //
 // Steps: bundle the runtime (CommonJS, one file) -> Node single executable application
 // (SerametRuntime.exe, embeds Node and its built-in SQLite) -> SerametPrintBridge.exe (existing
-// printer service) -> stage with migrations, scripts and BUILD.json (SHA-256 of every file) ->
+// printer service) -> Seramet.exe (the app window) -> stage with migrations, scripts and BUILD.json (SHA-256 of every file) ->
 // sign executables -> NSIS installer -> sign installer -> checksum.
 //
 // Signing happens only when signing credentials are present (scripts/sign-windows.mjs). Without
@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { rolldown } from "rolldown";
+import { buildWindowsApp } from "./build-windows-app.mjs";
 import { signFiles, signingConfigured } from "./sign-windows.mjs";
 
 const stageOnly = process.argv.includes("--stage-only");
@@ -139,12 +140,18 @@ if (!stageOnly) {
     resolve(".seramet/print-bridge/SerametPrintBridge.exe"),
     join(stage, "SerametPrintBridge.exe"),
   );
+  // 4b. Seramet in its own window.
+  await buildWindowsApp({ stage, work, version });
 }
 
 // 5. Sign the executables before they are hashed and packed.
 const signed = !stageOnly && signingConfigured();
 if (signed)
-  signFiles(["SerametRuntime.exe", "SerametPrintBridge.exe"].map((name) => join(stage, name)));
+  signFiles(
+    ["SerametRuntime.exe", "SerametPrintBridge.exe", "Seramet.exe"].map((name) =>
+      join(stage, name),
+    ),
+  );
 
 let commit = null;
 try {

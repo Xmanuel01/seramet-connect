@@ -13,6 +13,8 @@ on:
       - "migrations/**"
       - "scripts/build-windows-installer.mjs"
       - "scripts/sign-windows.mjs"
+      - "scripts/build-windows-app.mjs"
+      - "scripts/smoke-windows-app.ps1"
       - "scripts/smoke-windows-installer.mjs"
       - ".github/workflows/windows-installer.yml"
   workflow_dispatch:
@@ -48,6 +50,13 @@ jobs:
         run: node scripts/build-windows-installer.mjs
       - name: Install, repair, uninstall and reinstall on this runner
         run: node scripts/smoke-windows-installer.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seramet-app-screenshots
+          path: .seramet/windows-installer/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: seramet-runtime-installer-unsigned

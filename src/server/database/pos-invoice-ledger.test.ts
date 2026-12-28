@@ -1,3 +1,4 @@
+import { stableId } from "@/onboarding/onboarding-service";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEmptyTransactionState, type BillingRecord } from "@/lib/transaction-engine";
 import type { ServerActor } from "@/lib/seramet-auth";
@@ -180,8 +181,8 @@ describe("authoritative invoice recognition", () => {
     },
   );
 
-  it("does not post a rider fee without the approved payable mapping", async () => {
-    const bill = invoice();
+  const riderFeeBill = (id = "invoice-1") => {
+    const bill = { ...invoice(), id };
     bill.subtotal += 150;
     bill.total += 150;
     Object.assign(bill.financialComponents!, {
@@ -189,14 +190,118 @@ describe("authoritative invoice recognition", () => {
       deliveryPayableMinor: 15000,
       totalMinor: 27400,
     });
+    return bill;
+  };
+  const riderMappings = async () =>
+    (
+      await db
+        .prepare(
+          `SELECT m.id AS mapping,m.finance_signoff_status AS signoff,m.signed_off_by,a.code,a.name,a.account_type
+           FROM setup_account_mappings m JOIN accounts a ON a.tenant_id=m.tenant_id AND a.id=m.account_id
+           WHERE m.tenant_id=? AND m.mapping_key='DELIVERY_PAYABLE'`,
+        )
+        .bind(tenantId)
+        .all()
+    ).results;
+
+  it("adds the standard rider account once for a restaurant set up before it existed", async () => {
     const state = createEmptyTransactionState(tenantId);
-    state.bills.push(bill);
-    await expect(repo.saveState(state, actor, "Unmapped test fee")).rejects.toThrow(
-      /no approved rider delivery payable account/,
-    );
-    expect(await movements()).toEqual([]);
-    expect((await repo.loadState(tenantId)).bills).toHaveLength(0);
+    state.bills.push(riderFeeBill(), riderFeeBill("invoice-2"));
+    await repo.saveState(state, actor, "First rider fees");
+    const later = await repo.loadState(tenantId);
+    later.bills.push(riderFeeBill("invoice-3"));
+    await repo.saveState(later, actor, "Next rider fee");
+    expect(await riderMappings()).toEqual([
+      {
+        mapping: stableId("account-map", "tenant:DELIVERY_PAYABLE"),
+        signoff: "APPROVED",
+        signed_off_by: actor.id,
+        code: "2300",
+        name: "Rider delivery payable",
+        account_type: "LIABILITY",
+      },
+    ]);
+    expect(await movements()).toEqual([
+      { account_id: "account-standard-2300", balance: -45000 },
+      { account_id: "receivable", balance: 82200 },
+      { account_id: "revenue", balance: -30000 },
+      { account_id: "service", balance: -3000 },
+      { account_id: "tax", balance: -4200 },
+    ]);
   });
+
+  it("keeps another branch's own rider account in the save that creates the standard one", async () => {
+    const stamp = new Date().toISOString();
+    await db
+      .prepare(
+        "INSERT INTO branches (tenant_id,id,code,name,timezone,business_day_cutoff_minutes,active,payload_json) VALUES (?,'other','other','Other','Africa/Nairobi',240,1,'{}')",
+      )
+      .bind(tenantId)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO accounts (tenant_id,id,branch_id,code,name,account_type,currency,active,payload_json) VALUES (?,'other-rider','other','R2','Other riders','LIABILITY','KES',1,'{}')",
+      )
+      .bind(tenantId)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO setup_account_mappings (tenant_id,id,branch_id,scope_key,mapping_key,requirement,account_id,status,finance_signoff_status,updated_by,updated_at) VALUES (?,'other-rider','other','BRANCH:other','DELIVERY_PAYABLE','REQUIRED','other-rider','CONFIGURED','APPROVED',?,?)",
+      )
+      .bind(tenantId, actor.id, stamp)
+      .run();
+    const state = createEmptyTransactionState(tenantId);
+    state.bills.push(riderFeeBill(), {
+      ...riderFeeBill("invoice-2"),
+      branchId: "other",
+      branch: "other",
+    });
+    await repo.saveState(state, actor, "Rider fees in two branches");
+    expect(await movements()).toEqual(
+      expect.arrayContaining([
+        { account_id: "account-standard-2300", balance: -15000 },
+        { account_id: "other-rider", balance: -15000 },
+      ]),
+    );
+  });
+
+  it("leaves an account already using code 2300 for something else alone", async () => {
+    await db
+      .prepare(
+        "INSERT INTO accounts (tenant_id,id,code,name,account_type,currency,active,payload_json) VALUES (?,'loan','2300','Bank loan','EQUITY','KES',1,'{}')",
+      )
+      .bind(tenantId)
+      .run();
+    const state = createEmptyTransactionState(tenantId);
+    state.bills.push(riderFeeBill());
+    await repo.saveState(state, actor, "Rider fee beside a used code");
+    expect(await riderMappings()).toMatchObject([{ code: "2300-STD" }]);
+  });
+
+  it.each(["PENDING", "REJECTED"])(
+    "does not post a rider fee past a %s payable mapping",
+    async (signoff) => {
+      await db
+        .prepare(
+          "INSERT INTO accounts (tenant_id,id,code,name,account_type,currency,active,payload_json) VALUES (?,'rider','rider','Rider','LIABILITY','KES',1,'{}')",
+        )
+        .bind(tenantId)
+        .run();
+      await db
+        .prepare(
+          "INSERT INTO setup_account_mappings (tenant_id,id,scope_key,mapping_key,requirement,account_id,status,finance_signoff_status,updated_by,updated_at) VALUES (?,'rider','TENANT','DELIVERY_PAYABLE','REQUIRED','rider','CONFIGURED',?,?,?)",
+        )
+        .bind(tenantId, signoff, actor.id, new Date().toISOString())
+        .run();
+      const state = createEmptyTransactionState(tenantId);
+      state.bills.push(riderFeeBill());
+      await expect(repo.saveState(state, actor, "Unapproved rider fee")).rejects.toThrow(
+        /no approved rider delivery payable account/,
+      );
+      expect(await movements()).toEqual([]);
+      expect((await repo.loadState(tenantId)).bills).toHaveLength(0);
+    },
+  );
 
   it("posts exact net sales, service and tax against receivables in the invoice transaction", async () => {
     await issued();

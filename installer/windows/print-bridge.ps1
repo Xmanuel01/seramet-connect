@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Closes the printer service installed with Seramet so its file can be replaced, and starts it again.
+  Closes the Seramet window and printer service so their files can be replaced, and starts the
+  printer service again.
 
 .DESCRIPTION
   SerametPrintBridge.exe runs from the installation folder in each signed-in user's session, which
@@ -23,6 +24,16 @@ $env:PSModulePath = @(
 $exe = Join-Path $AppDir "SerametPrintBridge.exe"
 
 if ($Action -eq "Stop") {
+  # The Seramet window: asked to close first, so the page can finish saving.
+  foreach ($window in @(Get-CimInstance Win32_Process -Filter "Name='Seramet.exe'" |
+      Where-Object { $_.ExecutablePath -eq (Join-Path $AppDir "Seramet.exe") })) {
+    $process = Get-Process -Id $window.ProcessId -ErrorAction SilentlyContinue
+    if (-not $process) { continue }
+    if (-not ($process.CloseMainWindow() -and $process.WaitForExit(10000))) {
+      Stop-Process -Id $window.ProcessId -Force -ErrorAction SilentlyContinue
+      Wait-Process -Id $window.ProcessId -Timeout 15 -ErrorAction SilentlyContinue
+    }
+  }
   $running = @(Get-CimInstance Win32_Process -Filter "Name='SerametPrintBridge.exe'" |
     Where-Object { $_.ExecutablePath -eq $exe })
   $owners = @()

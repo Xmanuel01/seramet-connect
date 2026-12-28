@@ -250,7 +250,7 @@ export async function standardAccountStatements(
     throw new ServerOperationError(
       "VALIDATION_FAILED",
       409,
-      `Map an expense account for ${spec.purpose} in Setup Centre`,
+      `Map an account for ${spec.purpose} in Setup Centre`,
     );
   }
   const accountId = existing?.id ?? `account-standard-${code.toLowerCase()}`;

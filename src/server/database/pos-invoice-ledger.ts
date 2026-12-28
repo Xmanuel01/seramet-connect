@@ -1,6 +1,7 @@
 import { verifyInvoiceComponents, type InvoiceComponents } from "@/payments/invoice-components";
 import { ServerOperationError } from "@/server/errors";
 import type { D1Database, D1PreparedStatement } from "./d1";
+import { standardAccountStatements } from "./till-payout-ledger";
 
 const keys = ["CUSTOMER_RECEIVABLE", "SALES_REVENUE", "TAX_PAYABLE", "SERVICE_CHARGE"] as const;
 type MappingKey = (typeof keys)[number] | "DELIVERY_PAYABLE" | "DELIVERY_FEES";
@@ -17,6 +18,15 @@ type Accounts = Record<(typeof keys)[number], string> & {
   DELIVERY_PAYABLE?: string;
   DELIVERY_FEES?: string;
 };
+/** As in the standard chart (onboarding/starter-setup.ts). */
+const RIDER_DELIVERY_ACCOUNT = {
+  mappingKey: "DELIVERY_PAYABLE",
+  mappingId: "account-map-tenant-delivery-payable",
+  code: "2300",
+  name: "Rider delivery payable",
+  accountType: "LIABILITY",
+  purpose: "rider delivery fees",
+} as const;
 type LedgerSnapshot = {
   version: 1;
   branchId: string;
@@ -172,9 +182,14 @@ function sameComponents(
 export class PosInvoiceLedger {
   private readonly snapshots = new Map<string, LedgerSnapshot>();
 
+  /** The rider account this save creates, so its other invoices reuse it. */
+  private createdRiderAccountId: string | undefined;
+
   constructor(private readonly db: D1Database) {}
 
-  private async accounts(input: InvoiceInput): Promise<Accounts> {
+  private async accounts(
+    input: InvoiceInput,
+  ): Promise<{ accounts: Accounts; statements: D1PreparedStatement[] }> {
     const rows = await this.db
       .prepare(
         `SELECT m.mapping_key,m.branch_id AS mapping_branch,m.status,m.finance_signoff_status,
@@ -193,7 +208,20 @@ export class PosInvoiceLedger {
         ? ["DELIVERY_FEES" as const]
         : []),
     ];
+    // A restaurant set up before this account joined the standard chart gets it with its first
+    // rider fee. One that is mapped but unapproved or unusable is Finance's decision: refused below.
+    const statements: D1PreparedStatement[] = [];
+    const riderUnmapped = !(rows.results ?? []).some(
+      (row) => row.mapping_key === "DELIVERY_PAYABLE",
+    );
+    if (postingKeys.includes("DELIVERY_PAYABLE") && riderUnmapped && !this.createdRiderAccountId) {
+      const created = await standardAccountStatements(this.db, input, RIDER_DELIVERY_ACCOUNT);
+      this.createdRiderAccountId = created.accountId;
+      statements.push(...created.statements);
+    }
     const selected = postingKeys.map((key) => {
+      if (key === "DELIVERY_PAYABLE" && riderUnmapped && this.createdRiderAccountId)
+        return [key, this.createdRiderAccountId] as const;
       const candidates = (rows.results ?? []).filter((row) => row.mapping_key === key);
       const mapping =
         candidates.find((row) => row.mapping_branch === input.branchId) ??
@@ -214,12 +242,12 @@ export class PosInvoiceLedger {
         !types.includes(mapping.account_type)
       ) {
         reject(
-          `Order not saved: this branch's books have no approved ${accountLabels[key]} account in ${input.currency}. Add one in Finance setup, then try again.`,
+          `Order not saved: this branch's books have no approved ${accountLabels[key]} account in ${input.currency}. Add one in Setup Centre, then try again.`,
         );
       }
       return [key, mapping.id] as const;
     });
-    return Object.fromEntries(selected) as Accounts;
+    return { accounts: Object.fromEntries(selected) as Accounts, statements };
   }
 
   async prepare(input: InvoiceInput) {
@@ -280,7 +308,9 @@ export class PosInvoiceLedger {
       reject(
         "The invoice belongs to a closed business period; use an authorized correction workflow",
       );
-    const accounts = previous?.posted ? previous.accounts : await this.accounts(input);
+    const { accounts, statements } = previous?.posted
+      ? { accounts: previous.accounts, statements: [] as D1PreparedStatement[] }
+      : await this.accounts(input);
     const snapshot: LedgerSnapshot = {
       version: 1,
       branchId: input.branchId,
@@ -292,7 +322,6 @@ export class PosInvoiceLedger {
       reversed: Boolean(previous?.reversed) || reverse,
     };
     this.snapshots.set(input.invoiceId, snapshot);
-    const statements: D1PreparedStatement[] = [];
     if ((post || reverse) && current.totalMinor > 0) {
       const sourceType = reverse ? "POS_INVOICE_REVERSAL" : "POS_INVOICE";
       const journalId = `${sourceType}:${input.invoiceId}`;

@@ -2,7 +2,8 @@
 ; Built by scripts/build-windows-installer.mjs; see docs/hybrid/phase-5/WINDOWS_INSTALLER.md.
 ;
 ; Installs SerametRuntime.exe (the local runtime with its embedded Node.js and SQLite engine),
-; the database migrations, SerametPrintBridge.exe (the existing printer service) and the
+; Seramet.exe (Seramet in its own window), the database migrations, SerametPrintBridge.exe (the
+; existing printer service) and the
 ; configuration scripts, then registers the runtime to start with Windows and recover by itself.
 ;
 ; Opened by hand it asks nothing: it installs this PC as the branch's main PC (hub), or upgrades
@@ -154,12 +155,12 @@ Section "Seramet" SecRuntime
     ${EndIf}
   ${EndIf}
 
-  ; The printer service runs from this folder in each signed-in user's session and locks its file.
+  ; The Seramet window and the printer service run from this folder in each signed-in user's session and lock their files.
   ; This version's script is used, because the installed version may not have one.
   InitPluginsDir
   File "/oname=$PLUGINSDIR\print-bridge.ps1" "${STAGE}\print-bridge.ps1"
   ${If} ${FileExists} "$INSTDIR\SerametPrintBridge.exe"
-    DetailPrint "Closing the printer service"
+    DetailPrint "Closing the Seramet window and printer service"
     nsExec::ExecToLog '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\print-bridge.ps1" -Action Stop -AppDir "$INSTDIR" -StateFile "$PLUGINSDIR\print-bridge-users.txt"'
     Pop $0
   ${EndIf}
@@ -167,6 +168,7 @@ Section "Seramet" SecRuntime
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*.*"
   Call StartPrintBridge
+  Call InstallWebView
 
   StrCpy $1 ""
   ${If} $EnableLan == "1"
@@ -209,6 +211,8 @@ Section "Seramet" SecRuntime
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" "$0"
+  ; Redraw the desktop, or a web link this version replaced can still show beside the app.
+  System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, p 0, p 0)'
 SectionEnd
 
 ; Starts the printer service again for the users it was closed for; does nothing otherwise.
@@ -220,12 +224,25 @@ Function StartPrintBridge
   ${EndIf}
 FunctionEnd
 
-; Opens Seramet once it is installed. Explorer starts it, so the browser runs as the person at the
-; PC and not as the administrator the installer runs as.
+; Seramet.exe draws its window with Microsoft Edge WebView2. Windows 11 and updated Windows 10 have
+; it; other PCs get it from Microsoft here. Without it Seramet still opens, in the browser.
+Function InstallWebView
+  SetRegView 32
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  SetRegView 64
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    DetailPrint "Installing Microsoft Edge WebView2"
+    nsExec::ExecToLog '"$INSTDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install'
+    Pop $0
+  ${EndIf}
+FunctionEnd
+
+; Opens Seramet once it is installed. Explorer starts it, so it runs as the person at the PC and not
+; as the administrator the installer runs as.
 Function .onInstSuccess
   ${IfNot} ${Silent}
-  ${AndIf} ${FileExists} "$DESKTOP\Seramet.url"
-    Exec '"$WINDIR\explorer.exe" "$DESKTOP\Seramet.url"'
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\Seramet.exe"'
   ${EndIf}
 FunctionEnd
 
@@ -302,6 +319,12 @@ Section "Uninstall"
   ; and the uninstaller), never the whole folder: anything else in it is not ours to delete.
   Delete "$INSTDIR\SerametRuntime.exe"
   Delete "$INSTDIR\SerametPrintBridge.exe"
+  Delete "$INSTDIR\Seramet.exe"
+  Delete "$INSTDIR\Microsoft.Web.WebView2.Core.dll"
+  Delete "$INSTDIR\Microsoft.Web.WebView2.WinForms.dll"
+  Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\WebView2-LICENSE.txt"
+  Delete "$INSTDIR\MicrosoftEdgeWebview2Setup.exe"
   Delete "$INSTDIR\configure-runtime.ps1"
   Delete "$INSTDIR\remove-runtime.ps1"
   Delete "$INSTDIR\print-bridge.ps1"

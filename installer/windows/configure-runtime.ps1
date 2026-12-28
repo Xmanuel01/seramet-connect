@@ -140,17 +140,26 @@ if ($configured.role -ne "terminal" -and $configured.lan -and $configured.lan.en
   New-NetFirewallRule -DisplayName "Seramet hub discovery (UDP)" -Direction Inbound -Protocol UDP -LocalPort $configured.lan.discovery.port -Program $exe -Profile Private -Action Allow | Out-Null
 }
 
-# The runtime has no window of its own: staff use Seramet in the browser. Give this PC a "Seramet"
-# icon on the desktop and in the Start menu that opens it. A missing icon never fails an install.
+# Seramet.exe shows Seramet in its own window. Tell it which address to open, and put it on the
+# desktop and in the Start menu, replacing the web links of versions before 0.5.4. A missing icon
+# never fails an install.
 $appUrl = @($configured.allowedOrigins)[0]
 if ($appUrl) {
-  $shortcut = "[InternetShortcut]`r`nURL=$appUrl`r`nIconFile=$(Join-Path $AppDir 'seramet.ico')`r`nIconIndex=0`r`n"
-  foreach ($folder in @("CommonDesktopDirectory", "CommonPrograms")) {
-    try {
-      [IO.File]::WriteAllText((Join-Path ([Environment]::GetFolderPath($folder)) "Seramet.url"), $shortcut, [Text.Encoding]::Default)
-    } catch {
-      Write-Warning "Could not create the Seramet icon ($folder): $($_.Exception.Message)"
-    }
+  New-Item -Path "HKLM:\Software\Seramet" -Force | Out-Null
+  Set-ItemProperty -Path "HKLM:\Software\Seramet" -Name "AppUrl" -Value $appUrl
+}
+$app = Join-Path $AppDir "Seramet.exe"
+foreach ($folder in @("CommonDesktopDirectory", "CommonPrograms")) {
+  $directory = [Environment]::GetFolderPath($folder)
+  try {
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $directory "Seramet.lnk"))
+    $shortcut.TargetPath = $app
+    $shortcut.WorkingDirectory = $AppDir
+    $shortcut.Description = "Seramet"
+    $shortcut.Save()
+    Remove-Item -Force (Join-Path $directory "Seramet.url") -ErrorAction SilentlyContinue
+  } catch {
+    Write-Warning "Could not create the Seramet icon ($folder): $($_.Exception.Message)"
   }
 }
 
