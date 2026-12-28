@@ -25,6 +25,9 @@ import { formatDateTime } from "@/lib/currency";
 import { DevicePrintQueueStore } from "@/lib/device-print-queue-store";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { useAppContext } from "@/lib/app-context";
+import { hubClient, useHubScope } from "@/hooks/use-hub-execution";
+import { followHubPrint, printDocumentOnHub, type HubPrintOutcome } from "@/lib/hub-printing";
+import { isHubMode } from "@/lib/hybrid-hub-client";
 
 type QueueResult = PrintPlanResult & { queue: PrintJob[] };
 type ReprintQueueResult = { queue: PrintJob[]; log: ReprintLogEntry; skipped?: string };
@@ -33,6 +36,7 @@ type OnKitchenDelivery = (job: PrintJob, result: "BRIDGE_ACCEPTED" | "UNCERTAIN"
 
 export function useSerametPrintQueue(branch: string) {
   const { activeTenantId } = useAppContext();
+  const scope = useHubScope();
   const queueKey = `${activeTenantId}:${branch}`;
   const [configurationVersion, setConfigurationVersion] = useState(0);
   useEffect(
@@ -126,6 +130,65 @@ export function useSerametPrintQueue(branch: string) {
     return queued;
   };
 
+  /** The branch's own PC prints while it holds the branch's sales. Read when printing, not before. */
+  const printsOnHub = () =>
+    scope.branchId === branch && isHubMode(hubClient().current(scope)?.mode ?? "CLOUD_ONLY");
+
+  const followOnHub = (nextJobs: PrintJob[], work: (job: PrintJob) => Promise<HubPrintOutcome>) => {
+    const queued = [...nextJobs, ...jobs];
+    setJobs((current) => [...nextJobs, ...current]);
+    for (const job of nextJobs)
+      void work(job)
+        .catch((error: unknown) => ({
+          accepted: false,
+          message: error instanceof Error ? error.message : "The branch's PC didn't answer.",
+        }))
+        .then((outcome) =>
+          updateJob(
+            setJobs,
+            job.id,
+            outcome.accepted
+              ? {
+                  status: "Bridge accepted",
+                  printedAt: formatDateTime(new Date(), { hour12: false }),
+                  failureReason: null,
+                }
+              : { status: "Failed", failureReason: outcome.message },
+          ),
+        );
+    return queued;
+  };
+
+  /**
+   * Kitchen and bar tickets the branch's PC prints by itself: nothing to claim or send, only to
+   * follow. Null when this till must handle them (a kitchen screen, or selling online).
+   */
+  const followHubKitchenTickets = (
+    tickets: Array<{ obligationId: string; order: OrderForPrint }>,
+    amendmentType: "NEW" | "ADDITION" = "NEW",
+  ): QueueResult | null => {
+    if (!profile || !printsOnHub()) return null;
+    const nextJobs = tickets.flatMap(({ obligationId, order }) =>
+      SerametPrintService.createProductionTicketJobs(
+        profile,
+        { ...order, kitchenObligationId: obligationId },
+        [],
+        amendmentType,
+      )
+        .jobs.filter(
+          (job) => job.printerId !== "KDS-DISPLAY" && job.kitchenDelivery !== "KDS_DISPLAY",
+        )
+        .map((job) => ({ ...job, obligationId, status: "Sending" as const })),
+    );
+    if (!nextJobs.length) return null;
+    const queue = followOnHub(nextJobs, async (job) =>
+      job.printerId === "UNASSIGNED"
+        ? { accepted: false, message: "No printer is set up for this station." }
+        : followHubPrint(hubClient(), scope, (row) => row.source_id === job.obligationId),
+    );
+    return { jobs: nextJobs, skipped: [], queue };
+  };
+
   const enqueue = (nextJobs: PrintJob[]): QueueResult => {
     if (!profile) return unavailableResult(jobs, configurationError);
     const queued = processJobs(nextJobs, jobs, profile);
@@ -165,6 +228,22 @@ export function useSerametPrintQueue(branch: string) {
         ...SerametPrintService.createDocumentJob(targetProfile, order, documentType),
         ...reprint,
       };
+      if (order.branch === profile.branch && printsOnHub()) {
+        if (job.printerId === "UNASSIGNED")
+          return unavailableResult(
+            jobs,
+            `No printer is set up for ${documentType.toLowerCase()}s.`,
+          );
+        const sending = { ...job, status: "Sending" as const };
+        const queue = followOnHub([sending], () =>
+          printDocumentOnHub(hubClient(), scope, {
+            documentType,
+            recordId: String(job.recordId ?? job.orderId),
+            ...(reprint ? { reprintReason: reprint.reprintReason } : {}),
+          }),
+        );
+        return { jobs: [sending], skipped: [], queue };
+      }
       const queued = processJobs([job], jobs, targetProfile);
       return { jobs: [job], skipped: [], queue: queued };
     } catch (error) {
@@ -232,6 +311,7 @@ export function useSerametPrintQueue(branch: string) {
     reprints,
     bridgeConfig,
     sendKitchenTickets,
+    followHubKitchenTickets,
     printCustomerDocument,
     retryJob,
     printAtFallback,

@@ -10,8 +10,8 @@
    for this branch that this installation owns, through the shared obligation lifecycle
    (`claimKitchenPrintObligations`, as a normal local command, so the claim is itself an
    audited, idempotent commit).
-3. Tickets are rendered with the shared KOT/BOT templates (`renderProductionTicket`) and receipts
-   with `renderSalesReceipt`, then encoded to ESC/POS (`encodeEscPos`) and sent with the
+3. Tickets, bills and receipts are rendered with `SerametPrintService`, as the cloud does, then
+   encoded to ESC/POS (`encodeEscPos`) and sent with the
    bridge's transports: raw TCP port 9100 (LAN and Wi-Fi printers) and the Windows spooler
    (`sendWindowsRaw`, USB and shared printers). Printer configuration comes from the cloud's
    hardware devices and print routes (downloaded at bootstrap).
@@ -25,7 +25,7 @@
 | Bytes written and confirmed                                                            | SENT                                                          | settled as printed | -                                                           |
 | Not sent and known safe to retry (connection refused, printer offline before any byte) | PENDING → retried with backoff, up to 5 attempts, then FAILED | open               | automatic                                                   |
 | May have printed (timeout after write, unconfirmed)                                    | **UNCERTAIN**                                                 | settled UNCERTAIN  | **never automatic**: a manager reviews (`POST print/retry`) |
-| No printer configured for the station                                                  | FAILED                                                        | -                  | after configuration                                         |
+| No printer configured for the station                                                  | none queued; the ticket stays pending                         | open               | after configuration                                         |
 
 UNCERTAIN exists so that a printer fault can never produce a duplicate ticket silently. Receipt
 reprints need a reason and print "REPRINT". Offline receipts carry "Recorded on the local till.

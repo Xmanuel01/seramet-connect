@@ -94,7 +94,7 @@ export async function createCloudFixture(
         phone: "",
         email: "",
         active: true,
-        metadata: {},
+        metadata: { kitchenMode: "PRINTER_ONLY" },
       }),
     );
     await exec(

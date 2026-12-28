@@ -33,6 +33,7 @@ cloud's grant works.
 - Cash only without internet. M-Pesa and card always need it.
 - Daily close, period close, suppliers, payroll, marketplace and guest orders need the branch back
   online: turn it off first.
+- The PC prints tickets, bills and receipts as plain text: no logo, and no M-Pesa QR on bills.
 - After a restart without internet, only the last person who signed in on the PC can open the POS,
   with their PIN (KI-P6-OFFLINE-START-ONE-PERSON).
 
@@ -42,17 +43,22 @@ cloud's grant works.
   with production page headers, and the built branch service as its own process. Connect, turn on,
   PIN, open drawer, order, bill and cash online; the same with the internet cut; kill the browser
   and the service, start both without internet, sell again; reconnect; turn off. The cloud holds
-  each order once and the exact money. The API runs in development mode on SQLite there.
+  each order once and the exact money, and the paper holds one ticket, bill and receipt a sale (the
+  test replaces only Windows' print command). The API runs in development mode on SQLite there.
 - `src/local-runtime/offline-sales.integration.test.ts`: the same journey with a production PC
   configuration, on SQLite and on the compiled PostgreSQL schema, plus every refusal, the forced
   stop, receipts, payments and balanced journals.
+
+- `scripts/smoke-windows-printer.mjs` (Windows installer check): the same print code through a real
+  Windows printer queue, as the service's own account; the queue writes to a file, not a USB port.
 
 Not tested: a physical Windows PC, a real printer, the browser's own question about reaching the
 app on this computer, a real power cut, and 24 or 72 hours without internet.
 
 ## Trial on the PC (test restaurant)
 
-1. Install the app version shown in the dialog. Connect the PC if it isn't connected.
+1. Print a test page from Windows, then from Seramet's Printers page. Install the app version shown
+   in the dialog. Connect the PC if it isn't connected.
 2. Turn on offline sales. Enter the PIN. Open the drawer.
 3. Make 3 cash sales with internet. Unplug the internet. Make 5 more, printing each receipt.
 4. Pull the PC's power. Start it, still without internet. Open Seramet, enter the PIN, make 2 more.

@@ -119,6 +119,24 @@ function setInternet(on: boolean) {
 /** The branch service, as its own process so a restart is a real one. */
 let hub: ChildProcess;
 const hubConfig = join(work, "config.json");
+/**
+ * The USB printer: Windows' own command is replaced by one that keeps what it is asked to print,
+ * so everything up to Windows is real. The bytes a receipt printer gets are plain text and codes.
+ */
+const paper = join(work, "paper.bin");
+const windows = join(work, "windows");
+mkdirSync(windows, { recursive: true });
+writeFileSync(paper, "");
+writeFileSync(
+  join(windows, "powershell.exe"),
+  `#!/bin/sh
+[ "$SERAMET_PRINTER_NAME" = "USB Receipt Printer" ] || exit 2
+cat "$SERAMET_PRINT_FILE" >> "${paper}"
+`,
+  { mode: 0o755 },
+);
+const printed = () => readFileSync(paper, "latin1");
+const times = (text: string, part: string) => text.split(part).length - 1;
 async function startHub() {
   writeFileSync(
     hubConfig,
@@ -128,10 +146,11 @@ async function startHub() {
       cloudBaseUrl: origin,
       allowedOrigins: [origin],
       dataDirectory: join(work, "data"),
-      printing: { enabled: false },
     }),
   );
-  hub = run([".seramet/local-runtime/seramet-runtime.mjs", "run", "--config", hubConfig]);
+  hub = run([".seramet/local-runtime/seramet-runtime.mjs", "run", "--config", hubConfig], {
+    PATH: `${windows}:${process.env.PATH}`,
+  });
   await answers(`http://127.0.0.1:${HUB_PORT}/local/v1/health`);
 }
 /** A power cut: no chance to tidy up. */
@@ -193,8 +212,9 @@ async function sell(page: Page, when: string) {
   const id = /\S*ORD\S*/.exec((await order.innerText()) || "")![0];
   await order.click();
   await page.getByRole("button", { name: /^Bill / }).click();
-  await page.getByRole("button", { name: "Don't print bill", exact: true }).click();
-  await expect(page.getByText(/is in Invoices as unpaid/)).toBeVisible();
+  const before = printed().length;
+  await page.getByRole("button", { name: "Print bill", exact: true }).click();
+  await expect.poll(() => printed().slice(before)).toContain("INV #BILL-");
   await page.goto(`${origin}/invoices`);
   const settle = page.getByRole("button", { name: "Settle", exact: true }).first();
   await settle.click();
@@ -203,6 +223,18 @@ async function sell(page: Page, when: string) {
   await dialog.getByRole("button", { name: "Settle invoice", exact: true }).click();
   await expect(page.getByText("Settlement recorded", { exact: true })).toBeVisible();
   await shot(page, `${when}-settled`);
+  await page.getByRole("button", { name: "Print receipt", exact: true }).click();
+  await expect(page.getByTestId("document-preview")).toContainText("Pilot meal", {
+    ignoreCase: true,
+  });
+  await page.getByRole("button", { name: "Print", exact: true }).click();
+  // On paper: the bill, then the receipt for the money taken.
+  await expect
+    .poll(() =>
+      /RECEIPT[\s\S]*CASH[\s\S]*Recorded on the local till/i.test(printed().slice(before)),
+    )
+    .toBe(true);
+  expect(times(printed().slice(before), "1,000")).toBeGreaterThan(1);
   sold.push(id);
   step(`sold ${id} (${when})`);
 }
@@ -303,6 +335,10 @@ try {
   expect(
     await rows("SELECT id FROM hybrid_sync_conflicts WHERE tenant_id=? AND status='OPEN'"),
   ).toEqual([]);
+  // Paper: one kitchen ticket, one bill and one receipt a sale, nothing twice.
+  writeFileSync(join(work, "paper.txt"), printed().replace(/[^\n\x20-\x7e]/g, ""));
+  for (const part of ["END OF KITCHEN ORDER", "INV #BILL-", "RCPT #RC-"])
+    expect(times(printed(), part), part).toBe(3);
   step(`PASSED: ${sold.length} sales, Ksh 3,000, each once`);
 } catch (error) {
   if (context) await shot(page, "failed").catch(() => undefined);

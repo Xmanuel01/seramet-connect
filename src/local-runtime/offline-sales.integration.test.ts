@@ -40,6 +40,9 @@ let cloud: CloudFixture;
 let runtime: RunningRuntime;
 let directory: string;
 let approved: string;
+/** What came out of the branch's printer, and what the printer answers. */
+let paper: string[] = [];
+let printerOn = true;
 
 const env = () => ({ ...cloud.env, HYBRID_OFFLINE_SALES_BRANCHES: approved });
 
@@ -64,7 +67,11 @@ async function start() {
     fetch: cloudFetch,
     secrets: createSecretStore(paths.secrets, { protection: "file-permissions" }),
     background: false,
-    printTransport: async () => ({ stage: "BYTES_SUBMITTED", code: "WRITE_COMPLETE" }),
+    printTransport: async (bytes) => {
+      if (!printerOn) return { stage: "NOT_SENT", code: "RAW_SPOOL_UNAVAILABLE" };
+      paper.push(bytes.toString("latin1"));
+      return { stage: "SPOOL_ACCEPTED", code: "SPOOL_SUBMITTED" };
+    },
   });
 }
 
@@ -155,6 +162,12 @@ async function sell(token: string, firstSale = false) {
   return placed.orderId;
 }
 
+const printing = async () => {
+  await runtime.print.queueKitchenTickets();
+  await runtime.print.processDue();
+};
+const onPaper = (text: string) => paper.filter((page) => page.includes(text)).length;
+
 /** What Seramet online holds for the money side of the PC's sales. */
 async function cloudMoney() {
   const one = async (sql: string) =>
@@ -184,6 +197,37 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
     cloud = await createCloudFixture(postgres ? { database: postgres.db } : {});
     approved = "";
     directory = mkdtempSync(join(tmpdir(), "seramet-offline-sales-"));
+    paper = [];
+    printerOn = true;
+    // One USB printer for everything, saved the way the Printers page leaves a new one.
+    await cloud.db
+      .prepare(
+        `INSERT INTO hardware_devices (tenant_id,id,branch_id,device_type,name,trust_status,lifecycle_state,registered_at,payload_json)
+         VALUES (?,'printer-till',?,'PRINTER','Till printer','ACTIVE','ACTIVATION_PENDING',?,?)`,
+      )
+      .bind(
+        cloud.tenantId,
+        cloud.branchId,
+        new Date().toISOString(),
+        JSON.stringify({
+          printing: {
+            name: "Till printer",
+            bridgeId: "bridge-front-desk",
+            branchId: cloud.branchId,
+            transport: "WINDOWS",
+            osPrinterName: "USB Receipt Printer",
+            paperWidth: "80mm",
+            encoding: "ascii",
+            cutter: "partial",
+            emphasis: true,
+            roles: ["BILL", "RECEIPT", "KITCHEN", "BAR"],
+            stations: ["KITCHEN"],
+            copies: 1,
+            enabled: true,
+          },
+        }),
+      )
+      .run();
     // Only the PC under test is connected.
     await cloud.db.prepare("UPDATE sync_devices SET status='REVOKED'").run();
     await start();
@@ -255,6 +299,69 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
     await offlineSales("on");
     await syncPass();
     expect(await offlineSales()).toMatchObject({ state: "ON" });
+  });
+
+  it("prints tickets, bills and receipts with no internet, and says when it couldn't", async () => {
+    approved = `${cloud.tenantId}:${cloud.branchId}`;
+    await offlineSales("on");
+    await syncPass();
+    cloud.network.offline = true;
+    const token = await signIn("user-amina", "4826");
+    const order = await sell(token, true);
+    await printing();
+    expect(onPaper("END OF KITCHEN ORDER")).toBe(1);
+
+    const state = await runtime.core.transactions.repository.loadState(cloud.tenantId);
+    const receipt = state.receipts.find((row) => row.orderId === order)!;
+    const print = (body: object) => local("print/document", token, body);
+    const jobs = async () =>
+      (await local("print/jobs", token)).body["jobs"] as Array<{ kind: string; status: string }>;
+    const bill = { documentType: "BILL", recordId: receipt.invoiceId };
+
+    // The printer is off: the bill waits, is tried again, and is then reported as not printed.
+    printerOn = false;
+    expect((await print(bill)).status).toBe(200);
+    for (let attempt = 0; attempt < 5; attempt += 1)
+      await runtime.print.processDue(new Date(Date.now() + 3_600_000));
+    expect((await jobs()).find((job) => job.kind === "BILL")!.status).toBe("FAILED");
+    expect(onPaper("INV #")).toBe(0);
+    printerOn = true;
+    await print(bill);
+    await printing();
+    expect(onPaper("INV #")).toBe(1);
+    expect(onPaper("DUPLICATE COPY")).toBe(0);
+    // A second bill is marked as a copy.
+    await print(bill);
+    await printing();
+    expect(onPaper("DUPLICATE COPY")).toBe(1);
+
+    const first = { documentType: "RECEIPT", recordId: receipt.id };
+    await print(first);
+    await printing();
+    expect(onPaper("Tax validation")).toBe(1);
+    expect(paper.at(-1)).toContain("800.00");
+    expect((await print(first)).body["code"]).toBe("REPRINT_REASON_REQUIRED");
+    await print({ ...first, reprintReason: "Customer asked for a copy" });
+    await printing();
+    expect(paper.at(-1)).toContain("DUPLICATE COPY");
+    expect((await print({ documentType: "RECEIPT", recordId: "RC-NONE" })).status).toBe(404);
+
+    // Seramet online accepts the PC's own printing records along with the sale.
+    cloud.network.offline = false;
+    await syncPass();
+    await syncPass();
+    expect(await offlineSales()).toMatchObject({ state: "ON", heldForReview: 0 });
+    const online = await runtime.core.transactions.repository.loadState(cloud.tenantId);
+    expect(online.kitchenPrintObligations!.map((row) => row.status)).toEqual(["BRIDGE_ACCEPTED"]);
+    const stored = await cloud.db
+      .prepare(
+        "SELECT payload_json FROM authoritative_records WHERE entity_type IN ('state:receipts','state:kitchenPrintObligations') ORDER BY entity_type",
+      )
+      .all<{ payload_json: string }>();
+    expect(stored.results!.map((row) => JSON.parse(row.payload_json))).toMatchObject([
+      { status: "BRIDGE_ACCEPTED" },
+      { reprints: [{ reason: "Customer asked for a copy" }] },
+    ]);
   });
 
   it("stays off for a branch the owner has not approved", async () => {

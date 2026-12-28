@@ -1,3 +1,4 @@
+import { isPrintAgentCommand, printAgentActor } from "@/hybrid/print-agent";
 import { authorizeSerametMutation, SerametHttpError, type ServerActor } from "@/lib/seramet-auth";
 import type { TransactionState } from "@/lib/transaction-engine";
 import type { PermissionCode } from "@/platform/types";
@@ -659,7 +660,14 @@ export class IngestionService {
       );
       if (waitingFor.length) return hold("DEPENDENCY_BLOCKED", { waitingFor }, true);
     }
-    const actor = await ingestionActor(this.db, this.device, command.actorId, command.clockAt);
+    const actor = isPrintAgentCommand(this.device.deviceId, command)
+      ? printAgentActor({
+          tenantId: this.device.tenantId,
+          branchId: this.device.branchId,
+          syncDeviceId: this.device.deviceId,
+          hardwareDeviceId: this.device.hardwareDeviceId,
+        })
+      : await ingestionActor(this.db, this.device, command.actorId, command.clockAt);
     if ("refused" in actor) return hold("PERMISSION_REVOKED", { code: actor.refused });
 
     // Replay cannot trust the offline client to assert an external tender was verified.

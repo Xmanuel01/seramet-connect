@@ -69,8 +69,11 @@ flowchart TD
 - Cash settles on the hub. M-Pesa, card and other external tenders are refused by the hub
   (Phase 3 tender rule); the screens show the refusal. Recording an M-Pesa reference offline
   (`payments/references`) has no screen yet.
-- Kitchen tickets, bar tickets and receipts print as today through the till's print bridge; their
-  print obligations and reprint records are hub commands.
+- While the hub holds the branch it prints kitchen and bar tickets, bills, invoices and receipts
+  itself (`POST print/document`, `src/lib/hub-printing.ts`), with or without internet. The screen
+  names the record; the hub draws it from its own copy with the layouts the cloud uses. Until
+  2026-12-28 these went through `/api/seramet/printing/authorize` and failed without internet.
+- Not there yet: the logo, image-mode layouts and the M-Pesa QR print only when selling online.
 - Day close, period close, suppliers, procurement, payroll, marketplace and guest orders need the
   cloud; under hub authority the screens refuse them with a clear message instead of sending them
   to the fenced cloud.

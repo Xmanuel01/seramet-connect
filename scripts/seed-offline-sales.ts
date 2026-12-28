@@ -22,6 +22,49 @@ try {
     fixture.tenantId,
     fixture.firstBranchId,
   );
+  // One USB printer for everything, saved the way the Printers page leaves it.
+  const branch = await db
+    .prepare("SELECT payload_json FROM branches WHERE tenant_id=? AND id=?")
+    .bind(fixture.tenantId, fixture.firstBranchId)
+    .first<{ payload_json: string }>();
+  const branchPayload = JSON.parse(branch!.payload_json);
+  await run(
+    "UPDATE branches SET payload_json=? WHERE tenant_id=? AND id=?",
+    JSON.stringify({
+      ...branchPayload,
+      metadata: { ...branchPayload.metadata, kitchenMode: "PRINTER_ONLY" },
+    }),
+    fixture.tenantId,
+    fixture.firstBranchId,
+  );
+  const stations = await db
+    .prepare("SELECT code FROM stations WHERE tenant_id=? AND branch_id=?")
+    .bind(fixture.tenantId, fixture.firstBranchId)
+    .all<{ code: string }>();
+  await run(
+    "INSERT INTO hardware_devices (tenant_id,id,branch_id,device_type,name,trust_status,lifecycle_state,registered_at,payload_json) VALUES (?,?,?,'PRINTER','Till printer','ACTIVE','ACTIVATION_PENDING',?,?)",
+    fixture.tenantId,
+    `${fixture.tenantId}-printer`,
+    fixture.firstBranchId,
+    stamp,
+    JSON.stringify({
+      printing: {
+        name: "Till printer",
+        bridgeId: "e2e-bridge-000000",
+        branchId: fixture.firstBranchId,
+        transport: "WINDOWS",
+        osPrinterName: "USB Receipt Printer",
+        paperWidth: "80mm",
+        encoding: "ascii",
+        cutter: "partial",
+        emphasis: true,
+        roles: ["BILL", "RECEIPT", "INVOICE", "KITCHEN", "BAR", "DISPATCH", "REPORT", "FRONT"],
+        stations: stations.results!.map((row) => row.code),
+        copies: 1,
+        enabled: true,
+      },
+    }),
+  );
   await run(
     "INSERT INTO feature_flags (tenant_id,key,enabled,configuration_json,updated_by,updated_at) VALUES (?,'hybrid.rollout.v1',1,?,?,?)",
     fixture.tenantId,

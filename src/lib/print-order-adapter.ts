@@ -1,5 +1,6 @@
 import type {
   BillingRecord,
+  KitchenPrintObligation,
   PaymentRecord,
   ReceiptRecord,
   TransactionOrder,
@@ -227,4 +228,34 @@ export function billingDocumentToPrintOrder(
       item.branch === bill.branch,
   );
   return receipt ? receiptRecordToPrintOrder(receipt, state) : null;
+}
+
+/** The kitchen or bar ticket of one print obligation, as the station's printer gets it. */
+export function kitchenObligationToPrintOrder(
+  obligation: KitchenPrintObligation,
+  order: TransactionOrder,
+  requestedBy: string,
+  terminalId: string,
+): OrderForPrint {
+  return {
+    orderId: order.id,
+    branch: order.branch,
+    terminalId,
+    kitchenObligationId: obligation.id,
+    orderType: order.channel,
+    requestedBy: obligation.kind === "REPRINT" ? requestedBy : order.cashier,
+    cashier: order.cashier,
+    waiter: order.waiter ?? order.cashier,
+    createdAt: obligation.createdAt,
+    ...(order.table ? { table: order.table } : {}),
+    ...(order.customer ? { customer: order.customer } : {}),
+    ...(order.kitchenNote ? { kitchenNote: order.kitchenNote } : {}),
+    lines: obligation.lines.map((line) => ({
+      ...line,
+      productionStation: line.productionStation ?? "NONE",
+    })),
+    subtotal: order.subtotal,
+    tax: order.tax,
+    total: order.total,
+  };
 }

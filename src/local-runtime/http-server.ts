@@ -22,7 +22,7 @@ import { diagnostics } from "@/local-runtime/diagnostics";
 import { assessReadiness } from "@/local-runtime/readiness";
 import { latestMigrationVerification } from "@/local-runtime/migration";
 import { onboardingState } from "@/local-runtime/onboarding";
-import type { LocalPrintService } from "@/local-runtime/print-service";
+import type { CustomerDocumentType, LocalPrintService } from "@/local-runtime/print-service";
 import { QueueFullError } from "@/local-runtime/serial-queue";
 import type { SyncClient } from "@/local-runtime/sync-client";
 import type { UploadClient } from "@/local-runtime/upload-client";
@@ -445,22 +445,29 @@ const routes: Record<string, Route> = {
     return { ok: true, jobs: print?.list() ?? [] };
   },
 
-  "POST print/receipt": async (request, _url, body, { core, print }) => {
+  "POST print/document": async (request, _url, body, { core, print }) => {
     const actor = actorOf(core, request);
     requirePermission(actor, permissions.invoicesManage);
     const input = object(body);
     if (!print)
       throw new HttpError(503, "PRINTING_DISABLED", "Printing is switched off on this till");
-    const queued = print.queueReceipt({
-      receiptId: String(input["receiptId"] ?? ""),
+    const documentType = String(input["documentType"] ?? "RECEIPT");
+    if (!["BILL", "INVOICE", "RECEIPT"].includes(documentType))
+      throw new HttpError(400, "INVALID_REQUEST", "Choose a bill, an invoice or a receipt");
+    const { jobIds, queued } = await print.printCustomerDocument({
+      documentType: documentType as CustomerDocumentType,
+      recordId: String(input["recordId"] ?? input["receiptId"] ?? ""),
       actor,
       ...(typeof input["reprintReason"] === "string"
-        ? { reprintReason: input["reprintReason"] }
+        ? { reprintReason: input["reprintReason"].slice(0, 300) }
         : {}),
     });
     print.kick();
-    return { ok: true, queued };
+    return { ok: true, queued, jobIds };
   },
+
+  // The earlier name, for tills that have not updated yet.
+  "POST print/receipt": (...call) => routes["POST print/document"]!(...call),
 
   "POST print/retry": async (request, _url, body, { core, print }) => {
     const actor = actorOf(core, request);
@@ -791,7 +798,8 @@ export function assertTerminalMayCall(
     if (workflow) needs([workflow]);
   }
   if (routeName === "POST payments/references") needs(["payment"]);
-  if (routeName === "POST print/receipt") needs(["billing", "payment"]);
+  if (routeName === "POST print/document" || routeName === "POST print/receipt")
+    needs(["billing", "payment"]);
 }
 
 export type RequestTransport = { kind: "loopback"; port: () => number } | { kind: "lan" };
