@@ -159,10 +159,15 @@ export async function branchCapabilitiesOn(
   tenantId: string,
   branchId: string,
   capabilities: readonly HybridCapability[],
+  deviceId?: string,
 ) {
   const record = await readRolloutRecord(db, tenantId);
   if (record.corrupt) return false;
-  const requested = requestedCapabilities(record.rollout, { tenantId, branchId });
+  const requested = requestedCapabilities(record.rollout, {
+    tenantId,
+    branchId,
+    ...(deviceId ? { deviceId } : {}),
+  });
   return capabilities.every((capability) => requested[capability]);
 }
 

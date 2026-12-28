@@ -134,7 +134,9 @@ async function turnOn(db: D1Database, env: SerametEnv, actor: ServerActor, branc
     deviceId: pc.id,
     reason,
     expectedEpoch: authority.epoch,
-    ingestRequested: () => branchCapabilitiesOn(db, actor.tenantId, branchId, capabilities),
+    // A PC switched off by its own rule could never confirm, so it is refused here.
+    ingestRequested: ({ hardwareDeviceId }) =>
+      branchCapabilitiesOn(db, actor.tenantId, branchId, capabilities, hardwareDeviceId),
   });
 }
 
