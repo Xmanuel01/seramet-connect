@@ -251,6 +251,8 @@ export function signatures(width: number, labels: string[], lines = 2): string[]
 // Composition
 
 const RULE = /^\+[+\-=]+\+$/;
+/** A table's border or row. Wrapped text can also start with "+", e.g. a phone number "+254...". */
+const TABLE_LINE = /^(?:\+[+\-=]|\|)/;
 
 function mergeRules(a: string, b: string): string {
   if (a.length !== b.length) return a;
@@ -279,7 +281,7 @@ export function compose(width: number, sections: Section[]): string {
   for (const line of lines) {
     if (!/^[\x20-\x7e]*$/.test(line)) throw new Error(`NON_ASCII_LINE: ${line}`);
     if (line.length > width) throw new Error(`LINE_TOO_WIDE (${line.length}/${width}): ${line}`);
-    if ((line.startsWith("+") || line.startsWith("|")) && line.length !== width)
+    if (TABLE_LINE.test(line) && line.length !== width)
       throw new Error(`RULED_LINE_WIDTH (${line.length}/${width}): ${line}`);
   }
   return lines.join("\n");

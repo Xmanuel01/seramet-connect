@@ -42,7 +42,7 @@ test("the foot of the navigation connects this PC and turns offline sales on and
   ).toBeVisible();
   await expect(dialog.getByRole("link", { name: "Download for Windows" })).toHaveAttribute(
     "href",
-    /\/windows-runtime-v[\d.]+\/Seramet-[\d.]+\.exe$/,
+    "/__seramet/download/windows",
   );
   // No app on this machine: nothing to connect yet.
   await expect(dialog.getByText("The Seramet app isn't answering on this computer.")).toBeVisible();
