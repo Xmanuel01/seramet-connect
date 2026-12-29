@@ -58,7 +58,13 @@ type ProjectionScope = {
   businessDayCutoffMinutes?: number;
 };
 
-const inactiveOrderStatuses = new Set(["DRAFT", "HELD", "CANCELLED", "REFUNDED"]);
+/** Not sold: never part of an ordered or delivered total. */
+export const inactiveOrderStatuses: ReadonlySet<string> = new Set([
+  "DRAFT",
+  "HELD",
+  "CANCELLED",
+  "REFUNDED",
+]);
 const terminalOrderStatuses = new Set(["PAID", "CANCELLED", "REFUNDED"]);
 const excludedInvoiceStatuses = new Set(["VOID", "MERGED", "SPLIT"]);
 const settledInvoiceStatuses = new Set(["PAID", "PROVIDER_RECEIVABLE"]);

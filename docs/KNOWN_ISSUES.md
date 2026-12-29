@@ -1,5 +1,16 @@
 # Known issues and evidence
 
+## KI-457-DELIVERIES-NOT-LISTED: Takeaways sent with a rider were missing from Deliveries, and nothing showed a total
+
+- 2026-12-29, P2, fixed in [#457](https://github.com/Xmanuel01/seramet-connect/pull/457), not released. Owner: delivery. Found on `main` at `4262e839`. Requested by the owner.
+- Cause, read in the source: `src/routes/delivery.tsx` dropped every order on a dine-in, takeaway or kiosk channel, so a takeaway with a rider fee or address never appeared. The page also opened on an overview of six active orders, and it had no list by date and no total. End of day and Reports showed fees only, or nothing.
+- Verified read-only in production: five takeaways with a rider fee, in two restaurants, were not listed.
+- Also fixed: a hand-typed app order whose rider had taken the food still read "Ready for pickup" and stayed active. It now reads "Handed to rider" and counts as finished.
+- Fix: `src/delivery/delivery-list.ts` decides what a delivery is and adds it up, for the Deliveries page, the end-of-day report, the closing PDF and Reports. Dates are order business dates. Totals are order totals with the delivery fee, paid or not, without held, cancelled and refunded orders. No sales, payment or ledger figure changed. Days closed before this keep their report as it was.
+- A takeaway is a delivery when it has a fee, an address, a door number or a rider. With only a name or phone it counts as collected by the customer.
+- Evidence: `delivery-list.test.ts`, `end-of-day.test.ts`, `daily-closing-report.test.ts`, `tests/e2e/channel-rider-delivery.spec.ts`.
+- Acceptance: on the live system, one day's Deliveries, end-of-day and Reports totals agree.
+
 ## KI-435-DELIVERY-PHONE-PRINT: Invoices and bills with a wrapped +254 phone number refuse to print
 
 - 2026-12-28, P1, fixed in the implementing PR, not released. Owner: printing. Found on `main` at `f1ba00e5`.

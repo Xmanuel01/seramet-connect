@@ -69,6 +69,7 @@ export async function handleDailyClosingApi(
             (!Array.isArray(branches) || !branches.length || branches.includes(branchId)),
         };
       }),
+      channels: configuration.listOrderChannels(tenantId, false),
       users: new Map(
         configuration
           .snapshot()

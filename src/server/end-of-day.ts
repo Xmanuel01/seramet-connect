@@ -1,6 +1,7 @@
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
-import type { PaymentMethodDefinition } from "@/platform/types";
+import type { OrderChannelDefinition, PaymentMethodDefinition } from "@/platform/types";
+import { deliveryRows, deliveryTotals } from "@/delivery/delivery-list";
 import {
   tradingHours,
   validReportRange,
@@ -15,6 +16,7 @@ type Scope = Omit<TradingReport, "sections"> & {
     "id" | "tenantId" | "code" | "displayName" | "category" | "enabled"
   >[];
   users: Map<string, string>;
+  channels?: OrderChannelDefinition[];
 };
 const money = (minor: number) => ({ minor });
 const total = (values: Map<string, number>) => sumMinor([...values.values()]);
@@ -369,6 +371,13 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       variance === undefined ? "Pending" : money(variance),
     ]);
   }
+  // Orders by order date, paid or not, so this is not part of the sales total above it.
+  const deliveries = deliveryRows(
+    state.orders.filter((o) => scoped(o) && within(o.createdAt, o.businessDate)),
+    scope.channels ?? [],
+    currency,
+  );
+  const delivered = deliveryTotals(deliveries);
   const byUser = (values: Map<string, number>) =>
     Array.from(values, ([id, value]) => [operator(id), money(value)]);
   const breakdown = (
@@ -439,6 +448,28 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
             ["Net sales (sales - returns)", "", money(net)],
           ],
         },
+        ...(deliveries.length
+          ? [
+              {
+                title: "Deliveries (by order date, paid or not)",
+                columns: ["Source", "Orders", "Delivery fees", "Order total"],
+                rows: delivered.sources.map((row) => [
+                  row.source,
+                  row.count,
+                  money(row.feeMinor),
+                  money(row.totalMinor),
+                ]),
+                totals: [
+                  [
+                    "Total deliveries",
+                    delivered.count,
+                    money(delivered.feeMinor),
+                    money(delivered.totalMinor),
+                  ],
+                ],
+              },
+            ]
+          : []),
         byMethod("Payments received (money in)", incoming, receivedCounts),
         byMethod("Payments made (money out)", outgoing, outgoingCounts),
         breakdown("Shorts", "User", shorts, byUser(shorts)),
@@ -475,6 +506,44 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           columns: ["Time", "Record", "Activity", "Method", "Amount"],
           rows: flows,
         },
+        ...(deliveries.length
+          ? [
+              {
+                title: "Deliveries",
+                columns: [
+                  "Ordered",
+                  "Order",
+                  "Source",
+                  "Rider",
+                  "Status",
+                  "Delivery fee",
+                  "Order total",
+                ],
+                rows: [...deliveries]
+                  .reverse()
+                  .map((row) => [
+                    local(row.order.createdAt).replace("T", " "),
+                    row.order.id,
+                    row.source,
+                    row.rider,
+                    row.status,
+                    money(row.feeMinor),
+                    money(row.totalMinor),
+                  ]),
+                totals: [
+                  [
+                    delivered.leftOut ? "Total without held, cancelled and refunded" : "Total",
+                    delivered.count,
+                    "",
+                    "",
+                    "",
+                    money(delivered.feeMinor),
+                    money(delivered.totalMinor),
+                  ],
+                ],
+              },
+            ]
+          : []),
       ],
       Analysis: [
         breakdown(
