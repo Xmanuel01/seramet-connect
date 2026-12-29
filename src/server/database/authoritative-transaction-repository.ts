@@ -882,6 +882,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       // Long after today, so that only what is still open counts as recent.
       const later = new Date(Date.now() + 400 * 24 * 60 * 60 * 1_000);
       const open = await this.loadOpenRecords(input.actor.tenantId, later);
+      // This read is only for comparing; the last one the caller relies on was whole.
+      this.partialReads.delete(input.actor.tenantId);
       if ((await this.revision(input.actor.tenantId)) === revision)
         await commandRecordsCheck.verifyOpenRecords?.({ action: input.action, open, whole });
     }
