@@ -3,7 +3,7 @@ import { invalidateAuthoritativeConfiguration } from "@/server/database/authorit
 import type { ServerActor } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
 import { isPersonalRoleId, personalRoleSql } from "@/platform/personal-access";
-import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
+import { runStandalone, type D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
 
 // Cloudflare Workers refuses PBKDF2 above 100,000 rounds per call, so a PIN is hashed in
@@ -1297,17 +1297,20 @@ export class PosIdentityService {
     ]);
     const stamp = now();
     const policy = await this.policy(String(session["tenant_id"]));
-    await this.db
-      .prepare(
-        "UPDATE pos_sessions SET last_seen_at=?,inactivity_expires_at=? WHERE tenant_id=? AND id=?",
-      )
-      .bind(
-        stamp,
-        new Date(Date.now() + policy.inactivityLockMinutes * 60_000).toISOString(),
-        String(session["tenant_id"]),
-        String(session["id"]),
-      )
-      .run();
+    // A till sends several requests at once and each stamps this row. On its own the update waits
+    // its turn; inside a serializable transaction all but one would fail the request.
+    await runStandalone(
+      this.db
+        .prepare(
+          "UPDATE pos_sessions SET last_seen_at=?,inactivity_expires_at=? WHERE tenant_id=? AND id=?",
+        )
+        .bind(
+          stamp,
+          new Date(Date.now() + policy.inactivityLockMinutes * 60_000).toISOString(),
+          String(session["tenant_id"]),
+          String(session["id"]),
+        ),
+    );
     return {
       id: String(session["user_id"]),
       name: String(session["name"]),
