@@ -6,7 +6,7 @@ import { useBusinessToday } from "@/hooks/use-business-today";
 import { useAppContext } from "@/lib/app-context";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { formatMoney } from "@/lib/currency";
-import { orderBusinessDate } from "@/lib/orders-interface";
+import { orderInDates } from "@/lib/orders-interface";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { majorFromMinor } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
@@ -33,12 +33,7 @@ export function DeliveriesReport({ orders }: { orders: TransactionState["orders"
     orders.filter((order) => {
       if (!matchesBranch(order.branchId ?? order.branch)) return false;
       const branch = branchRecords.find((item) => item.id === order.branchId);
-      const date = orderBusinessDate(
-        order,
-        branch?.timezone ?? timeZone,
-        branchCutoffMinutes(branch),
-      );
-      return (!range.from || date >= range.from) && (!range.to || date <= range.to);
+      return orderInDates(order, dates, branch?.timezone ?? timeZone, branchCutoffMinutes(branch));
     }),
     getConfigurationRepository().listOrderChannels(activeTenantId, false),
     currency,

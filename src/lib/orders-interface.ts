@@ -13,6 +13,22 @@ export function orderBusinessDate(
   );
 }
 
+/**
+ * Whether an order falls in the chosen dates. With none chosen it must belong to its own
+ * branch's current business day: branches can differ in time zone and closing time.
+ */
+export function orderInDates(
+  order: Pick<TransactionOrder, "businessDate" | "createdAt">,
+  dates: { from: string; to: string } | null,
+  timeZone: string,
+  businessDayCutoffMinutes: number,
+  now = new Date(),
+) {
+  const date = orderBusinessDate(order, timeZone, businessDayCutoffMinutes);
+  if (!dates) return date === businessDateForTimestamp(now, timeZone, businessDayCutoffMinutes);
+  return (!dates.from || date >= dates.from) && (!dates.to || date <= dates.to);
+}
+
 /** Printing a bill never changes order state. Split invoices are deliberately
  * ambiguous: the cashier must choose the exact invoice on the Invoices page.
  */

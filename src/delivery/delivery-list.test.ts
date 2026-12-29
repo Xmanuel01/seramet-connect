@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { orderInDates } from "@/lib/orders-interface";
 import type { TransactionOrder } from "@/lib/transaction-engine";
 import type { OrderChannelDefinition } from "@/platform/types";
 import { deliveriesOfDay, deliveryRows, deliveryTotals } from "./delivery-list";
@@ -89,6 +90,18 @@ describe("which orders are deliveries", () => {
 });
 
 describe("delivery totals", () => {
+  it("shows each branch its own current business day until dates are chosen", () => {
+    const now = new Date("2026-12-30T00:00:00.000Z"); // 03:00 in Nairobi
+    const sold = { createdAt: "2026-12-29T20:00:00.000Z" }; // 23:00 the evening before
+    expect(orderInDates(sold, null, "Africa/Nairobi", 240, now)).toBe(true);
+    expect(orderInDates(sold, null, "Africa/Nairobi", 0, now)).toBe(false);
+    const day = { from: "2026-12-29", to: "2026-12-29" };
+    expect(orderInDates(sold, day, "Africa/Nairobi", 0, now)).toBe(true);
+    expect(orderInDates(sold, { from: "", to: "2026-12-28" }, "Africa/Nairobi", 0, now)).toBe(
+      false,
+    );
+  });
+
   it("adds order totals and fees by source, leaving out held, cancelled and refunded", () => {
     const totals = deliveryTotals(
       deliveryRows(

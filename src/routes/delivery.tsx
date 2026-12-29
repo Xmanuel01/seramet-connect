@@ -30,7 +30,7 @@ import { parseMajorAmount, majorFromMinor } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { cn } from "@/lib/utils";
-import { orderBusinessDate } from "@/lib/orders-interface";
+import { orderInDates } from "@/lib/orders-interface";
 import { useBusinessToday } from "@/hooks/use-business-today";
 
 type DeliveryTask = {
@@ -281,8 +281,7 @@ function DeliveryWorkspace() {
     : { from: fromDate, to: toDate };
   const inRange = (row: DeliveryTask) => {
     const order = row.orderRecord;
-    const date = orderBusinessDate(order, zoneFor(order), cutoffFor(order));
-    return (!range.from || date >= range.from) && (!range.to || date <= range.to);
+    return orderInDates(order, isList ? listDates : range, zoneFor(order), cutoffFor(order));
   };
   const listPeriodRows = isList ? channelRows.filter(inRange) : [];
   const visibleRows = channelRows
