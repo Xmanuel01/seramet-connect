@@ -229,11 +229,12 @@ function useSidePanelGestures(
     };
     const onStart = (event: TouchEvent) => {
       if (event.touches.length !== 1 || !window.matchMedia(PHONE_QUERY).matches) return;
-      if (!shellRef.current?.classList.contains("seramet-mobile-tabbed")) return;
       if (document.querySelector("[role=dialog][data-state=open]:not(.seramet-side-panel)")) return;
       const touch = event.touches[0]!;
       const startOpen = Boolean(openRef.current);
       if (!startOpen && touch.clientX > EDGE_WIDTH) return;
+      // POS and Kitchen open from the menu button only: a swipe there belongs to the order.
+      if (!startOpen && !shellRef.current?.classList.contains("seramet-mobile-tabbed")) return;
       tracking = {
         x: touch.clientX,
         y: touch.clientY,

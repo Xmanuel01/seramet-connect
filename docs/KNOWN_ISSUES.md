@@ -11,6 +11,22 @@
 - Evidence: `delivery-list.test.ts`, `end-of-day.test.ts`, `daily-closing-report.test.ts`, `tests/e2e/channel-rider-delivery.spec.ts`.
 - Acceptance: on the live system, one day's Deliveries, end-of-day and Reports totals agree.
 
+## KI-455-POS-MENU-BLANK: On a phone, the menu on Point of sale and Kitchen shows nothing
+
+- 2026-12-29, P1, fixed in the implementing PR, not released. Owner: app shell. Found on `main` at `4262e839`; not caused by #455.
+- Observed (owner, iPhone): the menu button slid the page right and blurred it. No panel appeared and nothing closed it.
+- Cause: `AppShell` left out the side panel, All modules and Settings sheets on `bare` pages, but kept their menu button.
+- Fix: every page has them. A swipe from the edge still opens the panel only on ordinary pages.
+- Evidence: `tests/e2e/pos-phone-navigation.spec.ts`. Acceptance: on the owner's phone the menu opens and closes on both pages.
+
+## KI-455-POS-SESSION-CLASH: "The data changed during this operation" when a till sends requests together
+
+- 2026-12-29, P1, fixed in the implementing PR, not released. Owner: access.
+- Observed (owner, Point of sale): "Guest order review unavailable. The data changed during this operation. Reload and retry."
+- Cause: every request from a PIN session stamps the same `pos_sessions` row (`authenticatePosSession`) in a serializable transaction. When several arrive together PostgreSQL refuses all but one. Production logs on 29 Dec show 40001 on that statement in the 12 newest cases read, some before #455 went live. Any till request could fail this way, not only guest orders.
+- Fix: the stamp is a single statement, so requests wait their turn. The table has no triggers.
+- Evidence: `scripts/verify-pos-postgres.ts` sends 12 requests at once, five times; it fails with this error on the old code. Acceptance: no 40001 on `UPDATE pos_sessions SET last_seen_at` in a day of production logs.
+
 ## KI-435-DELIVERY-PHONE-PRINT: Invoices and bills with a wrapped +254 phone number refuse to print
 
 - 2026-12-28, P1, fixed in the implementing PR, not released. Owner: printing. Found on `main` at `f1ba00e5`.
