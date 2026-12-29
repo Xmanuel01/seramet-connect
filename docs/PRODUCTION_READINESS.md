@@ -151,12 +151,13 @@ checksum, and the Ngong till relinks and prints without uninstalling.
 - **Next step (owner decision):** restore the check (Settings > Branches > `main` > required status checks, add `owner-approved-production-candidate`), or amend the policy to match. Then update this entry.
 - **PRs merged while removed:** listed in issue [#401](https://github.com/Xmanuel01/seramet-connect/issues/401).
 
-## PRR-454-COMMAND-INDEXES, 2026-12-29, not applied
+## PRR-454-COMMAND-INDEXES, 2026-12-29, applied
 
 - `migrations/optional/command_record_indexes.sql` adds five indexes to `authoritative_records` ([#454](https://github.com/Xmanuel01/seramet-connect/pull/454)). No data change, and no schema version: `assertCurrentSchema` and branch PCs with an older installer are unaffected.
 - **Order:** any time, before or after the code. The code gives the same results without them; payments get slower with a long history.
 - **Apply:** with the owner's approval. `npm run migrate:postgres` runs the file after the numbered migrations; every statement is `IF NOT EXISTS`. Creating an index holds writes to the table for that moment: 762 transaction records on 2026-12-29.
 - **Rollback:** `DROP INDEX` for the five names. Nothing else depends on them.
+- **Applied:** 2026-12-29 11:22 UTC with the owner's approval, through the Supabase connector (its ledger name `command_record_indexes`), after the code (`79279638`) went live at 11:21 UTC. All five are listed and valid; schema version still 51. Previous code: `b0c1f473`. Open: a sale on the new version.
 - **Acceptance:** all five are listed for `authoritative_records` in `pg_indexes`, and a sale works.
 
 ## PRR-402-SCHEMA-51, 2026-12-23, deployment open
