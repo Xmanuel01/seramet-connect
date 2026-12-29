@@ -48,8 +48,8 @@ refused (`AUTHORITY_PENDING`) unless the first has lapsed.
 - Sessions on an offline till expire after 72 hours of no cloud confirmation, sensitive actions
   after 12 (Phase 3), so a cut-off till cannot trade indefinitely.
 - Production guard: a till whose runtime environment is `production` refuses to grant itself a
-  branch (`LOCAL_AUTHORITY_NOT_CERTIFIED`). It takes one only from the cloud's grant, which needs
-  the owner's approval ([trial](../phase-6/OFFLINE_SALES_TRIAL.md)).
+  branch (`LOCAL_AUTHORITY_NOT_CERTIFIED`). It takes one only from the cloud's grant, which a
+  manager asks for by turning on offline sales ([trial](../phase-6/OFFLINE_SALES_TRIAL.md)).
 
 ## Recovery after unexpected shutdown
 

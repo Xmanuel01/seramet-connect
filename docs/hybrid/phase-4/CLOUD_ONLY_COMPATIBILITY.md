@@ -8,7 +8,7 @@
 | Writer guard in `commitMutation`   | computed only when the restaurant has hybrid event capture on (`event_capture = 1`), which no production restaurant has; otherwise the commit statements are unchanged |
 | Replay context in `commitMutation` | only when a caller passes one (ingestion); normal requests run as before                                                                                               |
 | `closeBusinessDay` pre-check       | queries only devices with an authority epoch in that branch; none exist for cloud-only branches, so the result is empty                                                |
-| New API routes                     | under the hybrid sync path, gated by `HYBRID_INGEST_ENABLED` (unset → off) and the tenant rollout policy (no rules → off)                                              |
+| New API routes                     | under the hybrid sync path, stopped by `HYBRID_INGEST_ENABLED="false"`, and gated by the tenant rollout policy (no rules → off)                                        |
 | Till changes                       | only in the local runtime, which no restaurant runs                                                                                                                    |
 
 Evidence: the full repository suite passes on this branch (see [certification](CERTIFICATION.md)),

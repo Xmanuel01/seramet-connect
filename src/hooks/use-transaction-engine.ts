@@ -949,7 +949,9 @@ export function useTransactionEngine() {
             !currentUser.deviceId ||
             Date.now() - posConnectivity.getSnapshot().verifiedAt > 5 * 60_000
           )
-            throw new Error("Verify this device session online before queuing further commands");
+            throw new UserFacingError(
+              "No internet, and offline sales aren't on for this till. Reconnect, then try again.",
+            );
           const command = await createOfflineCommand(
             action as OfflineAllowedCommand,
             payload,

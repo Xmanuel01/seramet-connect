@@ -360,7 +360,7 @@ function ConnectThisPc({
 }
 
 /**
- * Lets a manager move an approved branch's sales to its PC, and back. Turning on happens on that
+ * Lets a manager move a branch's sales to its PC, and back. Turning on happens on that
  * PC; turning off works from any computer, in case the PC is broken.
  */
 function OfflineSalesSwitch({
@@ -425,13 +425,12 @@ function OfflineSalesSwitch({
   return (
     <section aria-label="Offline sales" className="space-y-2 border-t border-border pt-3">
       <h4 className="font-semibold">Offline sales</h4>
-      {sales && !sales.approved && state === "OFF" && (
+      {sales && !sales.available && state === "OFF" && (
         <p className="text-muted-foreground">
-          Off. Seramet hasn't approved offline sales for {branch} yet, so selling needs the
-          internet.
+          Off. Seramet has paused new offline sales, so selling needs the internet for now.
         </p>
       )}
-      {here && sales?.approved && (state === "OFF" || state === "NOT_ACCEPTED") && (
+      {here && sales?.available && (state === "OFF" || state === "NOT_ACCEPTED") && (
         <>
           <p className="text-muted-foreground">
             {state === "NOT_ACCEPTED"

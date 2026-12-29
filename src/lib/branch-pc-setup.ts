@@ -3,7 +3,7 @@
  * the same management and loopback routes as the manual steps. The installation credential goes
  * straight from the cloud's answer to the app and is never stored in the browser. Connecting only
  * makes a copy that follows the cloud: the PC takes the branch's sales only when a manager turns
- * offline sales on for an approved branch.
+ * offline sales on for the branch.
  */
 import { DEFAULT_HUB_ENDPOINT } from "@/lib/hybrid-hub-client";
 import { windowsRuntimeVersion } from "@/lib/windows-runtime-download";
@@ -26,7 +26,7 @@ export type ConnectedPc = {
   lastSeenAt: string | null;
 };
 export type OfflineSales = {
-  approved: boolean;
+  available: boolean;
   state: "OFF" | "STARTING" | "NOT_ACCEPTED" | "ON" | "STOPPING";
   pcId: string | null;
   heldForReview: number;
@@ -270,7 +270,7 @@ export function createBranchPcSetup(deps: BranchPcDependencies) {
   const checkCloud = () => local("installation/check-cloud", {}).catch(() => undefined);
   const offlineSales = async () => {
     const sales = (await cloud(OFFLINE_SALES)) as unknown as OfflineSales;
-    if (sales.approved || sales.state !== "OFF") await checkCloud();
+    if (sales.available || sales.state !== "OFF") await checkCloud();
     return sales;
   };
   const setOfflineSales = async (action: "on" | "off", forced = false) =>

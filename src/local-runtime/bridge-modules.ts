@@ -6,6 +6,8 @@
 import { encodeEscPos as bridgeEncodeEscPos } from "../../local-print-bridge/escpos-encoder.mjs";
 // @ts-expect-error The bridge is plain JavaScript with no type declarations.
 import * as bridgeTransports from "../../local-print-bridge/transports.mjs";
+// @ts-expect-error The bridge is plain JavaScript with no type declarations.
+import { createRawSpooler as bridgeCreateRawSpooler } from "../../local-print-bridge/raw-spooler.mjs";
 
 const bridgeSendTcp = bridgeTransports.sendTcp as unknown;
 const bridgeSendWindowsRaw = bridgeTransports.sendWindowsRaw as unknown;
@@ -37,3 +39,13 @@ export const sendWindowsRaw = bridgeSendWindowsRaw as (
   target: { transport: "WINDOWS"; osPrinterName?: string },
   options?: Record<string, unknown>,
 ) => Promise<BridgeDeliveryOutcome>;
+
+/** Keeps one Windows helper running, so a slip doesn't wait for PowerShell to start. */
+export const createRawSpooler = bridgeCreateRawSpooler as () => {
+  warm: () => void;
+  send: (
+    filePath: string,
+    target: { transport: "WINDOWS"; osPrinterName?: string },
+  ) => Promise<BridgeDeliveryOutcome>;
+  close: () => void;
+};

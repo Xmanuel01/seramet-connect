@@ -40,16 +40,17 @@ vi.mock("@/lib/seramet-auth", async (importActual) => ({
 let cloud: CloudFixture;
 let runtime: RunningRuntime;
 let directory: string;
-let approved: string;
+/** The emergency setting; unset means every branch may use offline sales. */
+let setting: string | undefined;
 /** What came out of the branch's printer, and what the printer answers. */
 let paper: string[] = [];
 let printerOn = true;
 
-const env = () => ({ ...cloud.env, HYBRID_OFFLINE_SALES_BRANCHES: approved });
+const env = () => ({ ...cloud.env, HYBRID_OFFLINE_SALES: setting });
 
-/** The cloud as the PC sees it, with the owner's approval list. */
+/** The cloud as the PC sees it, with the owner's setting. */
 const cloudFetch: typeof fetch = async (input, init) => {
-  Object.assign(cloud.env, { HYBRID_OFFLINE_SALES_BRANCHES: approved });
+  Object.assign(cloud.env, { HYBRID_OFFLINE_SALES: setting });
   return cloud.fetch(input, init);
 };
 
@@ -89,7 +90,7 @@ const offlineSales = async (
     }),
     env(),
   );
-  return (await response!.json()) as { state: string; approved: boolean; heldForReview: number };
+  return (await response!.json()) as { state: string; available: boolean; heldForReview: number };
 };
 
 /** One pass of the service's own upload loop. */
@@ -196,7 +197,7 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
   beforeEach(async () => {
     postgres = provider === "PostgreSQL" ? await createPostgresTestDatabase() : undefined;
     cloud = await createCloudFixture(postgres ? { database: postgres.db } : {});
-    approved = "";
+    setting = undefined;
     directory = mkdtempSync(join(tmpdir(), "seramet-offline-sales-"));
     paper = [];
     printerOn = true;
@@ -267,8 +268,7 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
   });
 
   it("sells through an outage and a restart, sends each sale once, then hands the branch back", async () => {
-    approved = `${cloud.tenantId}:${cloud.branchId}`;
-    expect(await offlineSales()).toMatchObject({ state: "OFF", approved: true });
+    expect(await offlineSales()).toMatchObject({ state: "OFF", available: true });
     expect(await offlineSales("on")).toMatchObject({ state: "STARTING" });
     expect(await offlineSales("on")).toMatchObject({ state: "STARTING" }); // pressed twice
     await syncPass();
@@ -303,7 +303,6 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
   });
 
   it("prints tickets, bills and receipts with no internet, and says when it couldn't", async () => {
-    approved = `${cloud.tenantId}:${cloud.branchId}`;
     await offlineSales("on");
     await syncPass();
     cloud.network.offline = true;
@@ -365,11 +364,27 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
     ]);
   });
 
-  it("stays off for a branch the owner has not approved", async () => {
-    approved = `${cloud.tenantId}:another-branch, other-tenant:${cloud.branchId}`;
-    await expect(offlineSales("on")).rejects.toThrow(/aren't approved/);
+  it("lets nobody else start while paused, and keeps a branch that already started", async () => {
+    setting = "off";
+    await expect(offlineSales("on")).rejects.toThrow(/paused/);
     await syncPass();
-    expect(await offlineSales()).toMatchObject({ state: "OFF", approved: false });
+    expect(await offlineSales()).toMatchObject({ state: "OFF", available: false });
+    setting = undefined;
+    await offlineSales("on");
+    await syncPass();
+    setting = "off";
+    cloud.network.offline = true;
+    const order = await sell(await signIn("user-amina", "4826"), true);
+    cloud.network.offline = false;
+    await syncPass();
+    await syncPass();
+    expect(await cloudOrders()).toEqual([order]);
+    expect(await offlineSales()).toMatchObject({ state: "ON", heldForReview: 0 });
+  });
+
+  it("changes nothing until a manager turns it on", async () => {
+    await syncPass();
+    expect(await offlineSales()).toMatchObject({ state: "OFF", available: true });
     expect(runtime.core.authority.current().mode).toBe("SHADOW");
     // Nor can the PC give itself the branch.
     const granted = await local("authority/grant", await signIn("user-peter", "7391"), {
@@ -379,7 +394,6 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
   });
 
   it("needs one recently seen PC, the device permission and the branch on screen", async () => {
-    approved = `${cloud.tenantId}:${cloud.branchId}`;
     await expect(offlineSales("on", {}, { permissions: [] })).rejects.toThrow(/permission/);
     await expect(offlineSales("on", { branchId: "branch-east" })).rejects.toThrow(/changed/);
     await cloud.db
@@ -396,7 +410,6 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
   });
 
   it("refuses at once when this PC is switched off by its own rule", async () => {
-    approved = `${cloud.tenantId}:${cloud.branchId}`;
     await offlineSales("on");
     await syncPass();
     await offlineSales("off");
@@ -425,7 +438,6 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
   });
 
   it("can stop without the PC, holding what it sends later for review", async () => {
-    approved = `${cloud.tenantId}:${cloud.branchId}`;
     await offlineSales("on");
     await syncPass();
     cloud.network.offline = true;

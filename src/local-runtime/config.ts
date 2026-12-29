@@ -9,7 +9,7 @@ import { z } from "zod";
  * the cloud enrollment and bootstrap, never from this file. Values are technical bounds with
  * documented defaults; an installation overrides them in its protected configuration file.
  */
-export const LOCAL_RUNTIME_VERSION = "0.5.5";
+export const LOCAL_RUNTIME_VERSION = "0.5.6";
 export const LOCAL_API_VERSION = 1;
 
 const minutes = (fallback: number, max: number) =>

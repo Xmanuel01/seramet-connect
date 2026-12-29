@@ -4,7 +4,7 @@
  * GET  /api/seramet/branches/offline-sales             where the branch stands
  * POST /api/seramet/branches/offline-sales  {action}   on | off
  *
- * Only a branch the owner approved (HYBRID_OFFLINE_SALES_BRANCHES) can be turned on. Turning on
+ * Open to every branch unless HYBRID_OFFLINE_SALES is "off". Turning on
  * moves the branch to the PILOT stage through its normal gates, requests the two capabilities for
  * that branch alone, and grants its connected PC the branch's sales; the branch keeps selling
  * online until that PC confirms. Turning off asks the PC to send everything and hand back.
@@ -21,7 +21,7 @@ import { permissions } from "@/platform/permissions";
 import {
   branchAuthority,
   grantBranchAuthority,
-  offlineSalesApproved,
+  offlineSalesAvailable,
   revokeBranchAuthority,
 } from "@/server/hybrid-authority-store";
 import { changeStageIn, readDeploymentRecord } from "@/server/hybrid-deployment-api";
@@ -66,7 +66,7 @@ async function describe(db: D1Database, env: SerametEnv, scope: ServerActor, bra
     .first<{ n: number }>();
   return {
     branchId,
-    approved: offlineSalesApproved(env, { tenantId: scope.tenantId, branchId }),
+    available: offlineSalesAvailable(env),
     state,
     pcId: authority.deviceId ?? authority.pendingGrant?.deviceId ?? null,
     /** Sales the PC sent that Seramet is holding for a manager to look at. */
@@ -75,8 +75,11 @@ async function describe(db: D1Database, env: SerametEnv, scope: ServerActor, bra
 }
 
 async function turnOn(db: D1Database, env: SerametEnv, actor: ServerActor, branchId: string) {
-  if (!offlineSalesApproved(env, { tenantId: actor.tenantId, branchId }))
-    throw new SerametHttpError(403, "Offline sales aren't approved for this branch yet.");
+  if (!offlineSalesAvailable(env))
+    throw new SerametHttpError(
+      403,
+      "Seramet has paused new offline sales. Selling needs the internet for now.",
+    );
   if (!db.transaction) throw new SerametHttpError(503, "Transactional storage unavailable");
   const pcs =
     (
@@ -118,7 +121,7 @@ async function turnOn(db: D1Database, env: SerametEnv, actor: ServerActor, branc
           ? {
               ownerApproval: {
                 approvedBy: "Seramet owner",
-                statement: "Branch listed in HYBRID_OFFLINE_SALES_BRANCHES",
+                statement: "Owner opened offline sales to every restaurant (2026-12-28)",
               },
             }
           : {}),

@@ -3,10 +3,10 @@
  * publishes this exact file and refuses a version that differs from LOCAL_RUNTIME_VERSION. It is not
  * code-signed yet (KI-P5-INSTALLER-UNSIGNED); the download dialog and the release say so.
  */
-export const windowsRuntimeVersion = "0.5.5";
+export const windowsRuntimeVersion = "0.5.6";
 
 /** Kept as the download until windowsRuntimeVersion is published. Move it up with each new version. */
-export const previousWindowsRuntimeVersion = "0.5.4";
+export const previousWindowsRuntimeVersion = "0.5.5";
 
 const installerUrl = (version: string) =>
   `https://github.com/Xmanuel01/seramet-connect/releases/download/windows-runtime-v${version}/Seramet-${version}.exe`;
