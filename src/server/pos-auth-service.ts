@@ -2,6 +2,7 @@ import { hybridSyncRevocationStatements } from "@/server/hybrid-sync-store";
 import { invalidateAuthoritativeConfiguration } from "@/server/database/authoritative-configuration";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
+import { isPersonalRoleId, personalRoleSql } from "@/platform/personal-access";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
 
@@ -292,7 +293,8 @@ export class PosIdentityService {
       .prepare(
         `SELECT rp.permission_code FROM roles r JOIN role_permissions rp
            ON rp.tenant_id=r.tenant_id AND rp.role_id=r.id
-         WHERE r.tenant_id=? AND r.id=? AND r.active=1 AND r.code<>'ACCOUNT_OWNER'`,
+         WHERE r.tenant_id=? AND r.id=? AND r.active=1 AND r.code<>'ACCOUNT_OWNER'
+             AND NOT (${personalRoleSql})`,
       )
       .bind(actor.tenantId, input.roleId)
       .all<{ permission_code: string }>();
@@ -495,7 +497,10 @@ export class PosIdentityService {
     ) {
       throw operation("PERMISSION_DENIED", 403, "This employee has access beyond yours");
     }
-    const currentRoleIds = [...new Set(heldRows.map((row) => row.role_id))];
+    // Extra permissions belong to the person, so they stay when the job role changes.
+    const currentRoleIds = [...new Set(heldRows.map((row) => row.role_id))].filter(
+      (id) => !isPersonalRoleId(id),
+    );
     // An employee already holding this role keeps every role they have.
     if (!owner && !input.roleId) throw operation("VALIDATION_FAILED", 400, "Choose a role");
     const roleId = input.roleId ?? "";
@@ -505,7 +510,8 @@ export class PosIdentityService {
         .prepare(
           `SELECT rp.permission_code FROM roles r JOIN role_permissions rp
              ON rp.tenant_id=r.tenant_id AND rp.role_id=r.id
-           WHERE r.tenant_id=? AND r.id=? AND r.active=1 AND r.code<>'ACCOUNT_OWNER'`,
+           WHERE r.tenant_id=? AND r.id=? AND r.active=1 AND r.code<>'ACCOUNT_OWNER'
+             AND NOT (${personalRoleSql})`,
         )
         .bind(actor.tenantId, roleId)
         .all<{ permission_code: string }>();
@@ -582,9 +588,11 @@ export class PosIdentityService {
     }
     if (roleChanged)
       statements.push(
-        this.db
-          .prepare("DELETE FROM user_roles WHERE tenant_id=? AND user_id=?")
-          .bind(actor.tenantId, userId),
+        ...currentRoleIds.map((id) =>
+          this.db
+            .prepare("DELETE FROM user_roles WHERE tenant_id=? AND user_id=? AND role_id=?")
+            .bind(actor.tenantId, userId, id),
+        ),
         this.db
           .prepare("INSERT INTO user_roles (tenant_id,user_id,role_id) VALUES (?,?,?)")
           .bind(actor.tenantId, userId, roleId),
@@ -1183,7 +1191,8 @@ export class PosIdentityService {
         .prepare(
           `SELECT r.id,r.name FROM user_roles ur JOIN roles r
              ON r.tenant_id=ur.tenant_id AND r.id=ur.role_id
-           WHERE ur.tenant_id=? AND ur.user_id=? AND r.active=1`,
+           WHERE ur.tenant_id=? AND ur.user_id=? AND r.active=1
+           ORDER BY CASE WHEN ${personalRoleSql} THEN 1 ELSE 0 END,r.name`,
         )
         .bind(till.tenantId, userId)
         .all<{ id: string; name: string }>(),
@@ -1271,7 +1280,8 @@ export class PosIdentityService {
         .prepare(
           `SELECT r.id,r.name FROM user_roles ur JOIN roles r
              ON r.tenant_id=ur.tenant_id AND r.id=ur.role_id
-           WHERE ur.tenant_id=? AND ur.user_id=? AND r.active=1`,
+           WHERE ur.tenant_id=? AND ur.user_id=? AND r.active=1
+           ORDER BY CASE WHEN ${personalRoleSql} THEN 1 ELSE 0 END,r.name`,
         )
         .bind(String(session["tenant_id"]), String(session["user_id"]))
         .all<{ id: string; name: string }>(),
@@ -1608,7 +1618,13 @@ export class PosIdentityService {
         `SELECT u.id,u.name,u.email,u.employee_code,u.phone,u.job_title,u.employment_status,u.active,
                 pb.branch_id AS primary_branch_id,c.locked_until,c.must_change,
                 (SELECT MIN(ur.role_id) FROM user_roles ur
-                  WHERE ur.tenant_id=u.tenant_id AND ur.user_id=u.id) AS role_id,
+                  JOIN roles r ON r.tenant_id=ur.tenant_id AND r.id=ur.role_id
+                  WHERE ur.tenant_id=u.tenant_id AND ur.user_id=u.id AND NOT (${personalRoleSql})
+                ) AS role_id,
+                CASE WHEN EXISTS (SELECT 1 FROM user_roles ur
+                  JOIN roles r ON r.tenant_id=ur.tenant_id AND r.id=ur.role_id AND r.active=1
+                  WHERE ur.tenant_id=u.tenant_id AND ur.user_id=u.id AND ${personalRoleSql}
+                ) THEN 1 ELSE 0 END AS has_extra_permissions,
                 CASE WHEN EXISTS (SELECT 1 FROM account_owners o WHERE o.tenant_id=u.tenant_id
                   AND o.user_id=u.id AND o.status='ACTIVE') THEN 1 ELSE 0 END AS account_owner,
                 CASE WHEN c.user_id IS NULL THEN 0 ELSE 1 END AS credential_configured

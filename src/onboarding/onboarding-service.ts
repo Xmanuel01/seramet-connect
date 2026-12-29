@@ -1,3 +1,4 @@
+import { personalRoleSql } from "@/platform/personal-access";
 import { isReservedHybridFlag } from "@/hybrid/rollout-contract";
 import type { ServerActor, SerametEnv } from "@/lib/seramet-auth";
 import { effectiveMenuImage } from "@/menu-images/image-state";
@@ -611,7 +612,7 @@ export class OnboardingService {
           .all(),
         this.db
           .prepare(
-            "SELECT id,code,name,active FROM roles WHERE tenant_id=? ORDER BY name LIMIT 250",
+            `SELECT r.id,r.code,r.name,r.active FROM roles r WHERE r.tenant_id=? AND NOT (${personalRoleSql}) ORDER BY r.name LIMIT 250`,
           )
           .bind(this.actor.tenantId)
           .all(),
@@ -5949,7 +5950,7 @@ export class OnboardingService {
           );
         const role = await this.db
           .prepare(
-            "SELECT id FROM roles WHERE tenant_id=? AND (id=? OR UPPER(code)=UPPER(?)) AND active=1",
+            `SELECT r.id FROM roles r WHERE r.tenant_id=? AND (r.id=? OR UPPER(r.code)=UPPER(?)) AND r.active=1 AND NOT (${personalRoleSql})`,
           )
           .bind(this.actor.tenantId, normalized.roleCode, normalized.roleCode)
           .first<{ id: string }>();

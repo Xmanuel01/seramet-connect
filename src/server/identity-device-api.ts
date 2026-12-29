@@ -1,3 +1,4 @@
+import { employeeAccess, setEmployeeExtraPermissions } from "@/server/employee-extra-permissions";
 import { z } from "zod";
 import { authenticateSerametRequest, type SerametEnv } from "@/lib/seramet-auth";
 import { resolveRuntimeConfiguration } from "@/server/environment";
@@ -90,6 +91,13 @@ const resetPinSchema = z
   })
   .strict();
 
+const extraPermissionsSchema = z
+  .object({
+    permissions: z.array(z.string().max(120)).max(400),
+    basePermissions: z.array(z.string().max(120)).max(400),
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict();
 const ownershipTransferSchema = z
   .object({
     targetUserId: z.string().trim().min(1).max(120),
@@ -274,6 +282,21 @@ export async function handleIdentityDeviceApi(request: Request, env: SerametEnv)
     await invalidateAuthoritativeConfiguration(env.SERAMET_DB, actor.tenantId);
     return Response.json({ ok: true, employee }, { headers: noStore() });
   }
+  const extraAccess = /^\/api\/seramet\/employees\/([^/]+)\/extra-permissions$/.exec(url.pathname);
+  if (extraAccess && ["GET", "PUT"].includes(request.method)) {
+    if (request.method !== "GET") assertSameOrigin(request, env);
+    const actor = await authenticateSerametRequest(request, env);
+    const employeeId = decodeURIComponent(extraAccess[1]!);
+    if (request.method === "GET")
+      return Response.json(
+        { ok: true, access: await employeeAccess(env.SERAMET_DB, actor, employeeId) },
+        { headers: noStore() },
+      );
+    const body = parse(extraPermissionsSchema, await request.json().catch(() => null));
+    const access = await setEmployeeExtraPermissions(env.SERAMET_DB, actor, employeeId, body);
+    await invalidateAuthoritativeConfiguration(env.SERAMET_DB, actor.tenantId);
+    return Response.json({ ok: true, access }, { headers: noStore() });
+  }
   const creationAttempt = /^\/api\/seramet\/employees\/creation-attempts\/([^/]+)$/.exec(
     url.pathname,
   );
@@ -356,6 +379,7 @@ function isHandledPath(pathname: string) {
     /^\/api\/seramet\/employees\/[^/]+$/.test(pathname) ||
     /^\/api\/seramet\/employees\/[^/]+\/invitation$/.test(pathname) ||
     /^\/api\/seramet\/employees\/[^/]+\/stations$/.test(pathname) ||
+    /^\/api\/seramet\/employees\/[^/]+\/extra-permissions$/.test(pathname) ||
     /^\/api\/seramet\/employees\/creation-attempts\/[^/]+$/.test(pathname) ||
     pathname === "/api/seramet/owners/transfer" ||
     /^\/api\/seramet\/employees\/[^/]+\/pin-reset$/.test(pathname) ||

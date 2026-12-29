@@ -1,3 +1,4 @@
+import { isPersonalRoleId } from "@/platform/personal-access";
 import type { ServerActor } from "@/lib/seramet-auth";
 import type { D1Database } from "@/server/database/d1";
 import { permissions } from "@/platform/permissions";
@@ -131,6 +132,10 @@ export async function loadActorFacts(
       facts.stationAccess.set(row.a!, JSON.parse(row.b ?? "[]") as string[]);
     else if (row.kind === "station") facts.activeStations.push({ id: row.b!, branch_id: row.a! });
   }
+  // The first role names the person; their extra permissions are not a job.
+  facts.roles.sort(
+    (left, right) => Number(isPersonalRoleId(left.id)) - Number(isPersonalRoleId(right.id)),
+  );
   facts.permissionCodes = [...permissionCodes];
   facts.branches.sort(
     (left, right) =>

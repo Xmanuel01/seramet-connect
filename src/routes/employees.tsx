@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal, Plus, RefreshCcw, ShieldCheck, UserPlus, X } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
+import { EmployeeExtraPermissions } from "@/components/app/EmployeeExtraPermissions";
 import { EmployeeStationAccess } from "@/components/app/EmployeeStationAccess";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import {
@@ -43,6 +44,7 @@ type EmployeeRow = {
   credential_configured: number;
   role_id: string | null;
   account_owner: number;
+  has_extra_permissions?: number;
 };
 
 type EmployeeEdit = {
@@ -91,6 +93,7 @@ function Employees() {
   const [primaryBranchId, setPrimaryBranchId] = useState(branchId);
   const [showForm, setShowForm] = useState(false);
   const [stationEmployee, setStationEmployee] = useState<EmployeeRow | null>(null);
+  const [accessEmployee, setAccessEmployee] = useState<EmployeeRow | null>(null);
   // Leaving staff keep their records; the register hides them unless asked.
   const [leaving, setLeaving] = useState<EmployeeRow | null>(null);
   const [leaveReason, setLeaveReason] = useState("RESIGNED");
@@ -365,6 +368,17 @@ function Employees() {
   function canEdit(employee: EmployeeRow) {
     return canManage && (!employee.account_owner || employee.id === currentUser.id);
   }
+  // The owner has every permission, nobody changes their own, and leavers can't sign in.
+  function canGiveExtra(employee: EmployeeRow) {
+    return (
+      canManage &&
+      canManageRoles &&
+      !employee.account_owner &&
+      employee.id !== currentUser.id &&
+      !left(employee)
+    );
+  }
+  const editingEmployee = editing && employees.find((employee) => employee.id === editing.id);
   function generateTemporaryPin() {
     const pin = randomPin();
     setDraft({ ...draft, pin, pinConfirmation: pin });
@@ -822,6 +836,11 @@ function Employees() {
                           Account owner
                         </span>
                       ) : null}
+                      {employee.has_extra_permissions ? (
+                        <span className="ml-2 text-xs font-normal text-muted-foreground">
+                          Extra permissions
+                        </span>
+                      ) : null}
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {[employee.employee_code, employee.email].filter(Boolean).join(" · ") ||
@@ -857,6 +876,11 @@ function Employees() {
                           {canEdit(employee) && (
                             <DropdownMenuItem onSelect={() => startEdit(employee)}>
                               Edit details
+                            </DropdownMenuItem>
+                          )}
+                          {canGiveExtra(employee) && (
+                            <DropdownMenuItem onSelect={() => setAccessEmployee(employee)}>
+                              Extra permissions
                             </DropdownMenuItem>
                           )}
                           <DropdownMenuItem
@@ -911,6 +935,22 @@ function Employees() {
           </tbody>
         </ResponsiveTable>
       </Panel>
+      {accessEmployee && (
+        <EmployeeExtraPermissions
+          employee={accessEmployee}
+          roleName={roleRecords.find((role) => role.id === accessEmployee.role_id)?.name}
+          editorPermissions={currentUser.permissions}
+          showHeadOffice={branchRecords.length > 1}
+          headers={headers}
+          onClose={() => setAccessEmployee(null)}
+          onSaved={() => {
+            flash(`${accessEmployee.name}'s access was saved and is active now.`);
+            setAccessEmployee(null);
+            void load();
+            void refreshConfiguration();
+          }}
+        />
+      )}
       <Dialog open={!!editing} onOpenChange={(open) => !open && !busy && setEditing(null)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
@@ -987,7 +1027,20 @@ function Employees() {
                   {editError}
                 </p>
               ) : null}
-              <div className="flex justify-end gap-2 sm:col-span-2">
+              <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
+                {editingEmployee && canGiveExtra(editingEmployee) && (
+                  <Btn
+                    type="button"
+                    className="mr-auto"
+                    disabled={busy}
+                    onClick={() => {
+                      setEditing(null);
+                      setAccessEmployee(editingEmployee);
+                    }}
+                  >
+                    Extra permissions
+                  </Btn>
+                )}
                 <Btn type="button" disabled={busy} onClick={() => setEditing(null)}>
                   Cancel
                 </Btn>

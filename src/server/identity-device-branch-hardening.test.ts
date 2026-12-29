@@ -9,6 +9,9 @@ import {
   type SqliteD1TestDatabase,
 } from "@/server/database/sqlite-test-adapter";
 import { PosIdentityService, requireFullAuthentication } from "@/server/pos-auth-service";
+import { employeeAccess, setEmployeeExtraPermissions } from "@/server/employee-extra-permissions";
+import { replaceRolePermissions } from "@/server/module-access-service";
+import { personalRoleId } from "@/platform/personal-access";
 import { RestaurantRegistrationService } from "@/server/registration-service";
 import type { VerifiedExternalIdentity } from "@/server/identity/supabase-identity";
 
@@ -889,6 +892,181 @@ describe.sequential("employee editing", () => {
     await expect(
       service.updateEmployee({ ...owner, id: employee.id }, provisioned.userId, ownDetails),
     ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("gives extra permissions to one person only, and keeps them when their role changes", async () => {
+    const provisioned = await new RestaurantRegistrationService(db).register(
+      identity(),
+      registration(),
+    );
+    const owner = await ownerActor(provisioned);
+    const service = new PosIdentityService(db);
+    const cashier = await standardRole(provisioned.tenantId, "CASHIER");
+    const chef = await standardRole(provisioned.tenantId, "CHEF");
+    const amina = await service.createEmployee(owner, {
+      ...employeeInput(cashier, provisioned.branchId, "602947"),
+      email: "amina@example.test",
+      phone: "0700000001",
+    });
+    const brian = await service.createEmployee(owner, {
+      ...employeeInput(cashier, provisioned.branchId, "830275"),
+      idempotencyKey: "employee-create-second-00000001",
+      employeeCode: "CASH-02",
+    });
+    const extra = permissions.reportsView;
+    const signedIn = async (code: string, pin: string) =>
+      service.authenticatePosSession((await service.loginEmployee(undefined, code, pin)).token);
+    await db
+      .prepare(
+        "UPDATE branches SET lifecycle_state='ACTIVE',is_bootstrap=0 WHERE tenant_id=? AND id=?",
+      )
+      .bind(provisioned.tenantId, provisioned.branchId)
+      .run();
+    const before = await employeeAccess(db, owner, amina.id);
+    expect(before.extraPermissions).toEqual([]);
+    expect(before.rolePermissions).not.toContain(extra);
+
+    const change = {
+      permissions: [extra],
+      basePermissions: [],
+      reason: "Covers month-end reports",
+    };
+    // What her role already gives is not stored a second time.
+    const saved = await setEmployeeExtraPermissions(db, owner, amina.id, {
+      ...change,
+      permissions: [extra, before.rolePermissions[0]!],
+    });
+    expect(saved).toEqual({ ...before, extraPermissions: [extra] });
+    const session = await signedIn("CASH-01", "602947");
+    expect(session.permissions).toContain(extra);
+    expect(session.role).toBe("Cashier");
+    expect((await signedIn("CASH-02", "830275")).permissions).not.toContain(extra);
+    expect((await employeeAccess(db, owner, brian.id)).extraPermissions).toEqual([]);
+
+    // It is hers, not a role: the register still shows Cashier, and nobody can be given it.
+    const personal = personalRoleId(amina.id);
+    const listed = await service.listEmployees(owner);
+    expect(listed.find((row) => row["id"] === amina.id)).toMatchObject({
+      role_id: cashier,
+      has_extra_permissions: 1,
+    });
+    expect(listed.find((row) => row["id"] === brian.id)).toMatchObject({
+      has_extra_permissions: 0,
+    });
+    const details = {
+      fullName: "Amina",
+      employeeCode: "CASH-01",
+      jobTitle: "Cook",
+      email: "amina@example.test",
+      phone: "0700000001",
+    };
+    await expect(
+      service.updateEmployee(owner, brian.id, {
+        ...details,
+        employeeCode: "CASH-02",
+        email: "brian@example.test",
+        roleId: personal,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      replaceRolePermissions({
+        db,
+        actor: owner,
+        roleId: personal,
+        permissionCodes: [],
+        reason: "Not a role",
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+
+    // A stale screen is refused, and a new role leaves her extras in place.
+    await expect(setEmployeeExtraPermissions(db, owner, amina.id, change)).rejects.toMatchObject({
+      status: 409,
+    });
+    await service.updateEmployee(owner, amina.id, { ...details, roleId: chef });
+    expect((await employeeAccess(db, owner, amina.id)).extraPermissions).toEqual([extra]);
+    expect((await signedIn("CASH-01", "602947")).permissions).toContain(extra);
+
+    const removed = { permissions: [], basePermissions: [extra], reason: "No longer needed" };
+    await setEmployeeExtraPermissions(db, owner, amina.id, removed);
+    const after = await signedIn("CASH-01", "602947");
+    expect(after.permissions).not.toContain(extra);
+    expect(after.roleIds).toEqual([chef]);
+    // Given again, it works again.
+    await setEmployeeExtraPermissions(db, owner, amina.id, change);
+    expect((await signedIn("CASH-01", "602947")).permissions).toContain(extra);
+    const audits = await db
+      .prepare(
+        "SELECT metadata_json FROM audit_events WHERE tenant_id=? AND action='EMPLOYEE_EXTRA_PERMISSIONS_CHANGED' AND entity_id=? ORDER BY created_at,id",
+      )
+      .bind(provisioned.tenantId, amina.id)
+      .all<{ metadata_json: string }>();
+    expect(audits.results).toHaveLength(3);
+  });
+
+  it("refuses extra permissions beyond the manager's own access or for the wrong person", async () => {
+    const provisioned = await new RestaurantRegistrationService(db).register(
+      identity(),
+      registration(),
+    );
+    const owner = await ownerActor(provisioned);
+    const service = new PosIdentityService(db);
+    const cashier = await standardRole(provisioned.tenantId, "CASHIER");
+    const employee = await service.createEmployee(
+      owner,
+      employeeInput(cashier, provisioned.branchId, "602947"),
+    );
+    const give = (actor: ServerActor, id: string, code: string) =>
+      setEmployeeExtraPermissions(db, actor, id, {
+        permissions: [code],
+        basePermissions: [],
+        reason: "Refusal check",
+      });
+    const code = permissions.reportsView;
+    const without = (...codes: string[]) => ({
+      ...owner,
+      id: "manager",
+      permissions: owner.permissions.filter((item) => !codes.includes(item)),
+    });
+    const refused = { status: 403 };
+    await expect(give(without(code), employee.id, code)).rejects.toMatchObject(refused);
+    await expect(
+      give(without(permissions.settingsRoleManage), employee.id, code),
+    ).rejects.toMatchObject(refused);
+    await expect(give(without(permissions.usersManage), employee.id, code)).rejects.toMatchObject(
+      refused,
+    );
+    // Someone whose access goes beyond the manager's.
+    await expect(give(without(permissions.posAccess), employee.id, code)).rejects.toMatchObject(
+      refused,
+    );
+    await expect(give(owner, employee.id, permissions.ownershipTransfer)).rejects.toMatchObject(
+      refused,
+    );
+    await expect(give(owner, employee.id, "made.up")).rejects.toMatchObject({ status: 400 });
+    // Not the owner, not yourself, not from a PIN session, not another branch or business.
+    await expect(give(owner, provisioned.userId, code)).rejects.toMatchObject(refused);
+    await expect(give(without(), provisioned.userId, code)).rejects.toMatchObject(refused);
+    await expect(give({ ...owner, id: employee.id }, employee.id, code)).rejects.toMatchObject(
+      refused,
+    );
+    await expect(give({ ...owner, authLevel: "POS_PIN" }, employee.id, code)).rejects.toMatchObject(
+      refused,
+    );
+    await expect(
+      give(
+        {
+          ...without(),
+          branchScope: { type: "BRANCH", branchId: "elsewhere" },
+          assignedBranchIds: ["elsewhere"],
+        },
+        employee.id,
+        code,
+      ),
+    ).rejects.toMatchObject(refused);
+    await expect(give({ ...owner, tenantId: "other" }, employee.id, code)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect((await employeeAccess(db, owner, employee.id)).extraPermissions).toEqual([]);
   });
 
   it("needs credential permission, every branch in scope, and cancels invitations on email change", async () => {

@@ -459,12 +459,12 @@ function Settings() {
     }
   };
 
-  const selectedUserCanSwitch = Boolean(
-    selectedBranchUser?.roleIds.some((roleId) =>
-      roleRecords
-        .find((roleRecord) => roleRecord.id === roleId)
-        ?.permissions.includes(platformPermissions.branchSwitch),
-    ),
+  // Every role they hold counts, including their own extra permissions.
+  const selectedUserCanSwitch = platformState.roles.some(
+    (role) =>
+      role.active &&
+      selectedBranchUser?.roleIds.includes(role.id) &&
+      role.permissions.includes(platformPermissions.branchSwitch),
   );
 
   return (

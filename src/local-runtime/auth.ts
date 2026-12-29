@@ -1,3 +1,4 @@
+import { personalRoleSql } from "@/platform/personal-access";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { ServerActor } from "@/lib/seramet-auth";
 import type { PermissionCode } from "@/platform/types";
@@ -287,7 +288,8 @@ export class LocalAuthService {
     if (!user) throw new LocalAuthError(401, "SESSION_INVALID", "Sign in again");
     const roles = this.database.all<{ id: string; name: string }>(
       `SELECT r.id, r.name FROM user_roles ur JOIN roles r ON r.tenant_id=ur.tenant_id AND r.id=ur.role_id
-       WHERE ur.tenant_id=? AND ur.user_id=? AND r.active=1 ORDER BY r.name`,
+       WHERE ur.tenant_id=? AND ur.user_id=? AND r.active=1 
+         ORDER BY CASE WHEN ${personalRoleSql} THEN 1 ELSE 0 END, r.name`,
       installation.tenant_id,
       userId,
     );

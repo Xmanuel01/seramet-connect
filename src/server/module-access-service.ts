@@ -8,6 +8,7 @@ import {
   type ModulePolicyDecision,
 } from "@/platform/module-access-registry";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
+import { isPersonalRoleId } from "@/platform/personal-access";
 import type { PermissionCode } from "@/platform/types";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 
@@ -57,6 +58,8 @@ export async function replaceRolePermissions(input: {
   ) {
     throw new SerametHttpError(403, "Role permission management is not authorized");
   }
+  // One person's extras have their own checks and are changed from their employee record.
+  if (isPersonalRoleId(input.roleId)) throw new SerametHttpError(404, "Role not found");
   const allowedCodes = new Set<PermissionCode>(allPermissionCodes);
   const next = [...new Set(input.permissionCodes)];
   if (next.some((code) => !allowedCodes.has(code))) {

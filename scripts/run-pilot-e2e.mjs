@@ -50,6 +50,7 @@ const allowed = new Set([
   "tests/e2e/marketplace-policy.spec.ts",
   "tests/e2e/windows-app-download.spec.ts",
   "tests/e2e/change-password.spec.ts",
+  "tests/e2e/employee-extra-permissions.spec.ts",
 ]);
 // Needs a branch with no open drawer (the start-of-shift prompt), so it runs on a fresh seed.
 const tillCash = "tests/e2e/till-cash.spec.ts";

@@ -32,6 +32,7 @@ export function RoleAccessEditor({
   saving,
   onSave,
   onPendingChange,
+  locked,
 }: {
   role: { id: string; name: string; permissions: string[] };
   editorPermissions: string[];
@@ -44,6 +45,8 @@ export function RoleAccessEditor({
   onSave: (permissions: string[], reason: string, basePermissions: string[]) => Promise<boolean>;
   /** Lets the page hold back other edits of this role while changes are unsaved. */
   onPendingChange?: (pending: boolean) => void;
+  /** Editing one person: what their role already gives, which can't be taken away here. */
+  locked?: readonly string[];
 }) {
   const saved = role.permissions as PermissionCode[];
   const [draft, setDraft] = useState<PermissionCode[]>(saved);
@@ -56,10 +59,14 @@ export function RoleAccessEditor({
   const mine = useMemo(() => new Set(editorPermissions), [editorPermissions]);
   // A change is allowed only when the editor holds every permission it adds or removes.
   const allowed = (next: PermissionCode[]) => {
-    if (editorCanDelegateAll) return true;
     const step = permissionChanges(draft, next);
+    if (locked && step.removed.some((code) => locked.includes(code))) return false;
+    if (editorCanDelegateAll) return true;
     return [...step.added, ...step.removed].every((code) => mine.has(code));
   };
+  const blockedReason = locked
+    ? "This comes from their role, or is access you don't have yourself"
+    : "You can't give or remove access you don't have yourself";
   const change = (next: PermissionCode[]) => {
     setMessage("");
     setDraft([...new Set(next)]);
@@ -83,43 +90,45 @@ export function RoleAccessEditor({
           {summary.can.length ? summary.can.join(", ") : "Nothing yet."}
           {summary.risky.length ? ` Also allowed to: ${summary.risky.join(", ")}.` : ""}
         </p>
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
-          <label className="grid min-w-0 flex-1 gap-1 text-[12px] font-semibold">
-            Start from a template
-            <select
-              value={template}
-              disabled={disabled || saving}
-              onChange={(event) => setTemplate(event.target.value)}
-              className="h-9 min-w-0 rounded-md border border-border bg-card px-3 font-normal"
+        {!locked && (
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+            <label className="grid min-w-0 flex-1 gap-1 text-[12px] font-semibold">
+              Start from a template
+              <select
+                value={template}
+                disabled={disabled || saving}
+                onChange={(event) => setTemplate(event.target.value)}
+                className="h-9 min-w-0 rounded-md border border-border bg-card px-3 font-normal"
+              >
+                <option value="">Choose a template…</option>
+                {roleTemplates.map((row) => (
+                  <option key={row.key} value={row.key}>
+                    {row.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Btn
+              disabled={disabled || saving || !template}
+              onClick={() => {
+                const chosen = roleTemplates.find((row) => row.key === template);
+                if (!chosen) return;
+                // Advanced-only permissions (ownership transfer, entitlements) are never set here.
+                const next = applyRoleTemplate(draft, chosen);
+                if (!allowed(next)) {
+                  setMessage(
+                    `The ${chosen.label} template includes access you don't have yourself, so you can't give it.`,
+                  );
+                  return;
+                }
+                change(next);
+                setMessage(`${chosen.label} template filled in. Review it, then save.`);
+              }}
             >
-              <option value="">Choose a template…</option>
-              {roleTemplates.map((row) => (
-                <option key={row.key} value={row.key}>
-                  {row.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Btn
-            disabled={disabled || saving || !template}
-            onClick={() => {
-              const chosen = roleTemplates.find((row) => row.key === template);
-              if (!chosen) return;
-              // Advanced-only permissions (ownership transfer, entitlements) are never set here.
-              const next = applyRoleTemplate(draft, chosen);
-              if (!allowed(next)) {
-                setMessage(
-                  `The ${chosen.label} template includes access you don't have yourself, so you can't give it.`,
-                );
-                return;
-              }
-              change(next);
-              setMessage(`${chosen.label} template filled in. Review it, then save.`);
-            }}
-          >
-            Use template
-          </Btn>
-        </div>
+              Use template
+            </Btn>
+          </div>
+        )}
       </div>
 
       {sections.map((section) => {
@@ -160,6 +169,7 @@ export function RoleAccessEditor({
                   area={area}
                   level={areaLevel(area, held)}
                   disabled={disabled || saving}
+                  blockedReason={blockedReason}
                   isAllowed={(level) => allowed(withAreaLevel(draft, area, level))}
                   onChoose={(level) => change(withAreaLevel(draft, area, level))}
                 />
@@ -224,7 +234,13 @@ export function RoleAccessEditor({
           variant="primary"
           disabled={!pending || saving || disabled}
           onClick={async () => {
-            if (await onSave(draft, `Role access updated for ${role.name}`, saved))
+            if (
+              await onSave(
+                draft,
+                `${locked ? "Extra permissions" : "Role access"} updated for ${role.name}`,
+                saved,
+              )
+            )
               setMessage("Saved.");
           }}
         >
@@ -239,12 +255,14 @@ function AreaRow({
   area,
   level,
   disabled,
+  blockedReason,
   isAllowed,
   onChoose,
 }: {
   area: AccessArea;
   level: AccessLevel | "CUSTOM";
   disabled: boolean;
+  blockedReason: string;
   isAllowed: (level: AccessLevel) => boolean;
   onChoose: (level: AccessLevel) => void;
 }) {
@@ -274,9 +292,7 @@ function AreaRow({
               role="radio"
               aria-checked={option === level}
               disabled={disabled || blocked}
-              title={
-                blocked ? "You can't give or remove access you don't have yourself" : undefined
-              }
+              title={blocked ? blockedReason : undefined}
               onClick={() => onChoose(option)}
               className={`h-8 border-r border-border px-2.5 text-[12px] font-semibold last:border-r-0 disabled:opacity-50 ${
                 option === level

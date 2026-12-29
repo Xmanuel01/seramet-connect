@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { DEVELOPMENT_TENANT_FALLBACK, DEVELOPMENT_USER_FALLBACK } from "@/platform/pilot-defaults";
+import { isPersonalRoleId } from "@/platform/personal-access";
 import { permissions } from "@/platform/permissions";
 import {
   getConfigurationRepository,
@@ -1158,9 +1159,9 @@ function authoritativeSession(
     roleIds: actor.roles,
     assignedBranchIds: actor.assignedBranches.map((branch) => branch.id),
     ...(primaryBranchId ? { primaryBranchId } : {}),
-    roleNames: actor.roles.map(
-      (roleId) => roleRecords.find((role) => role.id === roleId)?.name ?? "Configured user",
-    ),
+    roleNames: actor.roles
+      .filter((roleId) => !isPersonalRoleId(roleId))
+      .map((roleId) => roleRecords.find((role) => role.id === roleId)?.name ?? "Configured user"),
     permissions: actor.permissions,
   };
 }

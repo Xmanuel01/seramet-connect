@@ -1,3 +1,4 @@
+import { isPersonalRole } from "@/platform/personal-access";
 import { createEmptyPlatformState } from "@/platform/empty-platform-state";
 import {
   branchSchema,
@@ -338,8 +339,13 @@ export class ConfigurationRepository {
     this.commit();
   }
 
+  /** Job roles. One person's extra permissions are not listed; getUserSession counts them. */
   listRoles(tenantId: TenantId) {
-    return clone(this.state.roles.filter((role) => role.tenantId === tenantId && role.active));
+    return clone(
+      this.state.roles.filter(
+        (role) => role.tenantId === tenantId && role.active && !isPersonalRole(role),
+      ),
+    );
   }
 
   upsertRole(tenantId: TenantId, role: RoleDefinition) {
@@ -365,7 +371,7 @@ export class ConfigurationRepository {
     );
     return {
       ...clone(user),
-      roleNames: roles.map((role) => role.name),
+      roleNames: roles.filter((role) => !isPersonalRole(role)).map((role) => role.name),
       permissions: Array.from(new Set(roles.flatMap((role) => role.permissions))),
     };
   }
