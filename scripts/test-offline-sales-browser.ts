@@ -192,9 +192,9 @@ async function signIn(page: Page) {
   }, fixture);
 }
 
-async function hubPin(page: Page) {
+async function hubPin(page: Page, within = 60_000) {
   const dialog = page.getByRole("dialog", { name: "Sign in to the branch hub" });
-  await expect(dialog).toBeVisible({ timeout: 60_000 });
+  await expect(dialog).toBeVisible({ timeout: within });
   await dialog.getByLabel("PIN").fill(fixture.pin);
   await dialog.getByRole("button", { name: "Sign in" }).click();
   await expect(dialog).toBeHidden();
@@ -261,10 +261,17 @@ try {
   await app.getByRole("button", { name: /^Connect to/ }).click();
   await expect(app.getByText("its copy passed every check")).toBeVisible({ timeout: 90_000 });
   await shot(page, "connected");
+  // Past the app's own check, 3 seconds after it starts, which can otherwise hide the gap below.
+  await page.waitForTimeout(4_000);
   await app.getByRole("button", { name: "Turn on offline sales" }).click();
   await expect(app.getByRole("status")).toContainText("Moving sales to this PC");
-  await hubPin(page);
-  await expect(app.getByText(/sells through this PC/)).toBeVisible();
+  // The till has to ask for the PIN once the PC has taken over, not at its next connection check,
+  // which took 44 to 55 seconds (KI-453-SWITCH-ON-NOT-NOTICED).
+  // Not through the dialog: the PIN box may already cover it.
+  await expect(page.getByText(/sells through this PC/)).toBeAttached({ timeout: 60_000 });
+  const switchedOn = Date.now();
+  await hubPin(page, 10_000);
+  step(`PIN asked and accepted ${Date.now() - switchedOn} ms after switching on`);
   await shot(page, "on");
   step("offline sales on");
   await page.goto(`${origin}/pos`);

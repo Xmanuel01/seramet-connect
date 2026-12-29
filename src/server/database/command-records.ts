@@ -1,5 +1,6 @@
 import { commandTargetIds } from "@/lib/command-rebase";
-import { transactionRecordIdNamespace } from "@/lib/transaction-engine";
+import { transactionRecordIdNamespace, type TransactionState } from "@/lib/transaction-engine";
+import type { RecordKeys } from "@/lib/transaction-state-changes";
 import { normalizedCode } from "@/payments/mpesa-matching";
 
 /**
@@ -267,4 +268,12 @@ export const commandRecordsCheck: {
     returned: string[];
     expected: string[];
   }) => void;
+  /** The whole state before and after a commit, and the changes a screen would be sent. */
+  verifyChanges?: (input: {
+    action: string;
+    before: TransactionState;
+    after: TransactionState;
+    changes: { keys: RecordKeys; state: TransactionState };
+    since: number;
+  }) => Promise<void>;
 } = {};

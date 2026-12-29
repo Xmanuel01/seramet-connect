@@ -1,3 +1,5 @@
+import { hubClient, useHubScope } from "@/hooks/use-hub-execution";
+import { isHubMode } from "@/lib/hybrid-hub-client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Circle, Download, Loader2 } from "lucide-react";
 import { BranchActivation } from "@/components/app/BranchActivation";
@@ -406,6 +408,17 @@ function OfflineSalesSwitch({
       window.clearInterval(timer);
     };
   }, [setup, moving]);
+
+  // Tell this till at once how the branch sells now. Its own check can be a minute away, and until
+  // then it would neither ask for the PIN nor sell through the PC.
+  const hubScope = useHubScope();
+  useEffect(() => {
+    if (state !== "ON" && state !== "OFF") return;
+    const hub = hubClient();
+    const sellsThroughPc = isHubMode(hub.current(hubScope)?.mode ?? "CLOUD_ONLY");
+    if (sellsThroughPc !== (state === "ON"))
+      void hub.resolve(hubScope, { force: true }).catch(() => undefined);
+  }, [state, hubScope]);
 
   if (!here && !message && (!sales || state === "OFF" || state === "NOT_ACCEPTED")) return null;
   const pc = here ? "this PC" : "its main PC";

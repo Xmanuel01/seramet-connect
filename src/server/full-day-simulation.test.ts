@@ -22,6 +22,7 @@ import {
 } from "@/server/database/postgres-migration-compiler";
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
 import { renderDailyClosingPdf } from "@/server/daily-closing-report";
+import { applyChanges, describeChanges } from "@/lib/transaction-state-changes";
 import { commandRecordsCheck } from "@/server/database/command-records";
 import { endOfDay } from "@/server/end-of-day";
 import { tradingHours } from "@/finance/end-of-day";
@@ -402,8 +403,14 @@ for (const engine of engines) {
         requestHash: `sim-hash-${command}`,
         correlationId: `sim-correlation-${command}`,
       });
+      // As the server answers and a till keeps its copy: only what the command changed.
+      const { changes } = result;
+      const since = result.revision - 1;
+      state =
+        changes && state
+          ? applyChanges(state, describeChanges(changes.state, changes.keys, since))
+          : result.state;
       timings.push({ action, ms: performance.now() - started });
-      state = result.state;
       return state;
     }
 

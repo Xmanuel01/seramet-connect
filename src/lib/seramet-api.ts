@@ -48,7 +48,12 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
-import { branchRestrictedSnapshot, filterStateForActor } from "@/lib/transaction-read-filter";
+import {
+  branchRestrictedSnapshot,
+  filterStateForActor,
+  viewOfActor,
+} from "@/lib/transaction-read-filter";
+import { describeChanges, HOLDS_HEADER, parseHolds } from "@/lib/transaction-state-changes";
 import { LOCAL_PILOT_TENANT_ID } from "@/platform/pilot-defaults";
 import {
   getConfigurationRepository,
@@ -1572,6 +1577,41 @@ async function getOperationalMenuCatalog(request: Request, env: SerametEnv) {
   });
 }
 
+/**
+ * How the state goes back to a screen: only what changed since the copy it says it holds, or the
+ * full state when that copy is missing, too old, or was made for someone with other access.
+ * Screens that do not send the header (older versions) get what they always did.
+ */
+async function answerWithState(
+  request: Request,
+  repo: TransactionRepository,
+  actor: ServerActor,
+  full: () => Promise<{ state: TransactionState; revision: number }>,
+  own?: { base: number; revision: number; changes?: TransactionMutationResult["changes"] },
+) {
+  const header = request.headers.get(HOLDS_HEADER);
+  const view = header === null ? undefined : await viewOfActor(actor);
+  const holds = parseHolds(header);
+  if (holds && holds.view === view) {
+    const known =
+      own?.changes && own.base === holds.revision
+        ? { ...own.changes, revision: own.revision }
+        : await repo.changesSince?.(actor.tenantId, holds.revision);
+    if (known)
+      return {
+        changes: describeChanges(
+          filterStateForActor(known.state, actor),
+          known.keys,
+          holds.revision,
+        ),
+        revision: known.revision,
+        view,
+      };
+  }
+  const { state, revision } = await full();
+  return { state: filterStateForActor(state, actor), revision, ...(view ? { view } : {}) };
+}
+
 async function getTransactions(request: Request, env: SerametEnv, repo: TransactionRepository) {
   const actor = await authenticateSerametRequest(request, env);
   const params = new URL(request.url).searchParams;
@@ -1593,7 +1633,7 @@ async function getTransactions(request: Request, env: SerametEnv, repo: Transact
       throw new SerametHttpError(403, "Order access is required");
     const row = await env.SERAMET_DB.prepare(
       `SELECT m.action,m.new_revision,
-              CASE WHEN length(m.response_json) <= 4096 THEN m.response_json ELSE NULL END AS receipt
+              CASE WHEN length(m.response_json) <= 16384 THEN m.response_json ELSE NULL END AS receipt
        FROM mutation_commits m
        WHERE m.tenant_id=? AND m.idempotency_key=? AND m.actor_id=?
          AND COALESCE(m.device_id,'')=?
@@ -1625,10 +1665,15 @@ async function getTransactions(request: Request, env: SerametEnv, repo: Transact
     Number(known) === revision
   )
     return json({ ok: true, unchanged: true, revision });
-  const state = await repo.loadState(actor.tenantId);
   // The revision read before loading never claims a newer state than the one returned, so a
   // write that lands in between makes the next refresh reload instead of answering "unchanged".
-  return json({ ok: true, state: filterStateForActor(state, actor), revision });
+  return json({
+    ok: true,
+    ...(await answerWithState(request, repo, actor, async () => ({
+      state: await repo.loadState(actor.tenantId),
+      revision,
+    }))),
+  });
 }
 
 async function replaceTransactions(request: Request, env: SerametEnv, repo: TransactionRepository) {
@@ -1680,7 +1725,10 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   if (["requestRefund", "approveRefund", "rejectRefund", "payOutRefund"].includes(body.action)) {
     await consumeRateLimit(env, `${actor.tenantId}:${actor.id}`, sensitiveRateLimits.refund);
   }
-  const current = await repo.loadState(actor.tenantId);
+  // Without the durable queue, follow-up work compares the whole state before and after.
+  const current = await (repo.loadStateForCommand && env.SERAMET_WORK_QUEUE
+    ? repo.loadStateForCommand(actor.tenantId, body.action, body.payload)
+    : repo.loadState(actor.tenantId));
   const validatePosBranch = (state: TransactionState) => {
     if (!posDraftActions.has(body.action!)) return;
     const payload = body.payload as
@@ -1800,17 +1848,19 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
       (error instanceof ServerOperationError || error instanceof TransactionConflictError) &&
       error.code === "CONFLICT"
     ) {
-      const [latest, currentRevision] = await Promise.all([
-        repo.loadState(actor.tenantId),
-        repo.revision(actor.tenantId),
-      ]);
       return json(
         {
           ok: false,
           code: error.code,
           message: "This order changed on another terminal. Refresh to continue.",
           correlationId,
-          current: { revision: currentRevision, state: filterStateForActor(latest, till) },
+          current: await answerWithState(request, repo, till, async () => {
+            const [state, revision] = await Promise.all([
+              repo.loadState(actor.tenantId),
+              repo.revision(actor.tenantId),
+            ]);
+            return { state, revision };
+          }),
         },
         409,
       );
@@ -1860,8 +1910,19 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   return json(
     {
       ok: true,
-      state: filterStateForActor(result.state, till),
-      revision: result.revision,
+      ...(result.duplicate
+        ? { state: filterStateForActor(result.state, till), revision: result.revision }
+        : await answerWithState(
+            request,
+            repo,
+            till,
+            async () => ({ state: result.state, revision: result.revision }),
+            {
+              base: body.expectedRevision!,
+              revision: result.revision,
+              ...(result.changes ? { changes: result.changes } : {}),
+            },
+          )),
       duplicate: result.duplicate,
       orderId: result.orderId,
       followupPending,

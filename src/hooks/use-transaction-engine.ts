@@ -1,3 +1,10 @@
+import {
+  HOLDS_HEADER,
+  holdsHeader,
+  stateFromAnswer,
+  type HeldState,
+  type TransactionStateChanges,
+} from "@/lib/transaction-state-changes";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { commandTargetsUnchanged } from "@/lib/command-rebase";
 import { changesTransactions } from "@/lib/realtime-relevance";
@@ -123,6 +130,14 @@ function followHub(hub: HubClient, scope: HubScope) {
   };
 }
 
+/** The state in a server's answer: whole, or as changes to the copy the request named. */
+type StateAnswer = {
+  state?: TransactionState;
+  changes?: TransactionStateChanges;
+  revision?: number;
+  view?: string;
+};
+
 export function useTransactionEngine() {
   const { activeTenantId, branch, branchId, role, currentUser, isAllBranches } = useAppContext();
   const [state, setState] = useState<TransactionState>(() => createEmptyTransactionState(""));
@@ -166,6 +181,9 @@ export function useTransactionEngine() {
   }, [scopeKey]);
   const hydrationScopeRef = useRef("");
   const sessionScopeRef = useRef("");
+  // The cloud's last answer exactly as it gave it, apart from what is shown (which can include
+  // offline work). The server sends only what changed since this copy.
+  const heldRef = useRef<{ scope: string; held: HeldState } | null>(null);
   const serverScopeRef = useRef("");
   const modeRef = useRef<PersistenceMode>("unknown");
   const refreshInFlightRef = useRef<{
@@ -190,6 +208,24 @@ export function useTransactionEngine() {
       "x-seramet-branch": branch,
     };
   }, [activeTenantId, branch, branchId, currentUser.id, currentUser.name, role]);
+
+  const heldFor = useCallback(
+    (scope: string) => (heldRef.current?.scope === scope ? heldRef.current.held : null),
+    [],
+  );
+  /** Turns an answer into the whole state, and keeps it as the copy later changes build on. */
+  const receiveState = useCallback(
+    (scope: string, held: HeldState | null, answer: StateAnswer | undefined) => {
+      const received = stateFromAnswer(answer, held);
+      if (received && answer?.view && answer.revision !== undefined)
+        heldRef.current = {
+          scope,
+          held: { state: received, revision: answer.revision, view: answer.view },
+        };
+      return received;
+    },
+    [],
+  );
 
   const refreshPendingCount = useCallback(async () => {
     try {
@@ -351,20 +387,20 @@ export function useTransactionEngine() {
             revisionRef.current = cached.revision;
           }
         }
+        const held = heldFor(requestScope);
         const response = await authenticatedFetch(
           `/api/seramet/transactions?branchId=${encodeURIComponent(branchId)}${serverScopeRef.current === requestScope ? `&knownRevision=${revisionRef.current}` : ""}`,
-          { headers, signal: AbortSignal.timeout(12_000) },
+          {
+            headers: { ...headers, [HOLDS_HEADER]: holdsHeader(held) },
+            signal: AbortSignal.timeout(12_000),
+          },
         );
         if (!response.ok) {
           throw Object.assign(new Error(`Transaction refresh failed: ${response.status}`), {
             httpStatus: response.status,
           });
         }
-        const body = (await response.json()) as {
-          state?: TransactionState;
-          revision?: number;
-          unchanged?: boolean;
-        };
+        const body = (await response.json()) as StateAnswer & { unchanged?: boolean };
         tracePos(
           body.unchanged ? "SNAPSHOT_UNCHANGED" : "SNAPSHOT_READ",
           posConnectivity.id,
@@ -376,7 +412,8 @@ export function useTransactionEngine() {
           setBackendStatus((current) => (current === "conflict" ? current : "synced"));
           return { state: stateRef.current, revision: revisionRef.current };
         }
-        if (!body.state) throw new Error("Transaction refresh did not return state");
+        const received = receiveState(requestScope, held, body);
+        if (!received) throw new Error("Transaction refresh did not return state");
         if (scopeRef.current !== requestScope) return undefined;
         const nextRevision = body.revision ?? 0;
         // Never replace optimistic offline changes with a server snapshot before
@@ -403,7 +440,7 @@ export function useTransactionEngine() {
           );
           // Return readiness to the startup/reconnect caller so it can replay,
           // without replacing the locally edited snapshot in the UI.
-          return { state: body.state, revision: nextRevision };
+          return { state: received, revision: nextRevision };
         }
         if (
           !mayApplyRemoteSnapshot({
@@ -417,17 +454,17 @@ export function useTransactionEngine() {
           return undefined;
         }
         if (nextRevision !== revisionRef.current || serverScopeRef.current !== requestScope) {
-          setState(body.state);
+          setState(received);
           setRevision(nextRevision);
           revisionRef.current = nextRevision;
           serverScopeRef.current = requestScope;
           void offlineStore
-            .cacheState(activeTenantId, branchId, body.state, nextRevision, scopeKey)
+            .cacheState(activeTenantId, branchId, received, nextRevision, scopeKey)
             .catch(() => undefined);
         }
         setBackendStatus("synced");
         await refreshPendingCount();
-        return { state: body.state, revision: nextRevision };
+        return { state: received, revision: nextRevision };
       } catch (error) {
         if (scopeRef.current !== requestScope) return undefined;
         if (
@@ -483,6 +520,8 @@ export function useTransactionEngine() {
     currentUser.id,
     resolveExecution,
     refreshFromHub,
+    heldFor,
+    receiveState,
   ]);
 
   const flushOfflineCommands = useCallback(async () => {
@@ -939,11 +978,14 @@ export function useTransactionEngine() {
       let serverConflict = false;
       const requestScope = scopeKey;
       try {
-        const send = (revisionToCheck: number) =>
-          authenticatedFetch("/api/seramet/transactions/mutate", {
+        let held = heldFor(requestScope);
+        const send = (revisionToCheck: number) => {
+          held = heldFor(requestScope);
+          return authenticatedFetch("/api/seramet/transactions/mutate", {
             method: "POST",
             headers: {
               ...headers,
+              [HOLDS_HEADER]: holdsHeader(held),
               "Idempotency-Key": idempotencyKey,
               "x-correlation-id": idempotencyKey,
               "x-seramet-branch-scope": isAllBranches ? "ALL" : "BRANCH",
@@ -956,6 +998,7 @@ export function useTransactionEngine() {
             }),
             signal: AbortSignal.timeout(20_000),
           });
+        };
         let response = await send(
           tracked?.pending.revision ?? expectedRevision ?? revisionRef.current,
         );
@@ -974,22 +1017,24 @@ export function useTransactionEngine() {
             .json()
             .catch(() => ({}))) as {
             code?: string;
-            current?: { revision?: number; state?: TransactionState };
+            current?: StateAnswer;
           };
           // Only a specific revision rejection permits advancing an uncertain command.
           // Keep the original payload and key. A duplicate-key error must never be rebased.
           const latest = refused.current;
+          const latestState = receiveState(requestScope, held, latest);
           if (
-            latest?.state &&
+            latest &&
+            latestState &&
             latest.revision !== undefined &&
             (!tracked?.resumed ||
               (refused.code === "CONFLICT" &&
                 Number.isSafeInteger(latest.revision) &&
                 latest.revision > tracked.pending.revision)) &&
             scopeRef.current === requestScope &&
-            commandTargetsUnchanged(state, latest.state, payload)
+            commandTargetsUnchanged(state, latestState, payload)
           ) {
-            setState(latest.state);
+            setState(latestState);
             setRevision(latest.revision);
             revisionRef.current = latest.revision;
             if (tracked)
@@ -998,30 +1043,29 @@ export function useTransactionEngine() {
           }
         }
         if (closingMutationActions.has(action) && scopeRef.current !== mutationScope) {
-          const result = (await response.json()) as {
-            state: TransactionState;
-            revision?: number;
-            message?: string;
-          };
+          const result = (await response.json()) as StateAnswer & { message?: string };
           if (!response.ok) throw new Error(result.message ?? "Closing was not acknowledged");
-          return result;
+          const closed = stateFromAnswer(result, held);
+          if (!closed) throw new Error("Closing was not acknowledged");
+          return { ...result, state: closed };
         }
         if (!response.ok) {
           const failure = (await response.json().catch(() => ({}))) as {
             code?: string;
             message?: string;
             correlationId?: string;
-            current?: { revision?: number; state?: TransactionState };
+            current?: StateAnswer;
           };
           // The branch's hub holds authority now: drop the cached cloud-only answer so the
           // till's next send routes to the hub. This send is not retried.
           if (failure.code === "HYBRID_WRITER_FENCED") void resolveExecution(true);
-          if (response.status === 409 && failure.current?.state) {
+          const currentState = receiveState(requestScope, held, failure.current);
+          if (response.status === 409 && currentState && failure.current) {
             serverConflict = true;
             const currentRevision = failure.current.revision ?? revisionRef.current;
             if (scopeRef.current !== requestScope)
               throw new Error("Branch changed while command was processing");
-            setState(failure.current.state);
+            setState(currentState);
             setRevision(currentRevision);
             revisionRef.current = currentRevision;
             setBackendStatus("conflict");
@@ -1039,16 +1083,16 @@ export function useTransactionEngine() {
             { httpStatus: response.status, correlationId: failure.correlationId },
           );
         }
-        const body = (await response.json()) as {
-          state: TransactionState;
-          revision?: number;
+        const answer = (await response.json()) as StateAnswer & {
           orderId?: string;
           followupPending?: boolean;
         };
-        if (!body.state || (tracked && !body.orderId))
+        const saved = receiveState(requestScope, held, answer);
+        if (!saved || (tracked && !answer.orderId))
           throw new UserFacingError(
             "The order outcome could not be confirmed. Check the previous order before retrying.",
           );
+        const body = { ...answer, state: saved };
         markTrackedCompleted();
         if (scopeRef.current !== requestScope) return body;
         setState(body.state);
@@ -1137,6 +1181,8 @@ export function useTransactionEngine() {
       hub,
       hubScope,
       resolveExecution,
+      heldFor,
+      receiveState,
     ],
   );
 
@@ -1254,10 +1300,12 @@ export function useTransactionEngine() {
           "On this till, someone who can approve pay-outs does it from Payment Control, signed in as themselves.",
         );
       const requestScope = scopeKey;
-      const send = (expectedRevision: number) =>
-        authenticatedFetch("/api/seramet/transactions/mutate", {
+      let held = heldFor(requestScope);
+      const send = (expectedRevision: number) => {
+        held = heldFor(requestScope);
+        return authenticatedFetch("/api/seramet/transactions/mutate", {
           method: "POST",
-          headers,
+          headers: { ...headers, [HOLDS_HEADER]: holdsHeader(held) },
           body: JSON.stringify({
             action: "decideDrawerPayout",
             payload: {
@@ -1271,20 +1319,17 @@ export function useTransactionEngine() {
           }),
           signal: AbortSignal.timeout(20_000),
         });
-      let response = await send(revisionRef.current);
-      type Answer = {
-        state?: TransactionState;
-        revision?: number;
-        message?: string;
-        current?: { revision?: number };
       };
+      let response = await send(revisionRef.current);
+      type Answer = StateAnswer & { message?: string; current?: { revision?: number } };
       let body = (await response.json().catch(() => ({}))) as Answer;
       // Another till changed something meanwhile: the request is checked again on the new revision.
       if (response.status === 409 && typeof body.current?.revision === "number") {
         response = await send(body.current.revision);
         body = (await response.json().catch(() => ({}))) as Answer;
       }
-      if (!response.ok || !body.state) {
+      const decided = response.ok ? receiveState(requestScope, held, body) : undefined;
+      if (!decided) {
         throw new UserFacingError(
           response.status === 401
             ? "Approver code or PIN is incorrect."
@@ -1300,14 +1345,14 @@ export function useTransactionEngine() {
         throw new UserFacingError(
           "The decision was saved, but this till has switched branch since.",
         );
-      setState(body.state);
+      setState(decided);
       if (typeof body.revision === "number") {
         setRevision(body.revision);
         revisionRef.current = body.revision;
       }
-      return body.state;
+      return decided;
     },
-    [executionModeNow, headers, scopeKey],
+    [executionModeNow, headers, scopeKey, heldFor, receiveState],
   );
 
   return {

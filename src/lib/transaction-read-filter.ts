@@ -105,6 +105,34 @@ function filterPaymentOperations(
   };
 }
 
+/**
+ * Identifies what a person may see. While it stays the same, a copy filtered for them earlier can
+ * be brought up to date with changes alone; when their access changes, they need a full copy.
+ */
+export async function viewOfActor(actor: ServerActor): Promise<string> {
+  const stations = getConfigurationRepository()
+    .snapshot()
+    .stations.filter(
+      (station) => station.tenantId === actor.tenantId && station.branchId === actor.branchId,
+    )
+    .filter((station) => actor.kitchenStationIds?.includes(station.id))
+    .map((station) => `${station.id}/${station.code}`)
+    .sort();
+  const bytes = new TextEncoder().encode(
+    JSON.stringify([
+      actor.tenantId,
+      actor.id,
+      actor.branchId,
+      actor.branchScope,
+      actor.salesTerminal ?? null,
+      [...actor.permissions].sort(),
+      stations,
+    ]),
+  );
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest.slice(0, 12)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function filterStateForActor(state: TransactionState, actor: ServerActor): TransactionState {
   if (state.tenantId !== actor.tenantId) {
     throw new SerametHttpError(403, "Cross-tenant read denied");
