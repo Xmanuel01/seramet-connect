@@ -26,6 +26,5 @@ globalThis.__env__ = {
   SERAMET_DB: createLocalDevelopmentDatabase(),
   SERAMET_ENVIRONMENT: "development",
   SERAMET_PUBLIC_ORIGIN: process.env.SERAMET_PUBLIC_ORIGIN,
-  HYBRID_OFFLINE_SALES_BRANCHES: `${fixture.tenantId}:${fixture.firstBranchId}`,
 };
 await import(resolve(".output/server/index.mjs"));

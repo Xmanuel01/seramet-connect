@@ -11,7 +11,7 @@ import {
 import { SerametPrintService, type BranchHardwareProfile } from "@/lib/seramet-print-service";
 import { printAgentActor } from "@/hybrid/print-agent";
 import type { PrinterConfiguration } from "@/printing/printer-configuration";
-import { encodeEscPos, sendTcp, sendWindowsRaw } from "@/local-runtime/bridge-modules";
+import { createRawSpooler, encodeEscPos, sendTcp } from "@/local-runtime/bridge-modules";
 import type { LocalCore } from "@/local-runtime/core";
 import { LocalCommandError } from "@/local-runtime/transaction-service";
 import { activeVatRatesBps } from "@/server/vat-rates";
@@ -49,14 +49,17 @@ type PrinterRow = { id: string; name: string; printing: PrinterConfiguration };
 const kitchenDedupeKey = (claimToken: string) => `obligation:${claimToken.slice("local:".length)}`;
 const kitchenClaimToken = (dedupeKey: string) => `local:${dedupeKey.slice("obligation:".length)}`;
 
-function defaultTransport(spoolDirectory: string): PrintTransport {
+function defaultTransport(
+  spoolDirectory: string,
+  spooler: ReturnType<typeof createRawSpooler>,
+): PrintTransport {
   return async (bytes, printer, jobId) => {
     if (printer.transport === "TCP")
       return sendTcp(bytes, { transport: "TCP", host: printer.host, port: printer.port ?? 9100 });
     const file = join(spoolDirectory, `${jobId}.bin`);
     await writeFile(file, bytes, { mode: 0o600 });
     try {
-      return await sendWindowsRaw(file, {
+      return await spooler.send(file, {
         transport: "WINDOWS",
         osPrinterName: printer.osPrinterName,
       });
@@ -71,12 +74,18 @@ export class LocalPrintService {
   private timer: NodeJS.Timeout | undefined;
   readonly stats = { sent: 0, failed: 0, uncertain: 0 };
   private readonly transport: PrintTransport;
+  /** Absent when a test brings its own transport. */
+  private readonly spooler: ReturnType<typeof createRawSpooler> | undefined;
 
   constructor(
     private readonly core: LocalCore,
     options: { transport?: PrintTransport } = {},
   ) {
-    this.transport = options.transport ?? defaultTransport(core.paths.spool);
+    if (options.transport) this.transport = options.transport;
+    else {
+      this.spooler = createRawSpooler();
+      this.transport = defaultTransport(core.paths.spool, this.spooler);
+    }
   }
 
   /** The device acting for the till when it claims kitchen tickets (audited as such). */
@@ -565,10 +574,14 @@ export class LocalPrintService {
     this.recoverInterrupted();
     this.timer = setInterval(() => this.kick(), intervalMs);
     this.timer.unref?.();
+    // Ready before the first slip, and only on a PC that prints through Windows.
+    if (this.core.installation() && this.printers().some((row) => row.printing.transport !== "TCP"))
+      this.spooler?.warm();
     this.kick();
   }
 
   stop() {
     if (this.timer) clearInterval(this.timer);
+    this.spooler?.close();
   }
 }

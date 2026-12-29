@@ -397,7 +397,7 @@ Keep #353 unchanged and retarget this work to main after that release.
 - Hybrid Phase 4 adds additive migration **0048** (schema 48): branch authority and epochs,
   ingestion records, held records, conflicts, payment references, device inbox, reconciliation
   runs, four columns on `sync_devices`. Merges only after #365, Phase 1, #366 and #370.
-- Dormant on release: ingestion routes answer 403 unless `HYBRID_INGEST_ENABLED="true"` and the
+- Dormant on release: ingestion routes answer 403 if `HYBRID_INGEST_ENABLED="false"` (since 2026-12-28; before, unless `"true"`), and unless the
   tenant policy grants `cloud-ingest`; the writer guard and closing check apply only to
   restaurants with hybrid capture (none in production); tills refuse cloud epochs while
   configured as production.

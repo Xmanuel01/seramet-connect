@@ -252,3 +252,26 @@ test("losing the internet keeps the cashier on the POS and asks before a refresh
   await context.setOffline(false);
   await expect(page.getByLabel("Connection: Online")).toBeVisible({ timeout: 45_000 });
 });
+
+test("Wi-Fi without internet never leaves the order button checking prices, and it recovers by itself", async ({
+  context,
+  page,
+}) => {
+  await openCashier(context, page);
+  await context.route("**/api/seramet/menu/catalog**", () => {
+    // Connected to Wi-Fi, but nothing answers.
+  });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Checking prices…" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reconnect to order" })).toBeDisabled({
+    timeout: 25_000,
+  });
+  await expect(page.getByText("Couldn't check the latest prices.", { exact: false })).toBeVisible();
+  await expect(page.getByPlaceholder("Item note")).toHaveValue("No onion - preserve cashier work");
+  await context.setOffline(true);
+  await expect(page.getByLabel("Connection: Offline")).toBeVisible();
+  await context.unroute("**/api/seramet/menu/catalog**");
+  await context.setOffline(false);
+  // Well inside the two-minute background refresh.
+  await expect(page.getByRole("button", { name: "Place Order" })).toBeEnabled({ timeout: 40_000 });
+});

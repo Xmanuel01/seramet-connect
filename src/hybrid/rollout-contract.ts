@@ -18,8 +18,8 @@ export const hybridCapabilities = [
   // Phase 2: cloud event stream and synchronisation API for an enrolled local installation.
   "cloud-sync",
   // Phase 4: the cloud accepts an installation's offline commands (ingestion, branch authority
-  // leases, delegation, payment reference verification, reconciliation). Also needs the
-  // platform switch HYBRID_INGEST_ENABLED in the Worker environment.
+  // leases, delegation, payment reference verification, reconciliation). The Worker
+  // setting HYBRID_INGEST_ENABLED="false" stops it everywhere.
   "cloud-ingest",
 ] as const;
 export type HybridCapability = (typeof hybridCapabilities)[number];

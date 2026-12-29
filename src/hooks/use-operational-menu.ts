@@ -15,10 +15,12 @@ import {
 import { useAppContext } from "@/lib/app-context";
 import { hubClient } from "@/hooks/use-hub-execution";
 import { HubRequestError, isHubMode } from "@/lib/hybrid-hub-client";
+import { posConnectivity } from "@/lib/pos-connectivity";
 import { permissions } from "@/platform/permissions";
 
 /** How often an open POS re-reads the menu in the background, and on returning to the tab. */
 const BACKGROUND_REFRESH_MS = 120_000;
+const MENU_TIMEOUT_MS = 15_000;
 
 /** A saved menu is used only when it has the shape the POS reads; anything else is ignored. */
 function isMenuData(value: unknown): value is MenuData {
@@ -179,7 +181,8 @@ export function useOperationalMenu(input: {
           } else {
             const response = await fetch(
               `/api/seramet/menu/catalog?branchId=${encodeURIComponent(input.branchId)}`,
-              { headers, cache: "no-store" },
+              // Wi-Fi without internet can leave a request waiting for minutes.
+              { headers, cache: "no-store", signal: AbortSignal.timeout(MENU_TIMEOUT_MS) },
             );
             body = (await response.json().catch(() => ({}))) as CatalogBody;
             if (!response.ok)
@@ -251,9 +254,18 @@ export function useOperationalMenu(input: {
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
+    // Back online: read the menu now, not at the next two-minute refresh.
+    let connection = posConnectivity.getSnapshot().state;
+    const stopFollowing = posConnectivity.subscribe(() => {
+      const next = posConnectivity.getSnapshot().state;
+      const returned = next === "ONLINE" && connection !== "ONLINE";
+      connection = next;
+      if (returned && !menuCache.get(key)) refresh(true);
+    });
     return () => {
       active = false;
       window.clearInterval(timer);
+      stopFollowing();
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };

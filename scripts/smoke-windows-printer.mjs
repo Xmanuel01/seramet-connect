@@ -66,7 +66,14 @@ try {
   assert.equal(result.missingProbe?.ok, false, "says when Windows has no such printer");
   assert.equal(result.missing?.stage, "NOT_SENT");
   assert.equal(result.print?.stage, "SPOOL_ACCEPTED");
-  const bytes = readFileSync(paper);
+  for (const slip of ["first", "second"]) assert.equal(result[slip]?.stage, "SPOOL_ACCEPTED", slip);
+  assert.equal(result.helperMissing?.stage, "NOT_SENT");
+  assert.ok(
+    result.second.ms < 1_000,
+    `a later slip is handed over at once (${result.second.ms} ms)`,
+  );
+  assert.ok(readFileSync(paper).includes("HELPER SLIP TWO"), "the helper's slip was printed");
+  const bytes = readFileSync(join(folder, "one-shot.prn"));
   assert.ok(bytes.includes("SERAMET PRINTER CHECK"), "the text reached the printer's port");
   assert.ok(
     bytes.includes(Buffer.from([0x1d, 0x56])),

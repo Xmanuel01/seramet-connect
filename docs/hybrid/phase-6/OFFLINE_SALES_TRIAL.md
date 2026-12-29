@@ -1,16 +1,16 @@
-# Offline sales: trial at one branch
+# Offline sales
 
-A manager can move an approved branch's sales to its connected Windows PC, and back, from
-**Download Windows app** in the navigation. Everything else stays as it was: no approved branch,
-no change anywhere.
+A manager can move their branch's sales to its connected Windows PC, and back, from
+**Download Windows app** in the navigation. Until someone turns it on, nothing changes.
 
-## Approving a branch (owner)
+## Who can use it
 
-Set the Worker variable `HYBRID_OFFLINE_SALES_BRANCHES` to `tenantId:branchId`, comma separated
-for several. It is the only way in: the manager's switch refuses any other branch, and it lets the
-cloud accept offline sales from those branches only (`HYBRID_INGEST_ENABLED` stays unset). It is
-not a secret. **Turn offline sales off before removing a branch from the list**, or the cloud
-stops accepting what the PC still has to send.
+Every branch of every restaurant, present and future (owner decision, 2026-12-28). There is no list
+of restaurants in the code or in Cloudflare. Two emergency Worker variables exist, both unset:
+
+- `HYBRID_OFFLINE_SALES="off"`: no more branches can turn it on. Branches already on carry on.
+- `HYBRID_INGEST_ENABLED="false"`: the cloud refuses every PC's sales. They wait on the PCs, so use
+  this only if the cloud itself is damaging records.
 
 ## What the switch does
 
@@ -66,4 +66,4 @@ app on this computer, a real power cut, and 24 or 72 hours without internet.
 6. Compare: 10 sales, the cash total, the receipts and the stock used, in Receipts online.
 
 Pass only if every sale and shilling matches and nothing waits for review. Record the result under
-KI-406-OFFLINE-SALES-NOT-ACTIVE before any other branch is approved.
+KI-406-OFFLINE-SALES-NOT-ACTIVE. Run it at each restaurant before it relies on offline sales.
