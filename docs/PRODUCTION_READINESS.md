@@ -151,6 +151,14 @@ checksum, and the Ngong till relinks and prints without uninstalling.
 - **Next step (owner decision):** restore the check (Settings > Branches > `main` > required status checks, add `owner-approved-production-candidate`), or amend the policy to match. Then update this entry.
 - **PRs merged while removed:** listed in issue [#401](https://github.com/Xmanuel01/seramet-connect/issues/401).
 
+## PRR-PRONLY-COMMAND-INDEXES, 2026-12-29, not applied
+
+- `migrations/optional/command_record_indexes.sql` adds five indexes to `authoritative_records` (#PRNUM). No data change, and no schema version: `assertCurrentSchema` and branch PCs with an older installer are unaffected.
+- **Order:** any time, before or after the code. The code gives the same results without them; payments get slower with a long history.
+- **Apply:** with the owner's approval. `npm run migrate:postgres` runs the file after the numbered migrations; every statement is `IF NOT EXISTS`. Creating an index holds writes to the table for that moment: 762 transaction records on 2026-12-29.
+- **Rollback:** `DROP INDEX` for the five names. Nothing else depends on them.
+- **Acceptance:** all five are listed for `authoritative_records` in `pg_indexes`, and a sale works.
+
 ## PRR-402-SCHEMA-51, 2026-12-23, deployment open
 
 - Migration `0051_cash_payout_approve.sql` (data only: one permission row, plus grants for roles holding `reconciliation.approve`) and `CURRENT_SCHEMA_VERSION` 51 ([#402](https://github.com/Xmanuel01/seramet-connect/issues/402)).

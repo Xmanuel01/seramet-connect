@@ -45,9 +45,15 @@ import { withReplayContext } from "@/hybrid/replay-context";
 import type { RecordKeys } from "@/lib/transaction-state-changes";
 import {
   commandRecordsCheck,
+  DAY_MS,
   isSelectiveCommand,
+  lastNumbers,
+  NAMEABLE,
+  referencesIn,
   selectCommandRecords,
 } from "@/server/database/command-records";
+import { commandRecordQuery } from "@/server/database/command-record-query";
+import { commandTargetIds } from "@/lib/command-rebase";
 
 const ROOT_ENTITY = "state:root";
 const IDEMPOTENCY_ENTITY = "system:api-idempotency";
@@ -228,6 +234,12 @@ const MAX_CHANGED_LENGTH = 15_000;
 const MAX_REVISIONS_BEHIND = 50;
 const MAX_CHANGED_RECORDS = 600;
 
+/** A linked record can be stamped a moment before the one it names, within the same command. */
+const LINK_SLACK_MS = 60_000;
+/** More ids or codes than this, or more rounds, and a command reads everything instead. */
+const MAX_COMMAND_IDS = 150;
+const MAX_COMMAND_READS = 4;
+
 /** Keys or links per query, well inside every driver's bind limit. */
 const LOOKUP_CHUNK = 40;
 /** Links are at most three steps deep (receipt, bill, order, the order's bill). */
@@ -273,6 +285,13 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     rows: AuthoritativeRow[];
     payload: unknown;
     result: ReturnType<typeof selectCommandRecords<AuthoritativeRow>>;
+  };
+  // The last partial read made for a command, used again when the same request commits it.
+  private lastCommandRead?: {
+    tenantId: string;
+    payload: unknown;
+    revision: number;
+    rows: AuthoritativeRow[];
   };
   // Tenants whose last read through this repository was partial (working set or by id). A
   // state built from such a read lacks the rows outside it, and saving it would delete them.
@@ -496,6 +515,15 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       return { ...(await this.replayState(input.actor.tenantId, cached)), duplicate: true };
     }
 
+    if (input.changesOnly) {
+      const result = await this.commitOnCommandRead(input).catch((error: unknown) => {
+        // Whatever the reason, the answer comes from all the records, as it always has.
+        commandRecordsCheck.fellBack?.(input.action, error);
+        return undefined;
+      });
+      if (result) return result;
+    }
+
     const { rows, revision: baseRevision } = await this.loadRowsAtStableRevision(
       input.actor.tenantId,
     );
@@ -507,14 +535,23 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       );
     }
     try {
-      // Replays and branch hubs hand the state to their own checks, so they always get all of it.
-      if (
-        isSelectiveCommand(input.action) &&
-        !input.replayContext &&
-        !input.hybridWriter &&
-        !input.verifyTransition &&
-        !input.additionalStatements
-      ) {
+      if (worksOnSelection(input)) {
+        if (commandRecordsCheck.verifyRead && !input.changesOnly) {
+          const { revision, numbers } = await this.readLastNumbers(input.actor.tenantId);
+          const read = await this.readForCommand(
+            input.actor.tenantId,
+            input.payload,
+            revision,
+            numbers,
+          );
+          if (read && revision === baseRevision)
+            await this.compareReads(
+              input,
+              revision,
+              this.selectRecords(read, input.payload).selected,
+              rows,
+            );
+        }
         const { selected, untouched } = this.selectRecords(rows, input.payload);
         if (untouched.length) {
           const result = await this.commitOnRecords(input, selected, baseRevision, rows).catch(
@@ -571,6 +608,153 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       }
       throw error;
     }
+  }
+
+  /**
+   * Commits an everyday command having read only the records it concerns. Undefined when that is
+   * not possible for this command; the caller then reads all of them.
+   */
+  private async commitOnCommandRead(
+    input: TransactionMutationCommit,
+  ): Promise<TransactionMutationResult | undefined> {
+    if (!worksOnSelection(input)) return undefined;
+    const { tenantId } = input.actor;
+    const { revision, numbers } = await this.readLastNumbers(tenantId);
+    // The full path gives the usual answer to an outdated command.
+    if (input.expectedRevision !== undefined && input.expectedRevision !== revision)
+      return undefined;
+    const rows = await this.readForCommand(tenantId, input.payload, revision, numbers);
+    if (!rows) return undefined;
+    const { selected } = this.selectRecords(rows, input.payload);
+    let all: AuthoritativeRow[] | undefined;
+    if (commandRecordsCheck.verifyRead) {
+      all = await this.loadRows(tenantId);
+      await this.compareReads(input, revision, selected, all);
+    }
+    // Rows read while another commit landed are caught by the base revision this one requires.
+    return { ...(await this.commitOnRecords(input, selected, revision, all)), partial: true };
+  }
+
+  /** Tests only: the partial read must hold every record that would be picked from all of them. */
+  private async compareReads(
+    input: TransactionMutationCommit,
+    revision: number,
+    selected: AuthoritativeRow[],
+    all: AuthoritativeRow[],
+  ) {
+    const names = (rows: AuthoritativeRow[]) =>
+      rows.map((row) => `${row.entity_type}:${row.entity_id}`).sort();
+    if ((await this.revision(input.actor.tenantId)) === revision)
+      commandRecordsCheck.verifyRead?.({
+        action: input.action,
+        read: names(selected),
+        expected: names(selectCommandRecords(all, input.payload).selected),
+      });
+  }
+
+  /**
+   * The rows an everyday command could need, without the closed history. Undefined when a few
+   * rounds do not show that nothing is missing.
+   */
+  private async readForCommand(
+    tenantId: string,
+    payload: unknown,
+    revision: number,
+    numbers: Record<string, string[]> | undefined,
+  ) {
+    const last = this.lastCommandRead;
+    if (last?.tenantId === tenantId && last.payload === payload && last.revision === revision)
+      return last.rows;
+    // A branch hub numbers its records with its own prefix.
+    if (!numbers || transactionRecordIdNamespace()) return undefined;
+
+    const ids = new Set(commandTargetIds(payload));
+    const codes = new Set(referencesIn(payload));
+    const closeDates = new Set<string>();
+    const now = Date.now();
+    let since: number | undefined;
+    const lower = (rows: AuthoritativeRow[]) => {
+      let lowered = false;
+      for (const row of rows) {
+        // Printed tickets name their order; nothing is looked up by naming a ticket.
+        if (row.entity_type === "state:kitchenPrintObligations") continue;
+        const created = Date.parse(row.created_at) - LINK_SLACK_MS;
+        if (!Number.isFinite(created)) return undefined;
+        if (since === undefined || created < since) {
+          since = created;
+          lowered = true;
+        }
+      }
+      return lowered;
+    };
+    if (ids.size > MAX_COMMAND_IDS) return undefined;
+    if (ids.size) {
+      const named = await this.loadNamedRows(tenantId, [...ids]);
+      if (lower(named) === undefined) return undefined;
+    }
+    for (let round = 0; round < MAX_COMMAND_READS; round += 1) {
+      if (ids.size > MAX_COMMAND_IDS || codes.size > MAX_COMMAND_IDS) return undefined;
+      // A code without letters or digits cannot be searched for this way.
+      if ([...codes].some((code) => !/^[A-Z0-9]+$/.test(code))) return undefined;
+      const { sql, binds } = commandRecordQuery(
+        {
+          tenantId,
+          ids: [...ids],
+          codes: [...codes],
+          since: since === undefined ? undefined : new Date(since).toISOString(),
+          closesFrom: new Date(Math.min(since ?? now, now) - 4 * DAY_MS).toISOString().slice(0, 10),
+          closeDates: [...closeDates],
+          lastNumbers: numbers,
+        },
+        ROW_COLUMNS,
+      );
+      const result = await this.db
+        .prepare(sql)
+        .bind(...binds)
+        .all<AuthoritativeRow>();
+      const rows = result.results ?? [];
+      const { followed } = this.selectRecords(rows, payload);
+
+      // Everything that was followed must have been asked for, and from early enough.
+      const lowered = lower(followed.rows);
+      if (lowered === undefined) return undefined;
+      let more = lowered;
+      const known = new Set(rows.map((row) => row.entity_id));
+      for (const id of followed.ids)
+        if (!ids.has(id)) {
+          ids.add(id);
+          more ||= !known.has(id);
+        }
+      for (const code of followed.references)
+        if (!codes.has(code)) {
+          codes.add(code);
+          more = true;
+        }
+      const oldestClose = new Date(Math.min(since ?? now, now) - 4 * DAY_MS)
+        .toISOString()
+        .slice(0, 10);
+      for (const { business_date: date } of followed.rows)
+        if (date && date < oldestClose && !closeDates.has(date)) {
+          closeDates.add(date);
+          more = true;
+        }
+      if (more) continue;
+      this.lastCommandRead = { tenantId, payload, revision, rows };
+      return rows;
+    }
+    return undefined;
+  }
+
+  private async loadNamedRows(tenantId: string, ids: string[]) {
+    const result = await this.db
+      .prepare(
+        `SELECT ${ROW_COLUMNS} FROM authoritative_records
+         WHERE tenant_id = ? AND entity_type IN (${sqlList([...NAMEABLE])})
+           AND entity_id IN (${ids.map(() => "?").join(", ")})`,
+      )
+      .bind(tenantId, ...ids)
+      .all<AuthoritativeRow>();
+    return result.results ?? [];
   }
 
   /** Runs the command's rules on the given records and commits what they change. */
@@ -652,8 +836,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
 
   async loadStateForCommand(tenantId: string, action: string, payload: unknown) {
     if (!isSelectiveCommand(action)) return this.loadState(tenantId);
-    await this.assertTenant(tenantId);
-    const { rows } = await this.currentSnapshot(tenantId);
+    const { revision, numbers } = await this.readLastNumbers(tenantId);
+    const read = await this.readForCommand(tenantId, payload, revision, numbers);
+    const rows = read ?? (await this.currentSnapshot(tenantId)).rows;
     this.partialReads.add(tenantId);
     return reconstructState(tenantId, this.selectRecords(rows, payload).selected);
   }
@@ -743,8 +928,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       typeof state === "string"
         ? [state]
         : flattenState(state).map((e) => `${e.entityType}:${e.entityId} ${e.payloadJson}`);
-    const chosen = new Set(selected);
-    const untouched = all.filter((row) => !chosen.has(row));
+    // By name: a partial read holds its own copies of the rows.
+    const chosen = new Set(selected.map((row) => `${row.entity_type}:${row.entity_id}`));
+    const untouched = all.filter((row) => !chosen.has(`${row.entity_type}:${row.entity_id}`));
     const selective = await run(selected);
     const complete = await run(all);
     commandRecordsCheck.verify?.({
@@ -767,6 +953,26 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       .bind(tenantId)
       .first<RevisionRow>();
     return row?.revision ?? 0;
+  }
+
+  /** The revision, and the last numbers used if the commit that made it recorded them. */
+  private async readLastNumbers(tenantId: string) {
+    await this.assertTenant(tenantId);
+    const row = await this.db
+      .prepare("SELECT revision, payload_json FROM tenant_state_read_models WHERE tenant_id = ?")
+      .bind(tenantId)
+      .first<{ revision: number; payload_json: string }>();
+    const revision = Number(row?.revision ?? 0);
+    const stored = parseObject(row?.payload_json ?? "{}");
+    const numbers = stored["lastNumbers"];
+    return {
+      revision,
+      // Written with their revision: another writer moves only the revision, and then they are old.
+      numbers:
+        stored["revision"] === revision && isRecord(numbers)
+          ? (numbers as Record<string, string[]>)
+          : undefined,
+    };
   }
 
   /** The revision and whether hybrid event capture is on, in the one read a commit makes. */
@@ -1064,9 +1270,18 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         .bind(
           tenantId,
           newRevision,
-          // The read model is kept for its revision (conflict detection and the snapshot
-          // cache); nothing reads its payload, so the full state is no longer copied there.
-          "{}",
+          // The read model is kept for its revision (conflict detection and the snapshot cache).
+          // Its payload holds only the last numbers used, so that the next command need not go
+          // through every record to number new ones.
+          JSON.stringify({
+            revision: newRevision,
+            lastNumbers: lastNumbers(
+              nextEntities.map(({ entityType, entityId }) => ({
+                entity_type: entityType,
+                entity_id: entityId,
+              })),
+            ),
+          }),
           input.actor.id,
           stamp,
           ...(domainEvents.length ? [domainEvents.length] : []),
@@ -4611,6 +4826,17 @@ function pickRecords(tenantId: string, state: TransactionState, keys: RecordKeys
   for (const key of paymentCollections)
     picked.paymentOperations[key] = pick(`payments:${key}`, state.paymentOperations?.[key]);
   return normalizeTransactionState(picked);
+}
+
+/** Replays and branch hubs hand the state to their own checks, so they always get all of it. */
+function worksOnSelection(input: TransactionMutationCommit) {
+  return (
+    isSelectiveCommand(input.action) &&
+    !input.replayContext &&
+    !input.hybridWriter &&
+    !input.verifyTransition &&
+    !input.additionalStatements
+  );
 }
 
 function reconstructState(tenantId: string, rows: AuthoritativeRow[]) {

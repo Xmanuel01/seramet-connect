@@ -8,6 +8,7 @@ export async function pauseCommandCheck<T>(run: () => Promise<T>): Promise<T> {
   const paused = { ...commandRecordsCheck };
   delete commandRecordsCheck.verify;
   delete commandRecordsCheck.verifyChanges;
+  delete commandRecordsCheck.verifyRead;
   try {
     return await run();
   } finally {

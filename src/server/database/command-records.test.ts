@@ -24,16 +24,25 @@ const chosen = (rows: ReturnType<typeof record>[], payload: unknown) =>
   selectCommandRecords(rows, payload, now).selected.map((row) => row.entity_id);
 
 describe("records an everyday command works on", () => {
-  it("leaves finished history alone but keeps open work and the last number used", () => {
+  it("leaves history alone but keeps open payment requests and the last number used", () => {
     const rows = [
       record("state:orders", "ORD-00001", {}, "PAID"),
       record("state:orders", "ORD-00002", {}, "SERVED"),
       record("state:orders", "ORD-00003", {}, "PAID"),
+      record("payments:intents", "INT-00001", {}, "PENDING"),
+      record("payments:intents", "INT-00002", {}, "CONFIRMED"),
+      record("payments:intents", "INT-00003", {}, "CONFIRMED"),
       record("state:receipts", "RCT-00001"),
       record("state:receipts", "RCT-00002"),
       record("state:inventory", "stock-1"),
     ];
-    expect(chosen(rows, {})).toEqual(["ORD-00002", "ORD-00003", "RCT-00002", "stock-1"]);
+    expect(chosen(rows, {})).toEqual([
+      "ORD-00003",
+      "INT-00001",
+      "INT-00003",
+      "RCT-00002",
+      "stock-1",
+    ]);
   });
 
   it("keeps the last number of each numbering prefix", () => {

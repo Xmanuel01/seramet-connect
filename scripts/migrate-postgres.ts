@@ -5,7 +5,7 @@ import {
   compileSqliteMigrationForPostgres,
   postgresCompatibilityPrelude,
 } from "../src/server/database/postgres-migration-compiler";
-import { migrationFiles } from "../src/server/database/sqlite-test-adapter";
+import { migrationFiles, optionalIndexFile } from "../src/server/database/sqlite-test-adapter";
 import { migrationConnectionConfig } from "../src/server/database/migration-connection";
 
 const connectionString = process.env["SERAMET_POSTGRES_URL"];
@@ -40,6 +40,9 @@ try {
     await client.query(migration.sql);
     process.stdout.write(`Applied ${file} (${migration.triggerCount} triggers)\n`);
   }
+  await client.query(
+    await readFile(resolve(process.cwd(), "migrations", optionalIndexFile), "utf8"),
+  );
   await client.query("COMMIT");
 } catch (error) {
   await client.query("ROLLBACK");

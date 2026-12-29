@@ -338,10 +338,11 @@ describe("pay-outs a supervisor approves", () => {
       decisionReason: "Supplier is paid by M-Pesa",
     });
     stateNow = await payOut(10_000);
-    stateNow = await run(cashier, "cancelDrawerPayout", {
-      requestId: stateNow.paymentOperations!.cashRequests![0]!.id,
-    });
-    expect(stateNow.paymentOperations!.cashRequests![0]!.status).toBe("CANCELLED");
+    const second = stateNow.paymentOperations!.cashRequests!.find((row) => row.id !== id)!.id;
+    stateNow = await run(cashier, "cancelDrawerPayout", { requestId: second });
+    expect(stateNow.paymentOperations!.cashRequests!.find((row) => row.id === second)!.status).toBe(
+      "CANCELLED",
+    );
     expect(drawerOf(stateNow).expectedCashMinor).toBe(500_000);
   });
 

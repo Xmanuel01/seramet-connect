@@ -14,7 +14,11 @@ import {
 } from "@/platform/repositories/configuration-repository";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import type { D1Database } from "@/server/database/d1";
-import { createMigratedTestDatabase, migrationFiles } from "@/server/database/sqlite-test-adapter";
+import {
+  createMigratedTestDatabase,
+  migrationFiles,
+  optionalIndexFile,
+} from "@/server/database/sqlite-test-adapter";
 import { PostgresD1Database } from "@/server/database/postgres-database";
 import {
   compileSqliteMigrationForPostgres,
@@ -42,6 +46,7 @@ import { tradingHours } from "@/finance/end-of-day";
  * Synthetic data only, in an in-memory database. Never point this at production.
  * Set SERAMET_SIMULATION_OUT=<dir> to also write the closing PDF and a JSON summary.
  * Set SERAMET_SIMULATION_ORDERS=1000 to trade a busier day in the same hourly pattern.
+ * Set SERAMET_SIMULATION_OLD_DAYS=60 to also time a sale on top of that many closed days.
  */
 
 const tenantId = "sim-tenant";
@@ -116,6 +121,7 @@ const demand: Record<number, number> = {
 };
 
 const usualOrders = Object.values(demand).reduce((sum, orders) => sum + orders, 0);
+const oldDays = Number(process.env["SERAMET_SIMULATION_OLD_DAYS"] ?? 0);
 const targetOrders = Number(process.env["SERAMET_SIMULATION_ORDERS"] ?? usualOrders);
 if (!Number.isInteger(targetOrders) || targetOrders < usualOrders)
   throw new Error(`SERAMET_SIMULATION_ORDERS must be a whole number from ${usualOrders}`);
@@ -152,6 +158,9 @@ const engines: Engine[] = [
             readFileSync(resolve(process.cwd(), "migrations", file), "utf8"),
           ).sql,
         );
+      await postgres.exec(
+        readFileSync(resolve(process.cwd(), "migrations", optionalIndexFile), "utf8"),
+      );
       const query = async (sql: string, values?: unknown[]) => {
         const result = await postgres.query(sql, values);
         return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length };
@@ -402,6 +411,7 @@ for (const engine of engines) {
         idempotencyKey: `sim-${command}`,
         requestHash: `sim-hash-${command}`,
         correlationId: `sim-correlation-${command}`,
+        changesOnly: true,
       });
       // As the server answers and a till keeps its copy: only what the command changed.
       const { changes } = result;
@@ -409,7 +419,9 @@ for (const engine of engines) {
       state =
         changes && state
           ? applyChanges(state, describeChanges(changes.state, changes.keys, since))
-          : result.state;
+          : result.partial
+            ? await repo.loadState(tenantId)
+            : result.state;
       timings.push({ action, ms: performance.now() - started });
       return state;
     }
@@ -1157,5 +1169,124 @@ for (const engine of engines) {
         delete commandRecordsCheck.fellBack;
       }
     }, 300_000);
+
+    // Off unless asked for: it stores thousands of orders. Copies the closed day over and over, a
+    // day later each time, then sells on top (TD-445-COMMAND-TIME-GROWS).
+    it.runIf(oldDays > 0)(
+      "sells as quickly on top of many closed days",
+      async () => {
+        const trade = async (orders: number) => {
+          const from = timings.length;
+          for (let index = 0; index < orders; index += 1) {
+            const { order } = await placeOrder(eveningCashier, "Takeaway", pickLines("Takeaway"));
+            await cook(order.id);
+            const invoice = await bill(eveningCashier, order.id);
+            await run(eveningCashier, "settleInvoice", {
+              input: {
+                tenantId,
+                invoiceId: invoice.id,
+                paymentMethodId: "mpesa",
+                amount: invoice.total,
+                reference: `OLDDAYS${String(timings.length).padStart(5, "0")}`,
+                cashier: eveningCashier.name,
+              },
+            });
+          }
+          const taken = timings
+            .slice(from)
+            .map(({ ms }) => ms)
+            .sort((a, b) => a - b);
+          return {
+            p50: Math.round(taken[taken.length >> 1]!),
+            p95: Math.round(taken[Math.floor(taken.length * 0.95)]!),
+          };
+        };
+        const before = await trade(20);
+
+        const { results } = await db
+          .prepare(
+            `SELECT * FROM authoritative_records WHERE tenant_id = ?
+             AND entity_type NOT LIKE 'system:%' AND created_at < '2026-12-19'
+             AND entity_type NOT IN ('state:root','state:inventory','state:recipes','state:employees',
+               'payments:accounts','payments:closingPolicies','payments:reconciliationRules',
+               'state:cashDrawers','payments:drawerSessions')`,
+          )
+          .bind(tenantId)
+          .all<Record<string, string | number | null>>();
+        const day = results!;
+        const insert = (rows: unknown[][]) =>
+          db.batch(
+            rows.map((values) =>
+              db
+                .prepare(
+                  `INSERT INTO authoritative_records (tenant_id, entity_type, entity_id, branch_id,
+                   business_date, status, payload_json, version, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                )
+                .bind(...values),
+            ),
+          );
+        for (let copy = 1; copy <= oldDays; copy += 1) {
+          // Later days have higher numbers and dates; a uuid is changed in its first group.
+          const later = (value: string | number | null) =>
+            typeof value !== "string"
+              ? value
+              : value
+                  .replace(
+                    /\b([A-Z][A-Z0-9]*-|SIM)(\d{5,})\b/g,
+                    (_, prefix: string, digits: string) =>
+                      prefix + String(Number(digits) + copy * 10_000).padStart(digits.length, "0"),
+                  )
+                  .replace(/\b[0-9a-f]{8}(?=-[0-9a-f]{4}-[0-9a-f]{4}-)/g, (group) =>
+                    ((parseInt(group, 16) + copy) >>> 0).toString(16).padStart(8, "0"),
+                  )
+                  .replace(/\b2026-\d\d-\d\d(?=T|\b)/g, (date) =>
+                    new Date(Date.parse(`${date}T00:00:00Z`) + (copy + 12) * 86_400_000)
+                      .toISOString()
+                      .slice(0, 10),
+                  );
+          const rows = day.map((row) => [
+            row["tenant_id"],
+            row["entity_type"],
+            later(row["entity_id"]!),
+            row["branch_id"],
+            later(row["business_date"]!),
+            row["status"],
+            later(row["payload_json"]!),
+            1,
+            later(row["created_at"]!),
+            later(row["updated_at"]!),
+          ]);
+          for (let index = 0; index < rows.length; index += 500)
+            await insert(rows.slice(index, index + 500));
+        }
+        // Stored behind the app's back, so the next command has to work out the last numbers again.
+        await db
+          .prepare("UPDATE tenant_state_read_models SET payload_json = '{}' WHERE tenant_id = ?")
+          .bind(tenantId)
+          .run();
+        // A new request has read nothing yet.
+        repo = new D1AuthoritativeTransactionRepository(db, { requireInvoiceLedger: true });
+        vi.setSystemTime(new Date(Date.now() + (oldDays + 3) * 86_400_000));
+        const reruns: string[] = [];
+        commandRecordsCheck.fellBack = (action, error) =>
+          reruns.push(`${action}: ${(error as Error).message}`);
+        const after = await trade(20).finally(() => delete commandRecordsCheck.fellBack);
+        expect(reruns).toEqual([]);
+        const stored = await db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM authoritative_records WHERE tenant_id = ? AND entity_type = 'state:orders'",
+          )
+          .bind(tenantId)
+          .first<{ n: number }>();
+        const out = process.env["SERAMET_SIMULATION_OUT"];
+        if (out)
+          writeFileSync(
+            resolve(out, `old-days-${engine.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.json`),
+            JSON.stringify({ oldDays, orders: Number(stored!.n), before, after }, null, 2),
+          );
+      },
+      1_800_000,
+    );
   });
 }

@@ -524,7 +524,15 @@ describe.sequential("Pass 5 production foundation", () => {
     });
     expect(commitRow!.new_revision).toBe(committed.revision);
     // The read model still carries the revision that conflict detection relies on.
-    expect(readModel).toEqual({ revision: committed.revision, payload_json: "{}" });
+    expect(readModel!.revision).toBe(committed.revision);
+    // Beside it only the last numbers used, for the next command to go on from.
+    expect(JSON.parse(readModel!.payload_json)).toEqual({
+      revision: committed.revision,
+      lastNumbers: {
+        "state:orders": [committed.orderId],
+        "state:auditEvents": [committed.state.auditEvents[0]!.id],
+      },
+    });
     expect(JSON.stringify(committed.state).length).toBeGreaterThan(100);
   });
 
@@ -774,10 +782,12 @@ describe.sequential("Pass 5 production foundation", () => {
       hidingStateRow("state:root", "root"),
     );
     await expect(
-      mutation(missingRoot, "strict-root", "strict-root", "upsertOrderDraft", {
-        draft: orderDraft("Strict"),
-        targetStatus: "OPEN",
-      }),
+      pauseCommandCheck(() =>
+        mutation(missingRoot, "strict-root", "strict-root", "upsertOrderDraft", {
+          draft: orderDraft("Strict"),
+          targetStatus: "OPEN",
+        }),
+      ),
     ).rejects.toMatchObject({ code: "CONFLICT", status: 409 });
 
     // The same for a whole-state save that would re-create an order it did not read.

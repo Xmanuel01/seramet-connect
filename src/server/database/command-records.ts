@@ -6,23 +6,24 @@ import { normalizedCode } from "@/payments/mpesa-matching";
 /**
  * Which of a restaurant's records an everyday till command has to work on.
  *
- * Every command reads the restaurant's whole history. Running the business rules, comparing and
- * hashing over all of it made each command slower with every order ever taken
+ * Reading a restaurant's whole history, and running the business rules, comparing and hashing over
+ * all of it, made each command slower with every order ever taken
  * (TD-445-COMMAND-TIME-GROWS). For the commands named here the rules look only at:
  *
  * - the records the command names, and the orders, bills, payments and tickets linked to them;
  * - any record carrying a payment reference or delivery-app order number the command gives, in
  *   any case, so a code used years ago is still caught;
- * - open orders, bills and payment requests, every drawer, stock, recipes and payment setup;
+ * - open payment requests, every drawer, stock, recipes and payment setup;
  * - day closes from around the dates involved;
  * - the highest number in each sequence, so the next record gets the number it always would.
  *
- * Everything else is left exactly as stored. `D1AuthoritativeTransactionRepository` runs the
+ * Everything else is left exactly as stored, and for a till's command not even read
+ * (`command-record-query.ts`). `D1AuthoritativeTransactionRepository` runs the
  * command on all records instead whenever this selection fails for any reason, and new records are
  * inserted strictly, so a number wrongly thought to be free fails the commit and never overwrites.
  * `src/test/verify-command-records.ts` makes every test compare both ways.
  *
- * Before adding a command: its rules must not count, sum or search closed records.
+ * Before adding a command: its rules must not count, sum or search orders, bills or closed records.
  * `recordCashPayment` stays out because it numbers its reference by counting all payments.
  */
 const SELECTIVE_COMMANDS = new Set([
@@ -59,7 +60,7 @@ type StoredRecord = {
 };
 
 /** Read whole: small, or looked through by the rules without being named. */
-const ALWAYS = new Set([
+export const ALWAYS: ReadonlySet<string> = new Set([
   "state:root",
   "state:inventory",
   "state:recipes",
@@ -73,16 +74,18 @@ const ALWAYS = new Set([
   "payments:drawerSessions",
 ]);
 
-/** Finished statuses; a status not named here counts as open. */
-const FINISHED: Record<string, ReadonlySet<string>> = {
-  "state:orders": new Set(["PAID", "CANCELLED", "REFUNDED"]),
-  "state:bills": new Set(["PAID", "VOID", "MERGED", "SPLIT"]),
+/**
+ * Payment requests in one of these statuses are finished; one not named here counts as open and is
+ * always read. Open orders and bills are not: the rules only ever look up the one they are given,
+ * and delivery-app orders stay open until the app pays, so they would pile up.
+ */
+export const FINISHED: Record<string, ReadonlySet<string>> = {
   "state:paymentIntents": new Set(["SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED"]),
   "payments:intents": new Set(["CONFIRMED", "FAILED", "CANCELLED", "EXPIRED", "REFUNDED"]),
 };
 
 /** Records whose links are followed, in both directions. */
-const LINKED = new Set([
+export const LINKED: ReadonlySet<string> = new Set([
   "state:orders",
   "state:bills",
   "state:paymentIntents",
@@ -92,26 +95,94 @@ const LINKED = new Set([
   "payments:custodyObligations",
 ]);
 
+/** Records a command can name. */
+export const NAMEABLE: ReadonlySet<string> = new Set([...LINKED, "state:kitchenPrintObligations"]);
+
 const REFERENCE_KEY = /reference$|^externalOrderId$/i;
-const DAY_MS = 24 * 60 * 60 * 1_000;
+export const DAY_MS = 24 * 60 * 60 * 1_000;
 
 const quoted = (value: string) => JSON.stringify(value);
 
-/** Finds a reference as a whole value, ignoring case, spaces and punctuation around its letters. */
-function referencePattern(reference: string) {
-  const code = normalizedCode(reference);
-  if (!code) return new RegExp(quoted(reference).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-  return new RegExp(`"[^A-Za-z0-9"]*${[...code].join('[^A-Za-z0-9"]*')}[^A-Za-z0-9"]*"`, "i");
+/** The payment codes and app order numbers the rules look for among old records. */
+export const CODE_FIELDS = [
+  { entityType: "payments:transactions", path: ["providerTransactionId"] },
+  { entityType: "payments:transactions", path: ["customerReference"] },
+  { entityType: "state:orders", path: ["externalSource", "externalOrderId"] },
+] as const;
+
+/** A code as it is compared: without case, spaces and punctuation, or as given if only those. */
+const comparable = (reference: string) =>
+  normalizedCode(reference) || reference.trim().toLowerCase();
+
+function carriesCode(row: StoredRecord, codes: ReadonlySet<string>) {
+  const fields = CODE_FIELDS.filter(({ entityType }) => entityType === row.entity_type);
+  if (!fields.length) return false;
+  const record = JSON.parse(row.payload_json) as unknown;
+  return fields.some(({ path }) => {
+    const value = path.reduce<unknown>(
+      (owner, key) => (owner as Record<string, unknown> | undefined)?.[key],
+      record,
+    );
+    return typeof value === "string" && codes.has(comparable(value));
+  });
 }
 
-function referencesIn(value: unknown, depth = 0, found = new Set<string>()) {
+export function referencesIn(value: unknown, depth = 0, found = new Set<string>()) {
   if (depth > 6 || value === null || typeof value !== "object") return found;
   for (const [key, field] of Object.entries(value)) {
     if (typeof field === "string" && REFERENCE_KEY.test(key)) {
-      if (field.trim()) found.add(normalizedCode(field) || field.trim());
+      if (field.trim()) found.add(comparable(field));
     } else referencesIn(field, depth + 1, found);
   }
   return found;
+}
+
+/**
+ * The records with the last number used, which the next record's number follows. Both numbering
+ * rules: the highest trailing number in the collection, and the highest for each prefix
+ * (ORD-00012, or ORD-<installation>-00012 on a branch hub).
+ */
+export function lastNumbers(
+  records: Iterable<{ entity_type: string; entity_id: string }>,
+): Record<string, string[]> {
+  const highest = new Map<string, { sequence: number; entityType: string; entityId: string }>();
+  const namespace = transactionRecordIdNamespace();
+  const keep = (key: string, sequence: number, entityType: string, entityId: string) => {
+    const known = highest.get(key);
+    // On a tie the later id, so the choice does not depend on the order records were read in.
+    if (
+      !known ||
+      sequence > known.sequence ||
+      (sequence === known.sequence && entityId > known.entityId)
+    )
+      highest.set(key, { sequence, entityType, entityId });
+  };
+  for (const { entity_type: entityType, entity_id: entityId } of records) {
+    const digits = /(\d+)$/.exec(entityId)?.[1];
+    if (!digits) continue;
+    keep(entityType, Number(digits), entityType, entityId);
+    const prefix = entityId.slice(0, -digits.length);
+    if (
+      /^(?:(?=[A-Z0-9]*[A-Z])[A-Z0-9]+-)+$/.test(prefix) ||
+      (namespace && prefix.endsWith(`-${namespace}-`))
+    )
+      keep(`${entityType} ${prefix}`, Number(digits), entityType, entityId);
+  }
+  const numbers: Record<string, string[]> = {};
+  for (const { entityType, entityId } of highest.values()) {
+    const ids = (numbers[entityType] ??= []);
+    if (!ids.includes(entityId)) ids.push(entityId);
+  }
+  return numbers;
+}
+
+/** Ids that never name a linked record; leaving them out saves asking the database for them. */
+const NOT_LINKS =
+  /^id$|^(tenant|branch|station|menuItem|product|variant|modifier|item|user|device|employee|account|connection|providerConnection|paymentMethod|provider|table|line|amendment|externalOrder)Ids?$/i;
+
+/** The ids in a stored record that can name an order, bill, payment or the like. */
+function linkIds(record: unknown): Set<string> {
+  return commandTargetIds(record, (key) => !NOT_LINKS.test(key));
 }
 
 /** Splits the stored records into those the command works on and those it leaves alone. */
@@ -119,7 +190,12 @@ export function selectCommandRecords<T extends StoredRecord>(
   rows: readonly T[],
   payload: unknown,
   now = Date.now(),
-): { selected: T[]; untouched: T[] } {
+): {
+  selected: T[];
+  untouched: T[];
+  /** What was followed from the command, so a partial read can tell whether it held enough. */
+  followed: { rows: T[]; ids: Set<string>; references: Set<string> };
+} {
   const selected = new Set<T>();
   const nameable = new Map<string, T[]>();
   const remember = (row: T) => {
@@ -128,38 +204,21 @@ export function selectCommandRecords<T extends StoredRecord>(
     else nameable.set(row.entity_id, [row]);
   };
 
-  const highest = new Map<string, { sequence: number; row: T }>();
-  const namespace = transactionRecordIdNamespace();
-  const keepHighest = (key: string, sequence: number, row: T) => {
-    if (sequence > (highest.get(key)?.sequence ?? -1)) highest.set(key, { sequence, row });
-  };
-
   for (const row of rows) {
     if (ALWAYS.has(row.entity_type)) selected.add(row);
     const finished = FINISHED[row.entity_type];
     if (finished && !finished.has(row.status ?? "")) selected.add(row);
-    if (LINKED.has(row.entity_type) || row.entity_type === "state:kitchenPrintObligations")
-      remember(row);
-
-    // Both numbering rules: the highest trailing number in the collection, and the highest for
-    // each prefix (ORD-00012, or ORD-<installation>-00012 on a branch hub).
-    const digits = /(\d+)$/.exec(row.entity_id)?.[1];
-    if (!digits) continue;
-    keepHighest(row.entity_type, Number(digits), row);
-    const prefix = row.entity_id.slice(0, -digits.length);
-    if (
-      /^(?:(?=[A-Z0-9]*[A-Z])[A-Z0-9]+-)+$/.test(prefix) ||
-      (namespace && prefix.endsWith(`-${namespace}-`))
-    )
-      keepHighest(`${row.entity_type} ${prefix}`, Number(digits), row);
+    if (NAMEABLE.has(row.entity_type)) remember(row);
   }
-  for (const { row } of highest.values()) selected.add(row);
+  const numbers = lastNumbers(rows);
+  for (const row of rows) if (numbers[row.entity_type]?.includes(row.entity_id)) selected.add(row);
 
   // Follow the links of what the command names. Only these are followed, not every open record.
   const reached = new Set<T>();
   let frontier: T[] = [...commandTargetIds(payload)].flatMap((id) => nameable.get(id) ?? []);
   let references = referencesIn(payload);
   const askedIds = new Set<string>();
+  const namedIds = new Set(commandTargetIds(payload));
   const askedReferences = new Set<string>();
   while (frontier.length || references.size) {
     const ids = new Set<string>();
@@ -184,18 +243,14 @@ export function selectCommandRecords<T extends StoredRecord>(
           nextReferences.add(reference);
     }
     const mentions = [...ids].map(quoted);
-    const codes = [...references]
-      .filter((reference) => !askedReferences.has(reference))
-      .map(referencePattern);
+    const codes = new Set([...references].filter((reference) => !askedReferences.has(reference)));
     references.forEach((reference) => askedReferences.add(reference));
-    if (mentions.length || codes.length)
+    if (mentions.length || codes.size)
       for (const row of rows) {
         if (reached.has(row)) continue;
         if (
           mentions.some((mention) => row.payload_json.includes(mention)) ||
-          (codes.length &&
-            LINKED.has(row.entity_type) &&
-            codes.some((code) => code.test(row.payload_json)))
+          (codes.size && carriesCode(row, codes))
         )
           reach.push(row);
       }
@@ -248,10 +303,13 @@ export function selectCommandRecords<T extends StoredRecord>(
   return {
     selected: rows.filter((row) => selected.has(row)),
     untouched: rows.filter((row) => !selected.has(row)),
+    followed: { rows: [...reached], ids: namedIds, references: askedReferences },
   };
 
   function parentsOf(row: T) {
-    return [...commandTargetIds(JSON.parse(row.payload_json))].flatMap((id) =>
+    const ids = linkIds(JSON.parse(row.payload_json));
+    ids.forEach((id) => namedIds.add(id));
+    return [...ids].flatMap((id) =>
       (nameable.get(id) ?? []).filter((parent) => LINKED.has(parent.entity_type)),
     );
   }
@@ -260,6 +318,8 @@ export function selectCommandRecords<T extends StoredRecord>(
 /** Set only by tests: told what both ways of running a command changed, and of each rerun. */
 export const commandRecordsCheck: {
   fellBack?: (action: string, error: unknown) => void;
+  /** The records picked from a partial read, and from all records. */
+  verifyRead?: (input: { action: string; read: string[]; expected: string[] }) => void;
   verify?: (input: {
     action: string;
     selective: string[];

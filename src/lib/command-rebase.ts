@@ -1,7 +1,10 @@
 import type { TransactionState } from "@/lib/transaction-engine";
 
 /** Every id a command names: `orderId`, `billId`, `paymentIds` and so on, at any depth. */
-export function commandTargetIds(payload: unknown): Set<string> {
+export function commandTargetIds(
+  payload: unknown,
+  wanted: (key: string) => boolean = () => true,
+): Set<string> {
   const ids = new Set<string>();
   const visit = (value: unknown, depth: number) => {
     if (depth > 4 || value === null || typeof value !== "object") return;
@@ -11,9 +14,10 @@ export function commandTargetIds(payload: unknown): Set<string> {
     }
     for (const [key, field] of Object.entries(value)) {
       if (/(^id|Id)$/.test(key) && typeof field === "string" && field) {
-        ids.add(field);
+        if (wanted(key)) ids.add(field);
       } else if (/Ids$/.test(key) && Array.isArray(field)) {
-        for (const item of field) if (typeof item === "string" && item) ids.add(item);
+        for (const item of field)
+          if (typeof item === "string" && item && wanted(key)) ids.add(item);
       } else {
         visit(field, depth + 1);
       }
