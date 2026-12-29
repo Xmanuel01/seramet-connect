@@ -266,6 +266,53 @@ test("chef PIN session operates KDS Start, Ready and Served with persisted state
       if (status === "SERVED") await expect(ticket).toHaveCount(0);
       else await expect(ticket).toHaveCount(1);
     }
+    // A ticket nobody serves leaves the screen two days later, and stays in the history.
+    const known = new Set((await snapshot()).state.orders.map((item) => item.id));
+    const { id: _id, ...line } = order!.lines[0]!;
+    const next = await mutate("upsertOrderDraft", {
+      draft: {
+        tenantId: fixture.tenantId,
+        branchId: fixture.firstBranchId,
+        branch: fixture.firstBranchId,
+        customer: "Disposable unserved check",
+        channel: "DINE_IN",
+        cashier: fixture.userId,
+        lines: [
+          {
+            id: randomUUID(),
+            productId: line.productId,
+            name: line.name,
+            category: line.category,
+            quantity: 1,
+            unitPrice: 1000,
+            productionStation: "MAIN",
+          },
+        ],
+      },
+      targetStatus: "OPEN",
+    });
+    const unserved = next.state.orders.find((item) => !known.has(item.id))!;
+    await mutate("sendToKitchen", { orderId: unserved.id });
+    await page.reload();
+    const waiting = page.getByRole("article").filter({ hasText: unserved.id });
+    await expect(waiting).toHaveCount(1);
+    await page.clock.setFixedTime(Date.now() + 48 * 60 * 60_000);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Kitchen display" })).toBeVisible();
+    await expect(page.getByText(/· 0 open tickets/)).toBeVisible();
+    await expect(waiting).toHaveCount(0);
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect(waiting).toContainText("Not marked served");
+    await expect(ticket).toHaveCount(1);
+    await expect(waiting.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectFitsViewport(page);
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.screenshot({ path: ".seramet/chef-kds-history.png", fullPage: true });
+    expect(
+      (await snapshot()).state.orders.find((item) => item.id === unserved.id)?.lines[0]
+        ?.productionStatus,
+    ).toBe("NEW");
     const denied = await staff.request.get("/api/seramet/employees");
     expect(denied.status()).toBe(403);
     const deniedAssignment = await staff.request.put(

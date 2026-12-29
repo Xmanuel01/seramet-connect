@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { buildKitchenTickets, shouldShowKitchenOrder } from "@/kitchen/kds-model";
+import { buildKitchenTickets, hasLeftKitchen, shouldShowKitchenOrder } from "@/kitchen/kds-model";
 import {
   TransactionEngine,
   createEmptyTransactionState,
@@ -163,6 +163,43 @@ describe("KDS production hardening", () => {
       slaState: "APPROACHING",
       items: [{ id: "LINE-FRYER", label: "Masala Chips x1", note: "No salt" }],
     });
+  });
+
+  it("moves an unserved ticket to the history once its business day is over", () => {
+    const left = (
+      now: string,
+      cutoff = 0,
+      change: (value: TransactionOrder) => void = () => {},
+    ) => {
+      const current = order({ status: "PAID", paymentStatus: "PAID" });
+      current.lines[0]!.sentAt = "2026-09-23T10:05:00.000Z"; // 13:05 in Nairobi
+      change(current);
+      const at = Date.parse(now);
+      const [ticket] = buildKitchenTickets(current, stations, menu, at);
+      return hasLeftKitchen(ticket!, at, "Africa/Nairobi", cutoff);
+    };
+    expect(left("2026-09-23T20:59:00.000Z")).toBe(false); // 23:59 the same day
+    expect(left("2026-09-23T21:01:00.000Z")).toBe(true); // 00:01 the next day
+    expect(left("2026-09-23T21:01:00.000Z", 240)).toBe(false); // the day runs to 04:00
+    expect(left("2026-09-24T01:01:00.000Z", 240)).toBe(true);
+    // Sent at 23:50: still cooking after midnight.
+    const late = (value: TransactionOrder) => {
+      value.lines[0]!.sentAt = "2026-09-23T20:50:00.000Z";
+    };
+    expect(left("2026-09-23T21:30:00.000Z", 0, late)).toBe(false);
+    expect(left("2026-09-24T02:51:00.000Z", 0, late)).toBe(true);
+    // Something added the next day brings the ticket back.
+    const added = (value: TransactionOrder) => {
+      value.lines.push({ ...value.lines[0]!, id: "ADDED", sentAt: "2026-09-24T09:00:00.000Z" });
+    };
+    expect(left("2026-09-24T18:00:00.000Z", 0, added)).toBe(false);
+    // An old item is not kept by a newer one that was already served.
+    expect(
+      left("2026-09-24T18:00:00.000Z", 0, (value) => {
+        added(value);
+        value.lines[1]!.productionStatus = "SERVED";
+      }),
+    ).toBe(true);
   });
 
   it("keeps a financially paid order visible until production is actually complete", () => {

@@ -1,4 +1,5 @@
 import { pendingGuestReview } from "@/guest/pending-review";
+import { businessDateForTimestamp } from "@/lib/business-date";
 import type { Product } from "@/lib/menu-product";
 import type { ProductionStatus, TransactionLine, TransactionOrder } from "@/lib/transaction-engine";
 import type { Station } from "@/platform/types";
@@ -14,6 +15,8 @@ export type KitchenTicket = {
   stationConfigured: boolean;
   table: string;
   startedAt: string;
+  /** When the newest item still to be served was sent; items can be added on a later day. */
+  latestSentAt: string;
   ageMinutes: number;
   targetMinutes: number | null;
   slaState: KitchenSlaState;
@@ -26,6 +29,29 @@ export type KitchenTicket = {
   orderNote?: string;
   paymentStatus: TransactionOrder["paymentStatus"];
 };
+
+/** Food sent shortly before the business day changes is still being cooked. */
+const stillCookingMs = 6 * 60 * 60_000;
+
+/**
+ * A ticket nobody marked served leaves the active screen once its business day is over; it stays
+ * in the history. Nothing about the order changes. This never keeps a ticket sent more than a
+ * day ago, so the open records a screen loads always hold every active ticket.
+ */
+export function hasLeftKitchen(
+  ticket: Pick<KitchenTicket, "state" | "latestSentAt">,
+  now: number,
+  timeZone: string,
+  cutoffMinutes: number,
+) {
+  if (ticket.state === "SERVED") return true;
+  const sent = Date.parse(ticket.latestSentAt);
+  if (!Number.isFinite(sent) || now - sent < stillCookingMs) return false;
+  return (
+    businessDateForTimestamp(ticket.latestSentAt, timeZone, cutoffMinutes) <
+    businessDateForTimestamp(new Date(now), timeZone, cutoffMinutes)
+  );
+}
 
 export function shouldShowKitchenOrder(order: TransactionOrder) {
   if (
@@ -82,6 +108,7 @@ export function buildKitchenTickets(
       stationConfigured: Boolean(configured),
       table: order.table ?? `ORDER ${order.id.replace("ORD-", "")}`,
       startedAt,
+      latestSentAt: latestUnservedSent(order, lines),
       ageMinutes,
       targetMinutes,
       slaState: slaState(ageMinutes, targetMinutes),
@@ -148,6 +175,17 @@ function ticketStart(order: TransactionOrder, lines: readonly TransactionLine[])
     .filter((value): value is string => Boolean(value && Number.isFinite(Date.parse(value!))))
     .sort((a, b) => Date.parse(a) - Date.parse(b));
   return sentTimes[0] ?? order.createdAt;
+}
+
+function latestUnservedSent(order: TransactionOrder, lines: readonly TransactionLine[]) {
+  return lines
+    .filter((line) => line.productionStatus !== "SERVED")
+    .map((line) => line.sentAt)
+    .filter((value): value is string => Boolean(value && Number.isFinite(Date.parse(value))))
+    .reduce(
+      (latest, value) => (Date.parse(value) > Date.parse(latest) ? value : latest),
+      ticketStart(order, lines),
+    );
 }
 
 function ticketTargetMinutes(
