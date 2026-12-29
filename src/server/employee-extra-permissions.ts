@@ -19,6 +19,9 @@ export type EmployeeAccess = {
   extraPermissions: string[];
 };
 
+const CHANGED =
+  "Someone else changed this person's access since you opened it. Open it again, then make your change.";
+
 const refuse = (status: 400 | 403 | 404 | 409, message: string): never => {
   throw new ServerOperationError(
     status === 403 ? "PERMISSION_DENIED" : status === 409 ? "CONFLICT" : "VALIDATION_FAILED",
@@ -93,6 +96,15 @@ export async function setEmployeeExtraPermissions(
   userId: string,
   input: { permissions: string[]; basePermissions: string[]; reason: string },
 ): Promise<EmployeeAccess> {
+  const roleId = personalRoleId(userId);
+  // Read before the access itself: a change saved in between then fails on its audit id below.
+  const saved = await db
+    .prepare("SELECT payload_json FROM roles WHERE tenant_id=? AND id=?")
+    .bind(actor.tenantId, roleId)
+    .first<{ payload_json: string }>();
+  const version = saved
+    ? Number((JSON.parse(saved.payload_json) as { version?: number }).version)
+    : 0;
   const current = await employeeAccess(db, actor, userId);
   const known = new Set<string>(allPermissionCodes);
   const blocked = new Set<string>(advancedOnlyPermissions);
@@ -101,10 +113,7 @@ export async function setEmployeeExtraPermissions(
     new Set(input.basePermissions).size !== before.size ||
     input.basePermissions.some((code) => !before.has(code))
   )
-    refuse(
-      409,
-      "Someone else changed this person's access since you opened it. Open it again, then make your change.",
-    );
+    refuse(409, CHANGED);
   // What the role already gives is not an extra.
   const fromRole = new Set(current.rolePermissions);
   const next = [...new Set(input.permissions)].filter((code) => !fromRole.has(code)).sort();
@@ -117,12 +126,12 @@ export async function setEmployeeExtraPermissions(
     refuse(403, "You can't give access you don't have yourself");
   if (!added.length && !removed.length) return current;
 
-  const roleId = personalRoleId(userId);
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
         `INSERT INTO roles (tenant_id,id,code,name,active,payload_json) VALUES (?,?,?,?,?,?)
-         ON CONFLICT(tenant_id,id) DO UPDATE SET active=excluded.active`,
+         ON CONFLICT(tenant_id,id) DO UPDATE SET active=excluded.active,
+           payload_json=excluded.payload_json`,
       )
       .bind(
         actor.tenantId,
@@ -130,7 +139,7 @@ export async function setEmployeeExtraPermissions(
         personalRoleCode(userId),
         personalRoleName,
         next.length ? 1 : 0,
-        JSON.stringify({ personalFor: userId }),
+        JSON.stringify({ personalFor: userId, version: version + 1 }),
       ),
     ...removed.map((code) =>
       db
@@ -164,7 +173,8 @@ export async function setEmployeeExtraPermissions(
       )
       .bind(
         actor.tenantId,
-        crypto.randomUUID(),
+        // One change per version: of two saved at once, the second is refused, not merged.
+        `EXTRA-PERMISSIONS:${userId}:${version + 1}`,
         actor.branchId ?? null,
         actor.id,
         actor.deviceId ?? null,
@@ -176,6 +186,15 @@ export async function setEmployeeExtraPermissions(
         new Date().toISOString(),
       ),
   ];
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (
+      (error as { code?: string } | null)?.code === "23505" ||
+      (error instanceof Error && /UNIQUE constraint failed/.test(error.message))
+    )
+      refuse(409, CHANGED);
+    throw error;
+  }
   return { ...current, extraPermissions: next };
 }

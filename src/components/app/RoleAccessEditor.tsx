@@ -5,8 +5,10 @@ import {
   accessLevelLabels,
   accessSections,
   areaLevel,
+  areaChoiceKeeping,
   areaLevels,
   permissionChanges,
+  riskyToggleKeeping,
   roleAccessSummary,
   simpleEditorPermissions,
   withAreaLevel,
@@ -46,7 +48,7 @@ export function RoleAccessEditor({
   /** Lets the page hold back other edits of this role while changes are unsaved. */
   onPendingChange?: (pending: boolean) => void;
   /** Editing one person: what their role already gives, which can't be taken away here. */
-  locked?: readonly string[];
+  locked?: readonly PermissionCode[];
 }) {
   const saved = role.permissions as PermissionCode[];
   const [draft, setDraft] = useState<PermissionCode[]>(saved);
@@ -60,10 +62,11 @@ export function RoleAccessEditor({
   // A change is allowed only when the editor holds every permission it adds or removes.
   const allowed = (next: PermissionCode[]) => {
     const step = permissionChanges(draft, next);
-    if (locked && step.removed.some((code) => locked.includes(code))) return false;
     if (editorCanDelegateAll) return true;
     return [...step.added, ...step.removed].every((code) => mine.has(code));
   };
+  const areaChoice = (area: AccessArea, level: AccessLevel) =>
+    locked ? areaChoiceKeeping(draft, locked, area, level) : withAreaLevel(draft, area, level);
   const blockedReason = locked
     ? "This comes from their role, or is access you don't have yourself"
     : "You can't give or remove access you don't have yourself";
@@ -170,8 +173,14 @@ export function RoleAccessEditor({
                   level={areaLevel(area, held)}
                   disabled={disabled || saving}
                   blockedReason={blockedReason}
-                  isAllowed={(level) => allowed(withAreaLevel(draft, area, level))}
-                  onChoose={(level) => change(withAreaLevel(draft, area, level))}
+                  isAllowed={(level) => {
+                    const next = areaChoice(area, level);
+                    return next !== null && allowed(next);
+                  }}
+                  onChoose={(level) => {
+                    const next = areaChoice(area, level);
+                    if (next) change(next);
+                  }}
                 />
               ))}
               {section.risky?.length ? (
@@ -182,9 +191,11 @@ export function RoleAccessEditor({
                   {section.risky.map((action) => {
                     // On when any part is held; switching off removes only what is held, so a
                     // partial grant can be cleared by someone holding just those permissions.
-                    const on = action.permissions.some((code) => held.has(code));
-                    const partial = on && !action.permissions.every((code) => held.has(code));
-                    const next = withRiskyAction(draft, action, !on);
+                    const some = action.permissions.some((code) => held.has(code));
+                    const partial = some && !action.permissions.every((code) => held.has(code));
+                    const { on, next } = locked
+                      ? riskyToggleKeeping(draft, locked, action)
+                      : { on: some, next: withRiskyAction(draft, action, !some) };
                     return (
                       <label key={action.key} className="flex items-center gap-2 text-[12px]">
                         <input
@@ -192,8 +203,8 @@ export function RoleAccessEditor({
                           role="switch"
                           checked={on}
                           aria-checked={on}
-                          disabled={disabled || saving || !allowed(next)}
-                          onChange={() => change(next)}
+                          disabled={disabled || saving || !next || !allowed(next)}
+                          onChange={() => next && change(next)}
                           className="h-4 w-4 shrink-0 accent-primary"
                         />
                         <span>

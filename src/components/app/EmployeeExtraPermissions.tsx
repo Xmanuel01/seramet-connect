@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { PermissionCode } from "@/platform/types";
 import type { EmployeeAccess } from "@/server/employee-extra-permissions";
 
 /** Permissions for one person, added to what their role gives. */
@@ -111,7 +112,7 @@ export function EmployeeExtraPermissions({
               name: employee.name,
               permissions: [...new Set([...access.rolePermissions, ...access.extraPermissions])],
             }}
-            locked={access.rolePermissions}
+            locked={access.rolePermissions as PermissionCode[]}
             editorPermissions={editorPermissions}
             editorCanDelegateAll={false}
             showHeadOffice={showHeadOffice}

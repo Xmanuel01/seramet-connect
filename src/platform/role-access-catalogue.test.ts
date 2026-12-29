@@ -4,8 +4,10 @@ import {
   advancedOnlyPermissions,
   allAccessAreas,
   allRiskyActions,
+  areaChoiceKeeping,
   areaLevel,
   areaPermissions,
+  riskyToggleKeeping,
   roleAccessSummary,
   simpleEditorPermissions,
   withAreaLevel,
@@ -118,5 +120,29 @@ describe("role editor review fixes", () => {
   it("switching a partly held risky action off removes only what is held", () => {
     const reprint = allRiskyActions.find((action) => action.key === "reprint")!;
     expect(withRiskyAction([permissions.invoicesReprint], reprint, false)).toEqual([]);
+  });
+
+  it("one person's extras add to their role and never take role access away", () => {
+    const reprint = allRiskyActions.find((action) => action.key === "reprint")!;
+    const partRole = [permissions.invoicesReprint];
+    // The role gives half of it: the switch is off, gives the rest, and takes only that back.
+    const given = riskyToggleKeeping(partRole, partRole, reprint);
+    expect(given.on).toBe(false);
+    expect(given.next).toEqual(expect.arrayContaining([...reprint.permissions]));
+    const back = riskyToggleKeeping(given.next!, partRole, reprint);
+    expect(back).toEqual({ on: true, next: partRole });
+    expect(riskyToggleKeeping(reprint.permissions, reprint.permissions, reprint).next).toBeNull();
+
+    const pos = allAccessAreas.find((area) => area.key === "pos")!;
+    const view = areaPermissions(pos, "VIEW");
+    const use = areaChoiceKeeping(view, view, pos, "USE")!;
+    expect(areaLevel(pos, use)).toBe("USE");
+    expect(areaChoiceKeeping(use, view, pos, "VIEW")).toEqual(view);
+    expect(areaChoiceKeeping(use, view, pos, "NONE")).toBeNull();
+    // A role holding only part of an area: extras can fill it and be taken back to that part.
+    const part = [permissions.ordersCreate];
+    const filled = areaChoiceKeeping(part, part, pos, "USE")!;
+    expect(areaLevel(pos, filled)).toBe("USE");
+    expect(areaChoiceKeeping(filled, part, pos, "NONE")).toEqual(part);
   });
 });

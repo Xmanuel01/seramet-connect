@@ -991,8 +991,26 @@ describe.sequential("employee editing", () => {
     const after = await signedIn("CASH-01", "602947");
     expect(after.permissions).not.toContain(extra);
     expect(after.roleIds).toEqual([chef]);
-    // Given again, it works again.
-    await setEmployeeExtraPermissions(db, owner, amina.id, change);
+    // Given again, it works again. Another manager's save lands between this one's check and its
+    // write: this one is refused, never merged.
+    const raced = new Proxy(db, {
+      get(target, key) {
+        if (key === "batch")
+          return async (statements: Parameters<typeof db.batch>[0]) => {
+            await setEmployeeExtraPermissions(db, owner, amina.id, change);
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await expect(
+      setEmployeeExtraPermissions(raced, owner, amina.id, {
+        ...change,
+        permissions: [permissions.invoicesView],
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await employeeAccess(db, owner, amina.id)).extraPermissions).toEqual([extra]);
     expect((await signedIn("CASH-01", "602947")).permissions).toContain(extra);
     const audits = await db
       .prepare(
