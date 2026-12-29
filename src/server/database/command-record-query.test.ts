@@ -17,6 +17,7 @@ const query = {
   since: "2026-12-28T09:00:00.000Z",
   closesFrom: "2026-12-24",
   closeDates: ["2026-10-01"],
+  unusualCodes: { "payments:transactions": ["PTX-00003"] },
   lastNumbers: { "state:orders": ["ORD-00009"], "state:payments": ["PAY-00009"] },
 };
 

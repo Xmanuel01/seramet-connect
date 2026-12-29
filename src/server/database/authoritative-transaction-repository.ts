@@ -47,10 +47,12 @@ import {
   commandRecordsCheck,
   DAY_MS,
   isSelectiveCommand,
+  type CommandNotes,
   lastNumbers,
   NAMEABLE,
   referencesIn,
   selectCommandRecords,
+  unusualCodes,
 } from "@/server/database/command-records";
 import { commandRecordQuery } from "@/server/database/command-record-query";
 import { commandTargetIds } from "@/lib/command-rebase";
@@ -537,12 +539,12 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     try {
       if (worksOnSelection(input)) {
         if (commandRecordsCheck.verifyRead && !input.changesOnly) {
-          const { revision, numbers } = await this.readLastNumbers(input.actor.tenantId);
+          const { revision, notes } = await this.readCommandNotes(input.actor.tenantId);
           const read = await this.readForCommand(
             input.actor.tenantId,
             input.payload,
             revision,
-            numbers,
+            notes,
           );
           if (read && revision === baseRevision)
             await this.compareReads(
@@ -554,7 +556,13 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         }
         const { selected, untouched } = this.selectRecords(rows, input.payload);
         if (untouched.length) {
-          const result = await this.commitOnRecords(input, selected, baseRevision, rows).catch(
+          const result = await this.commitOnRecords(
+            input,
+            selected,
+            baseRevision,
+            unusualCodes(rows),
+            rows,
+          ).catch(
             // Whatever the reason, the answer comes from all the records, as it always has.
             (error: unknown) => {
               commandRecordsCheck.fellBack?.(input.action, error);
@@ -619,11 +627,11 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
   ): Promise<TransactionMutationResult | undefined> {
     if (!worksOnSelection(input)) return undefined;
     const { tenantId } = input.actor;
-    const { revision, numbers } = await this.readLastNumbers(tenantId);
+    const { revision, notes } = await this.readCommandNotes(tenantId);
     // The full path gives the usual answer to an outdated command.
     if (input.expectedRevision !== undefined && input.expectedRevision !== revision)
       return undefined;
-    const rows = await this.readForCommand(tenantId, input.payload, revision, numbers);
+    const rows = await this.readForCommand(tenantId, input.payload, revision, notes);
     if (!rows) return undefined;
     const { selected } = this.selectRecords(rows, input.payload);
     let all: AuthoritativeRow[] | undefined;
@@ -632,7 +640,10 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       await this.compareReads(input, revision, selected, all);
     }
     // Rows read while another commit landed are caught by the base revision this one requires.
-    return { ...(await this.commitOnRecords(input, selected, revision, all)), partial: true };
+    return {
+      ...(await this.commitOnRecords(input, selected, revision, notes!.unusualCodes, all)),
+      partial: true,
+    };
   }
 
   /** Tests only: the partial read must hold every record that would be picked from all of them. */
@@ -660,13 +671,13 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     tenantId: string,
     payload: unknown,
     revision: number,
-    numbers: Record<string, string[]> | undefined,
+    notes: CommandNotes | undefined,
   ) {
     const last = this.lastCommandRead;
     if (last?.tenantId === tenantId && last.payload === payload && last.revision === revision)
       return last.rows;
     // A branch hub numbers its records with its own prefix.
-    if (!numbers || transactionRecordIdNamespace()) return undefined;
+    if (!notes || transactionRecordIdNamespace()) return undefined;
 
     const ids = new Set(commandTargetIds(payload));
     const codes = new Set(referencesIn(payload));
@@ -696,6 +707,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       if (ids.size > MAX_COMMAND_IDS || codes.size > MAX_COMMAND_IDS) return undefined;
       // A code without letters or digits cannot be searched for this way.
       if ([...codes].some((code) => !/^[A-Z0-9]+$/.test(code))) return undefined;
+      if (codes.size && Object.values(notes.unusualCodes).flat().length > MAX_COMMAND_IDS)
+        return undefined;
       const { sql, binds } = commandRecordQuery(
         {
           tenantId,
@@ -704,7 +717,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           since: since === undefined ? undefined : new Date(since).toISOString(),
           closesFrom: new Date(Math.min(since ?? now, now) - 4 * DAY_MS).toISOString().slice(0, 10),
           closeDates: [...closeDates],
-          lastNumbers: numbers,
+          ...notes,
         },
         ROW_COLUMNS,
       );
@@ -762,6 +775,9 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     input: TransactionMutationCommit,
     currentRows: AuthoritativeRow[],
     baseRevision: number,
+    // Both given when `currentRows` is a selection: the codes for the next command's notes, and
+    // (when at hand) all rows, for the tests' check.
+    unusual?: Record<string, string[]>,
     allRows?: AuthoritativeRow[],
   ): Promise<TransactionMutationResult> {
     if (allRows && commandRecordsCheck.verify)
@@ -782,6 +798,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     let changed: RecordKeys | undefined;
     const revision = await this.persistState({
       onChanged: (keys) => (changed = keys),
+      ...(unusual ? { unusualCodes: unusual } : {}),
       state: next,
       actor: input.actor,
       action: input.action,
@@ -836,8 +853,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
 
   async loadStateForCommand(tenantId: string, action: string, payload: unknown) {
     if (!isSelectiveCommand(action)) return this.loadState(tenantId);
-    const { revision, numbers } = await this.readLastNumbers(tenantId);
-    const read = await this.readForCommand(tenantId, payload, revision, numbers);
+    const { revision, notes } = await this.readCommandNotes(tenantId);
+    const read = await this.readForCommand(tenantId, payload, revision, notes);
     const rows = read ?? (await this.currentSnapshot(tenantId)).rows;
     this.partialReads.add(tenantId);
     return reconstructState(tenantId, this.selectRecords(rows, payload).selected);
@@ -955,8 +972,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     return row?.revision ?? 0;
   }
 
-  /** The revision, and the last numbers used if the commit that made it recorded them. */
-  private async readLastNumbers(tenantId: string) {
+  /** The revision, and what the commit that made it noted for the next command, if it did. */
+  private async readCommandNotes(tenantId: string) {
     await this.assertTenant(tenantId);
     const row = await this.db
       .prepare("SELECT revision, payload_json FROM tenant_state_read_models WHERE tenant_id = ?")
@@ -964,14 +981,16 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       .first<{ revision: number; payload_json: string }>();
     const revision = Number(row?.revision ?? 0);
     const stored = parseObject(row?.payload_json ?? "{}");
-    const numbers = stored["lastNumbers"];
+    // Written with their revision: another writer moves only the revision, and then they are old.
+    const notes =
+      stored["revision"] === revision &&
+      isRecord(stored["lastNumbers"]) &&
+      isRecord(stored["unusualCodes"])
+        ? (stored as unknown as CommandNotes)
+        : undefined;
     return {
       revision,
-      // Written with their revision: another writer moves only the revision, and then they are old.
-      numbers:
-        stored["revision"] === revision && isRecord(numbers)
-          ? (numbers as Record<string, string[]>)
-          : undefined,
+      notes: notes && { lastNumbers: notes.lastNumbers, unusualCodes: notes.unusualCodes },
     };
   }
 
@@ -1049,6 +1068,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     followupJobIds?: string[];
     /** Told which records the commit changes, if that was recorded with it. */
     onChanged?: (keys: RecordKeys) => void;
+    /** Known already for all records; needed when `currentRows` holds only some of them. */
+    unusualCodes?: Record<string, string[]>;
     additionalStatements?: TransactionMutationCommit["additionalStatements"];
     reason: string;
     /** Who is writing, for the hybrid branch-authority guard (Phase 4). */
@@ -1271,8 +1292,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           tenantId,
           newRevision,
           // The read model is kept for its revision (conflict detection and the snapshot cache).
-          // Its payload holds only the last numbers used, so that the next command need not go
-          // through every record to number new ones.
+          // Its payload holds only what the next command needs to know about records it will
+          // not read: the last numbers used, and codes the database cannot compare.
           JSON.stringify({
             revision: newRevision,
             lastNumbers: lastNumbers(
@@ -1280,6 +1301,20 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
                 entity_type: entityType,
                 entity_id: entityId,
               })),
+            ),
+            unusualCodes: unusualCodes(
+              nextEntities
+                .filter(
+                  (entity) =>
+                    currentByKey.get(`${entity.entityType}:${entity.entityId}`)?.payload_json !==
+                    entity.payloadJson,
+                )
+                .map(({ entityType, entityId, payloadJson }) => ({
+                  entity_type: entityType,
+                  entity_id: entityId,
+                  payload_json: payloadJson,
+                })),
+              input.unusualCodes ?? unusualCodes(currentDomainRows),
             ),
           }),
           input.actor.id,

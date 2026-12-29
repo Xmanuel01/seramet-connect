@@ -114,17 +114,59 @@ export const CODE_FIELDS = [
 const comparable = (reference: string) =>
   normalizedCode(reference) || reference.trim().toLowerCase();
 
-function carriesCode(row: StoredRecord, codes: ReadonlySet<string>) {
-  const fields = CODE_FIELDS.filter(({ entityType }) => entityType === row.entity_type);
-  if (!fields.length) return false;
-  const record = JSON.parse(row.payload_json) as unknown;
-  return fields.some(({ path }) => {
+function codesOf(entityType: string, payloadJson: string): string[] {
+  const fields = CODE_FIELDS.filter((field) => field.entityType === entityType);
+  if (!fields.length) return [];
+  const record = JSON.parse(payloadJson) as unknown;
+  return fields.flatMap(({ path }) => {
     const value = path.reduce<unknown>(
       (owner, key) => (owner as Record<string, unknown> | undefined)?.[key],
       record,
     );
-    return typeof value === "string" && codes.has(comparable(value));
+    return typeof value === "string" && value.trim() ? [value] : [];
   });
+}
+
+const carriesCode = (row: StoredRecord, codes: ReadonlySet<string>) =>
+  codesOf(row.entity_type, row.payload_json).some((value) => codes.has(comparable(value)));
+
+/** What the database takes out of a stored code before comparing it (`codeColumn`). */
+export const SEPARATORS = " -/._#:+*(),&@!=";
+
+/**
+ * Whether the database cannot find this record by its code, because the code has other characters
+ * in it (BANK?123). Each commit notes such records, and a command then always reads them.
+ */
+export const hasUnusualCode = (entityType: string, payloadJson: string) =>
+  codesOf(entityType, payloadJson).some((value) => {
+    const code = normalizedCode(value);
+    const stored = [...value]
+      .filter((character) => !SEPARATORS.includes(character))
+      .join("")
+      .toUpperCase();
+    return code !== "" && code !== stored;
+  });
+
+/** What each commit notes for the next command, beside the revision it made. */
+export type CommandNotes = {
+  /** The records with the last number used, by kind. */
+  lastNumbers: Record<string, string[]>;
+  /** Records the database cannot find by their code, by kind. */
+  unusualCodes: Record<string, string[]>;
+};
+
+export function unusualCodes(
+  records: Iterable<{ entity_type: string; entity_id: string; payload_json: string }>,
+  known: Readonly<Record<string, readonly string[]>> = {},
+): Record<string, string[]> {
+  const found: Record<string, string[]> = {};
+  for (const [entityType, ids] of Object.entries(known)) found[entityType] = [...ids];
+  for (const { entity_type: entityType, entity_id: entityId, payload_json: payload } of records) {
+    if (!hasUnusualCode(entityType, payload)) continue;
+    const ids = (found[entityType] ??= []);
+    if (!ids.includes(entityId)) ids.push(entityId);
+  }
+  return found;
 }
 
 export function referencesIn(value: unknown, depth = 0, found = new Set<string>()) {

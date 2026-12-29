@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSelectiveCommand, selectCommandRecords } from "./command-records";
+import { hasUnusualCode, isSelectiveCommand, selectCommandRecords } from "./command-records";
 
 const now = Date.parse("2026-12-28T09:00:00.000Z");
 
@@ -128,5 +128,18 @@ describe("records an everyday command works on", () => {
   it("never narrows closing, refunds, or cash payments numbered by counting", () => {
     for (const action of ["closeBusinessDay", "refundPayment", "recordCashPayment", "anythingNew"])
       expect(isSelectiveCommand(action)).toBe(false);
+  });
+
+  it.each([
+    ["QX12AB34", false],
+    [" qx12-ab/34 ", false],
+    ["BANK?123", true],
+    ["BANK\u00a0123", true],
+    ["Mar\u00eda 12", true],
+    ["???", false],
+  ])("knows whether the database can compare %j", (customerReference, unusual) => {
+    expect(hasUnusualCode("payments:transactions", JSON.stringify({ customerReference }))).toBe(
+      unusual,
+    );
   });
 });

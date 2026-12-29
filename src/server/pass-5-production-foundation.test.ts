@@ -532,6 +532,7 @@ describe.sequential("Pass 5 production foundation", () => {
         "state:orders": [committed.orderId],
         "state:auditEvents": [committed.state.auditEvents[0]!.id],
       },
+      unusualCodes: {},
     });
     expect(JSON.stringify(committed.state).length).toBeGreaterThan(100);
   });

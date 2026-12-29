@@ -1120,6 +1120,27 @@ for (const engine of engines) {
         expect(state.bills.find((row) => row.id === invoice.id)!.status).toBe("PAID");
         expect(reruns).toEqual([]);
 
+        // An old reference with a character the database cannot compare is still found, weeks on.
+        const sell = async (reference: string) => {
+          const sale = await placeOrder(eveningCashier, "Takeaway", pickLines("Takeaway"));
+          await cook(sale.order.id);
+          const due = await bill(eveningCashier, sale.order.id);
+          await settle(due.id, due.total, reference);
+        };
+        await sell("BANK?1\u00e9 23");
+        const noted = await db
+          .prepare("SELECT payload_json FROM tenant_state_read_models WHERE tenant_id = ?")
+          .bind(tenantId)
+          .first<{ payload_json: string }>();
+        expect(
+          (JSON.parse(noted!.payload_json) as { unusualCodes: Record<string, string[]> })
+            .unusualCodes["payments:transactions"],
+        ).toHaveLength(1);
+        vi.setSystemTime(at("10:00", "2027-01-20"));
+        await sell("LATER00009");
+        await sell("bank-123");
+        expect(reruns).toEqual([]);
+
         // A finished bill cannot be paid again, a closed day's order cannot change, and an app
         // order number from a closed day is still recognised.
         const orders = state.orders.length;

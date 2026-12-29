@@ -1,4 +1,10 @@
-import { ALWAYS, CODE_FIELDS, FINISHED, NAMEABLE } from "@/server/database/command-records";
+import {
+  ALWAYS,
+  CODE_FIELDS,
+  FINISHED,
+  NAMEABLE,
+  SEPARATORS,
+} from "@/server/database/command-records";
 
 /**
  * Reads from the database only the records `selectCommandRecords` could pick for an everyday
@@ -21,15 +27,14 @@ export type CommandRecordQuery = {
   closeDates: readonly string[];
   /** The records with the last number used, as the last commit left them. */
   lastNumbers: Readonly<Record<string, readonly string[]>>;
+  /** Records whose code the database cannot compare (`hasUnusualCode`). */
+  unusualCodes: Readonly<Record<string, readonly string[]>>;
 };
 
 const LEDGER = ["state:payments", "payments:transactions"];
 
 const list = (values: Iterable<string>) => [...values].map((value) => `'${value}'`).join(", ");
 const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
-
-/** What people type between the characters of a code. */
-const SEPARATORS = " -/._#:+*(),&@!=";
 
 /**
  * A stored code as `normalizedCode` compares it. The optional indexes repeat this and the conditions
@@ -82,6 +87,9 @@ export function commandRecordQuery(query: CommandRecordQuery, columns: string) {
         `entity_type = '${entityType}' AND ${codeColumn(path)} IN (${marks(query.codes)})`,
         ...query.codes,
       );
+  if (query.codes.length)
+    for (const [entityType, ids] of Object.entries(query.unusualCodes))
+      if (ids.length) add(`entity_type = ? AND entity_id IN (${marks(ids)})`, entityType, ...ids);
   for (const [entityType, ids] of Object.entries(query.lastNumbers))
     if (ids.length) add(`entity_type = ? AND entity_id IN (${marks(ids)})`, entityType, ...ids);
 
