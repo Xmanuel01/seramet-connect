@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { DailyReportEmail } from "@/components/app/DailyReportEmail";
+import { DeliveriesReport } from "@/components/app/DeliveriesReport";
 import { formatMoney } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -124,75 +125,78 @@ function Reports() {
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <Panel>
-          <PanelHead
-            title="Today's sales"
-            sub={
-              businessDateLabel === "Per branch"
-                ? "Each branch's own business day"
-                : businessDateLabel
-            }
-            right={<Btn onClick={() => void syncFromBackend()}>Refresh</Btn>}
-          />
-          <div className="grid grid-cols-2 gap-3 p-4 md:grid-cols-4">
-            <Metric label="Net sales" value={totalSales} money />
-            <Metric label="Orders" value={totalOrders} />
-            <Metric label="Average order" value={avgOrder} money />
-            <Metric label="Paid orders" value={paidRate} suffix="%" />
-          </div>
-          <div className="grid gap-3 p-3 md:hidden">
-            {scopedPreview.map((r) => (
-              <article
-                key={r.branch}
-                className="rounded-lg border border-border bg-card p-3 shadow-card"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-[13px] font-bold">{r.branch}</div>
-                    <div className="num mt-1 text-[16px] font-bold">{formatMoney(r.sales)}</div>
+        <div className="grid min-w-0 content-start gap-4">
+          <Panel>
+            <PanelHead
+              title="Today's sales"
+              sub={
+                businessDateLabel === "Per branch"
+                  ? "Each branch's own business day"
+                  : businessDateLabel
+              }
+              right={<Btn onClick={() => void syncFromBackend()}>Refresh</Btn>}
+            />
+            <div className="grid grid-cols-2 gap-3 p-4 md:grid-cols-4">
+              <Metric label="Net sales" value={totalSales} money />
+              <Metric label="Orders" value={totalOrders} />
+              <Metric label="Average order" value={avgOrder} money />
+              <Metric label="Paid orders" value={paidRate} suffix="%" />
+            </div>
+            <div className="grid gap-3 p-3 md:hidden">
+              {scopedPreview.map((r) => (
+                <article
+                  key={r.branch}
+                  className="rounded-lg border border-border bg-card p-3 shadow-card"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-[13px] font-bold">{r.branch}</div>
+                      <div className="num mt-1 text-[16px] font-bold">{formatMoney(r.sales)}</div>
+                    </div>
+                    <Status>{r.state}</Status>
                   </div>
-                  <Status>{r.state}</Status>
-                </div>
-                <div className="mt-3 grid grid-cols-2 gap-2 text-[12px]">
-                  <div className="rounded-md bg-secondary/60 px-2 py-1.5">
-                    <span className="text-muted-foreground">Orders </span>
-                    <span className="num font-semibold">{r.orders}</span>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-[12px]">
+                    <div className="rounded-md bg-secondary/60 px-2 py-1.5">
+                      <span className="text-muted-foreground">Orders </span>
+                      <span className="num font-semibold">{r.orders}</span>
+                    </div>
+                    <div className="rounded-md bg-secondary/60 px-2 py-1.5">
+                      <span className="text-muted-foreground">Paid </span>
+                      <span className="num font-semibold">{r.paidRate}%</span>
+                    </div>
                   </div>
-                  <div className="rounded-md bg-secondary/60 px-2 py-1.5">
-                    <span className="text-muted-foreground">Paid </span>
-                    <span className="num font-semibold">{r.paidRate}%</span>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[640px]">
-              <thead>
-                <tr>
-                  <TH>Branch</TH>
-                  <TH className="text-right">Sales</TH>
-                  <TH className="text-right">Orders</TH>
-                  <TH className="text-right">Paid rate</TH>
-                  <TH>Status</TH>
-                </tr>
-              </thead>
-              <tbody>
-                {scopedPreview.map((r) => (
-                  <tr key={r.branch} className="hover:bg-secondary/50">
-                    <TD className="font-semibold">{r.branch}</TD>
-                    <TD className="num text-right font-semibold">{formatMoney(r.sales)}</TD>
-                    <TD className="num text-right">{r.orders}</TD>
-                    <TD className="num text-right">{r.paidRate}%</TD>
-                    <TD>
-                      <Status>{r.state}</Status>
-                    </TD>
+                </article>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[640px]">
+                <thead>
+                  <tr>
+                    <TH>Branch</TH>
+                    <TH className="text-right">Sales</TH>
+                    <TH className="text-right">Orders</TH>
+                    <TH className="text-right">Paid rate</TH>
+                    <TH>Status</TH>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
+                </thead>
+                <tbody>
+                  {scopedPreview.map((r) => (
+                    <tr key={r.branch} className="hover:bg-secondary/50">
+                      <TD className="font-semibold">{r.branch}</TD>
+                      <TD className="num text-right font-semibold">{formatMoney(r.sales)}</TD>
+                      <TD className="num text-right">{r.orders}</TD>
+                      <TD className="num text-right">{r.paidRate}%</TD>
+                      <TD>
+                        <Status>{r.state}</Status>
+                      </TD>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+          <DeliveriesReport orders={state.orders} />
+        </div>
 
         <div className="grid content-start gap-4">
           <DailyReportEmail engine={engine} />

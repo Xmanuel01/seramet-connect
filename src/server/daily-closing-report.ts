@@ -259,6 +259,18 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
           : []),
       ],
     });
+  if (report.deliveries?.count)
+    sections.push({
+      title: "Deliveries by order date (paid or not)",
+      rows: [
+        ...report.deliveries.sources.map((row): [string, string] => [
+          `${row.source} (${row.count})`,
+          money(row.totalMinor),
+        ]),
+        [`Total deliveries (${report.deliveries.count})`, money(report.deliveries.totalMinor)],
+        ["Delivery fees included", money(report.deliveries.feeMinor)],
+      ],
+    });
   for (const invoice of report.invoices)
     for (const line of invoice.lines) {
       const key = line.productId ?? line.name;
@@ -635,12 +647,30 @@ export async function renderDailyClosingPdf(snapshot: ClosingSnapshot): Promise<
   row("Branch manager", "____________________");
   row("Finance review", "____________________");
 
-  if (
+  const feesToShow =
     report.delivery &&
-    (report.delivery.chargedMinor > 0 || report.delivery.unclassifiedInvoiceIds.length)
-  ) {
+    (report.delivery.chargedMinor > 0 || report.delivery.unclassifiedInvoiceIds.length > 0);
+  if (report.deliveries?.count || feesToShow) {
     page = pdf.addPage([width, height]);
-    header("Delivery Fees & Rider Liability");
+    header(report.deliveries?.count ? "Deliveries" : "Delivery Fees & Rider Liability");
+  }
+  if (report.deliveries?.count) {
+    heading("Deliveries by order date (paid or not)");
+    for (const entry of report.deliveries.sources) {
+      if (y < 130) {
+        page = pdf.addPage([width, height]);
+        header("Deliveries (continued)");
+      }
+      row(`${entry.source} (${entry.count})`, money(entry.totalMinor));
+    }
+    row(`Total deliveries (${report.deliveries.count})`, money(report.deliveries.totalMinor), true);
+    row("Delivery fees included", money(report.deliveries.feeMinor));
+  }
+  if (report.delivery && feesToShow) {
+    if (y < 260) {
+      page = pdf.addPage([width, height]);
+      header("Delivery Fees & Rider Liability");
+    }
     heading("Invoiced fees before refunds and settlements");
     row("Delivery charges", money(report.delivery.chargedMinor));
     row("Business delivery revenue", money(report.delivery.businessRevenueMinor));

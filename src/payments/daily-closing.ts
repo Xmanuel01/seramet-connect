@@ -1,6 +1,7 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { mpesaDaySummary, type MpesaDaySummary } from "@/payments/mpesa-day-summary";
 import { deliveryDaySummary, type DeliveryDaySummary } from "@/delivery/delivery-day-summary";
+import { deliveriesOfDay, deliveryTotals, type DeliveryTotals } from "@/delivery/delivery-list";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { normalizeTransactionState, type TransactionState } from "@/lib/transaction-engine";
 import { businessDateForTimestamp } from "@/lib/business-date";
@@ -159,6 +160,8 @@ export type DailyClosingReport = {
   mpesa?: MpesaDaySummary;
   marketplace?: MarketplaceDayRow[];
   delivery?: DeliveryDaySummary;
+  /** Every delivery ordered this day. Absent on days closed before it was recorded. */
+  deliveries?: DeliveryTotals;
   // Why M-Pesa payments not yet on a bill were carried over to the next day.
   mpesaCarryOverReason?: string;
 };
@@ -803,6 +806,17 @@ export function closeBusinessDay(
         cutoffMinutes: accounting.businessDayCutoffMinutes,
         currency: accounting.tenant.defaultCurrency,
       }),
+      deliveries: deliveryTotals(
+        deliveriesOfDay(next.orders, {
+          tenantId: actor.tenantId,
+          branchId: actor.branchId,
+          businessDate: input.businessDate,
+          timeZone: accounting.timeZone,
+          cutoffMinutes: accounting.businessDayCutoffMinutes,
+          currency: accounting.tenant.defaultCurrency,
+          channels: getConfigurationRepository().listOrderChannels(actor.tenantId, false),
+        }),
+      ),
       marketplace: marketplaceDaySummary(next, {
         connections: getConfigurationRepository().listMarketplaceNames(
           actor.tenantId,
@@ -968,6 +982,17 @@ export function summarizeBusinessDay(
         cutoffMinutes: accounting.businessDayCutoffMinutes,
         currency: accounting.tenant.defaultCurrency,
       }),
+      deliveries: deliveryTotals(
+        deliveriesOfDay(next.orders, {
+          tenantId: input.tenantId,
+          branchId: input.branchId,
+          businessDate: input.businessDate,
+          timeZone: accounting.timeZone,
+          cutoffMinutes: accounting.businessDayCutoffMinutes,
+          currency: accounting.tenant.defaultCurrency,
+          channels: getConfigurationRepository().listOrderChannels(input.tenantId, false),
+        }),
+      ),
       marketplace: marketplaceDaySummary(next, {
         connections: getConfigurationRepository().listMarketplaceNames(
           input.tenantId,

@@ -170,4 +170,49 @@ test("configured rider delivery saves a separate amount and displays it on the d
   );
   expect(withoutFee.total).toBe(900);
   expect(withoutFee.delivery?.charge).toBeUndefined();
+
+  // A held order is listed but not counted; once resumed it is in every deliveries total.
+  await page.goto("/delivery");
+  // Opens on today's deliveries, with their total.
+  const listed = page.getByRole("row").filter({ has: page.getByText(order.id, { exact: true }) });
+  await expect(listed).toContainText("900");
+  await page.getByLabel("Source", { exact: true }).selectOption(channel.displayName);
+  await expect(page.getByText(/^0 deliveries · /)).toBeVisible();
+  await api("transactions/mutate", {
+    action: "releaseHeldOrder",
+    payload: { orderId: order.id },
+    expectedRevision: (await api("transactions")).revision,
+    idempotencyKey: randomUUID(),
+  });
+  await page.reload();
+  await page.getByLabel("Source", { exact: true }).selectOption(channel.displayName);
+  await expect(page.getByText(/^1 delivery · .*900/)).toBeVisible();
+  await page.screenshot({ path: ".seramet/channel-rider-delivery/list.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({
+    path: ".seramet/channel-rider-delivery/list-mobile.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/reports");
+  await expect(
+    page
+      .getByRole("table", { name: "Deliveries by source" })
+      .getByRole("row")
+      .filter({ hasText: channel.displayName }),
+  ).toContainText("900");
+  await page.screenshot({ path: ".seramet/channel-rider-delivery/reports.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/period-close");
+  await expect(page.getByRole("table", { name: /^Deliveries/ })).toContainText(channel.displayName);
+  await page
+    .getByRole("region", { name: "End of day report" })
+    .screenshot({ path: ".seramet/channel-rider-delivery/end-of-day.png" });
 });

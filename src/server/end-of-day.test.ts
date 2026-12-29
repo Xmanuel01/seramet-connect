@@ -302,3 +302,42 @@ it("keeps gift card and loyalty redemptions out of money received", () => {
   const summary = endOfDay(state, { ...scope, methods: [method] }).sections.Summary;
   expect(summary[3].totals).toEqual([["Total", 0, { minor: 0 }]]);
 });
+
+it("lists the day's deliveries with a total, without changing sales", () => {
+  const state = createEmptyTransactionState("one");
+  const order = {
+    tenantId: "one",
+    branchId: "west",
+    branch: "West",
+    customer: "Guest",
+    channel: "TAKEAWAY",
+    status: "SENT_TO_KITCHEN",
+    createdAt: stamp,
+    lines: [],
+    total: 600,
+    delivery: {
+      status: "UNASSIGNED",
+      charge: { amountMinor: 20000, beneficiary: "RIDER", source: "ORDER" },
+    },
+  };
+  state.orders.push(
+    ...([
+      { ...order, id: "O1" },
+      { ...order, id: "O2", status: "CANCELLED" },
+      { ...order, id: "O3", createdAt: "2026-12-21T01:00:00Z" },
+      { ...order, id: "O4", delivery: undefined },
+    ] as unknown as typeof state.orders),
+  );
+  const channels = [
+    { id: "t", code: "TAKEAWAY", displayName: "Take away", channelType: "TAKEAWAY", metadata: {} },
+  ] as unknown as NonNullable<Parameters<typeof endOfDay>[1]["channels"]>;
+  const report = endOfDay(state, { ...scope, channels });
+  const summary = report.sections.Summary.find((s) => s.title.startsWith("Deliveries"))!;
+  expect(summary.rows).toEqual([["Take away", 1, { minor: 20000 }, { minor: 60000 }]]);
+  expect(summary.totals).toEqual([["Total deliveries", 1, { minor: 20000 }, { minor: 60000 }]]);
+  const detail = report.sections.Detailed.find((s) => s.title === "Deliveries")!;
+  expect(detail.rows.map((row) => row[1])).toEqual(expect.arrayContaining(["O1", "O2"]));
+  expect(detail.rows).toHaveLength(2);
+  expect(report.sections.Summary[0]!.rows[0]).toEqual(["Total sales (gross)", { minor: 0 }]);
+  expect(workbookSheets(report)).toHaveLength(4);
+});
