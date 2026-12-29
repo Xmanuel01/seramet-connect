@@ -1,3 +1,4 @@
+import { personalRoleSql } from "@/platform/personal-access";
 import { isPrintAgentCommand, printAgentActor } from "@/hybrid/print-agent";
 import { authorizeSerametMutation, SerametHttpError, type ServerActor } from "@/lib/seramet-auth";
 import type { TransactionState } from "@/lib/transaction-engine";
@@ -137,7 +138,8 @@ export async function ingestionActor(
     db
       .prepare(
         `SELECT r.id, r.name FROM user_roles ur JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id
-         WHERE ur.tenant_id = ? AND ur.user_id = ? AND r.active = 1 ORDER BY r.name`,
+         WHERE ur.tenant_id = ? AND ur.user_id = ? AND r.active = 1 
+         ORDER BY CASE WHEN ${personalRoleSql} THEN 1 ELSE 0 END, r.name`,
       )
       .bind(device.tenantId, actorId)
       .all<{ id: string; name: string }>(),

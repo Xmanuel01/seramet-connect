@@ -139,3 +139,12 @@ operations. No new migration; no live movement. Remaining release gates:
 5. Verify actual Safaricom sandbox and live merchant credentials and entitlements; separately
    approve controlled live transactions and protected production release with exact candidate
    checks, verified backups and recovery.
+
+## IR-EMPLOYEE-EXTRA-PERMISSIONS: Extra permissions for one employee
+
+- 2026-12-29, owner request, P2, implemented in the implementing PR, not released. Owner: settings / access.
+- Employees now has "Extra permissions" for each person. What they get is added to their role; the role's own permissions are shown and stay on.
+- Storage: a role only that person holds (`src/platform/personal-access.ts`), beside their job role. Every access check already adds up all of a person's roles, so no check and no schema changed. These roles are left out of role lists, role assignment and role editing.
+- Rules (`src/server/employee-extra-permissions.ts`): needs `users.manage` and `settings.role.manage` in a full sign-in; nobody gives or removes access they don't hold, changes their own or the owner's access, or acts outside their branches; ownership transfer and platform permissions are never given this way; each change is audited with a reason.
+- Open: a till working offline applies a change at its next sync. Branch apps built before this PR may show "Extra permissions" as the person's role name; access is right.
+- Evidence: `identity-device-branch-hardening.test.ts`, `employee-extra-permissions.spec.ts`. Acceptance: the owner gives one real employee an extra permission, and a colleague with the same role does not get it.

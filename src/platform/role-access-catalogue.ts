@@ -562,6 +562,34 @@ export function withRiskyAction(
   return allowed ? [...rest, ...action.permissions] : rest;
 }
 
+/**
+ * What choosing a level does for one person, whose role's permissions (`locked`) always stay.
+ * Null when it would not give that level. "No access" on an area the role gives only partly
+ * takes the extras back to what the role gives.
+ */
+export function areaChoiceKeeping(
+  held: readonly PermissionCode[],
+  locked: readonly PermissionCode[],
+  area: AccessArea,
+  level: AccessLevel,
+): PermissionCode[] | null {
+  const next = [...new Set([...withAreaLevel(held, area, level), ...locked])];
+  const result = areaLevel(area, next);
+  return result === level || (level === "NONE" && result === "CUSTOM") ? next : null;
+}
+
+/** The switch for one person: on only when all of it is held, and off never takes role access. */
+export function riskyToggleKeeping(
+  held: readonly PermissionCode[],
+  locked: readonly PermissionCode[],
+  action: RiskyAction,
+) {
+  const on = action.permissions.every((code) => held.includes(code));
+  const next = [...new Set([...withRiskyAction(held, action, !on), ...locked])];
+  const { added, removed } = permissionChanges(held, next);
+  return { on, next: added.length || removed.length ? next : null };
+}
+
 /** Permissions added or removed between two lists. */
 export function permissionChanges(
   before: readonly PermissionCode[],

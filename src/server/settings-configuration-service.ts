@@ -7,6 +7,7 @@ import {
 import { payoutAccountsSchema } from "@/payments/payout-accounts";
 import { SerametHttpError, type ServerActor } from "@/lib/seramet-auth";
 import { permissions } from "@/platform/permissions";
+import { isPersonalRoleId } from "@/platform/personal-access";
 import { roleCodeForName } from "@/platform/standard-roles";
 import type {
   OrderChannelDefinition,
@@ -188,7 +189,7 @@ export async function deactivateRole(
 ) {
   requirePermission(actor, permissions.settingsRoleManage);
   const parsed = z.object({ reason }).strict().parse(input);
-  const role = await loadRole(db, actor.tenantId, roleId);
+  const role = isPersonalRoleId(roleId) ? null : await loadRole(db, actor.tenantId, roleId);
   if (!role) throw new SerametHttpError(404, "Role was not found");
   if (!role.active) return { role, duplicate: true };
   const assigned = await db
