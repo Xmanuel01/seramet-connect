@@ -105,6 +105,9 @@ class SqliteD1Statement implements D1PreparedStatement {
   }
 }
 
+/** Speed only, safe to run again, and without a schema version (see the file). */
+export const optionalIndexFile = "optional/command_record_indexes.sql";
+
 export const migrationFiles = [
   "0001_production_schema.sql",
   "0002_reliability_runtime.sql",
@@ -188,5 +191,8 @@ export function applyPendingMigrations(database: SqliteD1TestDatabase) {
 export function createMigratedTestDatabase() {
   const database = new SqliteD1TestDatabase();
   applyPendingMigrations(database);
+  database.sqlite.exec(
+    readFileSync(resolve(process.cwd(), "migrations", optionalIndexFile), "utf8"),
+  );
   return database;
 }

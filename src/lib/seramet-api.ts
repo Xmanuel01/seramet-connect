@@ -1827,6 +1827,8 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
       requestHash,
       correlationId,
       expectedRevision: body.expectedRevision!,
+      // The follow-up of a deployment without the durable queue compares whole states.
+      changesOnly: Boolean(repo.authoritative && env.SERAMET_WORK_QUEUE),
       validateTransition: (before, after) => {
         validatePosBranch(before);
         assertMutationScope(before, after, actor);
@@ -1916,7 +1918,10 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
             request,
             repo,
             till,
-            async () => ({ state: result.state, revision: result.revision }),
+            async () =>
+              result.partial
+                ? await repo.loadStateWithRevision!(actor.tenantId)
+                : { state: result.state, revision: result.revision },
             {
               base: body.expectedRevision!,
               revision: result.revision,

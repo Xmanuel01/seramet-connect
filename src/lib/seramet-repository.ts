@@ -170,6 +170,11 @@ export type TransactionMutationCommit = {
   expectedRevision?: number;
   deviceId?: string;
   /**
+   * The caller uses only `changes` from the result. The commit may then read just the records
+   * the command concerns, and `state` holds only those (`partial` says so).
+   */
+  changesOnly?: boolean;
+  /**
    * Trusted in-process hook (hybrid Phase 3 local runtime only; the cloud never sets it):
    * extra statements committed in the same database transaction as the mutation, such as the
    * local outbound command record. They see the committed revision and the after-state.
@@ -196,11 +201,13 @@ export type TransactionMutationCommit = {
 
 export type TransactionMutationResult = {
   state: TransactionState;
+  /** `state` holds only the records the command worked on; load the state to get all of it. */
+  partial?: boolean;
   revision: number;
   duplicate: boolean;
   orderId?: string;
   followupJobIds?: string[];
-  /** What this commit changed, on top of the revision it was made on; `state` holds only that. */
+  /** What this commit changed, on top of the revision it was made on; its `state` holds only that. */
   changes?: { keys: RecordKeys; state: TransactionState };
 };
 

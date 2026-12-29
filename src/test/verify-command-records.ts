@@ -104,6 +104,17 @@ if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
       }
   };
 
+/** A command that read only part of the records must have picked the same ones as from all. */
+if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
+  commandRecordsCheck.verifyRead = ({ action, read, expected }) => {
+    const missing = expected.filter((name) => !read.includes(name));
+    const extra = read.filter((name) => !expected.includes(name));
+    if (missing.length || extra.length)
+      differences.push(
+        `${action} read other records: missing ${missing.slice(0, 12).join(", ")}; extra ${extra.slice(0, 12).join(", ")}`,
+      );
+  };
+
 afterEach(() => {
   const found = differences.splice(0);
   if (found.length)
