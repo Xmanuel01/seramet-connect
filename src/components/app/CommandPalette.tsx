@@ -81,7 +81,7 @@ export function CommandPalette({
   const showKitchenDisplay =
     kitchenDisplayAvailability(platformState.branches, activeTenantId, branchId, isAllBranches) ===
     "ENABLED";
-  const { state } = useTransactionEngine();
+  const { state } = useTransactionEngine({ records: "open" });
   const availableGoto = goto.filter(
     (item) =>
       (item.to !== "/kitchen" || showKitchenDisplay) &&

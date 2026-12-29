@@ -259,6 +259,9 @@ type AuthoritativeRow = {
   updated_at: string;
 };
 
+const rowKey = (row: { entity_type: string; entity_id: string }) =>
+  `${row.entity_type}:${row.entity_id}`;
+
 type RevisionRow = { revision: number };
 
 type StateSnapshot = { revision: number; rows: AuthoritativeRow[] };
@@ -350,6 +353,50 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       .all<AuthoritativeRow>();
     this.partialReads.add(tenantId);
     return reconstructState(tenantId, result.results ?? []);
+  }
+
+  /**
+   * What the till, tables and stock screens show: the working set, the bills of every open order
+   * however old (an order without one counts as not billed), and the last numbers used.
+   * Undefined when those numbers are not on hand; the caller then reads everything. Read-only.
+   */
+  async loadOpenRecords(tenantId: string, now = new Date()) {
+    const { notes } = await this.readCommandNotes(tenantId);
+    if (!notes) return undefined;
+    const cutoff = new Date(now.getTime() - WORKING_SET_LOOKBACK_MS).toISOString();
+    const result = await this.db
+      .prepare(WORKING_SET_SQL)
+      .bind(tenantId, cutoff.slice(0, 10), cutoff)
+      .all<AuthoritativeRow>();
+    const rows = new Map((result.results ?? []).map((row) => [rowKey(row), row]));
+    const billed = new Set<unknown>();
+    const open: string[] = [];
+    for (const row of rows.values()) {
+      if (row.entity_type === "state:bills") {
+        const orderIds = parseObject(row.payload_json)["orderIds"];
+        if (Array.isArray(orderIds)) orderIds.forEach((id) => billed.add(id));
+      } else if (
+        row.entity_type === "state:orders" &&
+        !TERMINAL_STATUSES["state:orders"]!.includes(row.status ?? "")
+      )
+        open.push(row.entity_id);
+    }
+    const numbers = Object.entries(notes.lastNumbers).flatMap(([entityType, ids]) =>
+      ids.map((entityId) => ({ entityType, entityId })),
+    );
+    const extra = await Promise.all([
+      this.loadRowsByKey(
+        tenantId,
+        numbers.filter((key) => !rows.has(`${key.entityType}:${key.entityId}`)),
+      ),
+      this.loadRowsByLink(
+        tenantId,
+        open.filter((id) => !billed.has(id)).map((id) => ({ link: "billsOfOrder" as const, id })),
+      ),
+    ]);
+    for (const row of extra.flat()) rows.set(rowKey(row), row);
+    this.partialReads.add(tenantId);
+    return reconstructState(tenantId, [...rows.values()]);
   }
 
   /**
@@ -832,6 +879,13 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           changes,
           since: baseRevision,
         });
+      // Long after today, so that only what is still open counts as recent.
+      const later = new Date(Date.now() + 400 * 24 * 60 * 60 * 1_000);
+      const open = await this.loadOpenRecords(input.actor.tenantId, later);
+      // This read is only for comparing; the last one the caller relies on was whole.
+      this.partialReads.delete(input.actor.tenantId);
+      if ((await this.revision(input.actor.tenantId)) === revision)
+        await commandRecordsCheck.verifyOpenRecords?.({ action: input.action, open, whole });
     }
     return {
       state: next,

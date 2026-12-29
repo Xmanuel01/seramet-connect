@@ -47,7 +47,7 @@ export function TableManagement({
   const zone = branch?.timezone ?? timeZone;
   const cutoff = branchCutoffMinutes(branch);
   const today = useBusinessToday(cutoff, zone);
-  const { state, mutate } = useTransactionEngine();
+  const { state, mutate } = useTransactionEngine({ records: "open" });
   const [askReason, reasonDialog] = useReasonPrompt();
   const [clearing, setClearing] = useState(false);
   const [clearNotice, setClearNotice] = useState("");

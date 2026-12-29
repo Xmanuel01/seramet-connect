@@ -25,7 +25,7 @@ function ItemDetail() {
   const navigate = useNavigate();
   const { sku } = Route.useParams();
   const { branchLabel, isAllBranches } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const detail = useInventoryItemDetail(authoritative, sku);
 

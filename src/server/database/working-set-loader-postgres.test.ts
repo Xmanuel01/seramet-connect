@@ -121,6 +121,29 @@ it("runs the working-set and by-id reads on PostgreSQL", async () => {
       "PAY-UNAPPLIED",
     ]);
 
+    // A till also gets the closed bill of an open order, and the last numbers however old, or it
+    // would show the order as not billed and number the next one from 1.
+    await row("state:orders", order("ORD-VOIDED", "SERVED"));
+    await row("state:bills", bill("INV-VOIDED", "VOID", ["ORD-VOIDED"]));
+    expect(await repository.loadOpenRecords(tenantId)).toBeUndefined();
+    const notes = (lastNumbers: Record<string, string[]>) =>
+      postgres.query(
+        `INSERT INTO tenant_state_read_models (tenant_id,schema_version,revision,payload_json,updated_by,updated_at)
+         VALUES ($1,3,7,$2,'test',$3)
+         ON CONFLICT (tenant_id) DO UPDATE SET revision=7,payload_json=excluded.payload_json`,
+        [tenantId, JSON.stringify({ revision: 7, lastNumbers, unusualCodes: {} }), old],
+      );
+    await notes({ "state:orders": ["ORD_1"], "state:receipts": ["RCP-1"] });
+    const till = (await repository.loadOpenRecords(tenantId))!;
+    expect(till.orders.map((item) => item.id).sort()).toEqual([
+      "ORD-OPEN",
+      "ORD-TODAY",
+      "ORD-VOIDED",
+      "ORD_1",
+    ]);
+    expect(till.bills.map((item) => item.id).sort()).toEqual(["INV-OPEN", "INV-VOIDED"]);
+    expect(till.receipts.map((item) => item.id)).toEqual(["RCP-1"]);
+
     const receipt = await repository.loadRecords(tenantId, [
       { collection: "receipts", id: "RCP-1" },
     ]);

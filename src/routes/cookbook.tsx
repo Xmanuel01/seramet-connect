@@ -33,7 +33,7 @@ function Cookbook() {
 
 function CookbookWorkspace() {
   const { activeTenantId, branchId, branchLabel, hasPermission, isAllBranches } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const cookbook = useCookbook(authoritative && !isAllBranches);
   const canManage =

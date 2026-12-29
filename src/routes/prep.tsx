@@ -47,7 +47,7 @@ function Prep() {
 
 function PrepWorkspace() {
   const { branchId, branchLabel, hasPermission, isAllBranches } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const prep = usePrep(authoritative && !isAllBranches);
   const [notice, setNotice] = useState("");

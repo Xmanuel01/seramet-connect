@@ -1670,7 +1670,11 @@ async function getTransactions(request: Request, env: SerametEnv, repo: Transact
   return json({
     ok: true,
     ...(await answerWithState(request, repo, actor, async () => ({
-      state: await repo.loadState(actor.tenantId),
+      // A screen that needs no history asks for the open records only.
+      state:
+        (params.get("records") === "open"
+          ? await repo.loadOpenRecords?.(actor.tenantId)
+          : undefined) ?? (await repo.loadState(actor.tenantId)),
       revision,
     }))),
   });

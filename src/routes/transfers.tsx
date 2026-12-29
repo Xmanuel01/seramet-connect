@@ -46,7 +46,7 @@ type TransferDetail = {
 
 function Transfers() {
   const { branchLabel } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const operations = useInventoryOperations(authoritative);
   const [showForm, setShowForm] = useState(false);

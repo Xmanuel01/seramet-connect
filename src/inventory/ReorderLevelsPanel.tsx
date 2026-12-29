@@ -6,7 +6,7 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { formatMoney, toMajor } from "@/lib/currency";
 
 export function ReorderLevelsPanel() {
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const operations = useInventoryOperations(authoritative);
   const [showForm, setShowForm] = useState(false);

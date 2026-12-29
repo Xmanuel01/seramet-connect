@@ -23,7 +23,7 @@ export const Route = createFileRoute("/supplier-bills")({
 
 function SupplierBills() {
   const { branchId, branchLabel, currency, moduleAccess } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
   const data = control.data.find((row) => row.branchId === branchId);

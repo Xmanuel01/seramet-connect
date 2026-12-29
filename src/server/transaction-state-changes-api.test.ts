@@ -69,6 +69,8 @@ class Till {
   }
 
   refresh = () => this.send(`transactions?branchId=${branchId}`);
+  /** Point of sale and tables: open and recent records only. */
+  refreshOpen = () => this.send(`transactions?branchId=${branchId}&records=open`);
 
   order = (customer: string, expectedRevision = this.held!.revision) =>
     this.send("transactions/mutate", {
@@ -171,6 +173,52 @@ describe.sequential("sending a till only what changed", () => {
     expect(second.body.changes!.records["state:orders"]).toHaveLength(1);
     expect(till.held!.state.orders).toHaveLength(2);
     await expectSameAsFullLoad(till);
+  });
+
+  it("opens Point of sale without old finished orders, and keeps it up to date", async () => {
+    const till = new Till();
+    await till.refresh();
+    for (const name of ["Finished", "Old but open", "Last"]) await till.order(name);
+    const idOf = (name: string) =>
+      till.held!.state.orders.find((order) => order.customer === name)!.id;
+    const [finished, stillOpen, last] = ["Finished", "Old but open", "Last"].map(idOf);
+    const age = (id: string, status: string) =>
+      db
+        .prepare(
+          `UPDATE authoritative_records SET status=?, business_date='2026-01-05',
+             created_at='2026-01-05T10:00:00.000Z', updated_at='2026-01-05T10:00:00.000Z',
+             payload_json=json_set(payload_json,'$.status',?)
+           WHERE tenant_id=? AND entity_type='state:orders' AND entity_id=?`,
+        )
+        .bind(status, status, tenantId, id)
+        .run();
+    await age(finished!, "PAID");
+    await age(stillOpen!, "HELD");
+    await age(last!, "PAID");
+
+    const pos = new Till();
+    await pos.refreshOpen();
+    const held = () => pos.held!.state.orders.map((order) => order.id).sort();
+    // The last number stays, so the next order is not numbered from 1 again.
+    expect(held()).toEqual([stillOpen, last].sort());
+    const { body } = await pos.order("New");
+    expect(body.changes!.records["state:orders"]).toHaveLength(1);
+    expect(held()).toHaveLength(3);
+    await pos.refreshOpen();
+    expect(held()).toHaveLength(3);
+    // Orders and reports still ask for everything.
+    const orders = new Till();
+    await orders.refresh();
+    expect(orders.held!.state.orders).toHaveLength(4);
+
+    // Without the last numbers on hand it loads everything, as before.
+    await db
+      .prepare("UPDATE tenant_state_read_models SET payload_json='{}' WHERE tenant_id=?")
+      .bind(tenantId)
+      .run();
+    const whole = new Till();
+    await whole.refreshOpen();
+    expect(whole.held!.state.orders).toHaveLength(4);
   });
 
   it("brings another till up to date with everything it missed", async () => {

@@ -42,7 +42,7 @@ function KitchenAnalytics() {
 
 function KitchenAnalyticsWorkspace() {
   const { branchLabel, isAllBranches } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const [periodDays, setPeriodDays] = useState<KitchenAnalyticsPeriod>(7);
   const analytics = useKitchenAnalytics(authoritative && !isAllBranches, periodDays);

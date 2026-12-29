@@ -52,7 +52,7 @@ type DisplayOrder = {
 
 function Procurement() {
   const { branchId, branchLabel, currency } = useAppContext();
-  const { persistenceMode, backendStatus } = useTransactionEngine();
+  const { persistenceMode, backendStatus } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
   const [selectedId, setSelectedId] = useState("");

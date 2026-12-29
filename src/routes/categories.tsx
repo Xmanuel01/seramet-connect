@@ -56,7 +56,7 @@ const columns: EnterpriseColumn<CategoryRow>[] = [
 
 function Categories() {
   const { branchLabel } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
   const [showCreate, setShowCreate] = useState(false);

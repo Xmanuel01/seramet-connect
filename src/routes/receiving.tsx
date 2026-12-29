@@ -38,7 +38,7 @@ type ReceiptLineDraft = {
 
 function Receiving() {
   const { branchId, branchLabel } = useAppContext();
-  const { persistenceMode, backendStatus } = useTransactionEngine();
+  const { persistenceMode, backendStatus } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
   const data = control.data.find((row) => row.branchId === branchId);

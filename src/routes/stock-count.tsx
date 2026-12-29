@@ -78,7 +78,7 @@ type CountDetail = {
 
 function StockCount() {
   const { branchId, branchLabel, isAllBranches } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
   const [sessions, setSessions] = useState<CountSummary[]>([]);

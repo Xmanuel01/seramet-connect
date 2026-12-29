@@ -24,7 +24,7 @@ export const Route = createFileRoute("/inventory")({
 function InventoryOverview() {
   const navigate = useNavigate();
   const { branchLabel, isAllBranches } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
 
