@@ -872,26 +872,25 @@ export function AppShell({
       )}
     >
       {paletteOpen && <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />}
-      {!bare && (
-        <MobileSidePanel
-          open={mobileNavOpen}
-          onOpenChange={setMobileNavOpen}
-          shellRef={shellRef}
-          companyName={companyName}
-          branch={branch}
-          primary={mobileTabItems}
-          pinned={pinnedItems}
-          recent={recentItems}
-          isActive={(item) => isActive(item)}
-          newOrderTo={posItem?.to}
-          onOpenModules={() => setMobileMoreOpen(true)}
-          onOpenSearch={() => setPaletteOpen(true)}
-          onOpenSettings={() => {
-            setMobileNavOpen(false);
-            setMobileSettingsOpen(true);
-          }}
-        />
-      )}
+      {/* Every page has the menu button, POS and Kitchen too, so every page has the panel. */}
+      <MobileSidePanel
+        open={mobileNavOpen}
+        onOpenChange={setMobileNavOpen}
+        shellRef={shellRef}
+        companyName={companyName}
+        branch={branch}
+        primary={mobileTabItems}
+        pinned={pinnedItems}
+        recent={recentItems}
+        isActive={(item) => isActive(item)}
+        newOrderTo={posItem?.to}
+        onOpenModules={() => setMobileMoreOpen(true)}
+        onOpenSearch={() => setPaletteOpen(true)}
+        onOpenSettings={() => {
+          setMobileNavOpen(false);
+          setMobileSettingsOpen(true);
+        }}
+      />
       <Sheet open={aiOpen} onOpenChange={setAiOpen}>
         <SheetContent className="w-full overflow-y-auto border-border bg-card p-0 sm:max-w-[420px]">
           <SheetHeader className="border-b border-border px-4 py-4 text-left">
@@ -1414,35 +1413,31 @@ export function AppShell({
             </button>
           </nav>
         )}
-        {!bare && (
-          <MobileMoreSheet
-            open={mobileMoreOpen}
-            onOpenChange={setMobileMoreOpen}
-            groups={visibleNavGroups}
-            isActive={isActive}
-            subtitle={`${role} · ${branch}`}
-            pinnedKeys={pinnedKeys}
-            onTogglePin={(item) => setPinnedKeys((current) => toggleKey(current, navItemKey(item)))}
-          />
-        )}
-        {!bare && (
-          <MobileSettingsSheet
-            open={mobileSettingsOpen}
-            onOpenChange={setMobileSettingsOpen}
-            userName={operatorName}
-            role={lockedContext?.role ?? role}
-            companyName={companyName}
-            branch={branch}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-            setupTo={setupItem?.to}
-            onChangePassword={() => {
-              setMobileSettingsOpen(false);
-              setChangePasswordOpen(true);
-            }}
-            onSignOut={signOut}
-          />
-        )}
+        <MobileMoreSheet
+          open={mobileMoreOpen}
+          onOpenChange={setMobileMoreOpen}
+          groups={visibleNavGroups}
+          isActive={isActive}
+          subtitle={`${role} · ${branch}`}
+          pinnedKeys={pinnedKeys}
+          onTogglePin={(item) => setPinnedKeys((current) => toggleKey(current, navItemKey(item)))}
+        />
+        <MobileSettingsSheet
+          open={mobileSettingsOpen}
+          onOpenChange={setMobileSettingsOpen}
+          userName={operatorName}
+          role={lockedContext?.role ?? role}
+          companyName={companyName}
+          branch={branch}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          setupTo={setupItem?.to}
+          onChangePassword={() => {
+            setMobileSettingsOpen(false);
+            setChangePasswordOpen(true);
+          }}
+          onSignOut={signOut}
+        />
       </div>
     </div>
   );

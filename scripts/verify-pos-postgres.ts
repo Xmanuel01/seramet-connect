@@ -4,6 +4,7 @@ import { D1AuthoritativeTransactionRepository } from "../src/server/database/aut
 import { hydrateTenantConfiguration } from "../src/server/database/authoritative-configuration";
 import { PostgresD1Database } from "../src/server/database/postgres-database";
 import type { ServerActor } from "../src/lib/seramet-auth";
+import { PosIdentityService } from "../src/server/pos-auth-service";
 import {
   authorizeDelivery,
   deriveBridgeSigningKey,
@@ -526,6 +527,7 @@ async function verifyTransactionClosingRace() {
     );
   }
   console.log("PostgreSQL transaction versus daily-close race: PASS");
+  await verifySimultaneousTillRequests();
 }
 
 async function verifyPrintingReservations(raster = false) {
@@ -849,6 +851,50 @@ async function seed(db: PostgresD1Database) {
       }),
     )
     .run();
+}
+
+/** One till sends many requests at once; stamping its session must not fail any of them. */
+async function verifySimultaneousTillRequests() {
+  const till = new PosIdentityService(firstDb);
+  await till.createEmployee(
+    {
+      ...actor(),
+      authLevel: "FULL",
+      permissions: [
+        ...actor().permissions,
+        "users.manage",
+        "employee.credentials.manage",
+        "orders.view",
+        "reconciliation.view",
+        "settings.hardware.manage",
+      ],
+    },
+    {
+      idempotencyKey: `till-employee-${randomUUID()}`,
+      fullName: "Till employee",
+      jobTitle: "Cashier",
+      email: `till-${tenantId}@test.local`,
+      phone: "0700000009",
+      employeeCode: `TILL-${tenantId.slice(-8)}`,
+      roleId: `role-${tenantId}`,
+      primaryBranchId: branchId,
+      assignedBranchIds: [branchId],
+      pin: "602947",
+      pinConfirmation: "602947",
+      effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+      temporaryPin: false,
+    },
+  );
+  const { token } = await till.loginEmployee(undefined, `TILL-${tenantId.slice(-8)}`, "602947");
+  for (let round = 0; round < 5; round += 1) {
+    const actors = await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        new PosIdentityService(index % 2 ? firstDb : secondDb).authenticatePosSession(token),
+      ),
+    );
+    assert.equal(new Set(actors.map((actor) => actor.id)).size, 1);
+  }
+  console.log("PostgreSQL simultaneous till requests on one session: PASS");
 }
 
 async function count(table: string) {
