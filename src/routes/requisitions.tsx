@@ -46,7 +46,7 @@ function Requisitions() {
 
 function RequisitionWorkspace() {
   const { branchId, branchLabel, isAllBranches, hasPermission } = useAppContext();
-  const { persistenceMode, backendStatus } = useTransactionEngine();
+  const { persistenceMode, backendStatus } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
   const [selectedId, setSelectedId] = useState("");

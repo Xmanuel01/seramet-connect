@@ -114,6 +114,8 @@ export type TransactionRepository = {
     tenantId: string,
     since: number,
   ) => Promise<{ revision: number; keys: RecordKeys; state: TransactionState } | undefined>;
+  /** What the till, tables and stock screens show; undefined when it cannot be told apart. */
+  loadOpenRecords?: (tenantId: string) => Promise<TransactionState | undefined>;
   /** The records an everyday command concerns, or everything for any other. Read-only. */
   loadStateForCommand?: (
     tenantId: string,

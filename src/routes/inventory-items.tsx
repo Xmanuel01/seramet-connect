@@ -89,7 +89,7 @@ function InventoryItems() {
 
 function ItemsList() {
   const { branchLabel, isAllBranches } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
   const [query, setQuery] = useState("");

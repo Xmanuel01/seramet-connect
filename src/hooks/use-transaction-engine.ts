@@ -138,7 +138,11 @@ type StateAnswer = {
   view?: string;
 };
 
-export function useTransactionEngine() {
+/**
+ * `records: "open"` is for screens that show only current work: it loads open and recent records
+ * and the last numbers used, not the restaurant's history. Every other screen loads everything.
+ */
+export function useTransactionEngine({ records = "all" }: { records?: "open" | "all" } = {}) {
   const { activeTenantId, branch, branchId, role, currentUser, isAllBranches } = useAppContext();
   const [state, setState] = useState<TransactionState>(() => createEmptyTransactionState(""));
   const stateRef = useRef(state);
@@ -389,7 +393,7 @@ export function useTransactionEngine() {
         }
         const held = heldFor(requestScope);
         const response = await authenticatedFetch(
-          `/api/seramet/transactions?branchId=${encodeURIComponent(branchId)}${serverScopeRef.current === requestScope ? `&knownRevision=${revisionRef.current}` : ""}`,
+          `/api/seramet/transactions?branchId=${encodeURIComponent(branchId)}${serverScopeRef.current === requestScope ? `&knownRevision=${revisionRef.current}` : ""}${records === "open" ? "&records=open" : ""}`,
           {
             headers: { ...headers, [HOLDS_HEADER]: holdsHeader(held) },
             signal: AbortSignal.timeout(12_000),
@@ -522,6 +526,7 @@ export function useTransactionEngine() {
     refreshFromHub,
     heldFor,
     receiveState,
+    records,
   ]);
 
   const flushOfflineCommands = useCallback(async () => {

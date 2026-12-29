@@ -1294,6 +1294,19 @@ for (const engine of engines) {
           reruns.push(`${action}: ${(error as Error).message}`);
         const after = await trade(20).finally(() => delete commandRecordsCheck.fellBack);
         expect(reruns).toEqual([]);
+        // What a till loads when it opens, against everything.
+        const firstLoad = async (load: () => Promise<TransactionState | undefined>) => {
+          const from = performance.now();
+          const state = await load();
+          return {
+            ms: Math.round(performance.now() - from),
+            mb: Math.round(JSON.stringify(state).length / 10_000) / 100,
+            orders: state!.orders.length,
+          };
+        };
+        const till = await firstLoad(() => repo.loadOpenRecords(tenantId));
+        const whole = await firstLoad(() => repo.loadState(tenantId));
+        expect(till.mb).toBeLessThan(whole.mb / 5);
         const stored = await db
           .prepare(
             "SELECT COUNT(*) AS n FROM authoritative_records WHERE tenant_id = ? AND entity_type = 'state:orders'",
@@ -1304,7 +1317,11 @@ for (const engine of engines) {
         if (out)
           writeFileSync(
             resolve(out, `old-days-${engine.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.json`),
-            JSON.stringify({ oldDays, orders: Number(stored!.n), before, after }, null, 2),
+            JSON.stringify(
+              { oldDays, orders: Number(stored!.n), before, after, firstLoad: { till, whole } },
+              null,
+              2,
+            ),
           );
       },
       1_800_000,

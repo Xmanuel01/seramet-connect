@@ -58,7 +58,7 @@ function Recipes() {
 function RecipesWorkspace() {
   const { branchId, branchLabel, branchRecords, currency, hasPermission, isAllBranches } =
     useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useRecipeControlCentre(authoritative);
   const [selectedRecipeId, setSelectedRecipeId] = useState("");

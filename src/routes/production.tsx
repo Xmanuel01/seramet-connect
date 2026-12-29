@@ -50,7 +50,7 @@ function ProductionWorkspace() {
     hasPermission,
     isAllBranches,
   } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useProductionControlCentre(authoritative);
   const [planOpen, setPlanOpen] = useState(false);

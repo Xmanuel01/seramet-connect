@@ -378,4 +378,10 @@ export const commandRecordsCheck: {
     changes: { keys: RecordKeys; state: TransactionState };
     since: number;
   }) => Promise<void>;
+  /** The open records a till screen loads long after the commit, and the whole state. */
+  verifyOpenRecords?: (input: {
+    action: string;
+    open: TransactionState | undefined;
+    whole: TransactionState;
+  }) => Promise<void>;
 } = {};

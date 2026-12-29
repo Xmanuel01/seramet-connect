@@ -104,6 +104,61 @@ if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
       }
   };
 
+/**
+ * What a till loads must show the same current work as the whole state: every open order and
+ * unsettled bill, what is not billed yet, tables, drawers, stock, and the next numbers.
+ */
+let longOpenChecks = 0;
+if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
+  commandRecordsCheck.verifyOpenRecords = async ({ action, open, whole }) => {
+    if (!open) {
+      differences.push(`${action}: the open records could not be read`);
+      return;
+    }
+    const size = whole.orders.length + whole.auditEvents.length + whole.journalEntries.length;
+    if (size > LONG_HISTORY && longOpenChecks++ % 10) return;
+    const [{ pendingPosOrders }, { nextTransactionRecordId }, { upcomingScheduledOrders }] =
+      await Promise.all([
+        import("@/lib/pos-workflow"),
+        import("@/lib/transaction-engine"),
+        import("@/orders/scheduled-orders"),
+      ]);
+    const shown = (state: TransactionState) => {
+      const orders = state.orders.filter(
+        (order) => !["PAID", "CANCELLED", "REFUNDED"].includes(order.status),
+      );
+      const payments = state.paymentOperations;
+      const rows = (values: readonly unknown[] | undefined) =>
+        (values ?? []).map((value) => JSON.stringify(value)).sort();
+      return {
+        orders: rows(orders),
+        unpaidBills: rows(
+          state.bills.filter((bill) => !["PAID", "VOID", "MERGED", "SPLIT"].includes(bill.status)),
+        ),
+        pending: rows(pendingPosOrders(state.orders, state.bills)),
+        scheduled: [...new Set(state.orders.map((order) => order.branchId ?? ""))]
+          .sort()
+          .flatMap((branchId) => rows(upcomingScheduledOrders(state.orders, branchId))),
+        next: [
+          nextTransactionRecordId("ORD", state.orders),
+          nextTransactionRecordId("INV", state.bills),
+          nextTransactionRecordId("RCP", state.receipts),
+        ],
+        inventory: rows(state.inventory),
+        recipes: rows(state.recipes),
+        drawers: rows(payments?.drawerSessions.filter((drawer) => drawer.status === "OPEN")),
+        cashRequests: rows(payments?.cashRequests?.filter((row) => row.status === "PENDING")),
+        policies: rows(payments?.closingPolicies),
+      };
+    };
+    const [part, all] = [shown(open), shown(whole)];
+    for (const key of Object.keys(all) as Array<keyof typeof all>)
+      if (JSON.stringify(part[key]) !== JSON.stringify(all[key]))
+        differences.push(
+          `${action}: ${key} on a till differ\n  open records: ${JSON.stringify(part[key]).slice(0, 600)}\n  whole state: ${JSON.stringify(all[key]).slice(0, 600)}`,
+        );
+  };
+
 /** A command that read only part of the records must have picked the same ones as from all. */
 if (process.env["SERAMET_SKIP_COMMAND_CHECK"] !== "1")
   commandRecordsCheck.verifyRead = ({ action, read, expected }) => {

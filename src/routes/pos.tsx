@@ -444,7 +444,7 @@ function POS() {
     acknowledgePendingPosCommand,
     completePendingPosCommand,
     executionMode,
-  } = useTransactionEngine();
+  } = useTransactionEngine({ records: "open" });
   const [recoveryMessage, setRecoveryMessage] = useState("");
   const [confirmedCommand, setConfirmedCommand] = useState<string | null>(null);
   const [checkingCommand, setCheckingCommand] = useState(false);

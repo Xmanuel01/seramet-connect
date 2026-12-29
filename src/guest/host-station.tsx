@@ -95,7 +95,7 @@ export function HostStation({ view: pathname }: { view: (typeof views)[number]["
   scopeRef.current = scope;
   const [askReason, reasonDialog] = useReasonPrompt();
   const { command } = useCrmApi();
-  const { state } = useTransactionEngine();
+  const { state } = useTransactionEngine({ records: "open" });
   const dayClosed = (state.paymentOperations?.dayCloses ?? []).some(
     (day) => day.branchId === branchId && day.businessDate === today && day.status === "CLOSED",
   );

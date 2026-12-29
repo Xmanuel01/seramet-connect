@@ -33,7 +33,7 @@ type StockRow = {
 
 export function StockByStorePanel() {
   const { isAllBranches } = useAppContext();
-  const { persistenceMode } = useTransactionEngine();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
   const [rows, setRows] = useState<StockRow[]>([]);
