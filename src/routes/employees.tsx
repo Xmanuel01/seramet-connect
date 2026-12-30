@@ -138,8 +138,8 @@ function Employees() {
   const canManageCredentials = hasPermission(permissions.employeeCredentialsManage);
   const canManage = canManageUsers && canManageCredentials && authenticationLevel === "FULL";
   const missingPermissions = [
-    ...(!canManageUsers ? [permissions.usersManage] : []),
-    ...(!canManageCredentials ? [permissions.employeeCredentialsManage] : []),
+    ...(!canManageUsers ? ["Users & roles"] : []),
+    ...(!canManageCredentials ? ["Reset staff PINs and passwords"] : []),
   ];
 
   const headers = useCallback(() => {
@@ -221,7 +221,9 @@ function Employees() {
           signal: AbortSignal.timeout(15000),
         });
         if (!check.ok)
-          throw new Error("Could not verify the previous creation request; retry when connected");
+          throw new Error(
+            "Couldn't check whether the last one was saved. Try again when you're connected.",
+          );
         const result = (await check.json()) as { found: boolean };
         if (activeScope.current !== scope) return;
         if (result.found) {
@@ -231,13 +233,13 @@ function Employees() {
           setPinVisible(false);
           setEmployeeCreateKey(crypto.randomUUID());
           effectiveFrom.current = new Date().toISOString();
-          flash("The server confirmed the previous employee creation.");
+          flash("The employee was already saved.");
           await load();
           return;
         }
         if (uncertainPayload.current !== payload)
           throw new Error(
-            "The earlier creation is unconfirmed. Restore the original details before retrying; do not create another identity.",
+            "We don't know yet if the first try was saved. Put the same details back and try again, so the person isn't added twice.",
           );
       }
       uncertainPayload.current = payload;
@@ -252,7 +254,8 @@ function Employees() {
       if (!response.ok) {
         if (response.status >= 400 && response.status < 500) uncertainPayload.current = null;
         throw new Error(
-          body.message ?? "Employee creation was not confirmed; safely retry the same request",
+          body.message ??
+            "We couldn't confirm that was saved. Press Create employee again; it won't add them twice.",
         );
       }
       uncertainPayload.current = null;
@@ -523,8 +526,8 @@ function Employees() {
             canManage
               ? "Create a new employee"
               : authenticationLevel !== "FULL"
-                ? "Full account authentication required"
-                : `Missing permissions: ${missingPermissions.join(", ")}`
+                ? "Sign in with your email and password first"
+                : `Your role needs: ${missingPermissions.join(" and ")}`
           }
           onClick={() => setShowForm((value) => !value)}
         >
@@ -543,13 +546,9 @@ function Employees() {
 
       {!canManage && (
         <p role="status" className="mt-4 rounded-md border border-border bg-card px-4 py-3 text-sm">
-          Add Employee requires <strong>Manage Users</strong> and{" "}
-          <strong>Manage Employee Credentials</strong> permissions. Your current role is missing:{" "}
-          <strong>{missingPermissions.join(", ")}</strong>. Ask an account owner to grant the
-          permissions through role settings, or sign in with an authorized account. The button is
-          disabled to protect employee identity and PIN administration.
-          {authenticationLevel !== "FULL" &&
-            " Full account authentication is also required; a terminal PIN session cannot administer credentials."}
+          {missingPermissions.length > 0
+            ? `Your role can't add or edit employees. Ask the account owner to turn on ${missingPermissions.join(" and ")} for you.`
+            : "Sign in with your email and password to add or edit employees. A PIN sign-in can't do this."}
         </p>
       )}
       {showForm && canManage && activeScope.current === scope ? (

@@ -1,14 +1,14 @@
 import { plainStatus } from "@/lib/plain-status";
 import { createFileRoute } from "@tanstack/react-router";
-import { Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable } from "@/components/app/Tabs";
-import { formatDateTime, formatMoney } from "@/lib/currency";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { RecordFacts, RecordLines, RecordList } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
+import { formatDateTime, formatMoney, formatTime } from "@/lib/currency";
 import { OrdersWorkspaceTabs } from "@/components/app/OrdersWorkspaceTabs";
 import { OrderListFilters } from "@/components/app/OrderListFilters";
-import { initialOrderFilters, matchesOrderFilters, orderQuantity } from "@/lib/order-list-filters";
+import { initialOrderFilters, matchesOrderFilters } from "@/lib/order-list-filters";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -38,7 +38,11 @@ function OnlineOrders() {
   const today = businessDateForTimestamp(new Date(), branchTimeZone, cutoff);
   const [filters, setFilters] = useState(() => initialOrderFilters(today));
   const [refreshing, setRefreshing] = useState(false);
-  useEffect(() => setFilters(initialOrderFilters(today)), [branchId, today]);
+  const [openId, setOpenId] = useState("");
+  useEffect(() => {
+    setFilters(initialOrderFilters(today));
+    setOpenId("");
+  }, [branchId, today]);
   const [syncNotice, setSyncNotice] = useState("");
   const repository = getConfigurationRepository();
   const channels = repository.listOrderChannels(activeTenantId, true);
@@ -61,11 +65,11 @@ function OnlineOrders() {
         : payments.length
           ? Array.from(new Set(payments.map((payment) => plainStatus(payment.method)))).join(" + ")
           : channel.isExternallyPaid
-            ? "Provider receivable pending"
+            ? "Waiting for the app to pay"
             : "Pending";
       const account =
         receivable?.receivableAccount ??
-        (channel.isExternallyPaid ? "Marketplace Receivables" : "Direct customer");
+        (channel.isExternallyPaid ? "Owed by delivery apps" : "Paid by the customer");
       return {
         ...order,
         partner,
@@ -82,6 +86,17 @@ function OnlineOrders() {
     .filter((order) => !["CANCELLED", "REFUNDED"].includes(order.status))
     .reduce((sum, order) => sum + order.total, 0);
 
+  const oneDay = filters.from !== "" && filters.from === filters.to;
+  const timeOf = (order: (typeof rows)[number]) =>
+    oneDay
+      ? formatTime(
+          order.createdAt,
+          { hour: "2-digit", minute: "2-digit" },
+          undefined,
+          branchTimeZone,
+        )
+      : formatDateTime(order.createdAt, undefined, undefined, branchTimeZone);
+
   return (
     <AppShell
       title="Orders"
@@ -93,9 +108,9 @@ function OnlineOrders() {
             setSyncNotice("");
             try {
               const result = await syncFromBackend();
-              setSyncNotice(result ? "Order records refreshed." : "Refresh not confirmed.");
+              setSyncNotice(result ? "Orders are up to date." : "Couldn't refresh. Try again.");
             } catch {
-              setSyncNotice("Refresh failed. Check connectivity and try again.");
+              setSyncNotice("Couldn't refresh. Check your connection and try again.");
             } finally {
               setRefreshing(false);
             }
@@ -106,116 +121,91 @@ function OnlineOrders() {
       }
     >
       <OrdersWorkspaceTabs active="online" />
-      {syncNotice && (
-        <div className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[13px] font-medium">
-          {syncNotice}
-        </div>
-      )}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Online orders" value={rows.length} />
-        <Metric label="Pending action" value={pending} invert />
-        <Metric label="Channel value" value={value} money />
-        <Metric
-          label="Partner orders"
-          value={rows.filter((row) => row.channelType === "MARKETPLACE").length}
-        />
-      </div>
-      <Panel className="mt-4">
-        <PanelHead
-          title={`Online orders · ${rows.length}`}
-          right={<Wifi className="h-4 w-4 text-primary" />}
-        />
-        <div className="border-b border-border px-4 py-3">
-          <OrderListFilters
-            filters={filters}
-            onChange={setFilters}
-            orders={onlineOrders}
-            today={today}
-          />
-        </div>
-        <div className="hidden md:block">
-          <DataTable
-            cols={[
-              "#",
-              "Order",
-              "Date / time",
-              "Customer",
-              "Partner",
-              { l: "Qty", r: true },
-              { l: "Order total", r: true },
-              "Settlement",
-              "Account",
-              "Status",
-            ]}
+      <div className="grid gap-3">
+        {syncNotice && (
+          <p
+            role="status"
+            className="rounded-md border border-border bg-card px-3 py-2 text-[13px]"
           >
-            {rows.map((order, index) => (
-              <tr key={order.id} className="hover:bg-secondary/50">
-                <TD className="num text-muted-foreground">{index + 1}</TD>
-                <TD className="num font-semibold">{order.id}</TD>
-                <TD className="num text-muted-foreground">
-                  {formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)}
-                </TD>
-                <TD>{order.customer}</TD>
-                <TD>{order.partner}</TD>
-                <TD className="num text-right">{orderQuantity(order)}</TD>
-                <TD className="num text-right font-semibold">{formatMoney(order.total)}</TD>
-                <TD>
-                  <Status>{order.settlement}</Status>
-                </TD>
-                <TD className="text-muted-foreground">{order.account}</TD>
-                <TD>
-                  <Status>{order.status.replaceAll("_", " ")}</Status>
-                </TD>
-              </tr>
-            ))}
-            {rows.length === 0 && (
-              <tr>
-                <TD className="text-muted-foreground" colSpan={10}>
-                  No online orders match the selected filters.
-                </TD>
-              </tr>
-            )}
-          </DataTable>
-        </div>
-        <div className="divide-y divide-border md:hidden">
-          {rows.map((order) => (
-            <div key={order.id} className="p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="num truncate text-[13px] font-semibold">{order.id}</div>
-                  <div className="mt-1 truncate text-[11px] text-muted-foreground">
-                    {order.partner} · {order.customer}
-                  </div>
-                </div>
-                <Status>{order.status.replaceAll("_", " ")}</Status>
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-                <OrderDetail label="Order total" value={formatMoney(order.total)} />
-                <OrderDetail
-                  label="Received"
-                  value={formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)}
-                />
-                <OrderDetail label="Settlement" value={order.settlement} />
-                <OrderDetail label="Account" value={order.account} />
-              </div>
-            </div>
-          ))}
-          {!rows.length && (
-            <div className="p-8 text-center text-[12px] text-muted-foreground">
-              No online orders match the selected filters.
+            {syncNotice}
+          </p>
+        )}
+        <TotalsStrip
+          items={[
+            { label: "Online orders", value: rows.length },
+            { label: "Not finished", value: pending, warn: pending > 0 },
+            { label: "Value", value: formatMoney(value) },
+          ]}
+        />
+        <OrderListFilters
+          filters={filters}
+          onChange={(next) => {
+            setFilters(next);
+            setOpenId("");
+          }}
+          orders={onlineOrders}
+          today={today}
+        />
+        <RecordList
+          label="Online orders"
+          one="order"
+          rows={rows}
+          name={(order) => order.id}
+          openId={openId}
+          onOpen={setOpenId}
+          columns={[
+            { label: "Customer", cell: (order) => order.customer, className: "font-medium" },
+            { label: "App", cell: (order) => order.partner, className: "text-muted-foreground" },
+            { label: "Time", cell: timeOf, className: "num text-muted-foreground" },
+            {
+              label: "Status",
+              cell: (order) => (
+                <>
+                  <Status>{order.status}</Status>
+                  <div className="mt-1 text-[12px] text-muted-foreground">{order.settlement}</div>
+                </>
+              ),
+            },
+            { label: "Total", cell: (order) => formatMoney(order.total), right: true },
+          ]}
+          phone={(order) => ({
+            title: order.customer || order.id,
+            sub: `${order.id} · ${timeOf(order)} · ${order.partner}`,
+            amount: formatMoney(order.total),
+            status: <Status>{order.status}</Status>,
+          })}
+          heading={(order) => ({
+            title: order.customer || order.id,
+            description: `${order.id} · ${order.partner} · ${timeOf(order)}`,
+          })}
+          actions={() => null}
+          details={(order) => (
+            <div className="space-y-3 text-[13px]">
+              <Status>{order.status}</Status>
+              <RecordLines
+                lines={order.lines.map((line) => ({
+                  id: line.id,
+                  name: line.name,
+                  quantity: line.quantity,
+                  amount: formatMoney(line.quantity * line.unitPrice),
+                  note: line.itemNote,
+                }))}
+                total={formatMoney(order.total)}
+              />
+              <RecordFacts
+                facts={[
+                  ["Payment", order.settlement],
+                  ["Account", order.account],
+                  ["Added by", order.cashier],
+                ]}
+              />
             </div>
           )}
-        </div>
-      </Panel>
+          emptyText={
+            onlineOrders.length ? "No online orders match this view." : "No online orders yet."
+          }
+        />
+      </div>
     </AppShell>
-  );
-}
-
-function OrderDetail({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0 rounded-md border border-border bg-secondary/40 px-2.5 py-2">
-      <div className="text-[10px] text-muted-foreground">{label}</div>
-      <div className="mt-0.5 truncate font-semibold">{value}</div>
-    </div>
   );
 }

@@ -115,11 +115,11 @@ export function useProductionControlCentre(enabled: boolean) {
           };
           if (!response.ok) {
             throw new Error(
-              payload.message ?? payload.error ?? `Production query failed (${response.status})`,
+              payload.message ?? payload.error ?? "Production didn't load. Press Refresh.",
             );
           }
           if (payload.branchId !== selectedBranchId || !payload.production)
-            throw new Error("Production response does not match the selected branch");
+            throw new Error("Production for this branch didn't load. Press Refresh.");
           return payload;
         }),
       );
@@ -127,7 +127,7 @@ export function useProductionControlCentre(enabled: boolean) {
       setStatus("ready");
     } catch (cause) {
       setData([]);
-      setError(cause instanceof Error ? cause.message : "Production query failed");
+      setError(cause instanceof Error ? cause.message : "Production didn't load. Press Refresh.");
       setStatus("error");
     }
   }, [branchKey, enabled, headers]);

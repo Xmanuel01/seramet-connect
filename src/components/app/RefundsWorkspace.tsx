@@ -1,8 +1,9 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useBusinessToday } from "@/hooks/use-business-today";
 import { useRef, useState } from "react";
-import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable } from "@/components/app/Tabs";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordDayFilter, RecordFacts, RecordList } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -13,7 +14,6 @@ import {
 import { formatDateTime, formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatFilterDate } from "@/lib/date-filters";
 import { recordBusinessDate } from "@/lib/pos-workflow";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { permissions } from "@/platform/permissions";
@@ -21,6 +21,15 @@ import { majorFromMinor, parseMajorAmount } from "@/payments/money";
 import { refundableReceiptMinor } from "@/payments/refund-eligibility";
 import { UserFacingError, reportError } from "@/lib/user-facing-error";
 import { humanize } from "@/finance/finance-labels";
+
+const refundViews = [
+  { key: "All", label: "All" },
+  { key: "Requested", label: "To approve" },
+  { key: "Approved", label: "To pay back" },
+  { key: "Completed", label: "Paid back" },
+  { key: "Rejected", label: "Rejected" },
+] as const;
+type RefundView = (typeof refundViews)[number]["key"];
 
 /** Request refunds against paid receipts, and approve or reject them. */
 export function RefundsWorkspace() {
@@ -65,7 +74,7 @@ export function RefundsWorkspace() {
   } | null>(null);
   const [draft, setDraft] = useState({ receiptId: "", method: "", amount: "", reason: "" });
   const [payoutReference, setPayoutReference] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState<RefundView>("All");
   const [periodDate, setPeriodDate] = useState("");
   const [search, setSearch] = useState("");
   const businessToday = useBusinessToday(
@@ -83,12 +92,12 @@ export function RefundsWorkspace() {
       branchCutoffMinutes(source),
     );
   };
-  const rows = state.refunds
-    .filter(
-      (row) =>
-        (!row.tenantId || row.tenantId === activeTenantId) &&
-        matchesBranch(row.branchId ?? row.branch),
-    )
+  const all = state.refunds.filter(
+    (row) =>
+      (!row.tenantId || row.tenantId === activeTenantId) &&
+      matchesBranch(row.branchId ?? row.branch),
+  );
+  const rows = all
     .filter((row) => statusFilter === "All" || humanize(row.status) === statusFilter)
     .filter((row) => !periodDate || refundDate(row) === periodDate)
     .filter((row) =>
@@ -97,7 +106,6 @@ export function RefundsWorkspace() {
       ),
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const selected = rows.find((row) => row.id === selectedId);
   const mayApprove = (row: (typeof rows)[number] | undefined) =>
     canApprove &&
     row?.status === "REQUESTED" &&
@@ -235,56 +243,87 @@ export function RefundsWorkspace() {
       setBusy(false);
     }
   };
-  const beginApproval = () => {
-    if (!selected || !mayApprove(selected)) return;
+  const begin = (kind: "approve" | "reject" | "payout", row: (typeof rows)[number]) => {
     setError("");
-    setOperation({
-      kind: "approve",
-      scope,
-      refundId: selected.id,
-      requestKey: crypto.randomUUID(),
-    });
+    if (kind === "reject") setDraft({ ...draft, reason: "" });
+    if (kind === "payout") setPayoutReference("");
+    setOperation({ kind, scope, refundId: row.id, requestKey: crypto.randomUUID() });
   };
+  const actionsFor = (row: (typeof rows)[number]) => {
+    if (!canApprove || !["REQUESTED", "APPROVED"].includes(row.status)) return null;
+    if (row.status === "APPROVED")
+      return (
+        <Btn variant="primary" onClick={() => begin("payout", row)}>
+          Pay the customer back
+        </Btn>
+      );
+    return (
+      <div className="grid gap-2">
+        <Btn variant="primary" disabled={!mayApprove(row)} onClick={() => begin("approve", row)}>
+          Approve
+        </Btn>
+        {!mayApprove(row) && (
+          <p className="text-[12px] text-warning">
+            {row.requestedById
+              ? "You asked for this refund, so someone else must approve it."
+              : "This refund doesn't say who asked for it. Reject it and ask again."}
+          </p>
+        )}
+        <Btn variant="danger" onClick={() => begin("reject", row)}>
+          Reject
+        </Btn>
+      </div>
+    );
+  };
+  const waiting = all.filter((row) => row.status === "REQUESTED").length;
+  const unpaid = all.filter((row) => row.status === "APPROVED").length;
   return (
-    <div className="space-y-4 p-4">
-      <div className="flex flex-wrap justify-end gap-2">
-        <Btn disabled={!mayApprove(selected)} onClick={beginApproval}>
-          Approve selected
-        </Btn>
-        <Btn
-          disabled={!canApprove || selected?.status !== "REQUESTED"}
-          onClick={() => {
-            if (!selected) return;
-            setError("");
-            setDraft({ ...draft, reason: "" });
-            setOperation({
-              kind: "reject",
-              scope,
-              refundId: selected.id,
-              requestKey: crypto.randomUUID(),
-            });
+    <div className="grid gap-3">
+      <TotalsStrip
+        items={[
+          { label: "To approve", value: waiting, warn: waiting > 0 },
+          { label: "To pay back", value: unpaid, warn: unpaid > 0 },
+          {
+            label: "Paid back",
+            value: formatMoney(
+              all
+                .filter((row) => row.status === "COMPLETED")
+                .reduce((sum, row) => sum + row.amount, 0),
+            ),
+          },
+        ]}
+      />
+      {notice && (
+        <p role="status" className="rounded-md border border-border bg-card p-3 text-sm">
+          {notice}
+        </p>
+      )}
+      <RecordDayFilter
+        label="refunds"
+        placeholder="Refund, receipt, invoice or employee"
+        search={search}
+        onSearch={setSearch}
+        date={periodDate}
+        today={businessToday}
+        opensOnAll
+        onDate={(date) => {
+          setPeriodDate(date ?? "");
+          setSelectedId("");
+        }}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ViewChips
+          label="Which refunds"
+          views={refundViews}
+          value={statusFilter}
+          onChange={(next) => {
+            setStatusFilter(next);
+            setSelectedId("");
           }}
-        >
-          Reject selected
-        </Btn>
+        />
         <Btn
-          disabled={!canApprove || selected?.status !== "APPROVED"}
-          onClick={() => {
-            if (!selected) return;
-            setError("");
-            setPayoutReference("");
-            setOperation({
-              kind: "payout",
-              scope,
-              refundId: selected.id,
-              requestKey: crypto.randomUUID(),
-            });
-          }}
-        >
-          Pay out selected
-        </Btn>
-        <Btn
-          variant="danger"
+          variant="primary"
+          className="max-sm:w-full"
           disabled={!canRequest}
           onClick={() => {
             setDraft({ receiptId: "", method: "", amount: "", reason: "" });
@@ -295,159 +334,62 @@ export function RefundsWorkspace() {
           Request refund
         </Btn>
       </div>
-      {notice && (
-        <p role="status" className="rounded-md border border-border bg-card p-3 text-sm">
-          {notice}
-        </p>
-      )}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Requests" value={rows.length} />
-        <Metric
-          label="Amount requested"
-          value={rows.reduce((sum, row) => sum + row.amount, 0)}
-          money
-        />
-        <Metric
-          label="Awaiting approval"
-          value={rows.filter((row) => row.status === "REQUESTED").length}
-        />
-        <Metric
-          label="Approved, not paid out"
-          value={rows.filter((row) => row.status === "APPROVED").length}
-        />
-      </div>
-      <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_340px]">
-        <Panel>
-          <PanelHead title="Refund requests" />
-          <div className="space-y-2 border-b border-border p-3">
-            <input
-              type="search"
-              aria-label="Search refunds"
-              placeholder="Refund, receipt, invoice or employee"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="h-9 w-full rounded-md border border-border bg-card px-3 text-sm"
-            />
-            <Chips
-              items={[
-                {
-                  label: "Status",
-                  value: statusFilter,
-                  options: ["All", "Requested", "Approved", "Rejected", "Completed"],
-                  selectedOption: statusFilter,
-                  onOptionChange: setStatusFilter,
-                  onClear: () => setStatusFilter("All"),
-                },
-                {
-                  label: "Period",
-                  value: formatFilterDate(periodDate),
-                  dateValue: periodDate,
-                  onDateChange: setPeriodDate,
-                  onClear: () => setPeriodDate(""),
-                },
+      <RecordList
+        label="Refunds"
+        one="refund"
+        rows={rows}
+        name={(row) => row.id}
+        openId={selectedId}
+        onOpen={setSelectedId}
+        columns={[
+          { label: "Reason", cell: (row) => row.reason, className: "font-medium" },
+          {
+            label: "Paid by",
+            cell: (row) => methodLabel(row.method),
+            className: "text-muted-foreground",
+          },
+          {
+            label: "Asked",
+            cell: (row) => stamp(row.createdAt, row),
+            className: "num text-muted-foreground",
+          },
+          { label: "Status", cell: (row) => <Status>{humanize(row.status)}</Status> },
+          { label: "Amount", cell: (row) => formatMoney(row.amount), right: true },
+        ]}
+        phone={(row) => ({
+          title: row.reason || row.id,
+          sub: `${row.id} · ${stamp(row.createdAt, row)} · ${methodLabel(row.method)}`,
+          amount: formatMoney(row.amount),
+          status: <Status>{humanize(row.status)}</Status>,
+        })}
+        heading={(row) => ({
+          title: formatMoney(row.amount),
+          description: `${row.id} · ${methodLabel(row.method)}`,
+        })}
+        actions={actionsFor}
+        details={(row) => (
+          <div className="space-y-3 text-[13px]">
+            <Status>{humanize(row.status)}</Status>
+            <p className="[overflow-wrap:anywhere]">{row.reason}</p>
+            <RecordFacts
+              facts={[
+                ["Asked by", row.requestedBy],
+                ["Asked at", stamp(row.createdAt, row)],
+                ["Approved by", row.approvedBy],
+                ["Approved at", row.approvedAt ? stamp(row.approvedAt, row) : undefined],
+                ["Rejected by", row.rejectionReason ? row.rejectedBy : undefined],
+                ["Why it was rejected", row.rejectionReason],
+                ["Receipt", row.receiptId ?? "Not recorded"],
+                ["Invoice", row.invoiceId],
+                ["Business day", refundDate(row)],
               ]}
-              onClear={() => {
-                // Clear all goes back to today; older days show only when picked.
-                setStatusFilter("All");
-                setPeriodDate(businessToday);
-                setSearch("");
-              }}
             />
           </div>
-          <DataTable
-            cols={[
-              "Refund",
-              "Receipt",
-              "Invoice",
-              "Requested at",
-              "Method",
-              { l: "Amount", r: true },
-              "Status",
-            ]}
-          >
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <TD>
-                  <button
-                    type="button"
-                    className="font-semibold underline underline-offset-2"
-                    aria-pressed={selectedId === row.id}
-                    onClick={() => setSelectedId(row.id)}
-                  >
-                    {row.id}
-                  </button>
-                </TD>
-                <TD>{row.receiptId ?? "Not recorded"}</TD>
-                <TD>{row.invoiceId}</TD>
-                <TD>{stamp(row.createdAt, row)}</TD>
-                <TD>{methodLabel(row.method)}</TD>
-                <TD className="text-right">{formatMoney(row.amount)}</TD>
-                <TD>
-                  <Status>{humanize(row.status)}</Status>
-                </TD>
-              </tr>
-            ))}
-            {!rows.length && (
-              <tr>
-                <TD colSpan={7}>No refund requests match these filters.</TD>
-              </tr>
-            )}
-          </DataTable>
-        </Panel>
-        <Panel>
-          <PanelHead
-            title={selected?.id ?? "Refund detail"}
-            sub={
-              selected
-                ? `${selected.receiptId ?? "No receipt"} - ${formatMoney(selected.amount)}`
-                : "No refund selected"
-            }
-          />
-          {selected && (
-            <dl className="space-y-3 p-4 text-sm">
-              <div>
-                <dt>Reason</dt>
-                <dd>{selected.reason}</dd>
-              </div>
-              <div>
-                <dt>Requested by</dt>
-                <dd>{selected.requestedBy}</dd>
-              </div>
-              <div>
-                <dt>Business date</dt>
-                <dd>{refundDate(selected)}</dd>
-              </div>
-              <div>
-                <dt>Approval</dt>
-                <dd>{selected.approvedBy ?? "Not approved"}</dd>
-                {selected.approvedAt && <dd>{stamp(selected.approvedAt, selected)}</dd>}
-                {selected.status === "REQUESTED" && canApprove && !mayApprove(selected) && (
-                  <dd className="text-warning">
-                    A different verified employee must approve this refund.
-                  </dd>
-                )}
-                {selected.status === "APPROVED" && (
-                  <dd className="text-warning">Approved · payout not confirmed</dd>
-                )}
-              </div>
-              {selected.rejectionReason && (
-                <div>
-                  <dt>Rejection reason</dt>
-                  <dd>
-                    {selected.rejectionReason} - {selected.rejectedBy}
-                  </dd>
-                </div>
-              )}
-              <div>
-                <dt>Status</dt>
-                <dd>
-                  <Status>{humanize(selected.status)}</Status>
-                </dd>
-              </div>
-            </dl>
-          )}
-        </Panel>
-      </div>
+        )}
+        emptyText={all.length ? "No refunds match this view." : "No refunds yet."}
+        notice={notice}
+        sheetHidden={Boolean(operation)}
+      />
       <Dialog
         open={!!operation && operation.scope === scope}
         onOpenChange={(open) => {
@@ -471,7 +413,7 @@ export function RefundsWorkspace() {
                   ? "Hand the guest the cash. It comes out of the open cash drawer and is counted at close."
                   : "Send the money back first, then enter the reversal reference you got."
                 : operation?.kind !== "request"
-                  ? "Approving records who authorised the refund. Paying the customer is a separate step."
+                  ? "This records your decision. Paying the customer back is a separate step."
                   : "Choose the receipt, how it was paid, the amount and the reason."}
             </DialogDescription>
           </DialogHeader>
@@ -529,7 +471,7 @@ export function RefundsWorkspace() {
                 </p>
                 {receipt && draft.method && remaining === 0 && (
                   <p className="text-xs text-muted-foreground">
-                    No confirmed, unreserved collection is available for this receipt and method.
+                    There is nothing left to refund on this receipt for this way of paying.
                   </p>
                 )}
                 <label className="grid gap-1 text-sm">

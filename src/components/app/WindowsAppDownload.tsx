@@ -79,15 +79,16 @@ export function WindowsAppDownload({ collapsed }: { collapsed: boolean }) {
         </p>
         <section aria-label="Download" className="space-y-2">
           <h3 className="text-sm font-semibold">1. Install the app on the branch's main PC</h3>
-          <p className="text-sm text-muted-foreground">
-            Needs 64-bit Windows 10 or 11 and an administrator. Open the download and it installs by
-            itself, then opens Seramet in its own window. Windows will warn that it doesn't
-            recognise the app, because it isn't signed yet: choose More info, then Run anyway.
-          </p>
-          <p className="text-sm text-muted-foreground">
-            The first time, it asks whether to pin it to the taskbar. After that, open Seramet from
-            the taskbar, desktop or Start menu. Sign in once in the app; it does not share the
-            browser's sign-in.
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+            <li>Download it and open the file. It installs by itself.</li>
+            <li>
+              Windows will warn that it doesn't recognise the app, because it isn't signed yet.
+              Choose More info, then Run anyway.
+            </li>
+            <li>Sign in once inside the app, even if you're signed in here.</li>
+          </ol>
+          <p className="text-xs text-muted-foreground">
+            Needs Windows 10 or 11 (64-bit) and an administrator.
           </p>
           <a
             href={windowsRuntimeDownloadPath}

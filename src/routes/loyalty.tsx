@@ -1,14 +1,24 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { Plus, RefreshCw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { PosCustomerPicker } from "@/components/app/PosCustomerPicker";
-import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { buttonClass } from "@/components/app/button-class";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { CrmEmpty, CrmError, CrmLoading, readableStatus } from "@/crm/crm-ui";
 import { crmErrorMessage, crmFieldClass, useCrmScreenQuery } from "@/crm/use-crm-screen";
 import { useCrmApi } from "@/crm/use-crm";
 import type { PosCustomerIdentity } from "@/crm/pos-customer-link";
 import { useAppContext } from "@/lib/app-context";
-import { parseMajorAmount } from "@/payments/money";
+import { activeLocale } from "@/lib/currency";
+import { formatMinor, parseMajorAmount } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
 
 export const Route = createFileRoute("/loyalty")({
@@ -39,6 +49,21 @@ type ProgramsResponse = { ok: boolean; programs: Program[] };
 type TiersResponse = { ok: boolean; tiers: Tier[] };
 type RewardsResponse = { ok: boolean; rewards: Reward[] };
 type LoyaltyForm = "none" | "program" | "tier" | "reward" | "enrol" | "adjust";
+const formTitles: Record<Exclude<LoyaltyForm, "none">, string> = {
+  program: "New loyalty program",
+  tier: "New level",
+  reward: "New reward",
+  enrol: "Add a member",
+  adjust: "Change a member's points",
+};
+/** The short code is only for reports, so the name supplies it. */
+const codeFrom = (name: string) =>
+  name
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 40);
 
 function Loyalty() {
   const { activeTenantId, branchId, branchLabel, hasPermission, platformState } = useAppContext();
@@ -73,6 +98,13 @@ function Loyalty() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const activeProgram = selectedProgram || programs.data?.programs[0]?.id || "";
+  /** Null means the server withholds the figure from this role. */
+  const sumOf = (key: "members" | "outstanding_points") => {
+    const rows = programs.data?.programs ?? [];
+    return rows.some((row) => row[key] === null)
+      ? "Hidden"
+      : rows.reduce((sum, row) => sum + (row[key] ?? 0), 0);
+  };
   const refresh = () => {
     programs.refresh();
     tiers.refresh();
@@ -81,6 +113,10 @@ function Loyalty() {
 
   function switchForm(next: LoyaltyForm) {
     setForm(next);
+    setCode("");
+    setName("");
+    setCost(next === "tier" ? 1 : 100);
+    setPoints(next === "reward" ? 100 : 0);
     setError("");
     setNotice("");
     setOperationKey(crypto.randomUUID());
@@ -92,10 +128,13 @@ function Loyalty() {
     setBusy(true);
     setError("");
     setNotice("");
+    // A name with no Latin letters or digits still needs a code.
+    const codeValue =
+      code.trim() || codeFrom(name) || crypto.randomUUID().slice(0, 8).toUpperCase();
     try {
       if (form === "program" && canManage) {
         await command("/api/seramet/crm/loyalty/programs", {
-          code: code.trim(),
+          code: codeValue,
           name: name.trim(),
           scopeType: "BRANCH",
           branchId,
@@ -113,7 +152,7 @@ function Loyalty() {
         if (!activeProgram) throw new Error("Choose a program first.");
         await command("/api/seramet/crm/loyalty/tiers", {
           programId: activeProgram,
-          code: code.trim(),
+          code: codeValue,
           name: name.trim(),
           rank: Math.max(0, Math.floor(cost)),
           qualificationType: "POINTS_EARNED",
@@ -124,7 +163,7 @@ function Loyalty() {
         if (!activeProgram) throw new Error("Choose a program first.");
         await command("/api/seramet/crm/loyalty/rewards", {
           programId: activeProgram,
-          code: code.trim(),
+          code: codeValue,
           name: name.trim(),
           rewardType: "FIXED_DISCOUNT",
           pointsCost: Math.max(1, Math.floor(points)),
@@ -139,7 +178,7 @@ function Loyalty() {
         });
       } else if (form === "adjust" && canAdjust) {
         if (!activeProgram || !customer || !points || reason.trim().length < 4) {
-          throw new Error("Choose a program, customer, nonzero points and a recorded reason.");
+          throw new Error("Choose a customer, the points to add or take away, and a reason.");
         }
         await command("/api/seramet/crm/loyalty/adjust", {
           programId: activeProgram,
@@ -150,7 +189,7 @@ function Loyalty() {
           idempotencyKey: operationKey,
         });
       } else {
-        throw new Error("Your role does not permit this action.");
+        throw new Error("Your role can't do this. Ask the account owner for access.");
       }
       setNotice("Saved.");
       setForm("none");
@@ -167,25 +206,54 @@ function Loyalty() {
   }
 
   return (
-    <AppShell title="Loyalty" subtitle={branchLabel}>
+    <AppShell
+      title="Loyalty"
+      subtitle={branchLabel}
+      actions={
+        canView && (
+          <>
+            {canManage && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className={buttonClass("primary")}>
+                    <Plus className="h-4 w-4" aria-hidden /> Create
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => switchForm("program")}>
+                    Program
+                  </DropdownMenuItem>
+                  {/* These belong to a program, so the first program comes first. */}
+                  {(["enrol", "reward", "tier"] as const).map((key) => (
+                    <DropdownMenuItem
+                      key={key}
+                      disabled={!programs.data?.programs.length}
+                      onSelect={() => switchForm(key)}
+                    >
+                      {{ enrol: "Member", reward: "Reward", tier: "Level" }[key]}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {canAdjust && (
+              <Btn disabled={!programs.data?.programs.length} onClick={() => switchForm("adjust")}>
+                Change points
+              </Btn>
+            )}
+            <Btn onClick={refresh} title="Refresh" aria-label="Refresh">
+              <RefreshCw className="h-4 w-4" />
+            </Btn>
+          </>
+        )
+      }
+    >
       {!canView ? (
         <Panel className="p-5">
           <CrmEmpty title="Access restricted" body="You can't view loyalty." />
         </Panel>
       ) : (
         <>
-          <div className="mb-4 flex flex-wrap gap-2">
-            <Btn onClick={refresh}>Refresh</Btn>
-            {canManage && (
-              <>
-                <Btn onClick={() => switchForm("program")}>Create program</Btn>
-                <Btn onClick={() => switchForm("tier")}>Create tier</Btn>
-                <Btn onClick={() => switchForm("reward")}>Create reward</Btn>
-                <Btn onClick={() => switchForm("enrol")}>Enrol customer</Btn>
-              </>
-            )}
-            {canAdjust && <Btn onClick={() => switchForm("adjust")}>Adjust points</Btn>}
-          </div>
           {notice && (
             <p role="status" className="mb-3 text-[12px] text-success">
               {notice}
@@ -198,7 +266,7 @@ function Loyalty() {
           )}
           {form !== "none" && (
             <Panel className="mb-4">
-              <PanelHead title={readableStatus(form)} sub="Changes are saved straight away." />
+              <PanelHead title={formTitles[form]} />
               <form onSubmit={submit} className="grid gap-3 p-4 md:grid-cols-2">
                 {!["program"].includes(form) && (
                   <label className="grid gap-1 text-[12px]">
@@ -220,16 +288,6 @@ function Loyalty() {
                 {["program", "tier", "reward"].includes(form) && (
                   <>
                     <label className="grid gap-1 text-[12px]">
-                      Code
-                      <input
-                        required
-                        maxLength={40}
-                        className={crmFieldClass}
-                        value={code}
-                        onChange={(event) => setCode(event.target.value)}
-                      />
-                    </label>
-                    <label className="grid gap-1 text-[12px]">
                       Name
                       <input
                         required
@@ -239,11 +297,21 @@ function Loyalty() {
                         onChange={(event) => setName(event.target.value)}
                       />
                     </label>
+                    <label className="grid gap-1 text-[12px]">
+                      Short code (optional)
+                      <input
+                        maxLength={40}
+                        className={crmFieldClass}
+                        value={code}
+                        placeholder={codeFrom(name)}
+                        onChange={(event) => setCode(event.target.value)}
+                      />
+                    </label>
                   </>
                 )}
                 {form === "program" && (
                   <label className="grid gap-1 text-[12px]">
-                    Spend per point ({currency})
+                    Amount spent to earn 1 point ({currency})
                     <input
                       type="number"
                       min={0.01}
@@ -258,7 +326,7 @@ function Loyalty() {
                 {form === "tier" && (
                   <>
                     <label className="grid gap-1 text-[12px]">
-                      Tier rank
+                      Order (1 is the first level)
                       <input
                         type="number"
                         min={0}
@@ -270,7 +338,7 @@ function Loyalty() {
                       />
                     </label>
                     <label className="grid gap-1 text-[12px]">
-                      Minimum earned points
+                      Points needed to reach it
                       <input
                         type="number"
                         min={0}
@@ -286,7 +354,7 @@ function Loyalty() {
                 {form === "reward" && (
                   <>
                     <label className="grid gap-1 text-[12px]">
-                      Points cost
+                      Points it costs
                       <input
                         type="number"
                         min={1}
@@ -298,7 +366,7 @@ function Loyalty() {
                       />
                     </label>
                     <label className="grid gap-1 text-[12px]">
-                      Fixed discount ({currency})
+                      Discount it gives ({currency})
                       <input
                         type="number"
                         min={0.01}
@@ -319,7 +387,7 @@ function Loyalty() {
                 {form === "adjust" && (
                   <>
                     <label className="grid gap-1 text-[12px]">
-                      Points (+/-)
+                      Points (use a minus to take away)
                       <input
                         type="number"
                         step={1}
@@ -330,7 +398,7 @@ function Loyalty() {
                       />
                     </label>
                     <label className="grid gap-1 text-[12px]">
-                      Reason (required audit)
+                      Reason
                       <input
                         required
                         minLength={4}
@@ -344,7 +412,7 @@ function Loyalty() {
                 )}
                 <div className="flex gap-2 md:col-span-2">
                   <Btn type="submit" variant="primary" disabled={busy}>
-                    {busy ? "Submitting..." : "Save"}
+                    {busy ? "Saving..." : "Save"}
                   </Btn>
                   <Btn type="button" onClick={() => switchForm("none")}>
                     Cancel
@@ -357,7 +425,7 @@ function Loyalty() {
           tiers.status === "loading" ||
           rewards.status === "loading" ? (
             <Panel>
-              <CrmLoading label="Loading loyalty records" />
+              <CrmLoading label="Loading loyalty" />
             </Panel>
           ) : programs.status === "error" ||
             tiers.status === "error" ||
@@ -367,38 +435,20 @@ function Loyalty() {
             </Panel>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-                <Metric label="Configured programs" value={programs.data?.programs.length ?? 0} />
-                <Metric
-                  label="Memberships across programs"
-                  value={
-                    programs.data?.programs.some((row) => row.members === null)
-                      ? "Restricted"
-                      : (programs.data?.programs ?? []).reduce(
-                          (sum, row) => sum + (row.members ?? 0),
-                          0,
-                        )
-                  }
-                />
-                <Metric
-                  label="Program-wide outstanding points"
-                  value={
-                    programs.data?.programs.some((row) => row.outstanding_points === null)
-                      ? "Restricted"
-                      : (programs.data?.programs ?? []).reduce(
-                          (sum, row) => sum + (row.outstanding_points ?? 0),
-                          0,
-                        )
-                  }
-                />
-              </div>
+              <TotalsStrip
+                items={[
+                  { label: "Programs", value: programs.data?.programs.length ?? 0 },
+                  { label: "Members", value: sumOf("members") },
+                  { label: "Unused points", value: sumOf("outstanding_points") },
+                ]}
+              />
               <div className="mt-4 grid gap-4 lg:grid-cols-2">
                 <Panel>
-                  <PanelHead title="Configured programs" />
+                  <PanelHead title="Programs" />
                   {(programs.data?.programs.length ?? 0) === 0 ? (
                     <CrmEmpty
                       title="No loyalty program yet"
-                      body="Create a program before enrolling members or issuing rewards."
+                      body="Press Create, then Program. You can add members and rewards after that."
                     />
                   ) : (
                     <div className="divide-y divide-border">
@@ -408,28 +458,30 @@ function Loyalty() {
                             <strong>{row.name}</strong>
                             <Status>{readableStatus(row.status)}</Status>
                           </div>
-                          <p>
-                            {readableStatus(row.earning_type)} ·{" "}
-                            {row.members === null
-                              ? "Membership totals restricted"
-                              : row.members + " memberships"}
-                          </p>
                           <p className="text-[12px] text-muted-foreground">
-                            {row.outstanding_points === null
-                              ? "Program-wide balance restricted"
-                              : row.outstanding_points + " outstanding points"}
+                            {row.spend_minor_per_point && currency
+                              ? `1 point for every ${formatMinor(row.spend_minor_per_point, currency, activeLocale())} spent`
+                              : readableStatus(row.earning_type)}
                           </p>
+                          {row.members !== null && (
+                            <p>
+                              {row.members} {row.members === 1 ? "member" : "members"}
+                              {row.outstanding_points === null
+                                ? ""
+                                : ` · ${row.outstanding_points} unused points`}
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>
                   )}
                 </Panel>
                 <Panel>
-                  <PanelHead title="Tiers and rewards" />
+                  <PanelHead title="Levels and rewards" />
                   <div className="divide-y divide-border">
                     {tiers.data?.tiers.map((row) => (
                       <div className="p-3 text-[12px]" key={row.id}>
-                        Tier: {row.name} · Rank {row.rank}
+                        Level {row.rank}: {row.name}
                       </div>
                     ))}
                     {rewards.data?.rewards.map((row) => (
@@ -439,16 +491,16 @@ function Loyalty() {
                     ))}
                     {!tiers.data?.tiers.length && !rewards.data?.rewards.length && (
                       <CrmEmpty
-                        title="No tiers or rewards"
-                        body="Add tiers and rewards so members can redeem."
+                        title="No levels or rewards yet"
+                        body="Add a reward so members have something to spend points on."
                       />
                     )}
                   </div>
                   <p className="border-t border-border p-3 text-[12px] text-muted-foreground">
                     <Link to="/customers" className="font-semibold underline">
-                      Customer 360
+                      Customers
                     </Link>{" "}
-                    shows each member's individual balance.
+                    shows each member's own points.
                   </p>
                 </Panel>
               </div>

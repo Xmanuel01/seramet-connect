@@ -35,7 +35,7 @@ export function RecordList<T extends { id: string }>({
   heading,
   details,
   actions,
-  selected,
+  selected = [],
   onSelect,
   emptyText,
   notice,
@@ -57,8 +57,9 @@ export function RecordList<T extends { id: string }>({
   heading: (row: T) => { title: string; description: string };
   details: (row: T) => ReactNode;
   actions: (row: T) => ReactNode;
-  selected: readonly string[];
-  onSelect: (ids: string[]) => void;
+  /** Tick boxes, for pages that act on several records at once. */
+  selected?: readonly string[];
+  onSelect?: (ids: string[]) => void;
   emptyText: string;
   notice?: ReactNode;
   /** While a dialog opened from the sheet is showing. */
@@ -68,7 +69,7 @@ export function RecordList<T extends { id: string }>({
   const wide = useWideScreen(1024);
   const chosen = rows.find((row) => row.id === openId);
   const toggle = (id: string) =>
-    onSelect(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]);
+    onSelect?.(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]);
   return (
     <>
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
@@ -110,16 +111,18 @@ export function RecordList<T extends { id: string }>({
               <table aria-label={label} className="w-full min-w-[560px]">
                 <thead>
                   <tr>
-                    <TH className="w-8">
-                      <input
-                        type="checkbox"
-                        aria-label={`Select all shown ${label.toLowerCase()}`}
-                        checked={rows.every((row) => selected.includes(row.id))}
-                        onChange={(event) =>
-                          onSelect(event.target.checked ? rows.map((row) => row.id) : [])
-                        }
-                      />
-                    </TH>
+                    {onSelect && (
+                      <TH className="w-8">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select all shown ${label.toLowerCase()}`}
+                          checked={rows.every((row) => selected.includes(row.id))}
+                          onChange={(event) =>
+                            onSelect(event.target.checked ? rows.map((row) => row.id) : [])
+                          }
+                        />
+                      </TH>
+                    )}{" "}
                     <TH>{one[0]!.toUpperCase() + one.slice(1)}</TH>
                     {columns.map((column) => (
                       <TH key={column.label} className={column.right ? "text-right" : undefined}>
@@ -143,15 +146,17 @@ export function RecordList<T extends { id: string }>({
                         chosen?.id === row.id && "bg-accent hover:bg-accent",
                       )}
                     >
-                      <TD onClick={(event) => event.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${name(row)}`}
-                          checked={selected.includes(row.id)}
-                          onChange={() => toggle(row.id)}
-                          className="h-4 w-4 accent-primary"
-                        />
-                      </TD>
+                      {onSelect && (
+                        <TD onClick={(event) => event.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${name(row)}`}
+                            checked={selected.includes(row.id)}
+                            onChange={() => toggle(row.id)}
+                            className="h-4 w-4 accent-primary"
+                          />
+                        </TD>
+                      )}{" "}
                       <TD className="num whitespace-nowrap font-semibold">
                         {/* The row's button for the keyboard; a click anywhere does the same. */}
                         <button
@@ -308,6 +313,7 @@ export function RecordDayFilter({
   date,
   today,
   onDate,
+  opensOnAll = false,
   extra,
 }: {
   label: string;
@@ -318,9 +324,12 @@ export function RecordDayFilter({
   today: string;
   /** Null goes back to following today. */
   onDate: (date: string | null) => void;
+  /** For lists of unfinished work, which open on every date. */
+  opensOnAll?: boolean;
   extra?: ReactNode;
 }) {
-  const changed = date !== today;
+  const changed = opensOnAll ? date !== "" : date !== today;
+  const reset = () => onDate(opensOnAll ? "" : null);
   return (
     <div className="grid gap-2">
       <div className="flex min-w-0 items-center gap-2">
@@ -348,7 +357,7 @@ export function RecordDayFilter({
           <Btn disabled={!date} onClick={() => onDate("")}>
             All dates
           </Btn>
-          <Btn disabled={!changed} onClick={() => onDate(null)}>
+          <Btn disabled={date === today} onClick={() => onDate(opensOnAll ? today : null)}>
             Today
           </Btn>
         </FilterSheet>
@@ -360,9 +369,9 @@ export function RecordDayFilter({
           <button
             type="button"
             className="font-semibold text-primary underline-offset-2 hover:underline"
-            onClick={() => onDate(null)}
+            onClick={reset}
           >
-            Back to today
+            {opensOnAll ? "Show all dates" : "Back to today"}
           </button>
         </p>
       )}

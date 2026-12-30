@@ -139,7 +139,7 @@ test("saved online price follows the configured POS channel and survives draft r
     "PATCH",
   );
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Online orders", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Online orders", exact: true })).toBeVisible();
   await expect(onlineRow).toHaveCount(0);
   await api(
     `configuration/order-channels/${online.id}`,
