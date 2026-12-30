@@ -550,6 +550,39 @@ test("Invoices and Receipts work like Orders on a phone and a computer", async (
   };
   const line = page.getByRole("button", { name: new RegExp(customer) });
 
+  await test.step("Pending, Refunds and Online orders share the layout", async () => {
+    await page.goto("/pending");
+    for (const [size, viewport] of Object.entries({ phone, computer })) {
+      await page.setViewportSize(viewport);
+      if (size === "phone") await line.click();
+      else await page.getByRole("row").filter({ hasText: customer }).getByText(customer).click();
+      const chosen =
+        size === "phone"
+          ? page.getByRole("dialog", { name: customer })
+          : page.getByRole("complementary", { name: "Selected invoice" });
+      await expect(chosen).toContainText("Still to collect");
+      await expect(chosen.getByRole("button", { name: "Settle", exact: true })).toBeVisible();
+      await shot(`pending-${size}`);
+      if (size === "phone") await page.keyboard.press("Escape");
+    }
+    // Opens on every date, and says so when narrowed to one.
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await page.getByRole("button", { name: "Today", exact: true }).click();
+    await page.getByRole("button", { name: "Show pending invoices", exact: true }).click();
+    await page.getByRole("button", { name: "Show all dates", exact: true }).click();
+    for (const [path, search] of [
+      ["refunds", "Search refunds"],
+      ["online-orders", "Search orders"],
+    ] as const) {
+      await page.goto(`/${path}`);
+      await expect(page.getByRole("searchbox", { name: search, exact: true })).toBeVisible();
+      for (const [size, viewport] of Object.entries({ phone, computer })) {
+        await page.setViewportSize(viewport);
+        await shot(`${path}-${size}`);
+      }
+    }
+  });
+
   await test.step("Invoices: found, opened and settled from a phone", async () => {
     await page.setViewportSize(phone);
     await page.goto("/invoices");
@@ -605,5 +638,108 @@ test("Invoices and Receipts work like Orders on a phone and a computer", async (
     await expect(page.getByText("Showing all dates.")).toBeVisible();
     await page.getByRole("button", { name: "Back to today", exact: true }).click();
     await expect(page.getByText("Showing all dates.")).toHaveCount(0);
+  });
+});
+
+// Owner request, 30 Dec 2026: the last pages of the clean-up.
+test("Kitchen analytics, Loyalty, Prep, Production and the Windows app are short and plain", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const headers = {
+    authorization: `Bearer ${fixture.managerAccessToken}`,
+    "x-seramet-tenant-id": fixture.tenantId,
+    "x-seramet-user-id": fixture.userId,
+    "x-seramet-branch-id": fixture.firstBranchId,
+  };
+  await page.route("**/api/seramet/**", (route) =>
+    route.continue({ headers: { ...route.request().headers(), ...headers } }),
+  );
+  // Real shape, busier numbers: a quiet test store would show only dashes.
+  await page.route(/\/api\/seramet\/kitchen-analytics\/overview/, async (route) => {
+    const response = await route.fetch({ headers: { ...route.request().headers(), ...headers } });
+    const body = await response.json();
+    const day = { ticketCount: 40, completedCount: 38, lateCount: 5, lateBps: 1250 };
+    const overview = body.overview ?? body;
+    Object.assign(overview.summary, {
+      ...day,
+      completionBps: 9500,
+      averagePrepMs: 840_000,
+    });
+    Object.assign(overview.cookbook, { recipeCount: 12, missingCount: 3 });
+    overview.stations = ["Grill", "Bar"].map((stationName, index) => ({
+      ...day,
+      stationId: `station-${index}`,
+      stationName,
+      averagePrepMs: 700_000,
+      averageReadyPickupMs: 90_000,
+      throughputPerHourMilli: 6_400,
+      quality: index ? "INSUFFICIENT_DATA" : "HIGH",
+    }));
+    overview.daily = [{ ...day, businessDate: overview.periodEnd, averagePrepMs: 700_000 }];
+    await route.fulfill({ json: body });
+  });
+  await page.goto("/login?account=1");
+  await page.evaluate((f) => {
+    sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+    localStorage.setItem("seramet.session.tenant-id", f.tenantId);
+    localStorage.setItem("seramet.session.user-id", f.userId);
+    localStorage.setItem(
+      "seramet.session.branch-scope.v2",
+      JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
+    );
+  }, fixture);
+  const both = async (name: string) => {
+    for (const [size, viewport] of Object.entries({
+      computer: { width: 1280, height: 900 },
+      phone: { width: 390, height: 844 },
+    })) {
+      await page.setViewportSize(viewport);
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${size}.png`), fullPage: true });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+    }
+  };
+
+  await test.step("Kitchen analytics: six numbers, the rest on request", async () => {
+    await page.goto("/kitchen-analytics");
+    await expect(page.getByText("5 (12.5%)").first()).toBeVisible();
+    await expect(page.locator("dt")).toHaveCount(6);
+    await both("kitchen");
+    await page.getByRole("button", { name: "All numbers", exact: true }).click();
+    await expect(page.locator("dt")).toHaveCount(12);
+    await page.getByRole("button", { name: "Fewer numbers", exact: true }).click();
+    await expect(page.locator("dt")).toHaveCount(6);
+  });
+
+  await test.step("Loyalty: one Create button makes a program, then a reward", async () => {
+    const name = `Regulars ${randomUUID().slice(0, 6)}`;
+    await page.goto("/loyalty");
+    const create = page.getByRole("button", { name: "Create", exact: true }).last();
+    await create.click();
+    await page.getByRole("menuitem", { name: "Program", exact: true }).click();
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/^1 point for every .*100.* spent$/).first()).toBeVisible();
+    await create.click();
+    await page.getByRole("menuitem", { name: "Reward", exact: true }).click();
+    await page.getByRole("combobox", { name: /^Program/ }).selectOption({ label: name });
+    await page.getByLabel("Name", { exact: true }).fill(`Free tea ${name}`);
+    await both("loyalty");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Reward: Free tea ${name} · 100 points`)).toBeVisible();
+  });
+
+  await test.step("Prep and Production: plain words", async () => {
+    await page.goto("/prep");
+    await expect(page.getByRole("button", { name: "Suggest again", exact: true })).toBeVisible();
+    await expect(page.getByText("Prep done", { exact: true })).toBeVisible();
+    await both("prep");
+    await page.goto("/production");
+    await expect(page.getByText("Value made today", { exact: true })).toBeVisible();
+    await both("production");
   });
 });

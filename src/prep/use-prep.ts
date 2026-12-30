@@ -170,7 +170,8 @@ export function usePrep(enabled: boolean) {
 
   const command = useCallback(
     async <T>(path: string, body: unknown): Promise<T> => {
-      if (!enabled) throw new Error("Prep commands require the authoritative Seramet server");
+      if (!enabled)
+        throw new Error("Can't reach Seramet right now. Check your connection, then try again.");
       const response = await fetch(path, {
         method: "POST",
         headers,
@@ -181,9 +182,7 @@ export function usePrep(enabled: boolean) {
         error?: string;
       };
       if (!response.ok) {
-        throw new Error(
-          payload.message ?? payload.error ?? "Prep command failed (" + response.status + ")",
-        );
+        throw new Error(payload.message ?? payload.error ?? "That wasn't saved. Try again.");
       }
       await refresh();
       return payload;
@@ -194,7 +193,8 @@ export function usePrep(enabled: boolean) {
   // Regeneration runs in the background worker. The result says what actually happened:
   // the list changed, the job is still queued, or this hour's run was already requested.
   const regenerate = useCallback(async (): Promise<string> => {
-    if (!enabled) throw new Error("Prep regeneration requires the authoritative server");
+    if (!enabled)
+      throw new Error("Can't reach Seramet right now. Check your connection, then try again.");
     const before = latestGeneration(data);
     const response = await fetch("/api/seramet/prep/regenerate", {
       method: "POST",
@@ -207,7 +207,7 @@ export function usePrep(enabled: boolean) {
       queued?: { duplicate?: boolean };
     };
     if (!response.ok) {
-      throw new Error(payload.message ?? payload.error ?? "Prep regeneration could not be queued");
+      throw new Error(payload.message ?? payload.error ?? "Couldn't make a new list. Try again.");
     }
     for (let attempt = 0; attempt < REGENERATE_CHECKS; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, REGENERATE_CHECK_INTERVAL_MS));
@@ -216,7 +216,7 @@ export function usePrep(enabled: boolean) {
     }
     return payload.queued?.duplicate
       ? "This hour's prep list was already requested. Press Refresh shortly to see it."
-      : "Prep list is being regenerated. Press Refresh in a minute to see it.";
+      : "A new list is being made. Press Refresh in a minute to see it.";
   }, [branchId, data, enabled, headers, refresh]);
 
   return { data, status, error, refresh, command, regenerate };

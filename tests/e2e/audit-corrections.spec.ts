@@ -125,7 +125,7 @@ test("refund request/approval uses exact receipt and selection, retains failed d
     sources.push((await snapshot()).state.receipts.find((row) => row.invoiceId === invoice.id)!);
   }
   await page.goto("/refunds");
-  await expect(page.getByRole("button", { name: "Approve selected", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Request refund", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Request a refund" });
   await expect(dialog.getByLabel("Source receipt")).toHaveValue("");
@@ -171,10 +171,9 @@ test("refund request/approval uses exact receipt and selection, retains failed d
     },
   });
   await page.reload();
-  await expect(page.getByRole("button", { name: "Approve selected", exact: true })).toBeDisabled();
   // Nobody approves a refund they asked for, and the page says so.
   await page.getByRole("button", { name: target.id, exact: true }).click();
-  await expect(page.getByRole("button", { name: "Approve selected", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   await expect(
     page.getByText("You asked for this refund, so someone else must approve it."),
   ).toBeVisible();
@@ -183,7 +182,7 @@ test("refund request/approval uses exact receipt and selection, retains failed d
   await expect(
     page.getByText("You asked for this refund, so someone else must approve it."),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Approve selected", exact: true }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
   const approval = page.getByRole("dialog", { name: "Confirm refund approval" });
   await expect(approval).toContainText(sources[1]!.id);
   await approval.getByRole("button", { name: "Confirm approval", exact: true }).click();
@@ -196,7 +195,7 @@ test("refund request/approval uses exact receipt and selection, retains failed d
   ).toBeVisible();
   const other = current.refunds.find((row) => row.receiptId === sources[0]!.id)!;
   await page.getByRole("button", { name: other.id, exact: true }).click();
-  await page.getByRole("button", { name: "Reject selected", exact: true }).click();
+  await page.getByRole("button", { name: "Reject", exact: true }).click();
   const rejection = page.getByRole("dialog", { name: "Confirm refund rejection" });
   await expect(rejection).toContainText(sources[0]!.id);
   await expect(
@@ -214,6 +213,8 @@ test("refund request/approval uses exact receipt and selection, retains failed d
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: ".seramet/audit-corrections/refunds-phone.png", fullPage: true });
+  // The rejected refund is still open, now in its sheet.
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Request refund", exact: true }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Source receipt").selectOption(sources[1]!.id);

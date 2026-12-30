@@ -516,7 +516,7 @@ function Invoices() {
   const openSplit = (invoice: BillingRecord) => {
     if (!loadedLocally(invoice)) return;
     if (!canSplit) {
-      setWarning("Invoice management permission is required to split invoices.");
+      setWarning("Your role can't split invoices. Ask the account owner for access.");
       return;
     }
     if (invoice.status !== "OPEN" || invoice.paymentStatus !== "UNPAID" || invoice.paid !== 0) {
@@ -530,7 +530,7 @@ function Invoices() {
   const openSettle = (invoice: BillingRecord) => {
     if (!canCollect || settlementInFlight.current || !loadedLocally(invoice)) return;
     if (invoice.branchId && invoice.branchId !== branchId) {
-      setWarning("Switch to the invoice’s original branch before collecting payment.");
+      setWarning("This invoice is from another branch. Switch to that branch to take the payment.");
       return;
     }
     setSettleInvoice(invoice);
@@ -564,7 +564,9 @@ function Invoices() {
 
   const confirmedInvoice = (result: Awaited<ReturnType<typeof mutate>>, invoice: BillingRecord) => {
     if (scopeRef.current !== scope)
-      throw new UserFacingError("Branch changed. Verify the payment on the original branch.");
+      throw new UserFacingError(
+        "You changed branch. Check the payment on the invoice's own branch.",
+      );
     const saved = result?.state?.bills.find((bill) => bill.id === invoice.id);
     if (!saved || (result && "offline" in result && result.offline))
       throw new UserFacingError(
@@ -773,7 +775,7 @@ function Invoices() {
       : undefined;
     if (disposition === "PROVIDER_INITIATION_REQUIRED" && selectedSettlementMethod) {
       if (selectedSettlementMethod.requiresCustomer && !settlementCustomerPhone.trim()) {
-        setWarning("Enter the customer phone before initiating this payment.");
+        setWarning("Enter the customer's phone number first.");
         return;
       }
       const operation =
@@ -1388,7 +1390,7 @@ function Invoices() {
                         )
                       }
                       className="h-10 rounded-md border border-border bg-card px-3 text-[13px] uppercase text-foreground outline-none"
-                      placeholder="Enter provider reference"
+                      placeholder="Enter the reference"
                     />
                   </label>
                 )}
@@ -1504,7 +1506,7 @@ function Invoices() {
                   onClick={() => {
                     const source = state.bills.find((bill) => bill.id === printPreview.billingId);
                     if (!source) {
-                      setWarning("The billing record is no longer available to print.");
+                      setWarning("This invoice can't be printed any more. Refresh the page.");
                       return;
                     }
                     const document = billingDocumentToPrintOrder(
@@ -1518,7 +1520,7 @@ function Invoices() {
                     }
                     const result = printCustomerDocument(document, printPreview.documentType);
                     if (result.jobs.length === 0) {
-                      setWarning(result.skipped[0] ?? "Printing is not configured.");
+                      setWarning(result.skipped[0] ?? "No printer is set up for this.");
                     }
                   }}
                 >
@@ -1571,7 +1573,7 @@ function Invoices() {
         <DialogContent className="max-w-[420px] border-border bg-card">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-warning" /> Selection required
+              <AlertTriangle className="h-5 w-5 text-warning" /> Check this first
             </DialogTitle>
             <DialogDescription>{warning}</DialogDescription>
           </DialogHeader>
