@@ -149,7 +149,7 @@ operations. No new migration; no live movement. Remaining release gates:
 - Open: a till working offline applies a change at its next sync. Branch apps built before this PR may show "Extra permissions" as the person's role name; access is right.
 - Evidence: `identity-device-branch-hardening.test.ts`, `employee-extra-permissions.spec.ts`. Acceptance: the owner gives one real employee an extra permission, and a colleague with the same role does not get it.
 
-## IR-461-SIMPLER-PAGES: Shorter pages, starting with the five busiest
+## IR-462-SIMPLER-PAGES: Shorter pages, starting with the five busiest
 
 - 2026-12-30, medium, group A in the implementing PR, not released. Owner request: find the disorganised and wordy pages, then simplify them. Mock-up approved by the owner on 2026-12-30.
 - Measured on a disposable copy of `main` at `3fc7493e` (107 addresses, 390 px and 1280 px, little data): Printers had about 200 words of explanation; on a phone six buttons, seven totals and seven filters came before the first order; Delivery had six overlapping tabs.

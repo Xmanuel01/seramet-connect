@@ -1,8 +1,8 @@
 # Known issues and evidence
 
-## KI-461-REFUND-APPROVAL-TEST: The refund approval browser test fails on main
+## KI-462-REFUND-APPROVAL-TEST: The refund approval browser test fails on main
 
-- 2026-12-30, severity not known, open. Owner: payments. Seen on `main` at `3fc7493e` and on the branch of #461, which does not touch refunds.
+- 2026-12-30, severity not known, open. Owner: payments. Seen on `main` at `3fc7493e` and on the branch of #462, which does not touch refunds.
 - Observed: `tests/e2e/audit-corrections.spec.ts`, "refund request/approval uses exact receipt and selection", waits 90 s because "Approve selected" stays disabled. This suite is not part of the pull-request checks, so nothing reported it.
 - Not known: whether the page or the test is out of date. No live refund was looked at.
 - **Next:** read why the button is disabled for that request (approver, amount or selection), then fix the page or the test and add the suite to the checks.

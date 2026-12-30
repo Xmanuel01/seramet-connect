@@ -85,7 +85,13 @@ function Orders() {
   const branchTimeZone = configuredBranch?.timezone ?? timeZone;
   const cutoffMinutes = branchCutoffMinutes(configuredBranch);
   const currentBusinessDate = businessDateForTimestamp(new Date(), branchTimeZone, cutoffMinutes);
+  // Ticked for a batch, and the one whose details are open: ticking never opens an order.
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
+  const [openId, setOpenId] = useState("");
+  const clearChoice = () => {
+    setSelectedOrders([]);
+    setOpenId("");
+  };
   const [filters, setFilters] = useState(() => initialOrderFilters(currentBusinessDate));
   const [cancelOpen, setCancelOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
@@ -100,7 +106,7 @@ function Orders() {
   const { printCustomerDocument } = useSerametPrintQueue(branchId);
   useEffect(() => {
     setFilters(initialOrderFilters(currentBusinessDate));
-    setSelectedOrders([]);
+    clearChoice();
   }, [branchId, currentBusinessDate]);
   const branchOrders = state.orders.filter((order) =>
     matchesBranch(order.branchId ?? order.branch),
@@ -179,8 +185,7 @@ function Orders() {
     URL.revokeObjectURL(url);
   };
   const cancelled = periodRows.filter((order) => order.status === "CANCELLED").length;
-  const selectedOrder =
-    selectedOrders.length === 1 ? rows.find((order) => order.id === selectedOrders[0]) : undefined;
+  const selectedOrder = rows.find((order) => order.id === openId);
 
   // Read-only print: never create an invoice implicitly just to make a button work.
   const printSelectedBill = () => {
@@ -228,7 +233,7 @@ function Orders() {
         await mutate("markOrderServed", { orderId: order.id });
         done.push(order.id);
       }
-      setSelectedOrders([]);
+      clearChoice();
       setOperationNotice(
         done.length === 1
           ? `${done[0]} handed to the rider.`
@@ -253,7 +258,7 @@ function Orders() {
     setOperationBusy(true);
     try {
       await mutate("releaseHeldOrder", { orderId: selectedOrder.id });
-      setSelectedOrders([]);
+      clearChoice();
       setOperationNotice(`${selectedOrder.id} resumed by ${currentUser.name}.`);
     } catch (error) {
       setOperationNotice(
@@ -282,7 +287,7 @@ function Orders() {
         input: { reason: cancelReason.trim() },
       });
       setCancelOpen(false);
-      setSelectedOrders([]);
+      clearChoice();
       setOperationNotice(`${selectedOrder.id} cancelled.`);
     } catch (error) {
       setOperationNotice(
@@ -423,7 +428,7 @@ function Orders() {
         onClose={() => setVoidOpen(false)}
         onVoid={async (lineIds, reason) => {
           await mutate("voidOrder", { orderId: selectedOrder!.id, lineIds, reason });
-          setSelectedOrders([]);
+          clearChoice();
           setOperationNotice("Void recorded. Order, invoice and kitchen records updated.");
         }}
       />
@@ -462,7 +467,7 @@ function Orders() {
           filters={filters}
           onChange={(next) => {
             setFilters(next);
-            setSelectedOrders([]);
+            clearChoice();
           }}
           orders={branchOrders}
           today={currentBusinessDate}
@@ -479,7 +484,7 @@ function Orders() {
             value={view}
             onChange={(next) => {
               setView(next);
-              setSelectedOrders([]);
+              clearChoice();
             }}
           />
           <button
@@ -499,7 +504,7 @@ function Orders() {
             </Link>
           )}
         </div>
-        {selectedOrders.length > 1 && (
+        {selectedOrders.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-[13px]">
             <span className="mr-auto font-semibold">{selectedOrders.length} selected</span>
             {hasPermission(permissions.ordersServe) && (
@@ -528,7 +533,7 @@ function Orders() {
                     type="button"
                     aria-label={`${order.id}, ${order.customer}, ${formatMoney(order.total)}`}
                     aria-pressed={selectedOrder?.id === order.id}
-                    onClick={() => setSelectedOrders([order.id])}
+                    onClick={() => setOpenId(order.id)}
                     className="flex min-h-16 w-full items-center gap-3 px-4 py-2.5 text-left aria-pressed:bg-accent"
                   >
                     <span className="min-w-0 flex-1">
@@ -576,10 +581,10 @@ function Orders() {
                     {rows.map((order) => (
                       <tr
                         key={order.id}
-                        onClick={() => setSelectedOrders([order.id])}
+                        onClick={() => setOpenId(order.id)}
                         className={cn(
                           "cursor-pointer hover:bg-secondary/50",
-                          selectedOrders.includes(order.id) && "bg-accent hover:bg-accent",
+                          selectedOrder?.id === order.id && "bg-accent hover:bg-accent",
                         )}
                       >
                         <TD onClick={(event) => event.stopPropagation()}>
@@ -649,7 +654,7 @@ function Orders() {
         <SideSheet
           open={Boolean(selectedOrder) && !voidOpen && !cancelOpen}
           onOpenChange={(open) => {
-            if (!open) setSelectedOrders([]);
+            if (!open) setOpenId("");
           }}
           {...(selectedOrder ? heading(selectedOrder) : { title: "Order" })}
         >

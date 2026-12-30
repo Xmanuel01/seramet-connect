@@ -137,6 +137,14 @@ test("Orders, Delivery, Marketplace, Printers and Users and access work on a pho
     await button("Show orders").click();
     await expect(button("Filters, 1 in use")).toBeVisible();
 
+    // On a tablet, several orders can be ticked without one opening over the list.
+    await page.setViewportSize({ width: 800, height: 1000 });
+    await page.goto("/orders");
+    for (const id of [walkIn.id, delivery.id])
+      await page.getByRole("checkbox", { name: `Select ${id}`, exact: true }).check();
+    await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
     await page.setViewportSize(computer);
     await page.goto("/orders");
     await button(delivery.id).click();
