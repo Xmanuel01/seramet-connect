@@ -131,14 +131,12 @@ test("configured rider delivery saves a separate amount and displays it on the d
   await page.screenshot({ path: ".seramet/channel-rider-delivery/pos-mobile.png", fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/delivery");
-  await page.getByRole("button", { name: "Active Deliveries", exact: true }).click();
   const row = page.getByRole("row").filter({ has: page.getByText(order.id, { exact: true }) });
   await expect(row).toBeVisible();
   await expect(row).toContainText("150");
   await row.getByRole("button", { name: "View", exact: true }).click();
-  const details = page.getByRole("button", { name: "Close details", exact: true });
-  await expect(details).toBeVisible();
-  const panel = details.locator("../..");
+  const panel = page.getByRole("dialog");
+  await expect(panel).toBeVisible();
   await expect(panel.getByText("Test Road, Example Building", { exact: true })).toBeVisible();
   await expect(panel.getByText("4B", { exact: true })).toBeVisible();
   await page.screenshot({ path: ".seramet/channel-rider-delivery/delivery.png", fullPage: true });
@@ -172,12 +170,20 @@ test("configured rider delivery saves a separate amount and displays it on the d
   expect(withoutFee.delivery?.charge).toBeUndefined();
 
   // A held order is listed but not counted; once resumed it is in every deliveries total.
-  await page.goto("/delivery");
-  // Opens on today's deliveries, with their total.
+  await page.goto("/delivery?tab=all");
+  // Every delivery today, with their total.
   const listed = page.getByRole("row").filter({ has: page.getByText(order.id, { exact: true }) });
   await expect(listed).toContainText("900");
-  await page.getByLabel("Source", { exact: true }).selectOption(channel.displayName);
-  await expect(page.getByText(/^0 deliveries · /)).toBeVisible();
+  const onlyThisChannel = async () => {
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await page.getByLabel("Source", { exact: true }).selectOption(channel.displayName);
+    await page.getByRole("button", { name: "Show deliveries", exact: true }).click();
+  };
+  const total = (label: string) =>
+    page.getByText(label, { exact: true }).locator("xpath=following-sibling::dd");
+  await onlyThisChannel();
+  await expect(total("Deliveries today")).toHaveText("0");
+  await expect(page.getByText(/^1 held, cancelled or refunded/)).toBeVisible();
   await api("transactions/mutate", {
     action: "releaseHeldOrder",
     payload: { orderId: order.id },
@@ -185,8 +191,9 @@ test("configured rider delivery saves a separate amount and displays it on the d
     idempotencyKey: randomUUID(),
   });
   await page.reload();
-  await page.getByLabel("Source", { exact: true }).selectOption(channel.displayName);
-  await expect(page.getByText(/^1 delivery · .*900/)).toBeVisible();
+  await onlyThisChannel();
+  await expect(total("Deliveries today")).toHaveText("1");
+  await expect(total("Total with fees")).toContainText("900");
   await page.screenshot({ path: ".seramet/channel-rider-delivery/list.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(

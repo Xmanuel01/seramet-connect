@@ -1,8 +1,16 @@
 # Known issues and evidence
 
+## KI-461-REFUND-APPROVAL-TEST: The refund approval browser test fails on main
+
+- 2026-12-30, severity not known, open. Owner: payments. Seen on `main` at `3fc7493e` and on the branch of #461, which does not touch refunds.
+- Observed: `tests/e2e/audit-corrections.spec.ts`, "refund request/approval uses exact receipt and selection", waits 90 s because "Approve selected" stays disabled. This suite is not part of the pull-request checks, so nothing reported it.
+- Not known: whether the page or the test is out of date. No live refund was looked at.
+- **Next:** read why the button is disabled for that request (approver, amount or selection), then fix the page or the test and add the suite to the checks.
+- Acceptance: the suite passes on `main`.
+
 ## KI-460-DELIVERY-CUSTOMER-REUSE: Delivery customers had to be typed again on every order
 
-- 2026-12-30, P2, fixed in the implementing PR, not released. Owner: POS / CRM. Found on `main` at `a99040fe`. Requested by the owner.
+- 2026-12-30, P2, fixed in [#460](https://github.com/Xmanuel01/seramet-connect/pull/460), live since 2026-12-30 12:50 EAT (approved `b3d61a39`, merge `3fc7493e`). Open: the acceptance check below. Owner: POS / CRM. Found on `main` at `a99040fe`. Requested by the owner.
 - Cause: details were saved after an order only with a phone number, a failed save was silent, and the lookup was a separate button away from the delivery form. Verified read-only in production (one branch, 28 to 29 Dec): 2 of 13 delivery orders had a name and phone, and both were saved.
 - Fix: typing a name or part of a phone in the delivery form suggests saved customers, and picking one fills in name, phone, address, door and delivery amount (`src/crm/delivery-autofill.ts`). A name with an address is now enough to save. The same name at the same address is the same customer until they have a phone. A blank door or amount keeps the saved one while the address is unchanged. A failed save, or a role that can't save, is shown.
 - Also fixed: picking a second customer kept the first one's address; details typed over a picked customer were saved onto that customer; on a phone, a picked customer squeezed out the dish search.

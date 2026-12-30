@@ -148,3 +148,14 @@ operations. No new migration; no live movement. Remaining release gates:
 - Rules (`src/server/employee-extra-permissions.ts`): needs `users.manage` and `settings.role.manage` in a full sign-in; nobody gives or removes access they don't hold, changes their own or the owner's access, or acts outside their branches; ownership transfer and platform permissions are never given this way; each change is audited with a reason.
 - Open: a till working offline applies a change at its next sync. Branch apps built before this PR may show "Extra permissions" as the person's role name; access is right.
 - Evidence: `identity-device-branch-hardening.test.ts`, `employee-extra-permissions.spec.ts`. Acceptance: the owner gives one real employee an extra permission, and a colleague with the same role does not get it.
+
+## IR-461-SIMPLER-PAGES: Shorter pages, starting with the five busiest
+
+- 2026-12-30, medium, group A in the implementing PR, not released. Owner request: find the disorganised and wordy pages, then simplify them. Mock-up approved by the owner on 2026-12-30.
+- Measured on a disposable copy of `main` at `3fc7493e` (107 addresses, 390 px and 1280 px, little data): Printers had about 200 words of explanation; on a phone six buttons, seven totals and seven filters came before the first order; Delivery had six overlapping tabs.
+- **Group A, done here:** Orders, Delivery, Marketplace, Printers, and Settings → Users and access. Shared parts in `src/components/app/page-parts.tsx` (tabs, quick views, totals strip, filter sheet, details sheet). No server, permission, total or ledger rule changed.
+- Behaviour that moved: `/delivery` opens on active deliveries of any date, and its totals cover today or the chosen dates; "Assign next rider" is now a button on each delivery, those waiting for a rider first; a new app order can be accepted from the list with the store's default minutes; removing a role asks first; the page says when a filter out of sight narrows the list.
+- **Group B, open:** Employees, Payroll and Team Timecards (one short row per person on a phone), Imports and Image Manager (hide internal codes and empty photo boxes).
+- **Group C, open:** Kitchen analytics (six numbers instead of about twenty), Loyalty (one Create button), plain wording on Prep, Production, Invoices, Employees and the Windows app download.
+- Not looked at in the audit: every pop-up and Setup step was read in the source only. Pages with a lot of live data may be longer than measured.
+- Evidence: `tests/e2e/simpler-pages.spec.ts`. Acceptance: the owner uses the five pages on a phone and a till on the live system.

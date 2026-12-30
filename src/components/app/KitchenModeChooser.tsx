@@ -105,29 +105,33 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
   };
 
   return (
-    <div className="flex flex-wrap items-end gap-2">
-      <label className="grid gap-1 text-[12px] font-semibold">
-        Kitchen orders go to
-        <select
-          aria-label="Kitchen orders go to"
-          className="h-9 max-w-full rounded-md border border-border bg-card px-2 text-[12px]"
-          value={selected}
-          disabled={!mayManage || busy}
-          onChange={(event) => {
-            setDraft(event.target.value as KitchenOperatingMode);
-            setNotice("");
-          }}
-        >
-          {!current && <option value="">Choose…</option>}
+    <div className="grid max-w-xl gap-3">
+      <fieldset disabled={!mayManage || busy} className="min-w-0">
+        <legend className="mb-2 text-[14px] font-semibold">Kitchen orders go to</legend>
+        <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
           {modes.map((mode) => (
-            <option key={mode} value={mode}>
+            <label
+              key={mode}
+              className="flex min-h-12 cursor-pointer items-center gap-3 px-3 py-2 text-[13px] font-medium has-[:checked]:bg-accent"
+            >
+              <input
+                type="radio"
+                name={`kitchen-mode-${selectedBranchId}`}
+                value={mode}
+                checked={selected === mode}
+                onChange={() => {
+                  setDraft(mode);
+                  setNotice("");
+                }}
+                className="h-4 w-4 shrink-0 accent-primary"
+              />
               {kitchenModeLabels[mode]}
-            </option>
+            </label>
           ))}
-        </select>
-      </label>
+        </div>
+      </fieldset>
       {(hasBar || currentBar) && (
-        <label className="flex h-9 items-center gap-2 text-[12px] font-semibold">
+        <label className="flex min-h-11 items-center gap-3 rounded-lg border border-border px-3 text-[13px] font-medium">
           <input
             type="checkbox"
             checked={barScreen}
@@ -136,25 +140,28 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
               setBarDraft(event.target.checked);
               setNotice("");
             }}
+            className="h-4 w-4 shrink-0 accent-primary"
           />
-          Enable Bar screen
+          The bar has its own screen
         </label>
       )}
-      <Btn
-        variant="primary"
-        disabled={!mayManage || busy || !selected || (selected === current && !changeBar)}
-        onClick={() => void save()}
-      >
-        {busy ? "Saving..." : "Save configuration"}
-      </Btn>
-      {notice && (
-        <span role="status" className="text-[12px] text-muted-foreground">
-          {notice}
-        </span>
-      )}
-      {!authorizedBranch && (
-        <span className="text-[12px] text-muted-foreground">Select a branch first.</span>
-      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Btn
+          variant="primary"
+          disabled={!mayManage || busy || !selected || (selected === current && !changeBar)}
+          onClick={() => void save()}
+        >
+          {busy ? "Saving..." : "Save kitchen setup"}
+        </Btn>
+        {notice && (
+          <span role="status" className="text-[12px] text-muted-foreground">
+            {notice}
+          </span>
+        )}
+        {!authorizedBranch && (
+          <span className="text-[12px] text-muted-foreground">Select a branch first.</span>
+        )}
+      </div>
     </div>
   );
 }

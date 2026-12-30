@@ -52,6 +52,7 @@ const allowed = new Set([
   "tests/e2e/change-password.spec.ts",
   "tests/e2e/pos-phone-navigation.spec.ts",
   "tests/e2e/pos-delivery-customer.spec.ts",
+  "tests/e2e/simpler-pages.spec.ts",
   "tests/e2e/employee-extra-permissions.spec.ts",
 ]);
 // Needs a branch with no open drawer (the start-of-shift prompt), so it runs on a fresh seed.

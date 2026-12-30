@@ -1,9 +1,26 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertTriangle, Check, Clock3, RefreshCw, Store, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Clock3,
+  RefreshCw,
+  Search,
+  Store,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Panel, PanelHead, Status, TD } from "@/components/app/ui";
 import { DataTable } from "@/components/app/Tabs";
+import {
+  FilterSheet,
+  filterFieldClass,
+  filterLabelClass,
+  PageTabs,
+  SideSheet,
+} from "@/components/app/page-parts";
+import { cn } from "@/lib/utils";
 import { formatDateTime, formatMoney } from "@/lib/currency";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { marketplaceProgress } from "@/integrations/marketplace/order-progress";
@@ -381,7 +398,7 @@ function MarketplaceControlCentre() {
   });
 
   const orderCards: { stage: OrderStage; label: string; count: number }[] = [
-    { stage: "New", label: "New orders", count: 0 },
+    { stage: "New", label: "New", count: 0 },
     { stage: "Preparing", label: "Preparing", count: 0 },
     { stage: "Ready", label: "Ready", count: 0 },
     { stage: "Scheduled", label: "Scheduled", count: 0 },
@@ -403,6 +420,19 @@ function MarketplaceControlCentre() {
     setSelectedOrderId("");
     setTab(next === "Completed" ? "HISTORY" : "ORDERS");
     setStage(isSelected ? "All active" : next);
+  };
+  const datesReversed = Boolean(receivedFrom && receivedTo && receivedFrom > receivedTo);
+  const filtersInUse =
+    (receivedFrom || receivedTo ? 1 : 0) +
+    (paymentFilter === "ALL" ? 0 : 1) +
+    (providerFilter === (store?.id ?? "ALL") ? 0 : 1) +
+    (statusFilter === "ALL" ? 0 : 1);
+  const clearFilters = () => {
+    setReceivedFrom("");
+    setReceivedTo("");
+    setPaymentFilter("ALL");
+    setProviderFilter(store?.id ?? "ALL");
+    setStatusFilter("ALL");
   };
   const openExceptions = diagnostics.deadLetters.filter((letter) => letter.status === "OPEN");
   const selectedProvider = providers.find(
@@ -730,6 +760,51 @@ function MarketplaceControlCentre() {
     }
   }
 
+  const attentionCount =
+    branchOrders.filter((order) => order.slaWarning).length + openExceptions.length;
+
+  /** An order the app is still waiting to hear about, that this person may answer. */
+  const awaitsAnswer = (order: (typeof branchOrders)[number]) =>
+    order.status === "HELD" &&
+    !order.source.metadata["acceptanceConfirmedAt"] &&
+    hasPermission(permissions.integrationsOrdersManage) &&
+    !diagnostics.outbox.some(
+      (record) =>
+        record.connectionId === order.source.connectionId &&
+        record.resourceId === order.source.externalOrderId &&
+        ["ORDER_ACCEPTED", "ORDER_REJECTED"].includes(record.eventType),
+    );
+  const acceptOrder = (orderId: string, minutes: number) =>
+    postAction(
+      "/api/seramet/integrations/marketplace/decision",
+      { branchId, orderId, decision: "ACCEPT", prepMinutes: minutes },
+      "Acceptance queued. Awaiting marketplace confirmation.",
+    );
+  const orderButtons = (order: (typeof branchOrders)[number]) => {
+    const view = (label: string) => <Btn onClick={() => setSelectedOrderId(order.id)}>{label}</Btn>;
+    if (!awaitsAnswer(order)) return view("View");
+    const minutes = parseMarketplaceConnectionConfig(
+      connections.find((connection) => connection.id === order.source.connectionId)
+        ?.configuration ?? {},
+    ).defaultPrepMinutes;
+    return (
+      <div className="flex gap-2">
+        {order.provider?.capabilities.includes("ACCEPT_ORDER") && (
+          <Btn
+            variant="primary"
+            className="flex-1 whitespace-nowrap"
+            disabled={working}
+            onClick={() => void acceptOrder(order.id, minutes)}
+          >
+            Accept · {minutes} min
+          </Btn>
+        )}
+        {/* Rejecting needs a reason, and changing the minutes needs the form. */}
+        {view("Reject or change")}
+      </div>
+    );
+  };
+
   return (
     <AppShell
       title={store ? store.displayName : "Marketplace"}
@@ -796,33 +871,33 @@ function MarketplaceControlCentre() {
           Test mode · sample orders
         </div>
       )}
-      <div className="mt-4 flex gap-1 overflow-x-auto border-b border-border pb-2">
-        {(["ORDERS", "STORE_MENU", "MENU_SYNC", "STORES", "HISTORY", "EXCEPTIONS"] as const)
-          .filter((item) => item !== "STORE_MENU" || Boolean(store))
-          .map((item) => (
-            <button
-              key={item}
-              onClick={() => {
-                setTab(item);
-                setStatusFilter("ALL");
-                setStage("All active");
-                setSelectedOrderId("");
-              }}
-              className={`h-9 whitespace-nowrap rounded-md px-3 text-[12px] font-semibold ${tab === item ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary"}`}
-            >
-              {
-                {
-                  ORDERS: "Orders",
-                  STORE_MENU: "Store menu",
-                  MENU_SYNC: "Menu",
-                  STORES: "Stores",
-                  HISTORY: "History",
-                  EXCEPTIONS: "Needs attention",
-                }[item]
-              }
-            </button>
-          ))}
-      </div>
+      <PageTabs
+        label="Marketplace"
+        tabs={[
+          { key: "ORDERS", label: "Orders" },
+          ...(store ? ([{ key: "STORE_MENU", label: "Store menu" }] as const) : []),
+          { key: "MENU_SYNC", label: "Menu" },
+          { key: "STORES", label: "Stores" },
+          { key: "HISTORY", label: "History" },
+        ]}
+        value={tab}
+        onChange={(item) => {
+          setTab(item);
+          setStatusFilter("ALL");
+          setStage("All active");
+          setSelectedOrderId("");
+        }}
+      />
+      {attentionCount > 0 && tab !== "EXCEPTIONS" && (
+        <button
+          type="button"
+          onClick={() => setTab("EXCEPTIONS")}
+          className="mb-4 flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-warning-soft px-4 py-2 text-left text-[14px] font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {attentionCount === 1 ? "1 needs attention" : `${attentionCount} need attention`}
+          <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
+        </button>
+      )}
 
       {tab === "STORE_MENU" && store && (
         <StoreMenuEditor
@@ -835,386 +910,414 @@ function MarketplaceControlCentre() {
       )}
 
       {(tab === "ORDERS" || tab === "HISTORY") && (
-        <>
-          <div className="my-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-            {orderCards.map((card) => {
-              const selected =
-                stage === card.stage && (card.stage === "Completed" ? history : !history);
-              return (
-                <button
-                  key={card.stage}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => selectOrderCard(card.stage)}
-                  className={`min-w-0 rounded-xl border p-3 text-left shadow-card transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/60"}`}
-                >
-                  <div className="text-[11px] font-semibold text-muted-foreground">
-                    {card.label}
-                  </div>
-                  <div className="num mt-1.5 text-[20px] font-bold leading-none">
-                    {card.count.toLocaleString()}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-          {selectedOrder?.externalSource && (
-            <section className="my-4 space-y-3 rounded-xl border border-border bg-card p-4 shadow-card">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-lg font-semibold">
-                  Order{" "}
-                  {selectedOrder.externalSource.providerDisplayReference ??
-                    selectedOrder.externalSource.externalOrderId}
-                </h2>
-                <Btn onClick={() => setSelectedOrderId("")}>Close</Btn>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-3">
-                <Mini label="Customer" value={selectedOrder.customer} />
-                <Mini label="Order total" value={formatMoney(selectedOrder.total)} />
-                <Mini label="Received" value={receivedLabel(selectedOrder)} />
-                <Mini
-                  label="Payment"
-                  value={
-                    selectedOrder.externalSource.externallyPaid
-                      ? "Paid through app"
-                      : "Collection due"
-                  }
-                />
-              </div>
-              <h3 className="text-sm font-semibold">Order items</h3>
-              <ul className="divide-y divide-border rounded-md border border-border px-3">
-                {selectedOrder.lines.map((line) => (
-                  <li key={line.id} className="py-2 text-sm">
-                    <div className="font-medium">
-                      {line.quantity} × {line.name}
-                    </div>
-                    {line.itemNote && (
-                      <p className="mt-1 text-xs text-muted-foreground">{line.itemNote}</p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {selectedOrder.kitchenNote && (
-                <p className="rounded-md bg-secondary/40 p-3 text-sm">
-                  <span className="font-semibold">Kitchen instructions: </span>
-                  {selectedOrder.kitchenNote}
-                </p>
-              )}
-              {selectedOrder.delivery?.rider && <p>Courier: {selectedOrder.delivery.rider}</p>}
-              {selectedOrder.externalSource.scheduledFor && (
-                <p>
-                  Scheduled for{" "}
-                  {new Date(selectedOrder.externalSource.scheduledFor).toLocaleString(undefined, {
-                    timeZone,
-                  })}{" "}
-                  ({timeZone})
-                </p>
-              )}
-              <div className="flex flex-wrap gap-4">
-                <Status>{marketplaceProgress(selectedOrder, diagnostics.outbox).provider}</Status>
-                <Status>{marketplaceProgress(selectedOrder, diagnostics.outbox).progress}</Status>
-                <span>Saved in POS: {selectedOrder.id}</span>
-              </div>
-              {selectedOrder.status === "HELD" &&
-                !decision &&
-                !selectedOrder.externalSource.metadata["acceptanceConfirmedAt"] &&
-                hasPermission(permissions.integrationsOrdersManage) && (
-                  <div className="flex flex-wrap items-end gap-3">
-                    <label className="text-sm">
-                      Preparation minutes
-                      <input
-                        aria-label="Preparation minutes"
-                        type="number"
-                        min={1}
-                        max={maximumPrepMinutes}
-                        value={prepMinutes}
-                        onChange={(event) => setPrepMinutes(Number(event.target.value))}
-                        className="block h-10 w-28 rounded-md border border-border bg-card px-3"
-                      />
-                    </label>
-                    <Btn
-                      variant="primary"
-                      disabled={
-                        working ||
-                        !orderProvider?.capabilities.includes("ACCEPT_ORDER") ||
-                        !Number.isInteger(prepMinutes) ||
-                        prepMinutes < 1 ||
-                        prepMinutes > maximumPrepMinutes
-                      }
-                      onClick={() =>
-                        void postAction(
-                          "/api/seramet/integrations/marketplace/decision",
-                          { branchId, orderId: selectedOrder.id, decision: "ACCEPT", prepMinutes },
-                          "Acceptance queued. Awaiting marketplace confirmation.",
-                        )
-                      }
+        <div className="grid gap-3">
+          {!history && (
+            <div className="grid grid-cols-4 gap-1.5 md:max-w-xl">
+              {orderCards
+                .filter((card) => !["Collected", "Completed"].includes(card.stage))
+                .map((card) => {
+                  const selected = stage === card.stage;
+                  return (
+                    <button
+                      key={card.stage}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => selectOrderCard(card.stage)}
+                      className={cn(
+                        "min-h-16 min-w-0 rounded-xl border px-0.5 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        selected
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-border bg-card hover:border-primary/60",
+                      )}
                     >
-                      <Check className="h-4 w-4" />
-                      Accept order
-                    </Btn>
-                    <label className="text-sm">
-                      Rejection reason
-                      <input
-                        maxLength={500}
-                        value={rejectionReason}
-                        onChange={(event) => setRejectionReason(event.target.value)}
-                        className="block h-10 w-full rounded-md border border-border bg-card px-3"
-                      />
-                    </label>
-                    {orderProvider && !orderProvider.capabilities.includes("REJECT_ORDER") && (
-                      <label className="flex max-w-sm items-start gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          className="mt-1"
-                          checked={rejectedOnApp}
-                          onChange={(event) => setRejectedOnApp(event.target.checked)}
-                        />
-                        <span>
-                          I have rejected it on the {orderProvider.displayName} tablet.{" "}
-                          <span className="text-muted-foreground">
-                            {orderProvider.displayName} can&apos;t be told from Seramet.
-                          </span>
-                        </span>
-                      </label>
-                    )}
-                    <Btn
-                      disabled={
-                        working ||
-                        !orderProvider ||
-                        !rejectionReason.trim() ||
-                        (!orderProvider.capabilities.includes("REJECT_ORDER") && !rejectedOnApp)
-                      }
-                      onClick={() =>
-                        void postAction(
-                          "/api/seramet/integrations/marketplace/decision",
-                          {
-                            branchId,
-                            orderId: selectedOrder.id,
-                            decision: "REJECT",
-                            reason: rejectionReason,
-                            ...(orderProvider?.capabilities.includes("REJECT_ORDER")
-                              ? {}
-                              : { rejectedInProviderApp: true }),
-                          },
-                          orderProvider?.capabilities.includes("REJECT_ORDER")
-                            ? "Rejection queued. Awaiting marketplace confirmation."
-                            : "Order rejected and removed from the kitchen.",
-                        )
-                      }
-                    >
-                      <X className="h-4 w-4" />
-                      Reject order
-                    </Btn>
-                  </div>
-                )}
-              {Boolean(selectedOrder.externalSource.metadata["acceptanceConfirmedAt"]) &&
-                !["READY", "CANCELLED"].includes(selectedOrder.status) &&
-                !selectedOrder.externalSource.pickedUpAt &&
-                !selectedOrder.externalSource.completedAt &&
-                hasPermission(permissions.integrationsOrdersManage) && (
-                  <div className="flex flex-wrap items-end gap-3">
-                    <label className="text-sm">
-                      Ready in minutes
-                      <input
-                        type="number"
-                        min={1}
-                        max={maximumPrepMinutes}
-                        value={prepMinutes}
-                        onChange={(event) => setPrepMinutes(Number(event.target.value))}
-                        className="block h-10 w-28 rounded-md border border-border bg-card px-3"
-                      />
-                    </label>
-                    <Btn
-                      disabled={
-                        working ||
-                        !orderProvider?.capabilities.includes("UPDATE_READY_TIME") ||
-                        !Number.isInteger(prepMinutes) ||
-                        prepMinutes < 1 ||
-                        prepMinutes > maximumPrepMinutes
-                      }
-                      onClick={() =>
-                        void postAction(
-                          "/api/seramet/integrations/marketplace/ready-time",
-                          {
-                            branchId,
-                            orderId: selectedOrder.id,
-                            readyAt: new Date(Date.now() + prepMinutes * 60_000).toISOString(),
-                          },
-                          "Preparation update requested. Awaiting confirmation.",
-                        )
-                      }
-                    >
-                      <Clock3 className="h-4 w-4" /> Update ready time
-                    </Btn>
-                    {!orderProvider?.capabilities.includes("UPDATE_READY_TIME") && (
-                      <span className="text-sm text-muted-foreground">
-                        This marketplace does not support ready-time updates.
+                      <span className="num block text-[18px] font-bold leading-tight">
+                        {card.count.toLocaleString()}
                       </span>
-                    )}
-                    <a href="/kitchen" className="text-primary text-sm">
-                      Open kitchen
-                    </a>
-                  </div>
-                )}
-              {decision &&
-                decision.status !== "PROCESSED" &&
-                hasPermission(permissions.integrationsOrdersManage) && (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Status>{decision.status}</Status>
-                    <Btn
-                      disabled={working || !orderProvider?.capabilities.includes("GET_ORDER")}
-                      onClick={() =>
-                        void postAction(
-                          "/api/seramet/integrations/marketplace/decision/recover",
-                          { branchId, recordId: decision.id },
-                          "Done. The order is updated.",
-                        )
-                      }
-                    >
-                      <RefreshCw className="h-4 w-4" />
-                      Check with delivery app
-                    </Btn>
-                    {decision.lastError && (
-                      <p className="w-full break-words text-sm text-destructive">
-                        {decision.lastError}
-                      </p>
-                    )}
-                  </div>
-                )}
-            </section>
+                      <span className="block text-[11px] font-semibold min-[380px]:text-[12px]">
+                        {card.label}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
           )}
-          <div className="my-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
-              Received from
-              <input
-                type="date"
-                value={receivedFrom}
-                onChange={(event) => setReceivedFrom(event.target.value)}
-                className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-[12px] text-foreground"
-              />
-            </label>
-            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
-              Received to
-              <input
-                type="date"
-                value={receivedTo}
-                onChange={(event) => setReceivedTo(event.target.value)}
-                className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-[12px] text-foreground"
-              />
-            </label>
-            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
-              Payment / settlement
-              <Select
-                value={paymentFilter}
-                onChange={setPaymentFilter}
-                options={[
-                  { value: "ALL", label: "All payments" },
-                  ...Array.from(
-                    new Set(
-                      branchOrders.map((order) => order.receivable?.status ?? order.paymentStatus),
-                    ),
-                  )
-                    .sort()
-                    .map((value) => ({ value, label: value.replaceAll("_", " ") })),
-                ]}
-              />
-            </label>
-            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
-              Store
-              <Select
-                value={providerFilter}
-                onChange={setProviderFilter}
-                options={[
-                  { value: "ALL", label: "All stores" },
-                  ...connections.map((connection) => ({
-                    value: connection.id,
-                    label: connection.displayName,
-                  })),
-                ]}
-              />
-            </label>
-            {history && (
-              <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
-                Order status
-                <Select
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  options={[
-                    { value: "ALL", label: "All statuses" },
-                    ...Array.from(
-                      new Set([
-                        "Fulfilled",
-                        "Cancelled",
-                        ...branchOrders
-                          .filter((order) => order.progress.closed)
-                          .map((order) => order.progress.progress),
-                      ]),
-                    )
-                      .sort()
-                      .map((value) => ({ value, label: value })),
-                  ]}
-                />
-              </label>
+          <SideSheet
+            open={Boolean(selectedOrder?.externalSource)}
+            onOpenChange={(open) => {
+              if (!open) setSelectedOrderId("");
+            }}
+            title={
+              selectedOrder?.externalSource
+                ? `Order ${selectedOrder.externalSource.providerDisplayReference ?? selectedOrder.externalSource.externalOrderId}`
+                : "Order"
+            }
+          >
+            {selectedOrder?.externalSource && (
+              <div className="space-y-3">
+                {notice && (
+                  <p role="status" className="text-[13px] font-medium">
+                    {notice}
+                  </p>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <Mini label="Customer" value={selectedOrder.customer} />
+                  <Mini label="Order total" value={formatMoney(selectedOrder.total)} />
+                  <Mini label="Received" value={receivedLabel(selectedOrder)} />
+                  <Mini
+                    label="Payment"
+                    value={
+                      selectedOrder.externalSource.externallyPaid
+                        ? "Paid through app"
+                        : "Collection due"
+                    }
+                  />
+                </div>
+                <h3 className="text-sm font-semibold">Order items</h3>
+                <ul className="divide-y divide-border rounded-md border border-border px-3">
+                  {selectedOrder.lines.map((line) => (
+                    <li key={line.id} className="py-2 text-sm">
+                      <div className="font-medium">
+                        {line.quantity} × {line.name}
+                      </div>
+                      {line.itemNote && (
+                        <p className="mt-1 text-xs text-muted-foreground">{line.itemNote}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {selectedOrder.kitchenNote && (
+                  <p className="rounded-md bg-secondary/40 p-3 text-sm">
+                    <span className="font-semibold">Kitchen instructions: </span>
+                    {selectedOrder.kitchenNote}
+                  </p>
+                )}
+                {selectedOrder.delivery?.rider && <p>Courier: {selectedOrder.delivery.rider}</p>}
+                {selectedOrder.externalSource.scheduledFor && (
+                  <p>
+                    Scheduled for{" "}
+                    {new Date(selectedOrder.externalSource.scheduledFor).toLocaleString(undefined, {
+                      timeZone,
+                    })}{" "}
+                    ({timeZone})
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-4">
+                  <Status>{marketplaceProgress(selectedOrder, diagnostics.outbox).provider}</Status>
+                  <Status>{marketplaceProgress(selectedOrder, diagnostics.outbox).progress}</Status>
+                  <span>Saved in POS: {selectedOrder.id}</span>
+                </div>
+                {selectedOrder.status === "HELD" &&
+                  !decision &&
+                  !selectedOrder.externalSource.metadata["acceptanceConfirmedAt"] &&
+                  hasPermission(permissions.integrationsOrdersManage) && (
+                    <div className="flex flex-wrap items-end gap-3">
+                      <label className="text-sm">
+                        Preparation minutes
+                        <input
+                          aria-label="Preparation minutes"
+                          type="number"
+                          min={1}
+                          max={maximumPrepMinutes}
+                          value={prepMinutes}
+                          onChange={(event) => setPrepMinutes(Number(event.target.value))}
+                          className="block h-10 w-28 rounded-md border border-border bg-card px-3"
+                        />
+                      </label>
+                      <Btn
+                        variant="primary"
+                        disabled={
+                          working ||
+                          !orderProvider?.capabilities.includes("ACCEPT_ORDER") ||
+                          !Number.isInteger(prepMinutes) ||
+                          prepMinutes < 1 ||
+                          prepMinutes > maximumPrepMinutes
+                        }
+                        onClick={() => void acceptOrder(selectedOrder.id, prepMinutes)}
+                      >
+                        <Check className="h-4 w-4" />
+                        Accept order
+                      </Btn>
+                      <label className="text-sm">
+                        Rejection reason
+                        <input
+                          maxLength={500}
+                          value={rejectionReason}
+                          onChange={(event) => setRejectionReason(event.target.value)}
+                          className="block h-10 w-full rounded-md border border-border bg-card px-3"
+                        />
+                      </label>
+                      {orderProvider && !orderProvider.capabilities.includes("REJECT_ORDER") && (
+                        <label className="flex max-w-sm items-start gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="mt-1"
+                            checked={rejectedOnApp}
+                            onChange={(event) => setRejectedOnApp(event.target.checked)}
+                          />
+                          <span>
+                            I have rejected it on the {orderProvider.displayName} tablet.{" "}
+                            <span className="text-muted-foreground">
+                              {orderProvider.displayName} can&apos;t be told from Seramet.
+                            </span>
+                          </span>
+                        </label>
+                      )}
+                      <Btn
+                        disabled={
+                          working ||
+                          !orderProvider ||
+                          !rejectionReason.trim() ||
+                          (!orderProvider.capabilities.includes("REJECT_ORDER") && !rejectedOnApp)
+                        }
+                        onClick={() =>
+                          void postAction(
+                            "/api/seramet/integrations/marketplace/decision",
+                            {
+                              branchId,
+                              orderId: selectedOrder.id,
+                              decision: "REJECT",
+                              reason: rejectionReason,
+                              ...(orderProvider?.capabilities.includes("REJECT_ORDER")
+                                ? {}
+                                : { rejectedInProviderApp: true }),
+                            },
+                            orderProvider?.capabilities.includes("REJECT_ORDER")
+                              ? "Rejection queued. Awaiting marketplace confirmation."
+                              : "Order rejected and removed from the kitchen.",
+                          )
+                        }
+                      >
+                        <X className="h-4 w-4" />
+                        Reject order
+                      </Btn>
+                    </div>
+                  )}
+                {Boolean(selectedOrder.externalSource.metadata["acceptanceConfirmedAt"]) &&
+                  !["READY", "CANCELLED"].includes(selectedOrder.status) &&
+                  !selectedOrder.externalSource.pickedUpAt &&
+                  !selectedOrder.externalSource.completedAt &&
+                  hasPermission(permissions.integrationsOrdersManage) && (
+                    <div className="flex flex-wrap items-end gap-3">
+                      <label className="text-sm">
+                        Ready in minutes
+                        <input
+                          type="number"
+                          min={1}
+                          max={maximumPrepMinutes}
+                          value={prepMinutes}
+                          onChange={(event) => setPrepMinutes(Number(event.target.value))}
+                          className="block h-10 w-28 rounded-md border border-border bg-card px-3"
+                        />
+                      </label>
+                      <Btn
+                        disabled={
+                          working ||
+                          !orderProvider?.capabilities.includes("UPDATE_READY_TIME") ||
+                          !Number.isInteger(prepMinutes) ||
+                          prepMinutes < 1 ||
+                          prepMinutes > maximumPrepMinutes
+                        }
+                        onClick={() =>
+                          void postAction(
+                            "/api/seramet/integrations/marketplace/ready-time",
+                            {
+                              branchId,
+                              orderId: selectedOrder.id,
+                              readyAt: new Date(Date.now() + prepMinutes * 60_000).toISOString(),
+                            },
+                            "Preparation update requested. Awaiting confirmation.",
+                          )
+                        }
+                      >
+                        <Clock3 className="h-4 w-4" /> Update ready time
+                      </Btn>
+                      {!orderProvider?.capabilities.includes("UPDATE_READY_TIME") && (
+                        <span className="text-sm text-muted-foreground">
+                          This marketplace does not support ready-time updates.
+                        </span>
+                      )}
+                      <a href="/kitchen" className="text-primary text-sm">
+                        Open kitchen
+                      </a>
+                    </div>
+                  )}
+                {decision &&
+                  decision.status !== "PROCESSED" &&
+                  hasPermission(permissions.integrationsOrdersManage) && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Status>{decision.status}</Status>
+                      <Btn
+                        disabled={working || !orderProvider?.capabilities.includes("GET_ORDER")}
+                        onClick={() =>
+                          void postAction(
+                            "/api/seramet/integrations/marketplace/decision/recover",
+                            { branchId, recordId: decision.id },
+                            "Done. The order is updated.",
+                          )
+                        }
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                        Check with delivery app
+                      </Btn>
+                      {decision.lastError && (
+                        <p className="w-full break-words text-sm text-destructive">
+                          {decision.lastError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+              </div>
             )}
-            <label className="grid gap-1 text-[11px] font-medium text-muted-foreground">
-              Search orders
+          </SideSheet>
+          <div className="flex min-w-0 items-center gap-2">
+            <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring md:h-9">
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
               <input
                 aria-label="Search marketplace orders"
                 type="search"
-                placeholder="Order reference or customer"
+                placeholder="Order number or customer"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="h-9 min-w-0 rounded-md border border-border bg-card px-3 text-sm"
+                className="w-full min-w-0 bg-transparent text-[13px] outline-none"
               />
             </label>
+            <FilterSheet active={filtersInUse} doneLabel="Show orders">
+              <label className={filterLabelClass}>
+                Received from
+                <input
+                  type="date"
+                  value={receivedFrom}
+                  onChange={(event) => setReceivedFrom(event.target.value)}
+                  className={filterFieldClass}
+                />
+              </label>
+              <label className={filterLabelClass}>
+                Received to
+                <input
+                  type="date"
+                  value={receivedTo}
+                  onChange={(event) => setReceivedTo(event.target.value)}
+                  className={filterFieldClass}
+                />
+              </label>
+              <label className={filterLabelClass}>
+                Payment
+                <Select
+                  value={paymentFilter}
+                  onChange={setPaymentFilter}
+                  options={[
+                    { value: "ALL", label: "All payments" },
+                    ...Array.from(
+                      new Set(
+                        branchOrders.map(
+                          (order) => order.receivable?.status ?? order.paymentStatus,
+                        ),
+                      ),
+                    )
+                      .sort()
+                      .map((value) => ({ value, label: value.replaceAll("_", " ") })),
+                  ]}
+                />
+              </label>
+              <label className={filterLabelClass}>
+                Store
+                <Select
+                  value={providerFilter}
+                  onChange={setProviderFilter}
+                  options={[
+                    { value: "ALL", label: "All stores" },
+                    ...connections.map((connection) => ({
+                      value: connection.id,
+                      label: connection.displayName,
+                    })),
+                  ]}
+                />
+              </label>
+              {history && (
+                <label className={filterLabelClass}>
+                  Order status
+                  <Select
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={[
+                      { value: "ALL", label: "All statuses" },
+                      ...Array.from(
+                        new Set([
+                          "Fulfilled",
+                          "Cancelled",
+                          ...branchOrders
+                            .filter((order) => order.progress.closed)
+                            .map((order) => order.progress.progress),
+                        ]),
+                      )
+                        .sort()
+                        .map((value) => ({ value, label: value })),
+                    ]}
+                  />
+                </label>
+              )}
+              {datesReversed && (
+                <p role="alert" className="col-span-2 text-[12px] text-danger">
+                  Received from must not be after received to.
+                </p>
+              )}
+              <Btn
+                onClick={() => {
+                  const today = businessDateForTimestamp(now, timeZone);
+                  setReceivedFrom(today);
+                  setReceivedTo(today);
+                }}
+              >
+                Today
+              </Btn>
+              <Btn disabled={!filtersInUse} onClick={clearFilters}>
+                Clear filters
+              </Btn>
+            </FilterSheet>
           </div>
-          <div className="mb-3 flex flex-wrap items-center gap-3 text-[12px] text-muted-foreground">
-            <span>
-              {marketplaceOrders.length} orders ·{" "}
-              {receivedFrom || receivedTo ? "Selected receipt dates" : "All receipt dates"}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+            <span role="status">
+              {marketplaceOrders.length} {marketplaceOrders.length === 1 ? "order" : "orders"}
+              {filtersInUse > 0 && ", filtered"}
             </span>
+            {filtersInUse > 0 && (
+              <button
+                type="button"
+                className="min-h-8 font-semibold text-primary underline-offset-2 hover:underline"
+                onClick={clearFilters}
+              >
+                Clear filters
+              </button>
+            )}
             {stage !== "All active" && (
               <button
                 type="button"
-                className="font-semibold text-primary"
+                className="min-h-8 font-semibold text-primary underline-offset-2 hover:underline"
                 onClick={() => {
                   setStage("All active");
                   setStatusFilter("ALL");
-                  setSelectedOrderId("");
                 }}
               >
                 {history ? "All history" : "All active orders"}
               </button>
             )}
-            <button
-              type="button"
-              className="font-semibold text-primary"
-              onClick={() => {
-                const today = businessDateForTimestamp(now, timeZone);
-                setReceivedFrom(today);
-                setReceivedTo(today);
-              }}
-            >
-              Today
-            </button>
-            <button
-              type="button"
-              className="font-semibold text-primary"
-              onClick={() => {
-                setReceivedFrom("");
-                setReceivedTo("");
-                setPaymentFilter("ALL");
-                setProviderFilter(store?.id ?? "ALL");
-                setStatusFilter("ALL");
-                setSearch("");
-                setStage("All active");
-              }}
-            >
-              Clear filters
-            </button>
-            {receivedFrom && receivedTo && receivedFrom > receivedTo && (
-              <span role="alert">Received from must not be after received to.</span>
-            )}
+            {orderCards
+              .filter(
+                (card) =>
+                  card.stage !== stage &&
+                  card.count > 0 &&
+                  card.stage === (history ? "Completed" : "Collected"),
+              )
+              .map((card) => (
+                <button
+                  key={card.stage}
+                  type="button"
+                  className="min-h-8 font-semibold text-primary underline-offset-2 hover:underline"
+                  onClick={() => selectOrderCard(card.stage)}
+                >
+                  {card.label} ({card.count})
+                </button>
+              ))}
           </div>
           <Panel>
             <PanelHead
@@ -1272,65 +1375,62 @@ function MarketplaceControlCentre() {
                     <TD>
                       <Status>{order.receivable?.status ?? order.paymentStatus}</Status>
                     </TD>
-                    <TD>
-                      <Btn onClick={() => setSelectedOrderId(order.id)}>View</Btn>
-                    </TD>
+                    <TD>{orderButtons(order)}</TD>
                   </tr>
                 ))}
                 {!marketplaceOrders.length && (
                   <tr>
                     <TD colSpan={9} className="text-muted-foreground">
-                      No marketplace orders match these filters.
+                      No orders here.
                     </TD>
                   </tr>
                 )}
               </DataTable>
             </div>
-            <div className="divide-y divide-border md:hidden">
+            <div className="grid gap-3 p-3 md:hidden">
               {marketplaceOrders.map((order) => (
-                <div key={order.id} className="p-4">
-                  <button
-                    className="mb-2 text-primary underline"
-                    onClick={() => setSelectedOrderId(order.id)}
-                  >
-                    View order
-                  </button>
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-[13px] font-semibold">
-                        {order.provider?.displayName ?? "Provider"} ·{" "}
+                <article
+                  key={order.id}
+                  className="grid gap-3 rounded-xl border border-border bg-card p-3.5 shadow-card"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-[15px] font-bold [overflow-wrap:anywhere]">
+                        {order.provider?.displayName ?? "Delivery app"}{" "}
                         {order.source.providerDisplayReference ?? order.source.externalOrderId}
-                      </div>
-                      <div className="mt-1 text-[11px] text-muted-foreground">
-                        {order.id} · {order.customer}
+                      </h3>
+                      <p className="mt-0.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
+                        {order.lines.map((line) => `${line.quantity} ${line.name}`).join(", ") ||
+                          order.customer}
+                      </p>
+                      <p
+                        className={cn(
+                          "mt-0.5 text-[12px]",
+                          order.slaWarning ? "font-semibold text-warning" : "text-muted-foreground",
+                        )}
+                      >
+                        {marketplacePreparationLabel(
+                          order,
+                          now,
+                          orderTimeZone(order),
+                          order.progress.closed,
+                        )}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <div className="num text-[15px] font-bold">{formatMoney(order.total)}</div>
+                      <div className="mt-1">
+                        <Status>{order.progress.progress}</Status>
                       </div>
                     </div>
-                    <Status>{order.progress.progress}</Status>
                   </div>
-                  <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
-                    <Mini label="Received" value={receivedLabel(order)} />
-                    <Mini label="Delivery app" value={order.progress.provider} />
-                    <Mini label="Amount" value={formatMoney(order.total)} />
-                    <Mini
-                      label="Preparation"
-                      value={marketplacePreparationLabel(
-                        order,
-                        now,
-                        orderTimeZone(order),
-                        order.progress.closed,
-                      )}
-                      warning={order.slaWarning}
-                    />
-                    <Mini label="Payment" value={order.receivable?.status ?? order.paymentStatus} />
-                  </div>
-                </div>
+                  {orderButtons(order)}
+                </article>
               ))}
-              {!marketplaceOrders.length && (
-                <Empty text="No marketplace orders match these filters." />
-              )}
+              {!marketplaceOrders.length && <Empty text="No orders here." />}
             </div>
           </Panel>
-        </>
+        </div>
       )}
 
       {tab === "MENU_SYNC" && (
@@ -1942,7 +2042,10 @@ function MarketplaceControlCentre() {
 
       {tab === "EXCEPTIONS" && (
         <Panel className="mt-4">
-          <PanelHead title="Needs attention" />
+          <PanelHead
+            title="Needs attention"
+            right={<Btn onClick={() => setTab("ORDERS")}>Back to orders</Btn>}
+          />
           <div className="divide-y divide-border">
             {branchOrders
               .filter((order) => order.slaWarning)

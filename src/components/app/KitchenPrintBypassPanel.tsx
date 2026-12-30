@@ -67,12 +67,12 @@ export function KitchenPrintBypassPanel() {
 
   return (
     <Panel className="mb-4">
-      <PanelHead
-        title="Printer bypass"
-        sub={`Send orders to the kitchen without a printer or KDS for ${KITCHEN_PRINT_BYPASS_HOURS} hours. Tickets sent meanwhile are never printed later.`}
-        right={<Status>{bypass ? "On" : "Off"}</Status>}
-      />
+      <PanelHead title="Printer broken?" right={<Status>{bypass ? "On" : "Off"}</Status>} />
       <div className="space-y-3 p-4 text-[13px]">
+        <p className="text-muted-foreground">
+          Take orders without printing for {KITCHEN_PRINT_BYPASS_HOURS} hours. Those tickets
+          won&apos;t print later.
+        </p>
         {bypass ? (
           <>
             <p>
@@ -88,7 +88,7 @@ export function KitchenPrintBypassPanel() {
           </>
         ) : canManage ? (
           <div className="flex flex-wrap items-end gap-2">
-            <label className="grid min-w-[260px] flex-1 gap-1 text-[12px] font-semibold text-muted-foreground">
+            <label className="grid min-w-[220px] flex-1 gap-1 text-[12px] font-semibold text-muted-foreground">
               Reason
               <input
                 value={reason}

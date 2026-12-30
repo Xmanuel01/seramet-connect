@@ -1,6 +1,6 @@
 import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Printer } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
@@ -9,8 +9,10 @@ import { ReceiptLogoPanel } from "@/components/app/ReceiptLogoPanel";
 import type { ReceiptLogoPreview } from "../../printing-core/receipt-logo.mjs";
 import { KitchenModeChooser } from "@/components/app/KitchenModeChooser";
 import { ReceiptPaymentDetails } from "@/components/app/ReceiptPaymentDetails";
+import { PageTabs } from "@/components/app/page-parts";
 import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { KitchenPrintBypassPanel } from "@/components/app/KitchenPrintBypassPanel";
+import { buttonClass } from "@/components/app/button-class";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { permissions } from "@/platform/permissions";
@@ -38,7 +40,18 @@ import { solidRules } from "../../printing-core/solid-rules.mjs";
 import { RichDocumentPreview } from "@/components/app/DocumentTextPreview";
 import { DevicePrintPreview } from "@/components/app/DevicePrintPreview";
 
+const printerTabs = [
+  { key: "printers", label: "Printers" },
+  { key: "receipts", label: "Receipts" },
+  { key: "kitchen", label: "Kitchen" },
+] as const;
+type PrinterTab = (typeof printerTabs)[number]["key"];
+
 export const Route = createFileRoute("/seramet-printers")({
+  validateSearch: (search: Record<string, unknown>): { tab?: PrinterTab } => {
+    const tab = printerTabs.find((item) => item.key === search["tab"])?.key;
+    return tab ? { tab } : {};
+  },
   head: () => ({
     meta: [
       { title: "Printers" },
@@ -114,6 +127,8 @@ function SerametPrinters() {
     switchableBranchRecords,
     timeZone,
   } = useAppContext();
+  const { tab = "printers" } = Route.useSearch();
+  const navigate = useNavigate();
   const [branch, setBranch] = useState(activeBranch);
   const branchOptions = switchableBranchRecords.map((item) => item.name);
   const selectedBranchId =
@@ -428,56 +443,76 @@ function SerametPrinters() {
     </select>
   );
 
+  const tabs = (
+    <PageTabs
+      label="Printing"
+      tabs={printerTabs}
+      value={tab}
+      onChange={(next) =>
+        void navigate({
+          to: "/seramet-printers",
+          search: next === "printers" ? {} : { tab: next },
+          replace: true,
+        })
+      }
+    />
+  );
   const receiptSettings = (
-    <Panel className="mb-4">
-      <PanelHead title="Receipt and invoice details" />
-      <div className="p-4">
-        <ReceiptPaymentDetails
-          key={`${activeTenantId}:${selectedBranchId}`}
-          selectedBranchId={selectedBranchId}
-        />
-      </div>
+    <Panel className="mb-4 p-4">
+      <ReceiptPaymentDetails
+        key={`${activeTenantId}:${selectedBranchId}`}
+        selectedBranchId={selectedBranchId}
+      />
+    </Panel>
+  );
+  const kitchenMode = (
+    <Panel className="mb-4 p-4">
+      <KitchenModeChooser
+        key={`${activeTenantId}:${selectedBranchId}`}
+        selectedBranchId={selectedBranchId}
+      />
     </Panel>
   );
 
+  // The tabs only hide each other, so nothing typed in one is lost by looking at another.
+  // Their keys keep them in place when the first saved printer or kitchen choice completes the
+  // setup and the rest of the page appears.
   if (!profile) {
+    const chooseMode = configurationError === "Kitchen operating mode is not configured";
     return (
       <AppShell title="Printers" actions={branchPicker}>
-        <PrinterAdministration />
-        <KitchenPrintBypassPanel />
-        {receiptSettings}
-        <Panel>
-          <PanelHead
-            title="Finish setting up printing"
-            sub={branch}
-            right={<Printer className="h-4 w-4 text-warning" />}
-          />
-          <div className="space-y-3 p-4 text-[13px]">
-            {configurationError === "Kitchen operating mode is not configured" ? (
-              <p className="max-w-2xl">
-                Choose how orders reach the kitchen. Until you do, tills can&apos;t send orders to
-                the kitchen.
-              </p>
-            ) : (
-              <p className="max-w-2xl text-muted-foreground">
-                {configurationError ?? "Printing isn't set up for this branch yet."}
-              </p>
-            )}
-            <KitchenModeChooser
-              key={`${activeTenantId}:${selectedBranchId}`}
-              selectedBranchId={selectedBranchId}
-            />
-            <p className="max-w-2xl text-muted-foreground">
-              Finish printer setup in Setup Centre, then come back to print a test page.
-            </p>
-            <a
-              href="/seramet-setup"
-              className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-[13px] font-semibold text-primary-foreground"
-            >
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-warning-soft px-4 py-3 text-[14px] font-semibold"
+        >
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {chooseMode
+              ? "Tills can't send orders to the kitchen yet."
+              : (configurationError ?? "Printing isn't set up for this branch yet.")}
+          </span>
+          {chooseMode ? (
+            tab !== "kitchen" && (
+              <Btn onClick={() => void navigate({ to: ".", search: { tab: "kitchen" } })}>
+                Choose where orders go
+              </Btn>
+            )
+          ) : (
+            <a href="/seramet-setup" className={buttonClass()}>
               Open Setup Centre
             </a>
-          </div>
-        </Panel>
+          )}
+        </div>
+        {tabs}
+        <div key="printers" hidden={tab !== "printers"}>
+          <PrinterAdministration />
+        </div>
+        <div key="receipts" hidden={tab !== "receipts"}>
+          {receiptSettings}
+        </div>
+        <div key="kitchen" hidden={tab !== "kitchen"}>
+          {kitchenMode}
+          <KitchenPrintBypassPanel />
+        </div>
       </AppShell>
     );
   }
@@ -525,7 +560,6 @@ function SerametPrinters() {
         </>
       }
     >
-      <PrinterAdministration />
       {previews.error && (
         <div
           role="alert"
@@ -649,224 +683,227 @@ function SerametPrinters() {
         </Panel>
       )}
 
-      {receiptSettings}
-
-      <Panel className="mb-4">
-        <PanelHead title="What prints where" />
-        <div className="border-b border-border p-4">
-          <KitchenModeChooser
-            key={`${activeTenantId}:${selectedBranchId}`}
-            selectedBranchId={selectedBranchId}
-          />
-        </div>
-        <div className="overflow-x-auto">
-          <ResponsiveTable aria-label="What prints where" className="w-full">
-            <thead>
-              <tr>
-                <TH>Document</TH>
-                <TH>Prints on</TH>
-                <TH>Backup</TH>
-                <TH className="text-right">Copies</TH>
-                <TH>Test</TH>
-              </tr>
-            </thead>
-            <tbody>
-              {routeRows.map((row) => {
-                const kind = testKind(row.documentType);
-                return (
-                  <tr key={row.documentType}>
-                    <TD className="font-semibold">
-                      {documentTypeLabels[row.documentType] ?? row.documentType}
-                    </TD>
-                    <TD>
-                      {row.printedOn ?? <span className="text-warning">No printer set up</span>}
-                    </TD>
-                    <TD className="text-muted-foreground">{row.backup ?? "None"}</TD>
-                    <TD className="num text-right">{row.copies}</TD>
-                    <TD>
-                      {kind && (
-                        <button
-                          onClick={() => runTest(kind)}
-                          className="text-[12px] font-semibold text-primary hover:underline"
-                        >
-                          Test
-                        </button>
-                      )}
-                    </TD>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </ResponsiveTable>
-        </div>
-      </Panel>
-
-      <ReceiptLogoPanel
-        businessName={profile.printIdentity.businessName}
-        onInUseChange={setReceiptLogo}
-      />
-
-      <details
-        className="mb-4 rounded-lg border border-border bg-card"
-        onToggle={(event) => setPreviewOpen(event.currentTarget.open)}
-      >
-        <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
-          Preview receipts and tickets
-        </summary>
-        <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border p-4 md:grid-cols-3">
-          {Object.values(profile.templateSettings).map((template) => (
-            <article
-              key={template.id}
-              className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="text-[13px] font-bold">{template.label}</div>
+      {tabs}
+      <div key="printers" hidden={tab !== "printers"}>
+        <PrinterAdministration />
+        <details className="rounded-lg border border-border bg-card">
+          <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
+            Printer status and reprints
+          </summary>
+          <div className="space-y-4 border-t border-border p-4 text-[13px]">
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Metric label="Printers" value={profile.printers.length} />
+              <Metric label="Connected" value={connected} />
+              <Metric label="Print jobs" value={jobs.length} />
+              <Metric label="Failures" value={failures + failedJobs} invert />
+            </div>
+            <div className="rounded-lg border border-border bg-secondary/40 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">Seramet Print Bridge on this computer</span>
+                <Status>
+                  {bridgeConfigReady(bridgeConfig)
+                    ? bridgeOnline
+                      ? "Connected"
+                      : "Offline"
+                    : "Not connected"}
+                </Status>
               </div>
-              <p className="mt-1 text-[12px] text-muted-foreground">
-                {customerPreviews?.[template.documentType]?.copies ?? template.copies} cop
-                {(customerPreviews?.[template.documentType]?.copies ?? template.copies) === 1
-                  ? "y"
-                  : "ies"}{" "}
-                · tax {template.showTax ? "shown" : "hidden"} · payment{" "}
-                {template.showPayment ? "shown" : "hidden"}
-                {template.showQrCode ? " · QR code" : ""}
-              </p>
-              {previewOpen && customerPreviews?.[template.documentType] && (
-                <div className="mt-3 max-h-96 overflow-auto">
-                  <DevicePrintPreview
-                    job={customerPreviews[template.documentType]}
-                    endpoint={bridgeConfig.endpoint}
-                    refreshKey={receiptLogo}
-                  />
-                </div>
-              )}
-            </article>
-          ))}
-          {productionPreviews.map((job) => (
-            <article
-              key={`${job.documentType}-${job.kitchenDelivery}-${job.productionStation}`}
-              className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
-            >
-              <div className="mb-2 text-[13px] font-bold">
-                {documentTypeLabels[job.documentType] ?? job.documentType}
-                {job.kitchenDelivery === "KDS_DISPLAY"
-                  ? " (kitchen screen)"
-                  : " (template example)"}
-              </div>
-              {job.rich ? (
-                <div className="max-h-96 overflow-auto">
-                  <RichDocumentPreview document={job.rich} />
-                </div>
-              ) : (
-                <pre className="max-h-72 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-[10px] leading-none text-foreground">
-                  {solidRules(job.content)}
-                </pre>
-              )}
-            </article>
-          ))}
-        </div>
-      </details>
-
-      <details className="rounded-lg border border-border bg-card">
-        <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
-          Printer status and reprints
-        </summary>
-        <div className="space-y-4 border-t border-border p-4 text-[13px]">
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Metric label="Printers" value={profile.printers.length} />
-            <Metric label="Connected" value={connected} />
-            <Metric label="Print jobs" value={jobs.length} />
-            <Metric label="Failures" value={failures + failedJobs} invert />
-          </div>
-          <div className="rounded-lg border border-border bg-secondary/40 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold">Seramet Print Bridge on this computer</span>
-              <Status>
+              <div className="mt-1 text-[12px] text-muted-foreground">
                 {bridgeConfigReady(bridgeConfig)
                   ? bridgeOnline
-                    ? "Connected"
-                    : "Offline"
-                  : "Not connected"}
-              </Status>
-            </div>
-            <div className="mt-1 text-[12px] text-muted-foreground">
-              {bridgeConfigReady(bridgeConfig)
-                ? bridgeOnline
-                  ? `Version ${installedBridge.version ?? "unknown"} · ${installedBridge.printers.length} printer(s) installed in Windows`
-                  : (installedBridge.error ?? "The print bridge isn't responding.")
-                : 'Not connected. Use "Connect this PC" under Your printers.'}
-            </div>
-            <div className="mt-2">
-              <Btn
-                onClick={() => {
-                  setBridgeStatus(SerametLocalPrintBridge.getStatus());
-                  void refreshInstalledBridge();
-                }}
-              >
-                <Activity className="h-4 w-4" />
-                Check connection
-              </Btn>
-            </div>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            {visiblePrinters.map((printer) => (
-              <article
-                key={printer.id}
-                className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2 font-bold">
-                    <Printer className="h-4 w-4 text-primary" />
-                    <span className="truncate">{printer.name}</span>
-                  </div>
-                  <Status>{printer.connection}</Status>
-                </div>
-                <div className="mt-1 text-[12px] text-muted-foreground">
-                  {printer.roles.map((role) => printerRoleLabels[role] ?? role).join(", ")}
-                </div>
-                <dl className="mt-3 grid grid-cols-3 gap-2 text-[12px]">
-                  <div>
-                    <dt className="text-muted-foreground">Waiting</dt>
-                    <dd className="num font-bold">{printer.queue}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Failures</dt>
-                    <dd className="num font-bold">{printer.failures}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Last print</dt>
-                    <dd className="font-bold">{printer.lastPrintAt}</dd>
-                  </div>
-                </dl>
-              </article>
-            ))}
-          </div>
-          <section>
-            <h3 className="font-semibold">Reprints this session ({reprints.length})</h3>
-            <div className="mt-2 max-h-[320px] space-y-2 overflow-y-auto">
-              {reprints.length === 0 && <p className="text-muted-foreground">No reprints yet.</p>}
-              {reprints.map((entry) => (
-                <article
-                  key={entry.id}
-                  title={`Original ${entry.originalJobId} · new ${entry.jobId}`}
-                  className="rounded-lg border border-border bg-secondary/30 p-3 text-[12px]"
+                    ? `Version ${installedBridge.version ?? "unknown"} · ${installedBridge.printers.length} printer(s) installed in Windows`
+                    : (installedBridge.error ?? "The print bridge isn't responding.")
+                  : 'Not connected. Use "Connect this PC" under Your printers.'}
+              </div>
+              <div className="mt-2">
+                <Btn
+                  onClick={() => {
+                    setBridgeStatus(SerametLocalPrintBridge.getStatus());
+                    void refreshInstalledBridge();
+                  }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold">
-                      {documentTypeLabels[entry.documentType] ?? entry.documentType}
-                    </span>
-                    <Status>{entry.status === "Logged" ? "Approved" : "Rejected"}</Status>
+                  <Activity className="h-4 w-4" />
+                  Check connection
+                </Btn>
+              </div>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {visiblePrinters.map((printer) => (
+                <article
+                  key={printer.id}
+                  className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2 font-bold">
+                      <Printer className="h-4 w-4 text-primary" />
+                      <span className="truncate">{printer.name}</span>
+                    </div>
+                    <Status>{printer.connection}</Status>
                   </div>
-                  <div className="mt-1">{entry.reason}</div>
-                  <div className="mt-1 text-muted-foreground">
-                    {entry.requestedBy} · {entry.createdAt}
+                  <div className="mt-1 text-[12px] text-muted-foreground">
+                    {printer.roles.map((role) => printerRoleLabels[role] ?? role).join(", ")}
                   </div>
+                  <dl className="mt-3 grid grid-cols-3 gap-2 text-[12px]">
+                    <div>
+                      <dt className="text-muted-foreground">Waiting</dt>
+                      <dd className="num font-bold">{printer.queue}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Failures</dt>
+                      <dd className="num font-bold">{printer.failures}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Last print</dt>
+                      <dd className="font-bold">{printer.lastPrintAt}</dd>
+                    </div>
+                  </dl>
                 </article>
               ))}
             </div>
-          </section>
-        </div>
-      </details>
+            <section>
+              <h3 className="font-semibold">Reprints this session ({reprints.length})</h3>
+              <div className="mt-2 max-h-[320px] space-y-2 overflow-y-auto">
+                {reprints.length === 0 && <p className="text-muted-foreground">No reprints yet.</p>}
+                {reprints.map((entry) => (
+                  <article
+                    key={entry.id}
+                    title={`Original ${entry.originalJobId} · new ${entry.jobId}`}
+                    className="rounded-lg border border-border bg-secondary/30 p-3 text-[12px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">
+                        {documentTypeLabels[entry.documentType] ?? entry.documentType}
+                      </span>
+                      <Status>{entry.status === "Logged" ? "Approved" : "Rejected"}</Status>
+                    </div>
+                    <div className="mt-1">{entry.reason}</div>
+                    <div className="mt-1 text-muted-foreground">
+                      {entry.requestedBy} · {entry.createdAt}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          </div>
+        </details>
+      </div>
+      <div key="receipts" hidden={tab !== "receipts"}>
+        {receiptSettings}
+
+        <ReceiptLogoPanel
+          businessName={profile.printIdentity.businessName}
+          onInUseChange={setReceiptLogo}
+        />
+
+        <details
+          className="mb-4 rounded-lg border border-border bg-card"
+          onToggle={(event) => setPreviewOpen(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
+            Preview receipts and tickets
+          </summary>
+          <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border p-4 md:grid-cols-3">
+            {Object.values(profile.templateSettings).map((template) => (
+              <article
+                key={template.id}
+                className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="text-[13px] font-bold">{template.label}</div>
+                </div>
+                <p className="mt-1 text-[12px] text-muted-foreground">
+                  {customerPreviews?.[template.documentType]?.copies ?? template.copies} cop
+                  {(customerPreviews?.[template.documentType]?.copies ?? template.copies) === 1
+                    ? "y"
+                    : "ies"}{" "}
+                  · tax {template.showTax ? "shown" : "hidden"} · payment{" "}
+                  {template.showPayment ? "shown" : "hidden"}
+                  {template.showQrCode ? " · QR code" : ""}
+                </p>
+                {previewOpen && customerPreviews?.[template.documentType] && (
+                  <div className="mt-3 max-h-96 overflow-auto">
+                    <DevicePrintPreview
+                      job={customerPreviews[template.documentType]}
+                      endpoint={bridgeConfig.endpoint}
+                      refreshKey={receiptLogo}
+                    />
+                  </div>
+                )}
+              </article>
+            ))}
+            {productionPreviews.map((job) => (
+              <article
+                key={`${job.documentType}-${job.kitchenDelivery}-${job.productionStation}`}
+                className="min-w-0 rounded-lg border border-border bg-secondary/30 p-3"
+              >
+                <div className="mb-2 text-[13px] font-bold">
+                  {documentTypeLabels[job.documentType] ?? job.documentType}
+                  {job.kitchenDelivery === "KDS_DISPLAY"
+                    ? " (kitchen screen)"
+                    : " (template example)"}
+                </div>
+                {job.rich ? (
+                  <div className="max-h-96 overflow-auto">
+                    <RichDocumentPreview document={job.rich} />
+                  </div>
+                ) : (
+                  <pre className="max-h-72 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-[10px] leading-none text-foreground">
+                    {solidRules(job.content)}
+                  </pre>
+                )}
+              </article>
+            ))}
+          </div>
+        </details>
+      </div>
+      <div key="kitchen" hidden={tab !== "kitchen"}>
+        {kitchenMode}
+        <Panel className="mb-4">
+          <PanelHead title="What prints where" />
+          <div className="overflow-x-auto">
+            <ResponsiveTable aria-label="What prints where" className="w-full">
+              <thead>
+                <tr>
+                  <TH>Document</TH>
+                  <TH>Prints on</TH>
+                  <TH>Backup</TH>
+                  <TH className="text-right">Copies</TH>
+                  <TH>Test</TH>
+                </tr>
+              </thead>
+              <tbody>
+                {routeRows.map((row) => {
+                  const kind = testKind(row.documentType);
+                  return (
+                    <tr key={row.documentType}>
+                      <TD className="font-semibold">
+                        {documentTypeLabels[row.documentType] ?? row.documentType}
+                      </TD>
+                      <TD>
+                        {row.printedOn ?? <span className="text-warning">No printer set up</span>}
+                      </TD>
+                      <TD className="text-muted-foreground">{row.backup ?? "None"}</TD>
+                      <TD className="num text-right">{row.copies}</TD>
+                      <TD>
+                        {kind && (
+                          <button
+                            onClick={() => runTest(kind)}
+                            className="text-[12px] font-semibold text-primary hover:underline"
+                          >
+                            Test
+                          </button>
+                        )}
+                      </TD>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </ResponsiveTable>
+          </div>
+        </Panel>
+
+        <KitchenPrintBypassPanel />
+      </div>
     </AppShell>
   );
 }

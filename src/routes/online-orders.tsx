@@ -30,8 +30,7 @@ export const Route = createFileRoute("/online-orders")({
 });
 
 function OnlineOrders() {
-  const { activeTenantId, branchId, branchLabel, matchesBranch, branchRecords, timeZone } =
-    useAppContext();
+  const { activeTenantId, branchId, matchesBranch, branchRecords, timeZone } = useAppContext();
   const { state, syncFromBackend } = useTransactionEngine();
   const branch = branchRecords.find((record) => record.id === branchId);
   const branchTimeZone = branch?.timezone ?? timeZone;
@@ -126,13 +125,14 @@ function OnlineOrders() {
           title={`Online orders · ${rows.length}`}
           right={<Wifi className="h-4 w-4 text-primary" />}
         />
-        <OrderListFilters
-          filters={filters}
-          onChange={setFilters}
-          orders={onlineOrders}
-          today={today}
-          branchLabel={branchLabel}
-        />
+        <div className="border-b border-border px-4 py-3">
+          <OrderListFilters
+            filters={filters}
+            onChange={setFilters}
+            orders={onlineOrders}
+            today={today}
+          />
+        </div>
         <div className="hidden md:block">
           <DataTable
             cols={[

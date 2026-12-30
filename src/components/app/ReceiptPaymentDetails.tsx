@@ -133,13 +133,8 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
-      <fieldset
-        disabled={!mayManage || busy}
-        className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3"
-      >
-        <legend className="mb-2 text-sm font-semibold">
-          Receipt, invoice and kitchen / bar ticket printing
-        </legend>
+      <fieldset disabled={!mayManage || busy} className="grid min-w-0 grid-cols-2 gap-3">
+        <legend className="mb-2 text-[14px] font-semibold">Receipts, invoices and tickets</legend>
         <label className="grid min-w-0 gap-1 text-xs font-semibold">
           Font
           <select
@@ -169,43 +164,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             <option value="large">Large</option>
           </select>
         </label>
-        <label className="grid min-w-0 gap-1 text-xs font-semibold">
-          Line spacing
-          <select
-            className={inputClass}
-            value={typography.spacing}
-            onChange={(e) => {
-              setTypography({
-                ...typography,
-                spacing: Number(e.target.value) as PrintTypography["spacing"],
-              });
-              setNotice("");
-            }}
-          >
-            <option value="1">Single</option>
-            <option value="1.5">1.5 lines</option>
-            <option value="2">Double</option>
-          </select>
-        </label>
-        <p className="text-xs text-muted-foreground sm:col-span-3">
-          Use image mode with the updated print bridge for custom fonts and sizes. Text printers use
-          the built-in font and round 1.5 spacing to double. Larger settings use more paper.
-        </p>
       </fieldset>
-      <PrintTemplateDesigner
-        disabled={!mayManage || busy}
-        branch={selectedBranch?.name ?? ""}
-        typography={typography}
-        templates={templates}
-        onChange={(next) => {
-          setTemplates(next);
-          setNotice("");
-        }}
-      />
-      <p className="text-xs text-muted-foreground">
-        These details appear below the restaurant name. Leave location or phone blank to use the
-        existing business details.
-      </p>
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="grid min-w-0 gap-1 text-xs font-semibold">
           Location
@@ -214,7 +173,7 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             value={location}
             disabled={!mayManage || busy}
             maxLength={120}
-            placeholder="Building, street, town"
+            placeholder="Blank uses your business address"
             onChange={(e) => {
               setLocation(e.target.value);
               setNotice("");
@@ -229,23 +188,9 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             value={phone}
             disabled={!mayManage || busy}
             maxLength={40}
-            placeholder="Business phone number"
+            placeholder="Blank uses your business phone"
             onChange={(e) => {
               setPhone(e.target.value);
-              setNotice("");
-            }}
-          />
-        </label>
-        <label className="grid min-w-0 gap-1 text-xs font-semibold sm:col-span-2">
-          Social accounts (up to 3, one per line)
-          <textarea
-            rows={3}
-            className="rounded-md border border-border bg-card p-2 text-xs"
-            value={socials}
-            disabled={!mayManage || busy}
-            placeholder="Instagram @yourrestaurant"
-            onChange={(e) => {
-              setSocials(e.target.value);
               setNotice("");
             }}
           />
@@ -315,6 +260,62 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             />
           </label>
         )}
+      </div>
+      <details className="rounded-lg border border-border">
+        <summary className="cursor-pointer px-3 py-3 text-[13px] font-semibold">
+          More: spacing, social accounts and templates
+        </summary>
+        <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border p-3">
+          <fieldset disabled={!mayManage || busy} className="min-w-0">
+            <label className="grid min-w-0 gap-1 text-xs font-semibold">
+              Line spacing
+              <select
+                className={inputClass}
+                value={typography.spacing}
+                onChange={(e) => {
+                  setTypography({
+                    ...typography,
+                    spacing: Number(e.target.value) as PrintTypography["spacing"],
+                  });
+                  setNotice("");
+                }}
+              >
+                <option value="1">Single</option>
+                <option value="1.5">1.5 lines</option>
+                <option value="2">Double</option>
+              </select>
+            </label>
+          </fieldset>
+          <label className="grid min-w-0 gap-1 text-xs font-semibold sm:col-span-2">
+            Social accounts (up to 3, one per line)
+            <textarea
+              rows={3}
+              className="rounded-md border border-border bg-card p-2 text-xs"
+              value={socials}
+              disabled={!mayManage || busy}
+              placeholder="Instagram @yourrestaurant"
+              onChange={(e) => {
+                setSocials(e.target.value);
+                setNotice("");
+              }}
+            />
+          </label>
+          <PrintTemplateDesigner
+            disabled={!mayManage || busy}
+            branch={selectedBranch?.name ?? ""}
+            typography={typography}
+            templates={templates}
+            onChange={(next) => {
+              setTemplates(next);
+              setNotice("");
+            }}
+          />
+          <p className="text-xs text-muted-foreground">
+            Fonts and sizes show only on printers set to image mode. Larger text uses more paper.
+          </p>
+        </div>
+      </details>
+      <div className="flex flex-wrap items-center gap-3">
         <Btn variant="primary" disabled={!mayManage || busy} onClick={() => void save()}>
           {busy ? "Saving..." : "Save"}
         </Btn>

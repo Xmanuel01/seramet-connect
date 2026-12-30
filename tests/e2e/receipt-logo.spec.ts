@@ -56,7 +56,7 @@ test("dark logo upload and saved-logo correction require explicit approval", asy
       JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
     );
   }, fixture);
-  await page.goto("/seramet-printers");
+  await page.goto("/seramet-printers?tab=receipts");
   const png = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 160;

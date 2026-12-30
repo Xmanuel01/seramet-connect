@@ -9,6 +9,7 @@ import { ArrowRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
+import { PageTabs, SideSheet } from "@/components/app/page-parts";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 import { RoleAccessEditor } from "@/components/app/RoleAccessEditor";
@@ -23,6 +24,13 @@ import {
 import { permissions as platformPermissions } from "@/platform/permissions";
 import { settingsGroups } from "@/platform/settings-navigation";
 import type { OrderChannelType, PaymentMethodCategory } from "@/platform/types";
+
+const accessTabs = [
+  { key: "roles", label: "Roles" },
+  { key: "permissions", label: "Permissions" },
+  { key: "branches", label: "Branches" },
+] as const;
+type AccessTab = (typeof accessTabs)[number]["key"];
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -55,7 +63,6 @@ function Settings() {
     branchId: currentBranchId,
     branches,
     branchRecords,
-    roles,
     roleRecords,
     currentUser,
     moduleAccess,
@@ -114,6 +121,19 @@ function Settings() {
     "Operational branch assignment updated",
   );
   const [branchAssignmentSaving, setBranchAssignmentSaving] = useState(false);
+  const [accessTab, setAccessTab] = useState<AccessTab>("roles");
+  const [branchSheetOpen, setBranchSheetOpen] = useState(false);
+  // Unsaved changes are never dropped silently by switching roles.
+  const chooseAccessRole = (roleId: string) => {
+    if (
+      roleId !== selectedAccessRole?.id &&
+      accessDraftPending &&
+      !window.confirm("This role has unsaved access changes. Switch role and discard them?")
+    )
+      return false;
+    setSelectedAccessRoleId(roleId);
+    return true;
+  };
   const canViewUserAccess = canAccessModule("users");
   const canManageRoleAccess =
     canAccessModule("users", "EDIT") || canAccessModule("users", "APPROVE");
@@ -449,6 +469,7 @@ function Settings() {
         kind: "success",
         message: `${selectedBranchUser.name}'s primary branch and access were updated.`,
       });
+      setBranchSheetOpen(false);
     } catch (error) {
       setConfigNotice({
         kind: "error",
@@ -492,126 +513,181 @@ function Settings() {
         </Panel>
 
         <div className="grid min-w-0 grid-cols-1 gap-4">
-          <Panel>
-            <PanelHead title={current.label} />
-            <div className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
-              {current.items.map((item) =>
-                item.kind === "route" ? (
-                  <Link
-                    key={`${item.label}:${item.to}`}
-                    to={item.to}
-                    search={
-                      item.to === "/seramet-setup" && item.section
-                        ? { section: item.section }
-                        : undefined
-                    }
-                    className="group rounded-lg border border-border p-3 text-left transition-colors hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-semibold">{item.label}</span>
-                      <ArrowRight
-                        className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-                        aria-hidden="true"
-                      />
+          {current.label !== "Users and access" && (
+            <Panel>
+              <PanelHead title={current.label} />
+              <div className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
+                {current.items.map((item) =>
+                  item.kind === "route" ? (
+                    <Link
+                      key={`${item.label}:${item.to}`}
+                      to={item.to}
+                      search={
+                        item.to === "/seramet-setup" && item.section
+                          ? { section: item.section }
+                          : undefined
+                      }
+                      className="group rounded-lg border border-border p-3 text-left transition-colors hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-semibold">{item.label}</span>
+                        <ArrowRight
+                          className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-2 text-[12px] leading-5 text-muted-foreground">
+                        {item.description}
+                      </p>
+                    </Link>
+                  ) : (
+                    <div key={item.label} className="rounded-lg border border-border p-3 text-left">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-semibold">{item.label}</span>
+                        <span className="text-[11px] font-semibold text-primary">Below</span>
+                      </div>
+                      <p className="mt-2 text-[12px] leading-5 text-muted-foreground">
+                        {item.description}
+                      </p>
                     </div>
-                    <p className="mt-2 text-[12px] leading-5 text-muted-foreground">
-                      {item.description}
-                    </p>
-                  </Link>
-                ) : (
-                  <div key={item.label} className="rounded-lg border border-border p-3 text-left">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-semibold">{item.label}</span>
-                      <span className="text-[11px] font-semibold text-primary">Below</span>
-                    </div>
-                    <p className="mt-2 text-[12px] leading-5 text-muted-foreground">
-                      {item.description}
-                    </p>
-                  </div>
-                ),
-              )}
-            </div>
-            {current.label === "POS and restaurant" && (
-              <div className="border-t border-border px-4 py-3">
-                <Link
-                  to="/tables"
-                  className="inline-flex min-h-10 items-center rounded-md bg-primary px-4 text-[12px] font-semibold text-primary-foreground hover:opacity-90"
-                >
-                  Open tables · Add table
-                  <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
-                </Link>
+                  ),
+                )}
               </div>
-            )}
-          </Panel>
+              {current.label === "POS and restaurant" && (
+                <div className="border-t border-border px-4 py-3">
+                  <Link
+                    to="/tables"
+                    className="inline-flex min-h-10 items-center rounded-md bg-primary px-4 text-[12px] font-semibold text-primary-foreground hover:opacity-90"
+                  >
+                    Open tables · Add table
+                    <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
+                  </Link>
+                </div>
+              )}
+            </Panel>
+          )}
 
           {current.label === "Users and access" && (
-            <>
-              <Panel className="min-w-0">
-                <PanelHead title="Roles and what they can do" />
-                <div className="p-4">
-                  <div className="mb-4 rounded-lg border border-border p-3">
-                    <div className="text-[13px] font-bold">Roles</div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {roles.map((role) => (
-                        <span
-                          key={role}
-                          className="inline-flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-[12px] font-semibold"
-                        >
-                          {role}
-                          {canManageRoleAccess &&
-                            !currentUser.roleIds.includes(
-                              roleRecords.find((record) => record.name === role)?.id ?? "",
-                            ) && (
-                              <button
-                                disabled={Boolean(configSaving)}
-                                onClick={() => {
-                                  const record = roleRecords.find(
-                                    (candidate) => candidate.name === role,
-                                  );
-                                  if (record) void disableConfiguredRole(record.id, record.name);
-                                }}
-                                className="text-muted-foreground hover:text-danger"
-                              >
-                                Remove
-                              </button>
-                            )}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="mt-3 flex gap-2">
-                      <input
-                        value={newRole}
-                        onChange={(event) => setNewRole(event.target.value)}
-                        placeholder="Add role"
-                        disabled={!canManageRoleAccess}
-                        className="h-9 min-w-0 flex-1 rounded-md border border-border bg-card px-3 text-[13px] outline-none"
-                      />
-                      <Btn
-                        disabled={!canManageRoleAccess || Boolean(configSaving) || !newRole.trim()}
-                        onClick={() => void addConfiguredRole()}
+            <section aria-label="Users and access" className="min-w-0">
+              <h2 className="mb-3 text-[18px] font-bold">Users and access</h2>
+              <PageTabs
+                label="Users and access"
+                tabs={accessTabs}
+                value={accessTab}
+                onChange={setAccessTab}
+              />
+              {/* The tabs only hide each other, so unsaved changes survive a look at another. */}
+              <div hidden={accessTab !== "roles"} className="space-y-3">
+                <Panel>
+                  <ul aria-label="Roles" className="divide-y divide-border">
+                    {roleRecords.map((role) => {
+                      const people = tenantUsers.filter((user) =>
+                        user.roleIds.includes(role.id),
+                      ).length;
+                      return (
+                        <li key={role.id} className="flex items-center gap-2 pr-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!chooseAccessRole(role.id)) return;
+                              setAccessTab("permissions");
+                            }}
+                            className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[14px] font-semibold [overflow-wrap:anywhere]">
+                                {role.name}
+                              </span>
+                              <span className="block text-[12px] text-muted-foreground">
+                                {people === 1 ? "1 person" : `${people} people`}
+                              </span>
+                            </span>
+                            <ArrowRight
+                              className="h-4 w-4 shrink-0 text-muted-foreground"
+                              aria-hidden="true"
+                            />
+                          </button>
+                          {canManageRoleAccess && !currentUser.roleIds.includes(role.id) && (
+                            <button
+                              type="button"
+                              aria-label={`Remove ${role.name}`}
+                              disabled={Boolean(configSaving)}
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    people
+                                      ? `Remove ${role.name}? ${people === 1 ? "1 person has" : `${people} people have`} this role.`
+                                      : `Remove ${role.name}?`,
+                                  )
+                                )
+                                  void disableConfiguredRole(role.id, role.name);
+                              }}
+                              className="min-h-11 rounded-md px-2 text-[12px] font-semibold text-muted-foreground hover:text-danger"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </Panel>
+                {canManageRoleAccess && (
+                  <form
+                    className="flex gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void addConfiguredRole();
+                    }}
+                  >
+                    <input
+                      value={newRole}
+                      onChange={(event) => setNewRole(event.target.value)}
+                      placeholder="New role name"
+                      aria-label="New role name"
+                      className="h-9 min-w-0 flex-1 rounded-md border border-border bg-card px-3 text-[13px] outline-none focus:border-primary"
+                    />
+                    <Btn
+                      type="submit"
+                      variant="primary"
+                      disabled={Boolean(configSaving) || !newRole.trim()}
+                    >
+                      {configSaving === "role-create" ? "Saving..." : "Add role"}
+                    </Btn>
+                  </form>
+                )}
+                {current.items.map(
+                  (item) =>
+                    item.kind === "route" && (
+                      <Link
+                        key={item.label}
+                        to={item.to}
+                        className="flex min-h-14 items-center gap-3 rounded-xl border border-border bg-card px-4 py-2 shadow-card hover:bg-secondary/60"
                       >
-                        {configSaving === "role-create" ? "Saving..." : "Add role"}
-                      </Btn>
-                    </div>
-                  </div>
-                  <div className="mb-3 flex flex-col gap-2 rounded-lg border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <div className="text-[13px] font-bold">Choose a role to set up</div>
-                    </div>
-                    <label className="flex items-center gap-2 text-[12px] font-semibold">
-                      <span className="text-muted-foreground">Role</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[14px] font-semibold">{item.label}</span>
+                          <span className="block text-[12px] text-muted-foreground">
+                            {item.description}
+                          </span>
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 shrink-0 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                      </Link>
+                    ),
+                )}
+              </div>
+              <div hidden={accessTab !== "permissions"}>
+                <div className="min-w-0">
+                  <div className="mb-3">
+                    <label className="grid max-w-sm gap-1 text-[12px] font-semibold">
+                      Role
                       <select
+                        aria-label="Role"
                         value={selectedAccessRole?.id ?? ""}
                         onChange={(event) => {
-                          // Unsaved changes are never dropped silently by switching roles.
-                          if (
-                            accessDraftPending &&
-                            !window.confirm(
-                              "This role has unsaved access changes. Switch role and discard them?",
-                            )
-                          )
-                            return;
-                          setSelectedAccessRoleId(event.target.value);
+                          chooseAccessRole(event.target.value);
                         }}
                         className="h-9 min-w-0 flex-1 rounded-md border border-border bg-card px-3 sm:min-w-[180px]"
                       >
@@ -716,118 +792,163 @@ function Settings() {
                     </div>
                   </details>
                 </div>
-              </Panel>
+              </div>
 
-              <Panel className="min-w-0">
-                <PanelHead title="Which branches each person works at" />
-                <div className="grid gap-4 p-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-                  <div className="space-y-3">
-                    <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
-                      User
-                      <select
-                        value={selectedBranchUser?.id ?? ""}
-                        onChange={(event) => setSelectedBranchUserId(event.target.value)}
-                        className="h-9 rounded-md border border-border bg-card px-3 text-foreground"
-                      >
-                        {tenantUsers.map((user) => (
-                          <option key={user.id} value={user.id}>
-                            {user.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
-                      Primary branch
-                      <select
-                        value={primaryBranchDraft}
-                        disabled={!canManageUserBranches}
-                        onChange={(event) => {
-                          const branchId = event.target.value;
-                          setPrimaryBranchDraft(branchId);
-                          setAssignedBranchDraft((current) =>
-                            current.includes(branchId) ? current : [...current, branchId],
-                          );
-                        }}
-                        className="h-9 rounded-md border border-border bg-card px-3 text-foreground"
-                      >
-                        {branchRecords.map((branch) => (
-                          <option key={branch.id} value={branch.id}>
-                            {branch.name} ({branch.code})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <div className="rounded-md bg-secondary/60 px-3 py-2 text-[12px] text-muted-foreground">
-                      {selectedUserCanSwitch
-                        ? "Can switch between their branches."
-                        : "Works at their home branch only. To let them switch, allow it for their role."}
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    <div>
-                      <div className="text-[12px] font-semibold">Assigned branches</div>
-                      <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                        {branchRecords.map((branch) => {
-                          const checked = assignedBranchDraft.includes(branch.id);
-                          const isPrimary = primaryBranchDraft === branch.id;
-                          return (
-                            <label
-                              key={branch.id}
-                              className="flex min-h-11 items-center gap-2 rounded-md border border-border px-3 py-2 text-[12px]"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={!canManageUserBranches || isPrimary}
-                                onChange={() =>
-                                  setAssignedBranchDraft((current) =>
-                                    checked
-                                      ? current.filter((branchId) => branchId !== branch.id)
-                                      : [...current, branch.id],
-                                  )
-                                }
-                                className="h-4 w-4 accent-primary"
-                              />
-                              <span className="min-w-0">
-                                <span className="block truncate font-semibold">{branch.name}</span>
-                                <span className="text-[10px] text-muted-foreground">
-                                  {branch.code}
-                                  {isPrimary ? " - primary" : ""}
-                                </span>
+              <div hidden={accessTab !== "branches"}>
+                <Panel>
+                  <ul aria-label="Where each person works" className="divide-y divide-border">
+                    {tenantUsers.map((user) => {
+                      const works = branchRecords.filter((branch) =>
+                        user.assignedBranchIds.includes(branch.id),
+                      );
+                      return (
+                        <li key={user.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedBranchUserId(user.id);
+                              setBranchSheetOpen(true);
+                            }}
+                            className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[14px] font-semibold [overflow-wrap:anywhere]">
+                                {user.name}
                               </span>
-                            </label>
-                          );
-                        })}
+                              <span className="block text-[12px] text-muted-foreground">
+                                {roleRecords
+                                  .filter((role) => user.roleIds.includes(role.id))
+                                  .map((role) => role.name)
+                                  .join(", ") || "No role"}
+                              </span>
+                            </span>
+                            <span className="max-w-[45%] shrink-0 text-right text-[12px] font-semibold [overflow-wrap:anywhere]">
+                              {works.length === 1
+                                ? works[0]!.name
+                                : works.length === 0
+                                  ? "No branch"
+                                  : works.length === branchRecords.length
+                                    ? "All branches"
+                                    : `${works.length} branches`}
+                            </span>
+                            <ArrowRight
+                              className="h-4 w-4 shrink-0 text-muted-foreground"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </Panel>
+                <SideSheet
+                  open={branchSheetOpen}
+                  onOpenChange={setBranchSheetOpen}
+                  title={selectedBranchUser?.name ?? "Branches"}
+                  description="Where they work"
+                >
+                  {configNotice.kind === "error" && (
+                    <p role="alert" className="mb-3 text-[13px] font-medium text-danger">
+                      {configNotice.message}
+                    </p>
+                  )}
+                  <div className="grid gap-4">
+                    <div className="space-y-3">
+                      <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
+                        Primary branch
+                        <select
+                          value={primaryBranchDraft}
+                          disabled={!canManageUserBranches}
+                          onChange={(event) => {
+                            const branchId = event.target.value;
+                            setPrimaryBranchDraft(branchId);
+                            setAssignedBranchDraft((current) =>
+                              current.includes(branchId) ? current : [...current, branchId],
+                            );
+                          }}
+                          className="h-9 rounded-md border border-border bg-card px-3 text-foreground"
+                        >
+                          {branchRecords.map((branch) => (
+                            <option key={branch.id} value={branch.id}>
+                              {branch.name} ({branch.code})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="rounded-md bg-secondary/60 px-3 py-2 text-[12px] text-muted-foreground">
+                        {selectedUserCanSwitch
+                          ? "Can switch between their branches."
+                          : "Works at their home branch only. To let them switch, allow it for their role."}
                       </div>
                     </div>
-                    <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
-                      Reason for the change
-                      <input
-                        value={branchAssignmentReason}
-                        disabled={!canManageUserBranches}
-                        onChange={(event) => setBranchAssignmentReason(event.target.value)}
-                        className="h-9 rounded-md border border-border bg-card px-3 text-[13px] text-foreground outline-none focus:border-primary"
-                      />
-                    </label>
-                    <div className="flex justify-end">
-                      <Btn
-                        variant="primary"
-                        disabled={
-                          !canManageUserBranches ||
-                          branchAssignmentSaving ||
-                          !assignedBranchDraft.length ||
-                          !primaryBranchDraft
-                        }
-                        onClick={() => void saveUserBranchAssignment()}
-                      >
-                        {branchAssignmentSaving ? "Saving..." : "Save branch assignment"}
-                      </Btn>
+
+                    <div className="space-y-3">
+                      <div>
+                        <div className="text-[12px] font-semibold">Assigned branches</div>
+                        <div className="mt-2 grid gap-2">
+                          {branchRecords.map((branch) => {
+                            const checked = assignedBranchDraft.includes(branch.id);
+                            const isPrimary = primaryBranchDraft === branch.id;
+                            return (
+                              <label
+                                key={branch.id}
+                                className="flex min-h-11 items-center gap-2 rounded-md border border-border px-3 py-2 text-[12px]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={!canManageUserBranches || isPrimary}
+                                  onChange={() =>
+                                    setAssignedBranchDraft((current) =>
+                                      checked
+                                        ? current.filter((branchId) => branchId !== branch.id)
+                                        : [...current, branch.id],
+                                    )
+                                  }
+                                  className="h-4 w-4 accent-primary"
+                                />
+                                <span className="min-w-0">
+                                  <span className="block truncate font-semibold">
+                                    {branch.name}
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground">
+                                    {branch.code}
+                                    {isPrimary ? " - primary" : ""}
+                                  </span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
+                        Reason for the change
+                        <input
+                          value={branchAssignmentReason}
+                          disabled={!canManageUserBranches}
+                          onChange={(event) => setBranchAssignmentReason(event.target.value)}
+                          className="h-9 rounded-md border border-border bg-card px-3 text-[13px] text-foreground outline-none focus:border-primary"
+                        />
+                      </label>
+                      <div className="flex justify-end">
+                        <Btn
+                          variant="primary"
+                          disabled={
+                            !canManageUserBranches ||
+                            branchAssignmentSaving ||
+                            !assignedBranchDraft.length ||
+                            !primaryBranchDraft
+                          }
+                          onClick={() => void saveUserBranchAssignment()}
+                        >
+                          {branchAssignmentSaving ? "Saving..." : "Save branch assignment"}
+                        </Btn>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </Panel>
-            </>
+                </SideSheet>
+              </div>
+            </section>
           )}
 
           {current.label === "POS and restaurant" && (

@@ -5,7 +5,16 @@ import { DeliveryRiders } from "@/components/app/DeliveryRiders";
 import { DeliveryCashDue } from "@/components/app/DeliveryCashDue";
 import { EnterpriseTable, type EnterpriseColumn } from "@/components/app/EnterpriseTable";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { Btn, Panel, Status } from "@/components/app/ui";
+import {
+  FilterSheet,
+  filterFieldClass,
+  filterLabelClass,
+  PageTabs,
+  SideSheet,
+  TotalsStrip,
+  ViewChips,
+} from "@/components/app/page-parts";
 import {
   cashDueRemaining,
   custodyObligationForOrder,
@@ -72,29 +81,25 @@ type CollectionDraft = {
 
 type DeliveryView = "OWN" | "PLATFORM" | "ALL";
 const deliveryTabs = [
-  "Deliveries",
-  "Overview",
-  "Active Deliveries",
-  "Riders",
-  "Cash Due",
-  "History",
+  { key: "list", label: "Deliveries" },
+  { key: "riders", label: "Riders" },
+  { key: "cash", label: "Cash due" },
 ] as const;
-type DeliveryTab = (typeof deliveryTabs)[number];
-const tabKeys = {
-  Deliveries: "list",
-  Overview: "overview",
-  "Active Deliveries": "active",
-  Riders: "riders",
-  "Cash Due": "cash",
-  History: "history",
-} as const;
-type DeliveryTabKey = (typeof tabKeys)[DeliveryTab];
+type DeliveryTab = (typeof deliveryTabs)[number]["key"];
+/** Active: whatever the date, so nothing under way is hidden. The others follow the dates. */
+const deliveryStages = [
+  { key: "active", label: "Active" },
+  { key: "history", label: "Finished" },
+  { key: "all", label: "All" },
+] as const;
+type DeliveryStage = (typeof deliveryStages)[number]["key"];
+// "overview" and "list" are older addresses that may still be bookmarked.
+const tabKeys = ["list", "overview", "active", "history", "all", "riders", "cash"] as const;
+type DeliveryTabKey = (typeof tabKeys)[number];
 
 export const Route = createFileRoute("/delivery")({
   validateSearch: (search: Record<string, unknown>): { tab?: DeliveryTabKey } =>
-    Object.values(tabKeys).includes(search.tab as DeliveryTabKey)
-      ? { tab: search.tab as DeliveryTabKey }
-      : {},
+    tabKeys.includes(search.tab as DeliveryTabKey) ? { tab: search.tab as DeliveryTabKey } : {},
   head: () => ({
     meta: [
       { title: "Delivery Management - Seramet" },
@@ -133,6 +138,16 @@ function deliveryEta(order: TransactionOrder, status: string) {
   return `${ageMinutes} min in queue`;
 }
 
+/** Cooked and waiting for somebody to take it: these come first. */
+function needsRider(row: DeliveryTask) {
+  return (
+    row.ownDispatch &&
+    row.updatable &&
+    row.status === "Ready for pickup" &&
+    row.rider === "Unassigned"
+  );
+}
+
 function Delivery() {
   const { activeTenantId, branchId, currentUser } = useAppContext();
   return <DeliveryWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}`} />;
@@ -142,7 +157,6 @@ function DeliveryWorkspace() {
   const {
     activeTenantId,
     branchId,
-    branch,
     branchRecords,
     timeZone,
     isAllBranches,
@@ -159,15 +173,19 @@ function DeliveryWorkspace() {
   const canDispatch = hasPermission(permissions.deliveryDispatch);
   const canManageRiders = hasPermission(permissions.ridersManage);
   const visibleTabs = deliveryTabs.filter((item) =>
-    item === "Riders" ? canManageRiders || canDispatch : canDispatch,
+    item.key === "riders" ? canManageRiders || canDispatch : canDispatch,
   );
-  const currentTab = visibleTabs.find((item) => tabKeys[item] === requestedTab) ?? visibleTabs[0];
+  const currentTab = (visibleTabs.find((item) => item.key === requestedTab) ?? visibleTabs[0])?.key;
+  const stage: DeliveryStage =
+    requestedTab === "history" || requestedTab === "all"
+      ? requestedTab
+      : requestedTab === "list"
+        ? "all"
+        : "active";
   const [focusedOrder, setFocusedOrder] = useState("");
   const [riderFilter, setRiderFilter] = useState<{ name: string; branch: string } | null>(null);
-  const [historyStatus, setHistoryStatus] = useState("All statuses");
-  const [fromDate, setFromDate] = useState("");
-  const [toDate, setToDate] = useState("");
-  // The Deliveries list opens on today and follows the business day until dates are picked.
+  // Totals and finished deliveries open on today and follow the business day until dates are
+  // picked.
   const [listDates, setListDates] = useState<{ from: string; to: string } | null>(null);
   const [listSource, setListSource] = useState("");
   const [listStatus, setListStatus] = useState("");
@@ -181,10 +199,10 @@ function DeliveryWorkspace() {
   );
   const cutoffFor = (order: TransactionOrder) =>
     branchCutoffMinutes(branchRecords.find((item) => item.id === order.branchId));
-  const setTab = (item: DeliveryTab, focus = "") => {
-    setFocusedOrder(focus);
+  const goTo = (tab: DeliveryTab | DeliveryStage) => {
+    setFocusedOrder("");
     setRiderFilter(null);
-    void navigate({ to: "/delivery", search: item === "Deliveries" ? {} : { tab: tabKeys[item] } });
+    void navigate({ to: "/delivery", search: tab === "list" ? {} : { tab } });
   };
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
   const [selectedRiders, setSelectedRiders] = useState<Record<string, string>>({});
@@ -272,73 +290,38 @@ function DeliveryWorkspace() {
 
   const active = scopedRows.filter((row) => !finishedDeliveryStatuses.includes(row.status));
   const ownRows = scopedRows.filter((row) => row.ownDispatch);
-  const ownActive = active.filter((row) => row.ownDispatch);
   const platformRows = scopedRows.filter((row) => !row.ownDispatch);
   const channelRows = view === "OWN" ? ownRows : view === "PLATFORM" ? platformRows : scopedRows;
-  const isList = currentTab === "Deliveries";
-  const range = isList
-    ? (listDates ?? { from: businessToday, to: businessToday })
-    : { from: fromDate, to: toDate };
-  const inRange = (row: DeliveryTask) => {
-    const order = row.orderRecord;
-    return orderInDates(order, isList ? listDates : range, zoneFor(order), cutoffFor(order));
-  };
-  const listPeriodRows = isList ? channelRows.filter(inRange) : [];
-  const visibleRows = channelRows
-    .filter(
-      (row) => isList || (currentTab === "History" ? !active.includes(row) : active.includes(row)),
-    )
+  const isList = currentTab === "list";
+  const range = listDates ?? { from: businessToday, to: businessToday };
+  const inRange = (row: DeliveryTask) =>
+    orderInDates(row.orderRecord, listDates, zoneFor(row.orderRecord), cutoffFor(row.orderRecord));
+  const narrowedRows = channelRows
     .filter(
       (row) =>
         !riderFilter || (row.rider === riderFilter.name && row.branch === riderFilter.branch),
     )
-    .filter(inRange)
-    .filter(
-      (row) =>
-        !isList ||
-        ((!listSource || row.source === listSource) && (!listStatus || row.status === listStatus)),
-    )
-    .filter(
-      (row) =>
-        currentTab !== "History" ||
-        historyStatus === "All statuses" ||
-        row.status === historyStatus,
-    );
-  const listTotals = deliveryTotals(isList ? visibleRows : []);
+    .filter((row) => !listSource || row.source === listSource)
+    .filter((row) => !listStatus || row.status === listStatus);
+  const periodRows = narrowedRows.filter(inRange);
+  const visibleRows = (stage === "active" && !listDates ? narrowedRows : periodRows)
+    .filter((row) => stage === "all" || active.includes(row) === (stage === "active"))
+    .sort((a, b) => Number(needsRider(b)) - Number(needsRider(a)));
+  // The totals cover the chosen dates, whichever of the views is open.
+  const listTotals = deliveryTotals(isList ? periodRows : []);
+  const filtersInUse =
+    [listDates, listSource, listStatus].filter(Boolean).length + (view === "ALL" ? 0 : 1);
   const minor = (amount: number) =>
     formatMoney(majorFromMinor(amount, tenant.defaultCurrency), tenant.defaultCurrency);
   const listOptions = (values: string[], chosen: string) =>
     [...new Set([...values, chosen])].filter(Boolean).sort();
-  const setRange = (next: { from: string; to: string }) => {
-    if (isList) setListDates(next);
-    else {
-      setFromDate(next.from);
-      setToDate(next.to);
-    }
-    setFocusedOrder("");
+  const clearFilters = () => {
+    setListDates(null);
+    setListSource("");
+    setListStatus("");
+    setView("ALL");
   };
   const focused = scopedRows.find((row) => row.orderId === focusedOrder);
-  const dispatchQueue = ownActive.filter(
-    (row) => row.updatable && row.status === "Ready for pickup" && row.rider === "Unassigned",
-  );
-  const idleRiders = availableRiders.filter(
-    (rider) => !ownActive.some((row) => row.rider === rider.name && row.branch === rider.branch),
-  );
-  const outstanding = ownRows.filter((row) => row.toRemit > 0);
-  const dueCurrencies = new Set(
-    outstanding.map(
-      (row) =>
-        custodyObligationForOrder(state, row.orderRecord)?.currency ?? tenant.defaultCurrency,
-    ),
-  );
-  const dueTotal =
-    dueCurrencies.size > 1
-      ? "Multiple currencies"
-      : formatMoney(
-          outstanding.reduce((sum, row) => sum + row.toRemit, 0),
-          [...dueCurrencies][0] ?? tenant.defaultCurrency,
-        );
-
   const mayMutate = (row: DeliveryTask) =>
     !isAllBranches &&
     row.orderRecord.branchId === branchId &&
@@ -346,7 +329,7 @@ function DeliveryWorkspace() {
     backendStatus === "synced" &&
     !actionLock.current;
   // Why the next delivery step can't be taken yet, so a greyed-out button never goes unexplained.
-  const nextStepBlocker = (row: DeliveryTask) => {
+  const nextStepBlocker = (row: DeliveryTask, unassignedIsNext = false) => {
     if (!row.updatable)
       return `Rider delivery is switched off for ${row.source}, so this delivery can't be updated here.`;
     if (isAllBranches) return "Switch to this delivery's branch to update it.";
@@ -358,20 +341,11 @@ function DeliveryWorkspace() {
       if (!availableRiders.some((rider) => rider.branch === row.branch))
         return "No rider is clocked in at this branch today, so no rider can be assigned. The rider clocks in from Attendance on their own phone.";
     }
-    if (row.rider === "Unassigned") return "Assign a rider first.";
+    if (row.rider === "Unassigned") return unassignedIsNext ? "" : "Assign a rider first.";
     if (row.deliveryState === "ASSIGNED" && row.status !== "Ready for pickup")
       return "The kitchen hasn't marked this order ready yet, so it can't be picked up.";
     return "";
   };
-  const dispatchBlocker =
-    ownActive.length === 0
-      ? "No restaurant deliveries are waiting."
-      : availableRiders.length === 0
-        ? "No rider is clocked in today, so no rider can be assigned. The rider clocks in from Attendance on their own phone."
-        : dispatchQueue.length === 0
-          ? "No delivery is ready for a rider yet. The kitchen marks orders ready first."
-          : "";
-
   const assign = async (row: DeliveryTask, riderOverride?: string) => {
     if (
       !canDispatch ||
@@ -428,7 +402,6 @@ function DeliveryWorkspace() {
         )
       )
         throw new Error("Delivery update was not confirmed.");
-      if (status === "DELIVERED" && !isList) setTab("History", row.orderId);
       const collectionMissing =
         status === "DELIVERED" &&
         (cashDueRemaining(state, row.orderRecord) > 0 ||
@@ -436,7 +409,7 @@ function DeliveryWorkspace() {
             row.orderRecord.paymentStatus !== "PAID"));
       setNotice(
         collectionMissing
-          ? `${row.orderId} delivered. Record how the customer paid before closing rider accountability.`
+          ? `${row.orderId} delivered. Now record how the customer paid.`
           : `${row.orderId} updated to ${status.replaceAll("_", " ").toLowerCase()}.`,
       );
     } catch (error) {
@@ -646,6 +619,38 @@ function DeliveryWorkspace() {
     </div>
   );
 
+  const lockedRow = (row: DeliveryTask) =>
+    busy ||
+    !row.updatable ||
+    isAllBranches ||
+    row.orderRecord.branchId !== branchId ||
+    backendStatus !== "synced";
+  /** The one thing to do next, when it can be done now; a blocked step is explained in View. */
+  const nextStepButton = (row: DeliveryTask) => {
+    if (!canDispatch || !row.ownDispatch || !active.includes(row) || nextStepBlocker(row, true))
+      return null;
+    if (row.rider === "Unassigned")
+      return (
+        <Btn variant="primary" disabled={busy} onClick={() => setFocusedOrder(row.orderId)}>
+          Assign rider
+        </Btn>
+      );
+    const step = (
+      {
+        ASSIGNED: ["Picked up", "PICKED_UP"],
+        PICKED_UP: ["Out for delivery", "OUT_FOR_DELIVERY"],
+        OUT_FOR_DELIVERY: ["Mark delivered", "DELIVERED"],
+      } as const
+    )[row.deliveryState as "ASSIGNED" | "PICKED_UP" | "OUT_FOR_DELIVERY"];
+    return step ? (
+      <Btn variant="primary" disabled={lockedRow(row)} onClick={() => void move(row, step[1])}>
+        {step[0]}
+      </Btn>
+    ) : null;
+  };
+  const statusOf = (row: DeliveryTask) =>
+    row.status === "Ready for pickup" && row.deliveryState === "ASSIGNED" ? "Assigned" : row.status;
+
   const columns: EnterpriseColumn<DeliveryTask>[] = [
     { key: "order", label: "Order", sortable: true },
     { key: "channel", label: "Source", sortable: true },
@@ -664,7 +669,7 @@ function DeliveryWorkspace() {
     { key: "branch", label: "Branch", sortable: true, hidden: true },
     {
       key: "value",
-      label: isList ? "Order total" : "Order value",
+      label: "Order total",
       align: "right",
       sortable: true,
       render: (row) => <span className="num font-semibold">{formatMoney(row.value)}</span>,
@@ -681,28 +686,27 @@ function DeliveryWorkspace() {
       sortable: true,
       render: (row) => <span className="num">{minor(row.feeMinor)}</span>,
     },
-    { key: "eta", label: "Elapsed / status" },
+    { key: "eta", label: "Waiting", hidden: true },
     {
       key: "receivedAt",
-      label: "Order date / time",
+      label: "Time",
       render: (row) =>
         formatDateTime(row.orderRecord.createdAt, undefined, undefined, zoneFor(row.orderRecord)),
     },
     {
       key: "status",
       label: "Status",
-      render: (row) => (
-        <Status>
-          {row.status === "Ready for pickup" && row.deliveryState === "ASSIGNED"
-            ? "Assigned"
-            : row.status}
-        </Status>
-      ),
+      render: (row) => <Status>{statusOf(row)}</Status>,
     },
     {
       key: "orderId",
       label: "Action",
-      render: (row) => <Btn onClick={() => setFocusedOrder(row.orderId)}>View</Btn>,
+      render: (row) => (
+        <div className="flex flex-wrap gap-1.5">
+          {nextStepButton(row)}
+          <Btn onClick={() => setFocusedOrder(row.orderId)}>View</Btn>
+        </div>
+      ),
     },
   ];
 
@@ -723,7 +727,7 @@ function DeliveryWorkspace() {
     const recorded = customerCollectedAmount(state, row.orderRecord);
     return (
       <div className="grid gap-3 text-[12px]">
-        <dl className="grid gap-2 sm:grid-cols-2">
+        <dl className="grid grid-cols-2 gap-2">
           {(
             [
               ["Customer", row.orderRecord.delivery?.recipientName],
@@ -762,6 +766,7 @@ function DeliveryWorkspace() {
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <select
+                aria-label="Rider"
                 value={selectedRiders[row.orderId] ?? (row.rider === "Unassigned" ? "" : row.rider)}
                 onChange={(event) =>
                   setSelectedRiders((current) => ({
@@ -846,7 +851,7 @@ function DeliveryWorkspace() {
           </div>
         )}
 
-        <div className="grid gap-2 rounded-lg border border-border bg-secondary/30 p-3 md:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-secondary/30 p-3">
           <div>
             <div className="text-[10px] font-semibold uppercase text-muted-foreground">
               Customer recorded
@@ -876,106 +881,72 @@ function DeliveryWorkspace() {
         {cashDueRemaining(state, row.orderRecord) > 0 && collectionForm(row, draft)}
         {!custodyObligationForOrder(state, row.orderRecord) &&
           row.orderRecord.paymentStatus !== "PAID" && (
-            <p className="text-warning">
-              Payment not confirmed. Review the invoice before closing delivery accountability.
-            </p>
+            <p className="text-warning">The payment isn&apos;t confirmed yet. Check the invoice.</p>
           )}
 
         <p className="text-muted-foreground">
           {row.ridersCarryCash
-            ? "Cash a rider collects shows in Cash Due until handed in."
+            ? "Cash a rider collects shows in Cash due until handed in."
             : "Record what the customer paid and how."}
         </p>
       </div>
     );
   };
 
-  return (
-    <AppShell
-      title="Delivery Management"
-      actions={
-        <>
-          {canDispatch && (
-            <Btn
-              variant="primary"
-              disabled={Boolean(dispatchBlocker)}
-              title={dispatchBlocker || undefined}
-              onClick={() => {
-                setView("OWN");
-                if (dispatchQueue[0]) setTab("Active Deliveries", dispatchQueue[0].orderId);
-              }}
-            >
-              Assign next rider
-            </Btn>
+  const deliveryCard = (row: DeliveryTask) => (
+    <article className="grid gap-3 rounded-xl border border-border bg-card p-3.5 shadow-card">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[15px] font-bold [overflow-wrap:anywhere]">
+            {row.orderRecord.delivery?.recipientName?.trim() || row.customer || row.order}
+          </h3>
+          <p className="mt-0.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
+            {[row.orderRecord.delivery?.address, row.orderRecord.delivery?.doorNumber]
+              .filter((value) => value?.trim())
+              .join(", ") || row.source}
+          </p>
+          <p className="mt-0.5 text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
+            {row.order} · {row.rider === "Unassigned" ? "No rider yet" : row.rider}
+          </p>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="num text-[15px] font-bold">{formatMoney(row.value)}</div>
+          {row.feeMinor > 0 && (
+            <div className="num text-[12px] text-muted-foreground">Fee {minor(row.feeMinor)}</div>
           )}
-        </>
-      }
-    >
+          <div className="mt-1">
+            <Status>{statusOf(row)}</Status>
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-flow-col gap-2 [grid-auto-columns:minmax(0,1fr)]">
+        {nextStepButton(row)}
+        <Btn onClick={() => setFocusedOrder(row.orderId)}>View</Btn>
+      </div>
+    </article>
+  );
+
+  return (
+    <AppShell title="Delivery">
       {notice && (
-        <div className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[13px] font-medium">
+        <div
+          role="status"
+          className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[13px] font-medium"
+        >
           {notice}
         </div>
       )}
-
-      {canDispatch && isList && (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Metric
-            label="Deliveries"
-            value={listTotals.count}
-            {...(listTotals.leftOut
-              ? { note: `${listTotals.leftOut} held, cancelled or refunded, not counted` }
-              : {})}
-          />
-          <Metric
-            label="Total"
-            value={minor(listTotals.totalMinor)}
-            note="delivery fees included"
-          />
-          <Metric label="Delivery fees" value={minor(listTotals.feeMinor)} />
-          <Metric
-            label="Still active"
-            value={visibleRows.filter((r) => active.includes(r)).length}
-          />
-        </div>
+      {visibleTabs.length > 1 && (
+        <PageTabs label="Delivery" tabs={visibleTabs} value={currentTab} onChange={goTo} />
       )}
-      {canDispatch && !isList && (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Metric label="Active deliveries" value={active.length} />
-          <Metric label="Available riders" value={idleRiders.length} />
-          <Metric label="Awaiting dispatch" value={dispatchQueue.length} invert />
-          <Metric label="Rider cash due" value={dueTotal} />
-        </div>
-      )}
-      {canDispatch && !isList && ownActive.length > 0 && dispatchBlocker && (
-        <p className="mt-3 text-[12px] text-warning" role="status">
-          {dispatchBlocker}
-        </p>
-      )}
-      <div className="my-4 flex flex-wrap gap-1 border-b border-border pb-2">
-        {visibleTabs.map((item) => (
-          <button
-            key={item}
-            type="button"
-            onClick={() => setTab(item)}
-            className={cn(
-              "rounded-md px-3 py-2 text-[12px] font-semibold",
-              currentTab === item
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-secondary",
-            )}
-          >
-            {item}
-          </button>
-        ))}
-      </div>
-      {currentTab === "Riders" && (
+      {currentTab === "riders" && (
         <DeliveryRiders
           key={scope}
           engine={engine}
           onViewTrips={
             canDispatch
               ? (name, branch) => {
-                  setTab("Active Deliveries");
+                  goTo("active");
                   setView("OWN");
                   setRiderFilter({ name, branch });
                 }
@@ -983,247 +954,170 @@ function DeliveryWorkspace() {
           }
         />
       )}
-      {currentTab === "Cash Due" && (
+      {currentTab === "cash" && (
         <DeliveryCashDue
           key={scope}
           engine={engine}
           orders={ownRows.map((row) => row.orderRecord)}
         />
       )}
-      {currentTab === "Overview" && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <Panel>
-            <PanelHead
-              title="Dispatch queue"
-              right={<Btn onClick={() => setTab("Active Deliveries")}>View all</Btn>}
-            />
-            <div className="divide-y divide-border">
-              {active.slice(0, 6).map((row) => (
-                <div key={row.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                  <div className="min-w-0">
-                    <div className="font-semibold">
-                      {row.order} · {row.customer}
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {row.channel} · {row.rider}
-                    </p>
-                  </div>
-                  <Status>{row.status}</Status>
-                  <Btn
-                    onClick={() => {
-                      setView("ALL");
-                      setTab("Active Deliveries", row.orderId);
-                    }}
-                  >
-                    {row.ownDispatch && row.rider === "Unassigned"
-                      ? "Assign rider"
-                      : "View delivery"}
-                  </Btn>
-                </div>
-              ))}
-              {!active.length && (
-                <p className="p-4 text-sm text-muted-foreground">No active deliveries.</p>
-              )}
-            </div>
-          </Panel>
-          <div className="space-y-4">
-            <Panel>
-              <PanelHead
-                title="Rider availability"
-                right={<Btn onClick={() => setTab("Riders")}>View riders</Btn>}
-              />
-              <div className="divide-y divide-border">
-                {availableRiders.map((rider) => {
-                  const count = ownActive.filter(
-                    (row) => row.rider === rider.name && row.branch === rider.branch,
-                  ).length;
-                  return (
-                    <div key={rider.id} className="flex items-center justify-between gap-3 p-4">
-                      <div>
-                        <div className="font-semibold">{rider.name}</div>
-                        <p className="text-xs text-muted-foreground">{count} active deliveries</p>
-                      </div>
-                      <Status>{count ? "On delivery" : "Available"}</Status>
-                    </div>
-                  );
-                })}
-                {!availableRiders.length && (
-                  <p className="p-4 text-sm text-muted-foreground">No riders clocked in.</p>
-                )}
-              </div>
-            </Panel>
-            <Panel>
-              <PanelHead
-                title="Outstanding rider collections"
-                sub={dueTotal}
-                right={<Btn onClick={() => setTab("Cash Due")}>Review</Btn>}
-              />
-            </Panel>
-          </div>
-        </div>
-      )}
-      {(isList || currentTab === "Active Deliveries" || currentTab === "History") && (
-        <Panel className="mt-4">
-          <PanelHead
-            title={
-              isList
-                ? `${listTotals.count} ${listTotals.count === 1 ? "delivery" : "deliveries"} · ${minor(listTotals.totalMinor)}`
-                : currentTab === "History"
-                  ? "Delivery history"
-                  : "Active deliveries"
-            }
-            {...(isList
-              ? {}
-              : { right: <Status>{availableRiders.length} rider(s) eligible</Status> })}
-          />
-
-          <div className="flex flex-wrap gap-2 border-b border-border px-4 py-3">
-            {(
-              [
-                ["ALL", "All deliveries"],
-                ["OWN", "Our riders"],
-                ["PLATFORM", "Delivery apps"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  setView(key);
-                  setFocusedOrder("");
-                  setRiderFilter(null);
-                }}
-                className={cn(
-                  "rounded-md px-3 py-2 text-[12px] font-semibold transition-colors",
-                  view === key
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-secondary text-foreground hover:bg-secondary/80",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-end gap-2 border-b border-border px-4 py-3">
-            <label className="grid gap-1 text-xs">
-              Order from
-              <input
-                type="date"
-                value={range.from}
-                onChange={(event) => setRange({ ...range, from: event.target.value })}
-                className="h-9 rounded-md border border-border bg-card px-2"
-              />
-            </label>
-            <label className="grid gap-1 text-xs">
-              Order to
-              <input
-                type="date"
-                value={range.to}
-                onChange={(event) => setRange({ ...range, to: event.target.value })}
-                className="h-9 rounded-md border border-border bg-card px-2"
-              />
-            </label>
-            {isList && (
-              <>
-                {(
-                  [
-                    ["Source", listSource, setListSource, listPeriodRows.map((row) => row.source)],
-                    ["Status", listStatus, setListStatus, listPeriodRows.map((row) => row.status)],
-                  ] as const
-                ).map(([label, value, change, values]) => (
-                  <label key={label} className="grid gap-1 text-xs">
-                    {label}
-                    <select
-                      aria-label={label}
-                      value={value}
-                      onChange={(event) => {
-                        change(event.target.value);
-                        setFocusedOrder("");
-                      }}
-                      className="h-9 rounded-md border border-border bg-card px-2"
-                    >
-                      <option value="">All</option>
-                      {listOptions(values, value).map((option) => (
-                        <option key={option}>{option}</option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-                <Btn
-                  onClick={() => {
-                    setListDates(null);
-                    setListSource("");
-                    setListStatus("");
-                    setView("ALL");
-                    setFocusedOrder("");
-                  }}
-                >
-                  Today
-                </Btn>
-              </>
-            )}
-            <Btn onClick={() => setRange({ from: "", to: "" })}>
-              {isList ? "All dates" : "Clear dates"}
-            </Btn>
-            {range.from && range.to && range.from > range.to && (
-              <span role="alert">From date must not be after to date.</span>
-            )}
-          </div>
-          {currentTab === "History" && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-              <label className="text-sm">Delivery status</label>
-              <select
-                aria-label="Delivery status"
-                value={historyStatus}
-                onChange={(event) => {
-                  setHistoryStatus(event.target.value);
-                  setFocusedOrder("");
-                }}
-                className="h-9 rounded-md border border-border bg-card px-2 text-sm"
-              >
-                {["All statuses", ...finishedDeliveryStatuses].map((status) => (
-                  <option key={status}>{status}</option>
-                ))}
-              </select>
-            </div>
-          )}
-          {riderFilter && (
-            <div className="flex items-center gap-3 border-b border-border px-4 py-3">
-              <span className="text-sm">
-                {riderFilter.name} · {riderFilter.branch}
-              </span>
-              <Btn onClick={() => setRiderFilter(null)}>Clear rider filter</Btn>
-            </div>
-          )}
-          <EnterpriseTable
-            key={currentTab}
-            pageSize={isList ? 25 : 6}
-            rows={visibleRows}
-            columns={columns}
-            exportName={`delivery-${(currentTab ?? "orders").toLowerCase().replaceAll(" ", "-")}`}
-            filters={[
-              `Branch: ${branch}`,
-              view === "OWN"
-                ? "Fulfilment: Restaurant rider"
-                : view === "PLATFORM"
-                  ? "Fulfilment: Platform rider"
-                  : "Fulfilment: All delivery",
+      {isList && (
+        <div className="grid gap-3">
+          <TotalsStrip
+            items={[
+              { label: listDates ? "Deliveries" : "Deliveries today", value: listTotals.count },
+              { label: "Total with fees", value: minor(listTotals.totalMinor) },
+              { label: "Fees", value: minor(listTotals.feeMinor) },
             ]}
           />
-          {focused && visibleRows.some((row) => row.orderId === focused.orderId) && (
-            <div className="space-y-3 border-t border-border p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold">
-                  {focused.order} · {focused.customer}
-                </h3>
-                <Btn onClick={() => setFocusedOrder("")}>Close details</Btn>
-              </div>
-              {renderDetails(focused)}
-            </div>
+          {listTotals.leftOut > 0 && (
+            <p className="text-[12px] text-muted-foreground">
+              {listTotals.leftOut} held, cancelled or refunded, not counted.
+            </p>
           )}
-        </Panel>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ViewChips
+              label="Which deliveries"
+              views={deliveryStages}
+              value={stage}
+              onChange={goTo}
+            />
+            <FilterSheet active={filtersInUse} doneLabel="Show deliveries">
+              <label className={filterLabelClass}>
+                Order from
+                <input
+                  type="date"
+                  value={range.from}
+                  onChange={(event) => setListDates({ ...range, from: event.target.value })}
+                  className={filterFieldClass}
+                />
+              </label>
+              <label className={filterLabelClass}>
+                Order to
+                <input
+                  type="date"
+                  value={range.to}
+                  onChange={(event) => setListDates({ ...range, to: event.target.value })}
+                  className={filterFieldClass}
+                />
+              </label>
+              <label className={cn(filterLabelClass, "col-span-2")}>
+                Delivered by
+                <select
+                  aria-label="Delivered by"
+                  value={view}
+                  onChange={(event) => setView(event.target.value as DeliveryView)}
+                  className={filterFieldClass}
+                >
+                  <option value="ALL">Everyone</option>
+                  <option value="OWN">Our riders</option>
+                  <option value="PLATFORM">Delivery apps</option>
+                </select>
+              </label>
+              {(
+                [
+                  ["Source", listSource, setListSource, scopedRows.map((row) => row.source)],
+                  ["Status", listStatus, setListStatus, scopedRows.map((row) => row.status)],
+                ] as const
+              ).map(([label, value, change, values]) => (
+                <label key={label} className={filterLabelClass}>
+                  {label}
+                  <select
+                    aria-label={label}
+                    value={value}
+                    onChange={(event) => change(event.target.value)}
+                    className={filterFieldClass}
+                  >
+                    <option value="">All</option>
+                    {listOptions(values, value).map((option) => (
+                      <option key={option}>{option}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              {range.from && range.to && range.from > range.to && (
+                <p role="alert" className="col-span-2 text-[12px] text-danger">
+                  From date must not be after to date.
+                </p>
+              )}
+              <Btn onClick={() => setListDates({ from: "", to: "" })}>All dates</Btn>
+              <Btn disabled={!filtersInUse} onClick={clearFilters}>
+                Clear filters
+              </Btn>
+            </FilterSheet>
+          </div>
+          {(filtersInUse > 0 || riderFilter) && (
+            <p role="status" className="text-[12px] text-muted-foreground">
+              Showing{" "}
+              {[
+                riderFilter && `${riderFilter.name}'s trips`,
+                view === "OWN" && !riderFilter && "our riders",
+                view === "PLATFORM" && "delivery apps",
+                listSource,
+                listStatus,
+                listDates &&
+                  (listDates.from || listDates.to
+                    ? `${listDates.from || "the start"} to ${listDates.to || "now"}`
+                    : "all dates"),
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              .{" "}
+              <button
+                type="button"
+                className="font-semibold text-primary underline-offset-2 hover:underline"
+                onClick={() => {
+                  clearFilters();
+                  setRiderFilter(null);
+                }}
+              >
+                Clear filters
+              </button>
+            </p>
+          )}
+          {availableRiders.length === 0 && visibleRows.some(needsRider) && (
+            <p role="status" className="text-[13px] font-medium text-warning">
+              No rider is clocked in today. Riders clock in from Attendance on their own phone.
+            </p>
+          )}
+          <Panel>
+            <EnterpriseTable
+              key={stage}
+              pageSize={25}
+              rows={visibleRows}
+              columns={columns}
+              exportName={`deliveries-${stage}`}
+              mobileCard={deliveryCard}
+              emptyText={
+                stage === "active"
+                  ? "No deliveries under way."
+                  : listDates
+                    ? "No deliveries match."
+                    : "No deliveries here today."
+              }
+            />
+          </Panel>
+        </div>
       )}
+      <SideSheet
+        open={Boolean(focused) && isList}
+        onOpenChange={(open) => {
+          if (!open) setFocusedOrder("");
+        }}
+        title={focused ? `${focused.order} · ${focused.customer}` : "Delivery"}
+        {...(focused ? { description: `${focused.source} · ${statusOf(focused)}` } : {})}
+      >
+        {focused && (
+          <div className="grid gap-3">
+            {notice && (
+              <p role="status" className="text-[13px] font-medium">
+                {notice}
+              </p>
+            )}
+            {renderDetails(focused)}
+          </div>
+        )}
+      </SideSheet>
     </AppShell>
   );
 }

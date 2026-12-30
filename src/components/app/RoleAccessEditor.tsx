@@ -87,14 +87,105 @@ export function RoleAccessEditor({
   return (
     // minmax(0,1fr): truncated section summaries must not widen the column past the page.
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
-      <div className="min-w-0 rounded-lg border border-border p-3">
-        <div className="text-[13px] font-bold">What {role.name} can do</div>
-        <p className="mt-1 text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
-          {summary.can.length ? summary.can.join(", ") : "Nothing yet."}
-          {summary.risky.length ? ` Also allowed to: ${summary.risky.join(", ")}.` : ""}
-        </p>
-        {!locked && (
-          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+      <p className="text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
+        {summary.can.length ? `Can: ${summary.can.join(", ")}.` : "No access yet."}
+        {summary.risky.length ? ` Also allowed to: ${summary.risky.join(", ")}.` : ""}
+      </p>
+      <div className="min-w-0 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-card">
+        {sections.map((section) => {
+          const levels = [...new Set(section.areas.map((area) => areaLevel(area, held)))];
+          const only = levels.length === 1 ? levels[0] : undefined;
+          const overall =
+            levels.length === 0 || only === "NONE"
+              ? accessLevelLabels.NONE
+              : only && only !== "CUSTOM"
+                ? accessLevelLabels[only]
+                : "Mixed";
+          const riskyOn = (section.risky ?? []).filter((action) =>
+            action.permissions.some((code) => held.has(code)),
+          );
+          return (
+            <details key={section.key} className="group min-w-0">
+              <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 px-4 py-3.5">
+                <span className="min-w-0 flex-1 text-[14px] font-semibold">{section.label}</span>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+                    overall === "No access" && !riskyOn.length
+                      ? "bg-secondary text-muted-foreground"
+                      : "bg-accent text-accent-foreground"
+                  }`}
+                >
+                  {overall}
+                  {riskyOn.length ? " + risky" : ""}
+                </span>
+                <ChevronDown
+                  size={16}
+                  aria-hidden
+                  className="shrink-0 transition-transform group-open:rotate-180"
+                />
+              </summary>
+              <div className="grid gap-3 border-t border-border p-3">
+                {section.areas.map((area) => (
+                  <AreaRow
+                    key={area.key}
+                    area={area}
+                    level={areaLevel(area, held)}
+                    disabled={disabled || saving}
+                    blockedReason={blockedReason}
+                    isAllowed={(level) => {
+                      const next = areaChoice(area, level);
+                      return next !== null && allowed(next);
+                    }}
+                    onChoose={(level) => {
+                      const next = areaChoice(area, level);
+                      if (next) change(next);
+                    }}
+                  />
+                ))}
+                {section.risky?.length ? (
+                  <div className="grid gap-2 rounded-md bg-warning-soft/60 p-2.5">
+                    <div className="flex items-center gap-1.5 text-[12px] font-bold">
+                      <ShieldAlert size={14} aria-hidden /> Risky actions
+                    </div>
+                    {section.risky.map((action) => {
+                      // On when any part is held; switching off removes only what is held, so a
+                      // partial grant can be cleared by someone holding just those permissions.
+                      const some = action.permissions.some((code) => held.has(code));
+                      const partial = some && !action.permissions.every((code) => held.has(code));
+                      const { on, next } = locked
+                        ? riskyToggleKeeping(draft, locked, action)
+                        : { on: some, next: withRiskyAction(draft, action, !some) };
+                      return (
+                        <label key={action.key} className="flex items-center gap-2 text-[12px]">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            checked={on}
+                            aria-checked={on}
+                            disabled={disabled || saving || !next || !allowed(next)}
+                            onChange={() => next && change(next)}
+                            className="h-4 w-4 shrink-0 accent-primary"
+                          />
+                          <span>
+                            {action.label}
+                            {partial ? " (partly allowed)" : ""}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            </details>
+          );
+        })}
+      </div>
+      {!locked && (
+        <details className="min-w-0 rounded-lg border border-border bg-card">
+          <summary className="cursor-pointer px-3 py-3 text-[13px] font-semibold">
+            Use a template
+          </summary>
+          <div className="flex flex-col gap-2 border-t border-border p-3 sm:flex-row sm:items-end">
             <label className="grid min-w-0 flex-1 gap-1 text-[12px] font-semibold">
               Start from a template
               <select
@@ -131,95 +222,8 @@ export function RoleAccessEditor({
               Use template
             </Btn>
           </div>
-        )}
-      </div>
-
-      {sections.map((section) => {
-        const granted = section.areas.filter((area) => areaLevel(area, held) !== "NONE").length;
-        const riskyOn = (section.risky ?? []).filter((action) =>
-          action.permissions.some((code) => held.has(code)),
-        );
-        return (
-          <details key={section.key} className="group min-w-0 rounded-lg border border-border">
-            <summary className="flex min-w-0 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5">
-              <span className="min-w-0">
-                <span className="block text-[13px] font-semibold">{section.label}</span>
-                <span className="block truncate text-[11px] text-muted-foreground">
-                  {granted || riskyOn.length
-                    ? [
-                        ...section.areas
-                          .map((area) => ({ area, level: areaLevel(area, held) }))
-                          .filter(({ level }) => level !== "NONE")
-                          .map(
-                            ({ area, level }) =>
-                              `${area.label}: ${level === "CUSTOM" ? "Custom" : accessLevelLabels[level]}`,
-                          ),
-                        ...riskyOn.map((action) => action.label),
-                      ].join(" · ")
-                    : "No access"}
-                </span>
-              </span>
-              <ChevronDown
-                size={16}
-                aria-hidden
-                className="shrink-0 transition-transform group-open:rotate-180"
-              />
-            </summary>
-            <div className="grid gap-3 border-t border-border p-3">
-              {section.areas.map((area) => (
-                <AreaRow
-                  key={area.key}
-                  area={area}
-                  level={areaLevel(area, held)}
-                  disabled={disabled || saving}
-                  blockedReason={blockedReason}
-                  isAllowed={(level) => {
-                    const next = areaChoice(area, level);
-                    return next !== null && allowed(next);
-                  }}
-                  onChoose={(level) => {
-                    const next = areaChoice(area, level);
-                    if (next) change(next);
-                  }}
-                />
-              ))}
-              {section.risky?.length ? (
-                <div className="grid gap-2 rounded-md bg-warning-soft/60 p-2.5">
-                  <div className="flex items-center gap-1.5 text-[12px] font-bold">
-                    <ShieldAlert size={14} aria-hidden /> Risky actions
-                  </div>
-                  {section.risky.map((action) => {
-                    // On when any part is held; switching off removes only what is held, so a
-                    // partial grant can be cleared by someone holding just those permissions.
-                    const some = action.permissions.some((code) => held.has(code));
-                    const partial = some && !action.permissions.every((code) => held.has(code));
-                    const { on, next } = locked
-                      ? riskyToggleKeeping(draft, locked, action)
-                      : { on: some, next: withRiskyAction(draft, action, !some) };
-                    return (
-                      <label key={action.key} className="flex items-center gap-2 text-[12px]">
-                        <input
-                          type="checkbox"
-                          role="switch"
-                          checked={on}
-                          aria-checked={on}
-                          disabled={disabled || saving || !next || !allowed(next)}
-                          onChange={() => next && change(next)}
-                          className="h-4 w-4 shrink-0 accent-primary"
-                        />
-                        <span>
-                          {action.label}
-                          {partial ? " (partly allowed)" : ""}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
-          </details>
-        );
-      })}
+        </details>
+      )}
 
       {message && (
         <p role="status" className="text-[12px] text-muted-foreground">
