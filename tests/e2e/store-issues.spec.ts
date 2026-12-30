@@ -215,7 +215,23 @@ test("a chef requests items, the manager issues them and stock and COGS move onc
   await row.click();
   const chosen = page.getByRole("complementary", { name: "Selected issue" });
   await chosen.getByRole("button", { name: "Issue", exact: true }).click();
+  // A refusal shows inside the pop-up, and what was typed stays.
+  const refuse = "**/api/seramet/inventory/store-issues/*/**";
+  await page.route(refuse, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 409,
+          json: { ok: false, message: "Not enough flour in the store" },
+        })
+      : route.fallback(),
+  );
   await page.getByLabel(`Flour ${suffix} quantity`).fill("3");
+  await page.getByRole("button", { name: "Issue items", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(
+    "Not enough flour in the store",
+  );
+  await expect(page.getByLabel(`Flour ${suffix} quantity`)).toHaveValue("3");
+  await page.unroute(refuse);
   await page.getByRole("button", { name: "Issue items", exact: true }).click();
   await expect(page.getByText("Items issued.")).toBeVisible();
   await page.getByRole("tab", { name: /History/ }).click();

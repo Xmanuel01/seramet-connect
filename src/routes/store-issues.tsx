@@ -335,6 +335,12 @@ function StoreIssues() {
               }}
             />
           )}
+          {/* The page's own message is behind this pop-up. */}
+          {decision && !busy && notice && (
+            <p role="alert" className="text-[13px] text-danger">
+              {notice}
+            </p>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -458,7 +464,10 @@ function StoreIssues() {
               isRequester={row.requested_by === currentUser.id}
               canRequest={canRequest}
               busy={busy}
-              onDecision={(action) => setDecision({ issue: row, action })}
+              onDecision={(action) => {
+                setNotice("");
+                setDecision({ issue: row, action });
+              }}
               onAction={(action, title, success) => void simpleAction(row, action, title, success)}
             />
           )}
