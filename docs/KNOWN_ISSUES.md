@@ -911,3 +911,31 @@ See PRR-428.
 - **Cause:** Invoices mixed amounts still owed by delivery apps into Outstanding, and summary cards were reduced from filtered/paginated rows. Marketplace collections were omitted from Paid.
 - **Fix:** one scoped server classification for row balances, Receivables filtering, and date/branch summary aggregation. Outstanding is customer/rider money due; Receivables is unsettled marketplace credit; Paid is settled invoice value (marketplace gross before fees). A split invoice may have both types of debt. Unknown amounts are flagged; local-only figures are labelled until the server responds. No ledger changes.
 - **Acceptance:** verify all three buckets with split and partial collections, a provider payout, voids and branch/date isolation; filters/search must not alter summary totals. Production UI and provider evidence remain unverified.
+
+## Full-day test, 1,200 orders — 2026-12-30 ([#461](https://github.com/Xmanuel01/seramet-connect/issues/461))
+
+Owner-requested, report only: nothing below is fixed or approved for fixing. Tested at
+`a99040fea65b90f7cf16fa584ac0d398a0a1c623` on a private SQLite copy with Ngong's menu, prices, channels,
+tables and role permissions; no test order was placed on production. #460 was merged during the test and was
+not tested; it does not change the files named here. Sales, VAT, tenders, deliveries, drawers and the day close
+matched an independent ledger exactly. "Live" means a read-only query of production.
+
+| ID | Severity | Verified finding | Next step and acceptance |
+| --- | --- | --- | --- |
+| KI-461-REFUND-NO-APPROVER | High (configuration) | Live: only Account Owner holds `payments.refund.request` and `.approve`, there is one owner, and approval needs a different person, so no refund can complete. Supervisor also lacks `orders.cancel` and `cash.adjust`. | Owner decision on Supervisor permissions; warn when no eligible approver exists. A supervisor request approved by the owner reaches COMPLETED. |
+| KI-461-RIDER-CLOCK-IN | High | `assignDeliveryRider` (`src/lib/seramet-repository.ts` L763) and `src/routes/delivery.tsx` L205 read `state.attendanceRecords`; the clock-in mutations that write it return 410 and punches go to `employee_attendance_sessions`. Riders from `addRider` are not users and cannot be punched. | Read the authoritative sessions; give riders a clockable identity. A clocked-in rider can be assigned and delivers an order. |
+| KI-461-HOME-MEMORY | High | `localHour` (`src/lib/dashboard-financials.ts` L36) builds an `Intl.DateTimeFormat` per order for each of 24 hours: 31,126 per calculation at 1,200 orders. Orders to Home reached about 4 GB and crashed Chromium. Reusing formatters held it at 680 MB. Measured on the dev build; production build not measured. | Compute each order's hour once with a cached formatter. Home survives a 1,200-order day and month on a phone. |
+| KI-461-REUSED-REFERENCE | High | `assertUniqueReference` (`src/payments/payment-orchestrator.ts` L2170) returns early without a `providerConnectionId`, so a typed M-Pesa code paid three bills on screen. Live: two payments on 2026-12-29 share a reference. One-letter codes are accepted. | Check uniqueness per tenant and method without a connection; validate M-Pesa format. The second use is refused. |
+| KI-461-CLIENT-PRICE | High (security) | `upsertAndSendKitchen` accepts altered unit price and total, unknown product, inactive or unknown channel, dine-in without a table, empty orders, quantity 0, 1.5 and 10,000. Needs an altered request; the till blocks price edits. Extends TD-011. | Server derives price, VAT and channel rules and refuses mismatches. |
+| KI-461-FINANCE-DOUBLE-COUNT | High | `management-intelligence-service.ts` L790 sums every invoice whatever its status, so SPLIT, MERGED and VOID count again: KSh 226,040 too much in the test. Live 2026-12-24: 15,850 instead of 13,050. | Exclude those statuses and recalculate past periods. Finance equals End of day. |
+| KI-461-UBER-OWN-RIDER | Medium | `recordManualAppOrder` (`src/payments/manual-app-order.ts` L170) always sets PROVIDER_DELIVERY, though Ngong's Uber channel has fulfilment RESTAURANT. | Use the channel's fulfilment. |
+| KI-461-CANCEL-OPEN-BILL | Medium | `cancelOrder` on a billed order leaves the bill OPEN, and it can be paid. | Void the unpaid bill in the same command. |
+| KI-461-PUBLIC-PROFILE | Medium | No code outside a seed script inserts `public_branch_profiles`, so QR and guest booking return 404. Live has 0 profiles. | Setup screen, or hide the pages. |
+| KI-461-RECEIVABLES-200 | Medium | `ReceivablesPage` (`src/finance/FinancialReports.tsx`) totals only the first 200 rows. | Server-side total. |
+| KI-461-MPESA-OVERPAY | Medium | `settle` caps the amount at the balance and does not record or warn about the rest. | Warn and record the excess. |
+| KI-461-ZERO-WHILE-LOADING | Medium | Home, Invoices, Pending and Payments show 0 before data arrives. | Loading state. |
+| KI-461-APP-NUMBER-SYMBOLS | Low | `#ABC 12` is accepted after `ABC12`. | Normalise before comparing. |
+| KI-461-APP-MONEY-LABELS | Low | App receivables are paid on Reports, unpaid on Payments and not outstanding on Invoices. | One label. |
+
+Hypotheses, not verified: Production's "response does not match the selected branch" may come from the test copy.
+Not covered: printers, provider connections, email, offline, guest pages, stock and recipes with data.
