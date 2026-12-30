@@ -86,12 +86,66 @@ describe("delivery customers kept for the next order", () => {
     expect(found.customers[0]?.delivery).toEqual({ address: "Piedmont Plaza", doorNumber: "9" });
   });
 
-  it("saves nothing without a phone or a picked customer", async () => {
-    expect(await crm.saveDeliveryDetails({ displayName: "Walk-in", address: "Gate" })).toEqual({
+  it("saves a name with an address, and finds the same person again by both", async () => {
+    await crm.saveDeliveryDetails({
+      displayName: "Wanjiru",
+      address: "Kipro Centre, Westlands",
+      deliveryAmountMinor: 15_000,
+    });
+    await crm.saveDeliveryDetails({
+      displayName: "wanjiru",
+      address: "kipro centre westlands",
+      phone: "0733 111 222",
+      doorNumber: "7",
+    });
+    await crm.saveDeliveryDetails({ displayName: "Wanjiru", address: "Another place" });
+    const found = await crm.searchCustomers({ query: "Wanjiru", branchId });
+    expect(found.customers).toHaveLength(2);
+    // The phone given later joins the same customer, and the blank amount keeps the saved one.
+    const [first] = (await crm.searchCustomers({ query: "0733111222", branchId })).customers;
+    expect(first?.delivery).toEqual({
+      address: "kipro centre westlands",
+      doorNumber: "7",
+      deliveryAmountMinor: 15_000,
+    });
+  });
+
+  it("drops the old door and amount when a customer moves", async () => {
+    const phone = "0712345678";
+    await crm.saveDeliveryDetails({
+      displayName: "Amina",
+      phone,
+      address: "Old Road",
+      doorNumber: "4B",
+      deliveryAmountMinor: 10_000,
+    });
+    await crm.saveDeliveryDetails({ displayName: "Amina", phone, address: "New Road" });
+    const found = await crm.searchCustomers({ query: "Amina", branchId });
+    expect(found.customers.map((row) => row.delivery)).toEqual([{ address: "New Road" }]);
+  });
+
+  it("saves nothing for a name alone, and keeps the address when the phone is mistyped", async () => {
+    expect(await crm.saveDeliveryDetails({ displayName: "Walk-in" })).toEqual({ saved: false });
+    expect(await crm.saveDeliveryDetails({ displayName: "Walk-in", phone: "07" })).toEqual({
       saved: false,
     });
     expect((await crm.searchCustomers({ query: "Walk-in", branchId })).customers).toHaveLength(0);
+    const saved = await crm.saveDeliveryDetails({
+      displayName: "Otieno",
+      phone: "07",
+      address: "Gate 2",
+    });
+    expect(saved.saved).toBe(true);
   });
+
+  it.each(["0712", "0712 34", "0712 345 678", "+254712", "345678"])(
+    "finds a customer by part of their phone: %s",
+    async (query) => {
+      await crm.saveDeliveryDetails({ displayName: "Amina", phone: "0712345678" });
+      const found = await crm.searchCustomers({ query, branchId });
+      expect(found.customers.map((row) => row.displayName)).toEqual(["Amina"]);
+    },
+  );
 
   it("keeps delivery details from staff who may not see contact details", async () => {
     await crm.saveDeliveryDetails({ displayName: "Amina", phone: "0712345678", doorNumber: "4B" });

@@ -229,11 +229,18 @@ export class CrmService extends CrmServiceBase {
     const like = `%${escapeSearch(query)}%`;
     const normalizedEmail = query.includes("@") ? query.toLowerCase() : "";
     let normalizedPhone = "";
-    if (/\d{6}/.test(query)) {
+    // Part of a phone counts too ("0712 34"), however it is spaced.
+    if (/\d{6}/.test(query) || (/^[+\d\s().-]+$/.test(query) && /(\d\D*){4}/.test(query))) {
       try {
         normalizedPhone = normalizePhone(query, this.phonePolicy);
       } catch {
-        normalizedPhone = query.replace(/\D/g, "");
+        const digits = query.replace(/\D/g, "");
+        const prefix = this.phonePolicy.nationalPrefix ?? "0";
+        // Phones are kept in international form, without the national prefix.
+        normalizedPhone =
+          prefix && !query.startsWith("+") && digits.startsWith(prefix)
+            ? digits.slice(prefix.length)
+            : digits;
       }
     }
     const cursor = input.cursor ?? "";
@@ -345,9 +352,9 @@ export class CrmService extends CrmServiceBase {
 
   /**
    * Keeps a delivery customer's details after the till places their order, so the next order
-   * can be filled in from a search. A customer is found by the linked id or their phone, and
-   * added when neither matches; without a phone or a linked customer nothing is saved, so
-   * one-off names never pile up as duplicates.
+   * can be filled in from a search. A customer is found by the linked id, their phone, or (when
+   * they have no phone on file) the same name at the same address, and added when none match.
+   * A name alone could be anyone, so it is not saved without a phone or an address.
    */
   async saveDeliveryDetails(input: {
     customerId?: string;
@@ -359,15 +366,20 @@ export class CrmService extends CrmServiceBase {
   }) {
     this.require(permissions.crmCustomerManage);
     let customerId = input.customerId ? await this.resolveCanonicalId(input.customerId) : undefined;
-    if (!customerId && input.phone?.trim()) {
-      const match = await this.resolveIdentity({ type: "PHONE", value: input.phone });
-      customerId = match?.customerId;
+    const address = input.address?.trim() ?? "";
+    // A mistyped phone doesn't stop the name and address being kept.
+    const phone = this.usablePhone(input.phone);
+    if (!customerId && (phone || address)) {
+      if (phone)
+        customerId = (await this.resolveIdentity({ type: "PHONE", value: phone }))?.customerId;
+      if (!customerId && address)
+        customerId = await this.phonelessCustomerAt(input.displayName, address);
       if (!customerId) {
         const created = await this.createCustomer({
           displayName: input.displayName,
-          phone: input.phone,
+          ...(phone ? { phone } : {}),
           ...(this.actor.branchId ? { preferredBranchId: this.actor.branchId } : {}),
-          ...(input.address?.trim() ? { location: input.address.trim() } : {}),
+          ...(address ? { location: address } : {}),
           createdSource: "POS_DELIVERY",
         });
         customerId = created.id;
@@ -387,8 +399,14 @@ export class CrmService extends CrmServiceBase {
     } catch {
       payload = {};
     }
+    const before = (deliveryDetailsOf(row?.payload_json ?? null, true).delivery ??
+      {}) as CustomerDeliveryDetails;
+    // The door and amount belong to an address: left blank, they are kept while the customer is
+    // at the same address and dropped when they move.
+    const samePlace = !address || !before.address || samePlaceText(address, before.address);
     const delivery: CustomerDeliveryDetails = {
-      ...(input.address?.trim() ? { address: input.address.trim() } : {}),
+      ...(samePlace ? before : {}),
+      ...(address ? { address } : {}),
       ...(input.doorNumber?.trim() ? { doorNumber: input.doorNumber.trim() } : {}),
       ...(input.deliveryAmountMinor !== undefined
         ? { deliveryAmountMinor: input.deliveryAmountMinor }
@@ -420,6 +438,35 @@ export class CrmService extends CrmServiceBase {
       }),
     ]);
     return { saved: true as const, customerId };
+  }
+
+  private usablePhone(phone?: string) {
+    if (!phone?.trim()) return undefined;
+    try {
+      normalizePhone(phone, this.phonePolicy);
+      return phone.trim();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A customer of this branch saved earlier without a phone, by the same name and address. */
+  private async phonelessCustomerAt(displayName: string, address: string) {
+    const branchId = this.actor.branchId;
+    if (!branchId) return undefined;
+    const rows = await this.db
+      .prepare(
+        `SELECT id,payload_json FROM customers
+         WHERE tenant_id=? AND preferred_branch_id=? AND LOWER(display_name)=LOWER(?)
+           AND phone_display IS NULL AND status='ACTIVE' ORDER BY updated_at DESC LIMIT 50`,
+      )
+      .bind(this.actor.tenantId, branchId, displayName.trim())
+      .all<{ id: string; payload_json: string | null }>();
+    const match = (rows.results ?? []).find((row) => {
+      const saved = deliveryDetailsOf(row.payload_json, true).delivery?.address;
+      return Boolean(saved && samePlaceText(saved, address));
+    });
+    return match ? this.resolveCanonicalId(match.id) : undefined;
   }
 
   /**
@@ -2090,6 +2137,17 @@ function marketingChannel(channel: ConsentChannel) {
 
 function escapeSearch(value: string) {
   return value.replaceAll("!", "!!").replaceAll("%", "!%").replaceAll("_", "!_");
+}
+
+/** "Kipro Centre, Westlands" and "kipro centre westlands" are the same place. */
+function samePlaceText(left: string, right: string) {
+  const plain = (value: string) =>
+    value
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  return plain(left) === plain(right);
 }
 
 /** Delivery details kept on a customer, shown only to staff who may see contact details. */

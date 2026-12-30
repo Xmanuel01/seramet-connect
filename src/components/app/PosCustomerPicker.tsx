@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { customerCreatePayload, customerSearchPath } from "@/crm/customer-360-model";
-import type { PosCustomerIdentity } from "@/crm/pos-customer-link";
+import { identityFromSummary, type PosCustomerIdentity } from "@/crm/pos-customer-link";
 import type { CustomerSummary } from "@/crm/types";
 import { useCrmApi } from "@/crm/use-crm";
 import { useAppContext } from "@/lib/app-context";
@@ -90,14 +90,7 @@ export function PosCustomerPicker({
     phone?: string;
     delivery?: CustomerSummary["delivery"];
   }) => {
-    onSelect({
-      id: customer.id,
-      customerCode: customer.customerCode,
-      displayName: customer.displayName,
-      // A masked phone ("07*****123") is never copied into an order.
-      ...(customer.phone && !customer.phone.includes("*") ? { phone: customer.phone } : {}),
-      ...(customer.delivery ? { delivery: customer.delivery } : {}),
-    });
+    onSelect(identityFromSummary(customer));
     setOpen(false);
     setQuery("");
     setResults([]);
@@ -173,7 +166,7 @@ export function PosCustomerPicker({
       }}
       className={
         compact
-          ? "relative text-[12px]"
+          ? "relative ml-auto text-[12px]"
           : "mb-3 rounded-lg border border-border bg-card p-3 text-[12px]"
       }
     >
@@ -283,6 +276,11 @@ export function PosCustomerPicker({
                   >
                     <span className="font-semibold">{customer.displayName}</span>
                     <span className="ml-2 text-muted-foreground">{customer.customerCode}</span>
+                    {(customer.phone || customer.delivery?.address) && (
+                      <span className="block break-words text-muted-foreground">
+                        {[customer.phone, customer.delivery?.address].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
                   </button>
                 </li>
               ))}
