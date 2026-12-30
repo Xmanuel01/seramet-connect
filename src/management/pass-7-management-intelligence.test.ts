@@ -132,6 +132,32 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
     );
   });
 
+  it("counts a split, merged or voided bill once, through the bills made from it", async () => {
+    seedInvoiceAndCogs(db);
+    const net = async () => {
+      await service.recalculateTenant(branchId, businessDate);
+      return db
+        .prepare(
+          "SELECT gross_sales_minor,tax_minor FROM financial_summary_periods WHERE tenant_id=? AND branch_id=? AND period_type='DAY' AND period_start=?",
+        )
+        .bind(tenantId, branchId, businessDate)
+        .first<{ gross_sales_minor: number; tax_minor: number }>();
+    };
+    const before = await net();
+    expect(Number(before!.gross_sales_minor)).toBe(10_000);
+    for (const status of ["SPLIT", "MERGED", "VOID"])
+      db.sqlite
+        .prepare(
+          `INSERT INTO invoices
+            (tenant_id,id,branch_id,invoice_number,status,business_date,currency,total_minor,
+             paid_minor,version,payload_json,created_at,updated_at)
+           SELECT tenant_id,?,branch_id,?,?,business_date,currency,total_minor,0,1,payload_json,
+             created_at,updated_at FROM invoices WHERE tenant_id=? AND id='invoice-1'`,
+        )
+        .run(`invoice-${status}`, `INV-${status}`, status, tenantId);
+    expect(await net()).toEqual(before);
+  });
+
   it("persists configurable actions idempotently and keeps resolved history without duplication", async () => {
     seedDailyFacts(db);
     await service.upsertThreshold({

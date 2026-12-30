@@ -1,5 +1,30 @@
+import type { VatRule } from "@/lib/vat-rules";
 import type { D1Database } from "@/server/database/d1";
 import { effectiveMenuImage } from "@/menu-images/image-state";
+
+/** The tax and service rules in force at a branch, the branch's own first. */
+export async function readPricingRules(
+  db: D1Database,
+  input: { tenantId: string; branchId: string },
+) {
+  const now = new Date().toISOString();
+  const rules = await db
+    .prepare(
+      `SELECT id,code,rule_type,rate_bps,calculation_mode
+     FROM tax_service_rules
+     WHERE tenant_id=? AND active=1 AND (branch_id=? OR branch_id IS NULL)
+       AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)
+     ORDER BY CASE WHEN branch_id=? THEN 0 ELSE 1 END,id`,
+    )
+    .bind(input.tenantId, input.branchId, now, now, input.branchId)
+    .all<VatRule & { code: string }>();
+  return rules.results ?? [];
+}
+
+/** An item's price on channels set to use the online price, or null when it has none. */
+export function onlinePriceOf(payloadJson: unknown): number | null {
+  return menuDisplayFields(payloadJson).online_price_minor;
+}
 
 /**
  * The till's menu read: sellable items with the branch's price, station and availability, and the
@@ -11,19 +36,7 @@ export async function readOperationalMenuCatalog(
   input: { tenantId: string; branchId: string; canSell: boolean },
 ) {
   // The tax and service rules load alongside the items rather than after them.
-  const now = new Date().toISOString();
-  const rulesQuery = input.canSell
-    ? db
-        .prepare(
-          `SELECT id,code,rule_type,rate_bps,calculation_mode
-     FROM tax_service_rules
-     WHERE tenant_id=? AND active=1 AND (branch_id=? OR branch_id IS NULL)
-       AND effective_from<=? AND (effective_to IS NULL OR effective_to>?)
-     ORDER BY CASE WHEN branch_id=? THEN 0 ELSE 1 END,id`,
-        )
-        .bind(input.tenantId, input.branchId, now, now, input.branchId)
-        .all()
-    : undefined;
+  const rulesQuery = input.canSell ? readPricingRules(db, input) : undefined;
   // Awaited below; this only keeps a failure from going unobserved if the items query fails.
   void rulesQuery?.catch(() => undefined);
   const rows = await db
@@ -55,7 +68,7 @@ export async function readOperationalMenuCatalog(
     };
   }
   const rules = await rulesQuery;
-  return { items, pricingRules: rules.results ?? [] };
+  return { items, pricingRules: rules };
 }
 
 function menuDisplayFields(payloadJson: unknown, branchId?: string) {

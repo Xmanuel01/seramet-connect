@@ -1,3 +1,4 @@
+import { mpesaReferenceProblem } from "@/payments/payment-reference";
 import { plainStatus } from "@/lib/plain-status";
 import { useChannelNames } from "@/hooks/use-channel-names";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
@@ -672,22 +673,26 @@ function Invoices() {
         setWarning(`Enter the ${method.displayName} reference.`);
         return;
       }
+      const codeProblem = mpesaReferenceProblem(method, row.reference);
+      if (codeProblem) {
+        setWarning(codeProblem);
+        return;
+      }
     }
     let recorded = 0;
     let latestInvoice = settleInvoice;
     try {
       // One payment per part, in order. If one fails, the parts before it stay recorded and
       // the invoice stays open for the rest, so nothing is charged twice.
-      for (const [index, row] of rows.entries()) {
+      for (const row of rows) {
         const result = await mutate("settleInvoice", {
           input: {
             tenantId: activeTenantId,
             invoiceId: settleInvoice.id,
             paymentMethodId: row.methodId,
             amount: row.amount,
-            reference:
-              row.reference.trim() ||
-              `SPLIT-${settleInvoice.id}-${index + 1}-${Date.now().toString(36).toUpperCase()}`,
+            // Without a typed code the server gives each part its own reference.
+            ...(row.reference.trim() ? { reference: row.reference.trim() } : {}),
             cashier: currentUser.name,
           },
         });
@@ -744,6 +749,13 @@ function Invoices() {
     if (settlementAmount <= 0) return;
     const outstanding = settleInvoice.total - settleInvoice.paid;
     const amount = Math.min(settlementAmount, outstanding);
+    const codeProblem =
+      selectedSettlementMethod &&
+      mpesaReferenceProblem(selectedSettlementMethod, settlementReference);
+    if (codeProblem) {
+      setWarning(codeProblem);
+      return;
+    }
     const isCash = selectedSettlementMethod?.category === "CASH";
     if (isCash && foreignTender && selectedSettlementMethod) {
       await settleInForeignCash(settleInvoice, amount, selectedSettlementMethod.id);

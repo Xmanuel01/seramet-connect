@@ -423,7 +423,8 @@ export function RefundsWorkspace() {
                 {selected.approvedAt && <dd>{stamp(selected.approvedAt, selected)}</dd>}
                 {selected.status === "REQUESTED" && canApprove && !mayApprove(selected) && (
                   <dd className="text-warning">
-                    A different verified employee must approve this refund.
+                    You asked for this refund, so someone else must approve it. If nobody else can,
+                    let a supervisor request refunds in Settings, Roles.
                   </dd>
                 )}
                 {selected.status === "APPROVED" && (

@@ -269,4 +269,41 @@ describe("dashboard canonical financial periods", () => {
     expect(result.netSales).toBe(200);
     expect(result.branches.map((row) => row.sales)).toEqual([100, 100]);
   });
+
+  // Formatters hold memory outside the JavaScript heap: one per order crashed the browser tab.
+  it("does not make a date formatter for every order", () => {
+    const state = createEmptyTransactionState(tenantId);
+    for (let index = 0; index < 300; index += 1)
+      addSale(state, {
+        id: String(index),
+        timestamp: new Date(Date.UTC(2026, 11, 30, 6 + (index % 12))).toISOString(),
+        subtotal: 100,
+        tax: 0,
+      });
+    const Original = Intl.DateTimeFormat;
+    let made = 0;
+    Intl.DateTimeFormat = new Proxy(Original, {
+      construct(target, args) {
+        made += 1;
+        return Reflect.construct(target, args) as object;
+      },
+    });
+    try {
+      const result = buildDashboardFinancials({
+        state,
+        tenantId,
+        branches: [branch],
+        period: "Today",
+        now: new Date("2026-12-30T18:00:00.000Z"),
+        currency: "KES",
+        fallbackTimeZone: "Africa/Nairobi",
+        locale: "en-KE",
+      });
+      expect(result.hourly).toHaveLength(12);
+      expect(result.hourly[0]).toEqual({ h: "09:00", v: 2500 });
+      expect(made).toBeLessThan(20);
+    } finally {
+      Intl.DateTimeFormat = Original;
+    }
+  });
 });

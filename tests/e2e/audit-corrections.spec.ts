@@ -176,12 +176,12 @@ test("refund request/approval uses exact receipt and selection, retains failed d
   await page.getByRole("button", { name: target.id, exact: true }).click();
   await expect(page.getByRole("button", { name: "Approve selected", exact: true })).toBeDisabled();
   await expect(
-    page.getByText("A different verified employee must approve this refund."),
+    page.getByText("You asked for this refund, so someone else must approve it."),
   ).toBeVisible();
   await switchToApprover();
   await page.getByRole("button", { name: target.id, exact: true }).click();
   await expect(
-    page.getByText("A different verified employee must approve this refund."),
+    page.getByText("You asked for this refund, so someone else must approve it."),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "Approve selected", exact: true }).click();
   const approval = page.getByRole("dialog", { name: "Confirm refund approval" });

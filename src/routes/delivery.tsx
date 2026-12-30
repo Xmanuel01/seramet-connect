@@ -31,6 +31,8 @@ import {
   type DeliveryCarrier,
 } from "@/delivery/delivery-list";
 import { ridersCarryCash } from "@/delivery/delivery-charge";
+import { riderOnDuty } from "@/delivery/rider-duty";
+import { businessDateForTimestamp } from "@/lib/business-date";
 import { formatDateTime, formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
@@ -229,23 +231,11 @@ function DeliveryWorkspace() {
       state.employees.filter((employee) => {
         if (!employee.active || employee.role !== "Rider") return false;
         if (!matchesBranch(employee.branchId ?? employee.branch)) return false;
-        const today = state.attendanceRecords.find(
-          (record) =>
-            record.employeeId === employee.id &&
-            record.date ===
-              new Intl.DateTimeFormat("en-CA", {
-                timeZone:
-                  branchRecords.find((item) => item.id === employee.branchId)?.timezone ?? timeZone,
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-              }).format(new Date()),
+        const today = businessDateForTimestamp(
+          new Date(),
+          branchRecords.find((item) => item.id === employee.branchId)?.timezone ?? timeZone,
         );
-        return Boolean(
-          today?.clockIn &&
-          !today.clockOut &&
-          !["ABSENT", "ON_LEAVE", "OFF"].includes(today.status),
-        );
+        return riderOnDuty({ attendanceRecords: state.attendanceRecords }, employee.id, today);
       }),
     [matchesBranch, state.attendanceRecords, state.employees, branchRecords, timeZone],
   );
@@ -339,7 +329,7 @@ function DeliveryWorkspace() {
       return "Waiting for this till to reconnect before delivery updates.";
     if (["UNASSIGNED", "ASSIGNED"].includes(row.deliveryState) && row.riderCollected === 0) {
       if (!availableRiders.some((rider) => rider.branch === row.branch))
-        return "No rider is clocked in at this branch today, so no rider can be assigned. The rider clocks in from Attendance on their own phone.";
+        return "No rider is on duty, so no rider can be assigned. Open Riders and mark one as on duty.";
     }
     if (row.rider === "Unassigned") return unassignedIsNext ? "" : "Assign a rider first.";
     if (row.deliveryState === "ASSIGNED" && row.status !== "Ready for pickup")
@@ -361,7 +351,7 @@ function DeliveryWorkspace() {
       selectedRiders[row.orderId] ??
       availableRiders.find((item) => item.branch === row.branch)?.name;
     if (!rider) {
-      setNotice("No rider is free. Check Riders or Attendance.");
+      setNotice("No rider is on duty. Open Riders and mark one as on duty.");
       return;
     }
     if (!availableRiders.some((item) => item.name === rider && item.branch === row.branch)) {
@@ -1077,7 +1067,7 @@ function DeliveryWorkspace() {
           )}
           {availableRiders.length === 0 && visibleRows.some(needsRider) && (
             <p role="status" className="text-[13px] font-medium text-warning">
-              No rider is clocked in today. Riders clock in from Attendance on their own phone.
+              No rider is on duty. Open Riders and mark one as on duty.
             </p>
           )}
           <Panel>

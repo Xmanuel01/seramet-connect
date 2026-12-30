@@ -2,6 +2,7 @@ import type { RecordKeys } from "@/lib/transaction-state-changes";
 import { clearTable } from "@/lib/clear-table";
 import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import { payOutRefund } from "@/payments/refund-payout";
+import { riderOnDuty } from "@/delivery/rider-duty";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { custodyObligationForOrder, resolveDeliveryFulfilment } from "@/delivery/delivery-model";
 import { commandTargetIds } from "@/lib/command-rebase";
@@ -760,6 +761,13 @@ export function applyServerMutation(
         },
         actor.name,
       );
+    case "setRiderDuty":
+      return TransactionEngine.setRiderDuty(
+        state,
+        String(input["employeeId"] ?? ""),
+        input["onDuty"] === true,
+        actor.name,
+      );
     case "assignDeliveryRider":
     case "setDeliveryStatus": {
       const orderId = String(input["orderId"] ?? "");
@@ -798,15 +806,8 @@ export function applyServerMutation(
           branch.timezone ?? configuration.getTenant(actor.tenantId).timezone,
           0,
         );
-        const attendance = state.attendanceRecords.find(
-          (record) => record.employeeId === rider.id && record.date === today,
-        );
-        if (
-          !attendance?.clockIn ||
-          attendance.clockOut ||
-          ["ABSENT", "ON_LEAVE", "OFF"].includes(attendance.status)
-        )
-          throw new Error("Rider must be clocked in and eligible");
+        if (!riderOnDuty(state, rider.id, today))
+          throw new Error("Mark the rider as on duty first, on the Riders tab");
         const obligation = custodyObligationForOrder(state, order);
         const hasRiderFunds = state.paymentOperations?.custodyMovements.some(
           (movement) =>
