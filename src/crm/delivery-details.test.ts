@@ -110,6 +110,22 @@ describe("delivery customers kept for the next order", () => {
     });
   });
 
+  it("keeps one customer when two tills save them at once, and a new one after they move", async () => {
+    const save = () => crm.saveDeliveryDetails({ displayName: "Njeri", address: "Gate 5" });
+    const saved = await Promise.all([save(), save(), save()]);
+    const ids = new Set(saved.map((row) => (row.saved ? row.customerId : "unsaved")));
+    expect(ids.size).toBe(1);
+    const [customerId] = [...ids];
+    await crm.saveDeliveryDetails({
+      customerId: customerId!,
+      displayName: "Njeri",
+      address: "Gate 9",
+    });
+    const other = await save();
+    expect(other).toMatchObject({ saved: true });
+    expect(other).not.toMatchObject({ customerId });
+  });
+
   it("drops the old door and amount when a customer moves", async () => {
     const phone = "0712345678";
     await crm.saveDeliveryDetails({

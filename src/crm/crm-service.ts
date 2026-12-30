@@ -88,7 +88,7 @@ export class CrmService extends CrmServiceBase {
     super(db, actor);
   }
 
-  async createCustomer(input: CustomerCreateInput) {
+  async createCustomer(input: CustomerCreateInput, reservedId?: string) {
     this.require(permissions.crmCustomerManage);
     const preferredBranchId =
       input.preferredBranchId ??
@@ -99,7 +99,7 @@ export class CrmService extends CrmServiceBase {
     if (phone) await this.assertIdentifierAvailable("PHONE", phone, "");
     if (email) await this.assertIdentifierAvailable("EMAIL", email, "");
 
-    const id = crypto.randomUUID();
+    const id = reservedId ?? crypto.randomUUID();
     const customerCode = `CUS-${id.replaceAll("-", "").slice(0, 10).toUpperCase()}`;
     const stamp = new Date().toISOString();
     const correlationId = crypto.randomUUID();
@@ -375,14 +375,16 @@ export class CrmService extends CrmServiceBase {
       if (!customerId && address)
         customerId = await this.phonelessCustomerAt(input.displayName, address);
       if (!customerId) {
-        const created = await this.createCustomer({
+        const customer: CustomerCreateInput = {
           displayName: input.displayName,
           ...(phone ? { phone } : {}),
           ...(this.actor.branchId ? { preferredBranchId: this.actor.branchId } : {}),
           ...(address ? { location: address } : {}),
           createdSource: "POS_DELIVERY",
-        });
-        customerId = created.id;
+        };
+        customerId = phone
+          ? (await this.createCustomer(customer)).id
+          : await this.createPhonelessCustomer(customer, address);
       }
     }
     if (!customerId) return { saved: false as const };
@@ -467,6 +469,44 @@ export class CrmService extends CrmServiceBase {
       return Boolean(saved && samePlaceText(saved, address));
     });
     return match ? this.resolveCanonicalId(match.id) : undefined;
+  }
+
+  /**
+   * Without a phone nothing in the database is unique to the customer, so their id is made from
+   * the name and address: of two tills saving the same new customer at once, one adds them and
+   * the other finds them.
+   */
+  private async createPhonelessCustomer(customer: CustomerCreateInput, address: string) {
+    const key = [
+      this.actor.tenantId,
+      this.actor.branchId ?? "",
+      plainText(customer.displayName),
+      plainText(address),
+    ];
+    const hash = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify(key)),
+    );
+    const hex = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0"));
+    const id = [
+      [0, 4],
+      [4, 6],
+      [6, 8],
+      [8, 10],
+      [10, 16],
+    ]
+      .map(([from, to]) => hex.slice(from, to).join(""))
+      .join("-");
+    try {
+      return (await this.createCustomer(customer, id)).id;
+    } catch (error) {
+      const added = await this.phonelessCustomerAt(customer.displayName, address);
+      if (added) return added;
+      // The customer first saved here has since moved or given a phone; this is someone new.
+      if (error instanceof CrmDomainError && error.code === "DUPLICATE")
+        return (await this.createCustomer(customer)).id;
+      throw error;
+    }
   }
 
   /**
@@ -2141,13 +2181,15 @@ function escapeSearch(value: string) {
 
 /** "Kipro Centre, Westlands" and "kipro centre westlands" are the same place. */
 function samePlaceText(left: string, right: string) {
-  const plain = (value: string) =>
-    value
-      .normalize("NFKC")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, " ")
-      .trim();
-  return plain(left) === plain(right);
+  return plainText(left) === plainText(right);
+}
+
+function plainText(value: string) {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
 }
 
 /** Delivery details kept on a customer, shown only to staff who may see contact details. */

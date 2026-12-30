@@ -2335,7 +2335,10 @@ function POS() {
                 {(showDelivery || selectedChannel?.requiresCustomer) && (
                   <div
                     className="relative"
-                    onBlur={() => setDeliverySearch(null)}
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget))
+                        setDeliverySearch(null);
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") setDeliverySearch(null);
                     }}
@@ -2384,7 +2387,10 @@ function POS() {
                   <>
                     <div
                       className="relative"
-                      onBlur={() => setDeliverySearch(null)}
+                      onBlur={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget))
+                          setDeliverySearch(null);
+                      }}
                       onKeyDown={(event) => {
                         if (event.key === "Escape") setDeliverySearch(null);
                       }}

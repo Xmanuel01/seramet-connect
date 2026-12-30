@@ -89,7 +89,11 @@ test("a delivery customer is saved with their order and fills in the next one", 
   await name.pressSequentially(customer.slice(0, 9).toLowerCase());
   await expect(saved).toContainText("Kipro Centre, Westlands");
   await page.screenshot({ path: testInfo.outputPath("suggestions.png") });
-  await saved.getByRole("button", { name: new RegExp(customer) }).click();
+  // Reached with the keyboard too: the list stays open while focus is in it.
+  const suggestion = saved.getByRole("button", { name: new RegExp(customer) });
+  await name.press("Tab");
+  await expect(suggestion).toBeFocused();
+  await suggestion.click();
   await expect(saved).toBeHidden();
   await expect(name).toHaveValue(customer);
   await expect(address).toHaveValue("Kipro Centre, Westlands");
