@@ -66,7 +66,7 @@ test("Period Close names the app orders stopping the day and marks them handed o
           {
             id: `L${index}`,
             productId: fixture.menuItemId.replace("e2e-menu-", "e2e-menu-b-"),
-            name: "Pilot fixture",
+            name: "Pilot meal",
             category: "Main",
             quantity: 1,
             unitPrice: 1000,

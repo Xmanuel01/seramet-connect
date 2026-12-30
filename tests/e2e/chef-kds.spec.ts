@@ -124,7 +124,7 @@ test("chef PIN session operates KDS Start, Ready and Served with persisted state
       lines: [
         {
           id: randomUUID(),
-          productId: "pilot-product",
+          productId: fixture.menuItemId,
           name: "Pilot meal",
           category: "MAIN MEALS",
           quantity: 1,

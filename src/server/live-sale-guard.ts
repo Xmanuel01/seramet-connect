@@ -136,7 +136,12 @@ export function checkLiveSale(
   const existing = payload?.orderId
     ? state.orders.find((order) => order.id === payload.orderId)
     : undefined;
-  if (!Array.isArray(draft.lines) || !draft.lines.length)
+  if (!Array.isArray(draft.lines)) refuse("Add at least one item to the order.");
+  // An empty order may be held, never cooked or billed.
+  if (
+    !draft.lines.length &&
+    ["upsertAndSendKitchen", "requestBillWithDraft"].includes(input.action)
+  )
     refuse("Add at least one item to the order.");
 
   const channel = configuration

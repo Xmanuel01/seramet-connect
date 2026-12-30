@@ -124,7 +124,7 @@ test("two terminals preserve local drafts and enforce one authoritative revision
         lines: [
           {
             id: `line-${label}`,
-            productId: "pilot-product",
+            productId: fixture.menuItemId,
             name: "Pilot meal",
             category: "MAIN MEALS",
             quantity: 1,

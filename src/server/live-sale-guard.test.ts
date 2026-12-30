@@ -56,13 +56,13 @@ const draft = (changes: Partial<OrderDraft> = {}): OrderDraft => ({
   lines: [line()],
   ...changes,
 });
-const check = (value: OrderDraft, orderId?: string) =>
+const check = (value: OrderDraft, orderId?: string, action = "upsertAndSendKitchen") =>
   checkLiveSale(
     state,
     {
       tenantId,
       branchId,
-      action: "upsertAndSendKitchen",
+      action,
       payload: { draft: value, ...(orderId ? { orderId } : {}) },
     },
     menu,
@@ -132,6 +132,7 @@ describe("a sale sent live", () => {
 
   it("is refused without items, on an unknown or switched-off channel, or without a table", () => {
     expect(() => check(draft({ lines: [] }))).toThrow(/at least one item/);
+    expect(() => check(draft({ lines: [] }), undefined, "holdOrder")).not.toThrow();
     expect(() => check(draft({ channel: "NOPE" }))).toThrow(/order type/);
     const dineIn = channelOf("DINE_IN");
     platform.orderChannels = platform.orderChannels.map((row) =>

@@ -53,7 +53,7 @@ test("Orders, Delivery, Marketplace, Printers and Users and access work on a pho
           lines: [
             {
               id: `line-${customer}`,
-              productId: "pilot-product",
+              productId: fixture.menuItemId,
               name: "Pilot meal",
               category: "MAIN MEALS",
               quantity: 1,
@@ -69,7 +69,7 @@ test("Orders, Delivery, Marketplace, Printers and Users and access work on a pho
     });
     return (state as TransactionState).orders.find((order) => order.customer === customer)!;
   };
-  const walkIn = await addOrder(`Walk-in ${suffix}`, "TAKEAWAY");
+  const walkIn = await addOrder(`Walk-in ${suffix}`, "DINE_IN");
   const delivery = await addOrder(`Amina ${suffix}`, channelCode, {
     delivery: {
       status: "UNASSIGNED",
@@ -496,12 +496,12 @@ test("Invoices and Receipts work like Orders on a phone and a computer", async (
       branchId: fixture.firstBranchId,
       branch: fixture.firstBranchId,
       customer,
-      channel: "TAKEAWAY",
+      channel: "DINE_IN",
       cashier: fixture.userId,
       lines: [
         {
           id: `line-${customer}`,
-          productId: "pilot-product",
+          productId: fixture.menuItemId,
           name: "Pilot meal",
           category: "MAIN MEALS",
           quantity: 2,
