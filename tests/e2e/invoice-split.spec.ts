@@ -95,22 +95,24 @@ for (const multiple of [false, true]) {
     expect(amount).toBeGreaterThan(550);
     if (multiple) await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/invoices");
-    const invoiceButton = page.getByRole("button", {
-      name: invoiceDisplayName(invoice.id),
-      exact: true,
-    });
+    // On a phone the whole line is the button, named by number, customer and amount.
+    const invoiceLine = (id: string) =>
+      page.getByRole("button", {
+        name: multiple
+          ? new RegExp(`^${invoiceDisplayName(id).replace(/[^\w-]/g, "\\$&")}(,|$)`)
+          : invoiceDisplayName(id),
+        exact: true,
+      });
+    const invoiceButton = invoiceLine(invoice.id);
     await expect(invoiceButton).toBeVisible();
     await expect(page.getByText("Delivery log", { exact: true })).toHaveCount(0);
-    const invoiceRow = page.locator(multiple ? "article" : "tr").filter({ has: invoiceButton });
-    for (const title of [
-      "Preview bill",
-      "Download A4 PDF",
-      "Email invoice",
-      "Send WhatsApp invoice",
-    ]) {
-      await expect(invoiceRow.getByTitle(title, { exact: true })).toBeVisible();
-    }
     await invoiceButton.click();
+    const chosen = multiple
+      ? page.getByRole("dialog", { name: customer })
+      : page.getByRole("complementary", { name: "Selected invoice" });
+    for (const action of ["Settle", "Print bill", "Download PDF", "Email", "WhatsApp"])
+      await expect(chosen.getByRole("button", { name: action, exact: true })).toBeVisible();
+    await chosen.getByRole("button", { name: "Split bill", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: `Split ${invoiceDisplayName(invoice.id)}` });
     await expect(dialog).toBeVisible();
     expect((await snapshot()).state.bills.find((item) => item.id === invoice.id)?.status).toBe(
@@ -175,10 +177,7 @@ for (const multiple of [false, true]) {
     );
     expect(attempts).toBe(2);
     await page.reload();
-    for (const child of children)
-      await expect(
-        page.getByRole("button", { name: invoiceDisplayName(child.id), exact: true }),
-      ).toBeVisible();
+    for (const child of children) await expect(invoiceLine(child.id)).toBeVisible();
 
     if (!multiple) {
       // Recombine the two disposable children; the same success banner is used for cash collection.
@@ -186,20 +185,24 @@ for (const multiple of [false, true]) {
         await page
           .getByRole("checkbox", { name: `Select ${invoiceDisplayName(child.id)}` })
           .check();
-      await page.getByRole("button", { name: "Merge selected", exact: true }).click();
+      await page.getByRole("button", { name: "Merge into one", exact: true }).click();
       const merge = page.getByRole("dialog", { name: "Merge 2 invoices into one" });
       await merge.getByRole("button", { name: "Customer asked for one bill" }).click();
       await merge.getByRole("button", { name: "Merge invoices", exact: true }).click();
       const notice = page.locator('[role="status"]').filter({ hasText: "Merged 2 invoices." });
       await expect(notice).toBeVisible();
 
-      // A warning opened during the success timer must not disappear with the green banner.
-      await page.getByRole("button", { name: "Merge selected", exact: true }).click();
-      const warning = page.getByRole("dialog", { name: "Selection required" });
-      await expect(warning).toContainText("Select at least two invoices before merging.");
+      await expect(page.getByText(/^\d+ selected$/)).toHaveCount(0);
       await expect(notice).toHaveCount(0, { timeout: 7000 });
-      await expect(warning).toBeVisible();
-      await warning.getByRole("button", { name: "OK", exact: true }).click();
+    } else {
+      // Merging works from a phone too: pick two invoices from their own actions.
+      for (const child of children.slice(0, 2)) {
+        await invoiceLine(child.id).click();
+        await page.getByRole("button", { name: "Pick to merge", exact: true }).click();
+      }
+      await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Merge into one", exact: true })).toBeEnabled();
+      await page.getByRole("button", { name: "Clear selection", exact: true }).click();
     }
   });
 }

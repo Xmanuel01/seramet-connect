@@ -340,8 +340,10 @@ test("disposable cash shift persists hold, kitchen, invoice, receipt, drawer and
   expect(invoice.paid).toBe(0);
 
   await page.goto("/invoices");
-  // Clear all goes back to today; clearing the period shows recent days too.
-  await page.getByRole("button", { name: "Clear Period", exact: true }).click();
+  // The page opens on today; all dates shows recent days too.
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("button", { name: "All dates", exact: true }).click();
+  await page.getByRole("button", { name: "Show invoices", exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: invoiceDisplayName(invoice.id) });
   await row.getByRole("button", { name: "Settle", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settle invoice", exact: true });

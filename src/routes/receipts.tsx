@@ -1,19 +1,21 @@
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { createFileRoute } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { permissions } from "@/platform/permissions";
 import { DocumentEmailDialog } from "@/components/app/DocumentEmailDialog";
 import { DevicePrintPreview } from "@/components/app/DevicePrintPreview";
 import { SerametPrintService, type PrintJob } from "@/lib/seramet-print-service";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable, SearchInput } from "@/components/app/Tabs";
-import { formatMoney, formatTime } from "@/lib/currency";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordDayFilter, RecordFacts, RecordLines, RecordList } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
+import { invoiceDisplayName } from "@/lib/invoice-split";
+import { plainStatus } from "@/lib/plain-status";
+import { formatDate, formatMoney, formatTime } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useAppContext } from "@/lib/app-context";
-import { formatFilterDate } from "@/lib/date-filters";
 import { receiptRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { recordBusinessDate } from "@/lib/pos-workflow";
@@ -46,6 +48,8 @@ export const Route = createFileRoute("/receipts")({
 function Receipts() {
   const [printNotice, setPrintNotice] = useState("");
   const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [paymentFilter, setPaymentFilter] = useState("All");
   const [askReason, reasonDialog] = useReasonPrompt();
   const [emailReceipt, setEmailReceipt] = useState<{ id: string; scope: string } | null>(null);
@@ -57,7 +61,6 @@ function Receipts() {
   const {
     activeTenantId,
     branchId,
-    branchLabel,
     branchRecords,
     currentUser,
     matchesBranch,
@@ -76,22 +79,16 @@ function Receipts() {
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  useEffect(() => {
+    setOpenId("");
+    setSelectedIds([]);
+  }, [scope]);
   const canReprint = hasPermission(permissions.receiptsReprint);
   const printingRef = useRef(false);
   const { configurationError, printCustomerDocument, bridgeConfig } =
     useSerametPrintQueue(branchId);
   const configuration = getConfigurationRepository();
   const businessName = configuration.getTenant(activeTenantId).tradingName;
-  // Email receipts go out from the business email and WhatsApp links name the business, so
-  // digital delivery is only ready once the document identity is set up for this branch.
-  const deliveryChannels = (() => {
-    try {
-      const identity = configuration.getDocumentIdentity(activeTenantId, branchId);
-      return [identity.email ? "Email" : "", "WhatsApp"].filter(Boolean);
-    } catch {
-      return [];
-    }
-  })();
   const receiptBusinessDate = (receipt: (typeof state.receipts)[number]) => {
     const record = branchRecords.find((candidate) => candidate.id === receipt.branchId);
     return recordBusinessDate(
@@ -212,10 +209,11 @@ function Receipts() {
     );
   };
 
-  const exportRows = () => {
+  const ticked = rows.filter((row) => selectedIds.includes(row.id));
+  const exportRows = (chosen: typeof rows) => {
     const csv = [
       ["Receipt", "Order", "Invoice", "Issued", "Cashier", "Amount", "Methods"],
-      ...rows.map((receipt) => [
+      ...chosen.map((receipt) => [
         receipt.id,
         receipt.orderId,
         receipt.invoiceId,
@@ -235,159 +233,217 @@ function Receipts() {
     URL.revokeObjectURL(url);
   };
 
-  return (
-    <AppShell
-      title="Receipts"
-      subtitle={branchLabel}
-      actions={
-        <Btn onClick={exportRows} disabled={rows.length === 0}>
-          Export
-        </Btn>
-      }
-    >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Receipts" value={rows.length} />
-        <Metric label="Value" value={value} money />
-        <Metric label="Reprints" value={reprints} note="requires reason" />
-        <Metric
-          label="Digital delivery"
-          value={deliveryChannels.length ? "Ready" : "Not set up"}
-          note={
-            deliveryChannels.length
-              ? deliveryChannels.join(" + ")
-              : "Add business contacts in Setup Centre"
-          }
+  type Receipt = (typeof rows)[number];
+  const timeOf = (receipt: Receipt) => {
+    const zone = branchRecords.find((branch) => branch.id === receipt.branchId)?.timezone;
+    const time = formatTime(
+      receipt.issuedAt,
+      { hour: "2-digit", minute: "2-digit" },
+      undefined,
+      zone ?? timeZone,
+    );
+    return periodDate
+      ? time
+      : `${formatDate(receipt.issuedAt, { dateStyle: "medium" }, undefined, zone ?? timeZone)} ${time}`;
+  };
+  const methodsOf = (receipt: Receipt) =>
+    [...new Set(receipt.paymentBreakdown.map((payment) => plainStatus(payment.method)))].join(
+      " + ",
+    );
+  const statusOf = (receipt: Receipt) => (
+    <Status>{receipt.reprints.length ? "Reprinted" : "Paid"}</Status>
+  );
+  const showPreview = (receipt: Receipt) => {
+    try {
+      setPreview({ id: receipt.id, scope, job: receiptContent(receipt.id) });
+    } catch (error) {
+      setPrintNotice(reportError(error, "Couldn't open the preview. Try again."));
+    }
+  };
+  const actionsFor = (receipt: Receipt) => (
+    <div className="grid gap-2">
+      <Btn variant="primary" onClick={() => showPreview(receipt)}>
+        Preview
+      </Btn>
+      <Btn disabled={!canReprint} onClick={() => void printReceipt(receipt.id)}>
+        Print a copy
+      </Btn>
+      <div className="grid grid-cols-2 gap-2">
+        <Btn onClick={() => sendWhatsApp(receipt.id)}>WhatsApp</Btn>
+        <Btn onClick={() => sendEmail(receipt.id)}>Email</Btn>
+      </div>
+    </div>
+  );
+  const detailsFor = (receipt: Receipt) => {
+    // The items are on the invoice, which the till may not have loaded yet.
+    const invoice = state.bills.find((bill) => bill.id === receipt.invoiceId);
+    return (
+      <div className="space-y-3 text-[13px]">
+        <div className="flex flex-wrap gap-2">{statusOf(receipt)}</div>
+        {invoice && (
+          <RecordLines
+            lines={invoice.lines.map((line) => ({
+              id: line.id,
+              name: line.name,
+              quantity: line.quantity,
+              amount: formatMoney(line.quantity * line.unitPrice),
+            }))}
+            total={formatMoney(invoice.total)}
+          />
+        )}
+        <div>
+          {receipt.paymentBreakdown.map((payment, index) => (
+            <div key={index} className="flex justify-between gap-3 py-1">
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {plainStatus(payment.method)}
+                {payment.reference && (
+                  <span className="block text-[12px] text-muted-foreground">
+                    {payment.reference}
+                  </span>
+                )}
+              </span>
+              <span className="num shrink-0">{formatMoney(payment.amount)}</span>
+            </div>
+          ))}
+          <div className="mt-1 flex justify-between gap-3 border-t border-border pt-2 font-bold">
+            <span>Paid</span>
+            <span className="num">{formatMoney(receipt.paidAmount)}</span>
+          </div>
+        </div>
+        <RecordFacts
+          facts={[
+            ["Customer", receipt.customer],
+            ["Cashier", receipt.cashier],
+            ["Order", receipt.orderId],
+            ["Invoice", receipt.invoiceId && invoiceDisplayName(receipt.invoiceId)],
+            ["Change given", receipt.change ? formatMoney(receipt.change) : undefined],
+            ["Copies printed", receipt.reprints.length ? `${receipt.reprints.length}` : undefined],
+          ]}
         />
       </div>
-      {server.error && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning">
-          <span>{server.error} Records made on this till are still shown.</span>
-          <button type="button" className="font-semibold underline" onClick={server.refresh}>
-            Retry
-          </button>
-        </div>
-      )}
-      {(server.hasMore || !periodDate) && (
-        <p className="mt-3 text-xs text-muted-foreground">
-          {server.hasMore
-            ? periodDate
-              ? "This date exceeds the document retrieval limit. Totals may be incomplete."
-              : "These are the newest records only. Pick a date to see the rest."
-            : `All dates shows the last ${RECENT_DOCUMENT_DAYS} days of receipts. Pick a date to see older ones.`}
-        </p>
-      )}
-      {(printNotice || configurationError) && (
-        <div className="mt-4 rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning">
-          Printing unavailable: {printNotice || configurationError}
-        </div>
-      )}
-      <Panel className="mt-4">
-        <PanelHead
-          title="Receipt register"
-          right={
-            <SearchInput
-              placeholder="Search receipt or order..."
-              value={search}
-              onChange={setSearch}
-            />
+    );
+  };
+
+  return (
+    <AppShell title="Receipts">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            {
+              label: periodDate === businessToday ? "Receipts today" : "Receipts",
+              value: rows.length,
+            },
+            { label: "Money received", value: formatMoney(value) },
+            { label: "Copies printed", value: reprints },
+          ]}
+        />
+        {server.error && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning">
+            <span>{server.error} Records made on this till are still shown.</span>
+            <button type="button" className="font-semibold underline" onClick={server.refresh}>
+              Retry
+            </button>
+          </div>
+        )}
+        {(printNotice || configurationError) && (
+          <div
+            role="status"
+            className="rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning"
+          >
+            Printing unavailable: {printNotice || configurationError}
+          </div>
+        )}
+        <RecordDayFilter
+          label="receipts"
+          placeholder="Receipt, order, customer or cashier"
+          search={search}
+          onSearch={setSearch}
+          date={periodDate}
+          today={businessToday}
+          onDate={(date) => {
+            setPeriodDate(date);
+            setOpenId("");
+          }}
+          extra={
+            <Btn onClick={() => exportRows(rows)} disabled={!rows.length}>
+              Export {rows.length} {rows.length === 1 ? "receipt" : "receipts"}
+            </Btn>
           }
         />
-        <div className="border-b border-border px-4 py-3">
-          <Chips
-            items={[
-              {
-                label: "Period",
-                value: formatFilterDate(periodDate),
-                dateValue: periodDate,
-                onDateChange: setPeriodDate,
-                onClear: () => setPeriodDate(""),
-              },
-              { label: "Scope", value: branchLabel },
-              {
-                label: "Payment",
-                value: methodFilter.replaceAll("_", " "),
-                options: ["All", ...paymentMethods],
-                selectedOption: methodFilter,
-                onOptionChange: setPaymentFilter,
-              },
+        {(server.hasMore || !periodDate) && (
+          <p className="text-xs text-muted-foreground">
+            {server.hasMore
+              ? periodDate
+                ? "There are too many receipts on this date to show them all, so totals may be incomplete."
+                : "These are the newest receipts only. Pick a date to see the rest."
+              : `This shows the last ${RECENT_DOCUMENT_DAYS} days. Pick a date to see older receipts.`}
+          </p>
+        )}
+        {paymentMethods.length > 1 && (
+          <ViewChips
+            label="How it was paid"
+            views={[
+              { key: "All", label: "All" },
+              ...paymentMethods.map((method) => ({
+                key: method as string,
+                label: plainStatus(method),
+              })),
             ]}
-            onClear={() => {
-              // Clear all goes back to today's receipts; older days show only when picked.
-              setPeriodDate(null);
-              setPaymentFilter("All");
-              setSearch("");
+            value={methodFilter}
+            onChange={(next) => {
+              setPaymentFilter(next);
+              setOpenId("");
             }}
           />
-        </div>
-        <DataTable
-          cols={[
-            "Receipt",
-            "Order",
-            "Invoice",
-            "Issued",
-            "Cashier",
-            { l: "Amount", r: true },
-            "Method",
-            "Status",
-            "Send",
+        )}
+        {ticked.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-[13px]">
+            <span className="mr-auto font-semibold">{ticked.length} selected</span>
+            <Btn variant="primary" onClick={() => exportRows(ticked)}>
+              Export selected
+            </Btn>
+            <Btn onClick={() => setSelectedIds([])}>Clear selection</Btn>
+          </div>
+        )}
+        <RecordList
+          label="Receipts"
+          one="receipt"
+          rows={rows}
+          name={(receipt) => receipt.id}
+          openId={openId}
+          onOpen={setOpenId}
+          columns={[
+            { label: "Customer", cell: (receipt) => receipt.customer, className: "font-medium" },
+            { label: "Paid by", cell: methodsOf, className: "text-muted-foreground" },
+            { label: "Time", cell: timeOf, className: "num text-muted-foreground" },
+            { label: "Status", cell: statusOf },
+            { label: "Total", cell: (receipt) => formatMoney(receipt.paidAmount), right: true },
           ]}
-        >
-          {rows.map((receipt) => (
-            <tr key={receipt.id} className="hover:bg-secondary/50">
-              <TD className="num font-semibold">{receipt.id}</TD>
-              <TD className="num text-muted-foreground">{receipt.orderId}</TD>
-              <TD className="num text-muted-foreground">{receipt.invoiceId}</TD>
-              <TD className="text-muted-foreground">
-                {formatTime(receipt.issuedAt, undefined, undefined, timeZone)}
-              </TD>
-              <TD>{receipt.cashier}</TD>
-              <TD className="num text-right font-semibold">{formatMoney(receipt.paidAmount)}</TD>
-              <TD>
-                {receipt.paymentBreakdown
-                  .map((payment) => payment.method.replaceAll("_", " "))
-                  .join(" + ")}
-              </TD>
-              <TD>
-                <Status>{receipt.reprints.length ? "Reprinted" : "Paid"}</Status>
-              </TD>
-              <TD>
-                <div className="flex gap-1.5 text-[12px] font-semibold text-primary">
-                  <button
-                    onClick={() => {
-                      try {
-                        const job = receiptContent(receipt.id);
-                        setPreview({
-                          id: receipt.id,
-                          scope,
-                          job,
-                        });
-                      } catch (error) {
-                        setPrintNotice(reportError(error, "Couldn't open the preview. Try again."));
-                      }
-                    }}
-                  >
-                    Preview
-                  </button>
-                  <button disabled={!canReprint} onClick={() => void printReceipt(receipt.id)}>
-                    Print
-                  </button>
-                  <button onClick={() => sendWhatsApp(receipt.id)}>WhatsApp</button>
-                  <button onClick={() => sendEmail(receipt.id)}>Email</button>
-                </div>
-              </TD>
-            </tr>
-          ))}
-          {rows.length === 0 && (
-            <tr>
-              <TD className="text-muted-foreground" colSpan={9}>
-                {periodRows.length
-                  ? "No receipts match the search or payment filter."
-                  : "No paid receipts in the selected branch yet."}
-              </TD>
-            </tr>
-          )}
-        </DataTable>
-      </Panel>
+          phone={(receipt) => ({
+            title: receipt.customer || receipt.id,
+            sub: `${receipt.id} · ${timeOf(receipt)} · ${methodsOf(receipt)}`,
+            amount: formatMoney(receipt.paidAmount),
+            status: statusOf(receipt),
+          })}
+          heading={(receipt) => ({
+            title: receipt.customer || receipt.id,
+            description: `${receipt.id} · ${methodsOf(receipt)} · ${timeOf(receipt)}`,
+          })}
+          details={detailsFor}
+          actions={actionsFor}
+          selected={selectedIds}
+          onSelect={setSelectedIds}
+          emptyText={
+            periodRows.length
+              ? "No receipts match this view."
+              : periodDate === businessToday
+                ? "No receipts yet today."
+                : "No receipts on these dates."
+          }
+          notice={printNotice}
+          sheetHidden={Boolean(preview || emailReceipt)}
+        />
+      </div>
       {preview?.scope === scope && (
         <Dialog open onOpenChange={(open) => !open && setPreview(null)}>
           <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-[760px] grid-cols-[minmax(0,1fr)] overflow-y-auto border-border bg-card">

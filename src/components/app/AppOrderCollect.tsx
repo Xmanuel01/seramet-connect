@@ -25,6 +25,8 @@ export function AppOrderCollect({
   canCollect,
   mutate,
   onDone,
+  uncertain,
+  onUncertain,
 }: {
   invoice: BillingRecord;
   invoiceName: string;
@@ -36,6 +38,10 @@ export function AppOrderCollect({
     payload: unknown,
   ) => Promise<{ state?: TransactionState; offline?: boolean } | undefined>;
   onDone: (message: string) => void;
+  /** A payment for this invoice has no confirmed result. The page keeps it, so closing the
+      invoice cannot make the same money collectable twice. */
+  uncertain: boolean;
+  onUncertain: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [methodId, setMethodId] = useState("");
@@ -43,7 +49,6 @@ export function AppOrderCollect({
   const [reference, setReference] = useState("");
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
-  const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
   if (!balance.obligationId || balance.toCollect <= 0) return null;
   const methods = getConfigurationRepository()
@@ -99,7 +104,7 @@ export function AppOrderCollect({
         !obligation ||
         obligation.collectedMinor < previouslyCollected + amountMinor
       ) {
-        setUncertain(true);
+        onUncertain();
         setError("Payment confirmation unavailable. Verify the collection before trying again.");
         return;
       }
@@ -108,7 +113,7 @@ export function AppOrderCollect({
     } catch (cause) {
       const status = (cause as { httpStatus?: number } | null)?.httpStatus;
       if (status === undefined || status >= 500 || status === 408 || status === 409) {
-        setUncertain(true);
+        onUncertain();
         setError(
           "Payment result not confirmed. Refresh and verify the collection before retrying.",
         );

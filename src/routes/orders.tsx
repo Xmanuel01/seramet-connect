@@ -7,8 +7,9 @@ import { awaitingRiderHandover } from "@/lib/app-order-handover";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Panel, Status, TD, TH } from "@/components/app/ui";
-import { SideSheet, TotalsStrip, useWideScreen, ViewChips } from "@/components/app/page-parts";
+import { Btn, Status } from "@/components/app/ui";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordLines, RecordList } from "@/components/app/RecordList";
 import {
   Dialog,
   DialogContent,
@@ -36,7 +37,6 @@ import { resolveOnlineOrderChannel } from "@/lib/online-order-channels";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { canAccessPath } from "@/platform/module-access-registry";
 import type { TransactionOrder } from "@/lib/transaction-engine";
-import { cn } from "@/lib/utils";
 import { PhoneOrders } from "@/components/app/PhoneOrders";
 
 const orderViews = [
@@ -97,8 +97,6 @@ function Orders() {
   const [voidOpen, setVoidOpen] = useState(false);
   const [view, setView] = useState<OrderView>("all");
   const [allTotals, setAllTotals] = useState(false);
-  // From this width the chosen order sits beside the list; below it, in a sheet.
-  const wide = useWideScreen(1024);
   const [cancelReason, setCancelReason] = useState("");
   const [operationNotice, setOperationNotice] = useState("");
   const [operationBusy, setOperationBusy] = useState(false);
@@ -298,12 +296,6 @@ function Orders() {
     }
   };
 
-  const toggleOrder = (orderId: string) => {
-    setSelectedOrders((current) =>
-      current.includes(orderId) ? current.filter((id) => id !== orderId) : [...current, orderId],
-    );
-  };
-
   const oneDay = filters.from !== "" && filters.from === filters.to;
   const timeOf = (order: TransactionOrder) => {
     const time = formatTime(
@@ -372,42 +364,25 @@ function Orders() {
         <Status>{order.status}</Status>
         <Status>{paymentStatusLabel(order.paymentStatus, nameOfChannel(order.channel))}</Status>
       </div>
-      <div className="border-y border-border py-2">
-        {order.lines.map((line) => (
-          <div key={line.id} className="flex justify-between gap-3 py-1">
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              {line.quantity} × {line.name}
-              {line.itemNote && (
-                <span className="block text-[12px] text-muted-foreground">{line.itemNote}</span>
-              )}
-            </span>
-            <span className="num shrink-0">{formatMoney(line.quantity * line.unitPrice)}</span>
-          </div>
-        ))}
-        {order.lines.length === 0 && <p>No items recorded.</p>}
-        <div className="mt-1 flex justify-between gap-3 border-t border-border pt-2 font-bold">
-          <span>Total</span>
-          <span className="num">{formatMoney(order.total)}</span>
-        </div>
-      </div>
-      <dl className="grid grid-cols-2 gap-2 text-[12px]">
-        {(
-          [
-            ["Customer", order.customer],
-            ["Table", order.table],
-            ["Added by", order.cashier],
-            ["Business day", orderBusinessDate(order, branchTimeZone, cutoffMinutes)],
-            ["Cancelled because", order.cancellation?.reason],
-          ] as const
-        )
-          .filter(([, value]) => value)
-          .map(([label, value]) => (
-            <div key={label} className="min-w-0">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="font-semibold [overflow-wrap:anywhere]">{value}</dd>
-            </div>
-          ))}
-      </dl>
+      <RecordLines
+        lines={order.lines.map((line) => ({
+          id: line.id,
+          name: line.name,
+          quantity: line.quantity,
+          amount: formatMoney(line.quantity * line.unitPrice),
+          note: line.itemNote,
+        }))}
+        total={formatMoney(order.total)}
+      />
+      <RecordFacts
+        facts={[
+          ["Customer", order.customer],
+          ["Table", order.table],
+          ["Added by", order.cashier],
+          ["Business day", orderBusinessDate(order, branchTimeZone, cutoffMinutes)],
+          ["Cancelled because", order.cancellation?.reason],
+        ]}
+      />
     </div>
   );
   const heading = (order: TransactionOrder) => ({
@@ -519,158 +494,50 @@ function Orders() {
             <Btn onClick={() => setSelectedOrders([])}>Clear selection</Btn>
           </div>
         )}
-        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-          <Panel className="min-w-0 overflow-hidden">
-            {rows.length === 0 && (
-              <p className="px-4 py-10 text-center text-[13px] text-muted-foreground">
-                {emptyText}
-              </p>
-            )}
-            <ul aria-label="Orders" className="divide-y divide-border md:hidden">
-              {rows.map((order) => (
-                <li key={order.id}>
-                  <button
-                    type="button"
-                    aria-label={`${order.id}, ${order.customer}, ${formatMoney(order.total)}`}
-                    aria-pressed={selectedOrder?.id === order.id}
-                    onClick={() => setOpenId(order.id)}
-                    className="flex min-h-16 w-full items-center gap-3 px-4 py-2.5 text-left aria-pressed:bg-accent"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px] font-semibold">
-                        {order.customer || order.id}
-                      </span>
-                      <span className="mt-0.5 block text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
-                        {order.id} · {timeOf(order)} · {nameOfChannel(order.channel)}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-right">
-                      <span className="num mb-1 block text-[14px] font-bold">
-                        {formatMoney(order.total)}
-                      </span>
-                      <Status>{mainStatus(order)}</Status>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {rows.length > 0 && (
-              <div className="hidden overflow-x-auto md:block">
-                <table aria-label="Orders" className="w-full min-w-[560px]">
-                  <thead>
-                    <tr>
-                      <TH className="w-8">
-                        <input
-                          type="checkbox"
-                          aria-label="Select all shown orders"
-                          checked={rows.every((row) => selectedOrders.includes(row.id))}
-                          onChange={(event) =>
-                            setSelectedOrders(event.target.checked ? rows.map((row) => row.id) : [])
-                          }
-                        />
-                      </TH>
-                      <TH>Order</TH>
-                      <TH>Customer</TH>
-                      <TH>Channel</TH>
-                      <TH>Time</TH>
-                      <TH>Status</TH>
-                      <TH className="text-right">Total</TH>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((order) => (
-                      <tr
-                        key={order.id}
-                        onClick={() => setOpenId(order.id)}
-                        className={cn(
-                          "cursor-pointer hover:bg-secondary/50",
-                          selectedOrder?.id === order.id && "bg-accent hover:bg-accent",
-                        )}
-                      >
-                        <TD onClick={(event) => event.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${order.id}`}
-                            checked={selectedOrders.includes(order.id)}
-                            onChange={() => toggleOrder(order.id)}
-                            className="h-4 w-4 accent-primary"
-                          />
-                        </TD>
-                        <TD className="num whitespace-nowrap font-semibold">
-                          {/* The row's button for the keyboard; a click anywhere does the same. */}
-                          <button
-                            type="button"
-                            className="text-left underline-offset-2 hover:underline focus-visible:underline"
-                          >
-                            {order.id}
-                          </button>
-                        </TD>
-                        <TD className="font-medium">{order.customer}</TD>
-                        <TD className="text-muted-foreground">{nameOfChannel(order.channel)}</TD>
-                        <TD className="num text-muted-foreground">{timeOf(order)}</TD>
-                        <TD>
-                          <Status>{order.status}</Status>
-                          <div className="mt-1 text-[12px] text-muted-foreground">
-                            {paymentStatusLabel(order.paymentStatus, nameOfChannel(order.channel))}
-                          </div>
-                        </TD>
-                        <TD className="num whitespace-nowrap text-right font-semibold">
-                          {formatMoney(order.total)}
-                        </TD>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Panel>
-          {wide && (
-            <aside aria-label="Selected order" className="sticky top-4">
-              <Panel className="p-4">
-                {selectedOrder ? (
-                  <div className="grid gap-4">
-                    <div>
-                      <h2 className="text-[16px] font-bold [overflow-wrap:anywhere]">
-                        {heading(selectedOrder).title}
-                      </h2>
-                      <p className="text-[12px] text-muted-foreground">
-                        {heading(selectedOrder).description}
-                      </p>
-                    </div>
-                    {detailsFor(selectedOrder)}
-                    {actionsFor(selectedOrder)}
+        <RecordList
+          label="Orders"
+          one="order"
+          rows={rows}
+          name={(order) => order.id}
+          openId={openId}
+          onOpen={setOpenId}
+          columns={[
+            { label: "Customer", cell: (order) => order.customer, className: "font-medium" },
+            {
+              label: "Channel",
+              cell: (order) => nameOfChannel(order.channel),
+              className: "text-muted-foreground",
+            },
+            { label: "Time", cell: timeOf, className: "num text-muted-foreground" },
+            {
+              label: "Status",
+              cell: (order) => (
+                <>
+                  <Status>{order.status}</Status>
+                  <div className="mt-1 text-[12px] text-muted-foreground">
+                    {paymentStatusLabel(order.paymentStatus, nameOfChannel(order.channel))}
                   </div>
-                ) : (
-                  <p className="py-6 text-center text-[13px] text-muted-foreground">
-                    Choose an order to see its items and actions.
-                  </p>
-                )}
-              </Panel>
-            </aside>
-          )}
-        </div>
+                </>
+              ),
+            },
+            { label: "Total", cell: (order) => formatMoney(order.total), right: true },
+          ]}
+          phone={(order) => ({
+            title: order.customer || order.id,
+            sub: `${order.id} · ${timeOf(order)} · ${nameOfChannel(order.channel)}`,
+            amount: formatMoney(order.total),
+            status: <Status>{mainStatus(order)}</Status>,
+          })}
+          heading={heading}
+          details={detailsFor}
+          actions={actionsFor}
+          selected={selectedOrders}
+          onSelect={setSelectedOrders}
+          emptyText={emptyText}
+          notice={operationNotice}
+          sheetHidden={voidOpen || cancelOpen}
+        />
       </div>
-      {!wide && (
-        <SideSheet
-          open={Boolean(selectedOrder) && !voidOpen && !cancelOpen}
-          onOpenChange={(open) => {
-            if (!open) setOpenId("");
-          }}
-          {...(selectedOrder ? heading(selectedOrder) : { title: "Order" })}
-        >
-          {selectedOrder && (
-            <div className="grid gap-4">
-              {actionsFor(selectedOrder)}
-              {operationNotice && (
-                <p role="status" className="text-[13px] font-medium">
-                  {operationNotice}
-                </p>
-              )}
-              {detailsFor(selectedOrder)}
-            </div>
-          )}
-        </SideSheet>
-      )}
       <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>

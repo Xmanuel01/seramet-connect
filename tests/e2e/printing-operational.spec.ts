@@ -478,16 +478,17 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
     );
     await manager.goto("/invoices");
     const invoiceRow = manager.getByRole("row").filter({ hasText: invoiceDisplayName(bill.id) });
+    await invoiceRow.getByText(invoiceDisplayName(bill.id), { exact: true }).click();
+    const chosenInvoice = manager.getByRole("complementary", { name: "Selected invoice" });
     const invoiceDownload = manager.waitForEvent("download");
-    await invoiceRow.getByRole("button", { name: "Download A4 PDF", exact: true }).click();
+    await chosenInvoice.getByRole("button", { name: "Download PDF", exact: true }).click();
     const invoiceFile = await invoiceDownload;
     expect(invoiceFile.suggestedFilename()).toBe(`${bill.id}.pdf`);
     const invoicePath = join(evidence, "invoice.pdf");
     await invoiceFile.saveAs(invoicePath);
     expect((await PDFDocument.load(await readFile(invoicePath))).getPageCount()).toBeGreaterThan(0);
     events.push("UI invoice PDF download saved and parsed successfully");
-    await invoiceRow.getByRole("checkbox").check();
-    await manager.getByRole("button", { name: "Print invoice", exact: true }).click();
+    await chosenInvoice.getByRole("button", { name: "Print invoice", exact: true }).click();
     const verifyPreviewFit = async (page: typeof manager, title: string) => {
       const preview = page.getByTestId("document-preview");
       await expect(preview).toBeVisible();
@@ -535,7 +536,7 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
       .getByRole("button", { name: "Close", exact: true })
       .first()
       .click();
-    await invoiceRow.getByRole("button", { name: "Email invoice", exact: true }).click();
+    await chosenInvoice.getByRole("button", { name: "Email", exact: true }).click();
     let emailDialog = manager.getByRole("dialog");
     await expect(emailDialog.getByLabel("Recipient email")).toHaveValue("");
     await emailDialog.getByLabel("Recipient name").fill("Disposable invoice recipient");
@@ -585,11 +586,7 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
       recipient: { name: "Disposable invoice recipient", email: "invoice@example.com" },
     });
     await emailDialog.getByRole("button", { name: "Close", exact: true }).first().click();
-    await manager
-      .getByRole("row")
-      .filter({ hasText: invoiceDisplayName(bill.id) })
-      .getByRole("button", { name: "Preview bill", exact: true })
-      .click();
+    await chosenInvoice.getByRole("button", { name: "Print bill", exact: true }).click();
     await manager.getByRole("dialog").getByRole("button", { name: "Print", exact: true }).click();
     await expect
       .poll(
@@ -649,16 +646,20 @@ test("real employee POS to four independent ESC/POS emulators", async ({ browser
     await verifyPreviewFit(cashier, "RECEIPT");
     await manager.goto("/receipts");
     // A business date can differ from the browser date during overnight operations.
-    await manager.getByRole("button", { name: "Clear Period", exact: true }).click();
+    await manager.getByRole("button", { name: "Filters", exact: true }).click();
+    await manager.getByRole("button", { name: "All dates", exact: true }).click();
+    await manager.getByRole("button", { name: "Show receipts", exact: true }).click();
     const receiptRow = manager.getByRole("row").filter({ hasText: receipt.id });
-    await receiptRow.getByRole("button", { name: "Preview", exact: true }).click();
+    await receiptRow.getByText(receipt.id, { exact: true }).click();
+    const chosenReceipt = manager.getByRole("complementary", { name: "Selected receipt" });
+    await chosenReceipt.getByRole("button", { name: "Preview", exact: true }).click();
     await verifyPreviewFit(manager, "RECEIPT");
     await manager
       .getByRole("dialog")
       .getByRole("button", { name: "Close", exact: true })
       .first()
       .click();
-    await receiptRow.getByRole("button", { name: "Email", exact: true }).click();
+    await chosenReceipt.getByRole("button", { name: "Email", exact: true }).click();
     emailDialog = manager.getByRole("dialog");
     await expect(emailDialog.getByLabel("Recipient name")).toHaveValue("");
     await expect(emailDialog.getByLabel("Recipient email")).toHaveValue("");
