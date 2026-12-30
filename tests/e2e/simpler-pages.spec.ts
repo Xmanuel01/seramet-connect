@@ -434,14 +434,14 @@ test("Employees, Payroll, Team Timecards, Imports and Image Manager are short on
 
   await test.step("Imports: no internal codes, and the search box is usable", async () => {
     await page.goto("/menu-import");
+    const search = page.getByPlaceholder("Search code, SKU, item or category");
+    await search.fill("E2E-001");
     const row = page.getByRole("row", { name: "Edit Pilot meal", exact: true });
     await expect(row).toContainText("Main meals");
     await expect(page.getByText("MAIN_MEALS")).toHaveCount(0);
     await both("imports");
     expect((await row.boundingBox())!.height).toBeLessThan(100);
-    const search = page.getByPlaceholder("Search code, SKU, item or category");
     expect((await search.boundingBox())!.width).toBeGreaterThan(280);
-    await search.fill("E2E-001");
     await row.click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -449,6 +449,8 @@ test("Employees, Payroll, Team Timecards, Imports and Image Manager are short on
 
   await test.step("Image Manager: an item without a photo takes a few lines, not a screen", async () => {
     await page.goto("/menu-images");
+    // Other suites leave hundreds of items here, 24 to a page.
+    await page.getByLabel("Search menu items").fill("Pilot meal");
     const card = page.getByRole("article").filter({ hasText: "Pilot meal" }).first();
     await expect(card).toContainText("No photo");
     await both("images");
