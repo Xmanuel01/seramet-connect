@@ -15,6 +15,29 @@ export function initialOrderFilters(today: string): OrderFilters {
   return { from: today, to: today, search: "", employee: "", channel: "", status: "", payment: "" };
 }
 
+/** How many filters behind the Filters button differ from what the page opens with. */
+export function activeOrderFilters(filters: OrderFilters, today: string) {
+  return (
+    (filters.from === today && filters.to === today ? 0 : 1) +
+    [filters.employee, filters.channel, filters.status, filters.payment].filter(Boolean).length
+  );
+}
+
+/**
+ * Still needs something from the restaurant. An order for a delivery app is done once its rider
+ * has it: the app owes the money, so no till payment closes it.
+ */
+export function orderIsOpen(
+  order: Pick<TransactionOrder, "status" | "externalSource" | "paymentStatus">,
+) {
+  if (["PAID", "CANCELLED", "REFUNDED"].includes(order.status)) return false;
+  return !(
+    order.externalSource &&
+    order.status === "SERVED" &&
+    ["PROVIDER_RECEIVABLE", "PAID"].includes(order.paymentStatus)
+  );
+}
+
 export function matchesOrderFilters(
   order: TransactionOrder,
   filters: OrderFilters,

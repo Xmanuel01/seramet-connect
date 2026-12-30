@@ -307,12 +307,13 @@ test("delivery links stay client-side and never-built registers lead to the real
   await page.getByRole("button", { name: "Riders", exact: true }).click();
   await expect(page).toHaveURL(/\/delivery\?tab=riders$/);
   await expect(page.getByRole("heading", { name: "Riders", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Active Deliveries", exact: true }).click();
-  await expect(page).toHaveURL(/\/delivery\?tab=active$/);
-  await page.getByRole("button", { name: "Cash Due", exact: true }).click();
+  await page.getByRole("button", { name: "Deliveries", exact: true }).click();
+  await expect(page).toHaveURL(/\/delivery$/);
+  await page.getByRole("button", { name: "Cash due", exact: true }).click();
   await expect(page.getByText("Outstanding collections", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "History", exact: true }).click();
-  await expect(page.getByText("Delivery history", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Deliveries", exact: true }).click();
+  await page.getByRole("button", { name: "Finished", exact: true }).click();
+  await expect(page).toHaveURL(/\/delivery\?tab=history$/);
   expect(await page.evaluate(() => document.documentElement.dataset.auditDocument)).toBe(marker);
   await page.goto("/riders");
   await expect(page).toHaveURL(/\/delivery\?tab=riders$/);

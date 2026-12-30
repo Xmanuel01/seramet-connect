@@ -100,6 +100,10 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
       );
     }, fixture);
     await page.goto("/seramet-printers");
+    const section = (name: string) =>
+      page.getByRole("group", { name: "Printing" }).getByRole("button", { name, exact: true });
+    await section("Receipts").click();
+    await page.getByText("More: spacing, social accounts and templates", { exact: true }).click();
     // Exercise the draft without changing the print setup used by the diagnostic below.
     const designer = page
       .locator("details")
@@ -124,6 +128,7 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
     await designer.getByLabel("Document", { exact: true }).selectOption("RECEIPT");
     await designer.getByText("Remove row", { exact: true }).click();
     await designer.locator("summary").click();
+    await section("Printers").click();
     await page.getByRole("button", { name: "Add printer", exact: true }).click();
     await page.getByLabel("Name", { exact: true }).fill("Disposable TCP printer");
     if (!(await page.getByLabel("Print bridge ID").isVisible()))
@@ -144,6 +149,7 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
     await page.getByLabel("Enable installed bridge").check();
     await page.getByRole("button", { name: "Save local connection", exact: true }).click();
     // Save a branch receipt logo; the test receipt must carry it to the printer.
+    await section("Receipts").click();
     await page
       .locator("label", { hasText: /^Choose .* logo$/ })
       .last()
@@ -151,6 +157,7 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
       .setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: logoPng() });
     await page.getByRole("button", { name: "Save logo", exact: true }).click();
     await expect(page.getByText(/now prints this logo/)).toBeVisible();
+    await section("Printers").click();
     await page.getByRole("button", { name: "Test receipt", exact: true }).click();
     await expect(
       page.getByRole("status").filter({ hasText: "Sent to the printer. Check that it printed." }),
@@ -274,31 +281,31 @@ test("kitchen display follows the saved branch mode without changing other kitch
   };
   try {
     await setMode("PRINTER_ONLY");
-    await page.goto("/seramet-printers");
-    const mode = page.getByLabel("Kitchen orders go to", { exact: true });
-    await expect(mode).toHaveValue("PRINTER_ONLY");
+    await page.goto("/seramet-printers?tab=kitchen");
+    const mode = (name: string) => page.getByRole("radio", { name, exact: true });
+    await expect(mode("Kitchen printers")).toBeChecked();
     const kitchenLink = page.locator('nav[aria-label="Main navigation"] a[href="/kitchen"]');
     await expect(kitchenLink).toHaveCount(0);
     const barLink = page.locator('nav[aria-label="Main navigation"] a[href="/bar"]');
     await expect(barLink.first()).toBeAttached();
 
-    await mode.selectOption("KDS_ONLY");
+    await mode("Kitchen screens").check();
     await expect(kitchenLink).toHaveCount(0);
-    await page.getByRole("button", { name: "Save configuration", exact: true }).click();
+    await page.getByRole("button", { name: "Save kitchen setup", exact: true }).click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await expect(kitchenLink.first()).toBeAttached();
     await page.goto("/kitchen");
     await expect(page.getByRole("heading", { name: "Kitchen display", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "NEW", exact: true })).toBeVisible();
 
-    await page.goto("/seramet-printers");
-    await mode.selectOption("KDS_AND_PRINTER");
-    await page.getByRole("button", { name: "Save configuration", exact: true }).click();
+    await page.goto("/seramet-printers?tab=kitchen");
+    await mode("Kitchen screens and printers").check();
+    await page.getByRole("button", { name: "Save kitchen setup", exact: true }).click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await expect(kitchenLink.first()).toBeAttached();
 
-    await mode.selectOption("NO_DEDICATED_KITCHEN_SYSTEM");
-    await page.getByRole("button", { name: "Save configuration", exact: true }).click();
+    await mode("The front printer (no kitchen printer)").check();
+    await page.getByRole("button", { name: "Save kitchen setup", exact: true }).click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await expect(kitchenLink).toHaveCount(0);
     await page.goto("/kitchen");

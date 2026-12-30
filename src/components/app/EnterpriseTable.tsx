@@ -34,6 +34,8 @@ export function EnterpriseTable<T extends { id: string }>({
   pageSize = 6,
   exportName = "records",
   renderExpanded,
+  mobileCard,
+  emptyText,
 }: {
   title?: string;
   rows: T[];
@@ -45,6 +47,9 @@ export function EnterpriseTable<T extends { id: string }>({
   /** File name stem for Export. */
   exportName?: string;
   renderExpanded?: (row: T) => ReactNode;
+  /** On a phone, shows each row as this instead of a card of every column. */
+  mobileCard?: (row: T) => ReactNode;
+  emptyText?: string;
 }) {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<string | null>(null);
@@ -115,7 +120,9 @@ export function EnterpriseTable<T extends { id: string }>({
           />
         </div>
         <DropdownMenu>
-          <DropdownMenuTrigger className={buttonClass()}>
+          <DropdownMenuTrigger
+            className={buttonClass("default", mobileCard && "hidden md:inline-flex")}
+          >
             <Columns3 className="h-4 w-4" /> Columns
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -172,14 +179,17 @@ export function EnterpriseTable<T extends { id: string }>({
           <div className="grid min-h-44 place-items-center px-6 text-center">
             <div>
               <Database className="mx-auto h-6 w-6 text-muted-foreground" />
-              <p className="mt-2 text-[13px] font-semibold">No records yet</p>
-              <p className="mt-1 text-[12px] text-muted-foreground">
-                New records will appear here after they are created.
-              </p>
+              <p className="mt-2 text-[13px] font-semibold">{emptyText ?? "No records yet"}</p>
+              {!emptyText && (
+                <p className="mt-1 text-[12px] text-muted-foreground">
+                  New records will appear here after they are created.
+                </p>
+              )}
             </div>
           </div>
         )}
         {pageRows.map((row) => {
+          if (mobileCard) return <Fragment key={row.id}>{mobileCard(row)}</Fragment>;
           const primary = visibleColumns[0];
           const secondary = visibleColumns.slice(1, 3);
           const details = visibleColumns.slice(3);
@@ -285,10 +295,12 @@ export function EnterpriseTable<T extends { id: string }>({
                   colSpan={visibleColumns.length + (renderExpanded ? 1 : 0)}
                 >
                   <Database className="mx-auto h-6 w-6 text-muted-foreground" />
-                  <p className="mt-2 text-[13px] font-semibold">No records yet</p>
-                  <p className="mt-1 text-[12px] text-muted-foreground">
-                    New records will appear here after they are created.
-                  </p>
+                  <p className="mt-2 text-[13px] font-semibold">{emptyText ?? "No records yet"}</p>
+                  {!emptyText && (
+                    <p className="mt-1 text-[12px] text-muted-foreground">
+                      New records will appear here after they are created.
+                    </p>
+                  )}
                 </TD>
               </tr>
             )}

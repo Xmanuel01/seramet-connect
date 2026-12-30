@@ -94,14 +94,18 @@ test("two terminals preserve local drafts and enforce one authoritative revision
   // The Orders view defaults to the restaurant-local business date. A held order
   // can legitimately belong to the previous business date near the cutoff;
   // cross-terminal visibility must be checked without that independent filter.
-  // Clear all goes back to today, so empty the date range to see every day.
+  // Clear filters goes back to today, so empty the date range to see every day.
+  await managerPage.getByRole("button", { name: "Filters", exact: true }).click();
   await managerPage.getByLabel("From date").fill("");
   await managerPage.getByLabel("To date").fill("");
+  await managerPage.getByRole("button", { name: "Show orders", exact: true }).click();
   await managerPage.getByRole("button", { name: heldOrder!.id, exact: true }).click();
-  await expect(managerPage.getByRole("dialog").getByText("Pilot meal")).toBeVisible();
+  await expect(
+    managerPage.getByRole("complementary", { name: "Selected order" }).getByText("Pilot meal"),
+  ).toBeVisible();
   await managerPage.reload();
   await expect(managerPage).toHaveURL(/\/orders$/);
-  await expect(managerPage.getByRole("button", { name: "Clear all" })).toBeVisible();
+  await expect(managerPage.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
 
   const current = await cashierPage.evaluate(async () => {
     const response = await fetch("/api/seramet/transactions");

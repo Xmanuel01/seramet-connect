@@ -40,7 +40,7 @@ import {
   TEXT_COLUMN_DEFAULT,
   type PrinterConfiguration,
 } from "@/printing/printer-configuration";
-import { Btn, Panel, PanelHead, TD, TH } from "@/components/app/ui";
+import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import {
   bridgeStageLabel,
   connectionLabel,
@@ -89,6 +89,16 @@ function blank(branchId: string): PrinterConfiguration {
   };
 }
 
+/** The test pages that suit what the printer prints; all of them while it prints nothing yet. */
+function testsFor(roles: readonly string[]) {
+  const tests = (["RECEIPT", "BILL", "FOOD_KOT"] as const).filter((kind) =>
+    kind === "FOOD_KOT"
+      ? roles.some((role) => !["RECEIPT", "BILL", "INVOICE"].includes(role))
+      : roles.includes(kind),
+  );
+  return tests.length ? tests : (["RECEIPT", "BILL", "FOOD_KOT"] as const);
+}
+
 export function PrinterAdministration() {
   const { activeTenantId, branchId, hasPermission, refreshConfiguration } = useAppContext();
   const mayManage = hasPermission(permissions.settingsHardwareManage);
@@ -115,6 +125,7 @@ export function PrinterAdministration() {
     form?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
   }, [formRequest]);
   const [busy, setBusy] = useState(false);
+  const [pcSetupOpen, setPcSetupOpen] = useState(false);
   const [notice, setNotice] = useState("");
   // Two printers on one station stops that station's tickets from printing, so
   // saving that setup asks first. Any edit to the form clears the question.
@@ -447,6 +458,17 @@ export function PrinterAdministration() {
     }
   };
   const roleOptionLabel = (role: (typeof roleOptions)[number]) => printerRoleLabels[role];
+  // Setting up this computer matters until it can print; after that it only needs one line. On a
+  // phone, or a PC that only manages printers, it stays out of the way once printers exist.
+  const pcReady =
+    thisPc !== "checking" &&
+    thisPc.state === "paired" &&
+    browserLinked &&
+    !pairedElsewhere &&
+    !updateAvailable;
+  const pcMissing = thisPc !== "checking" && thisPc.state === "missing";
+  const showPcSetup =
+    pcSetupOpen || !(thisPc === "checking" || pcReady || (pcMissing && printers.length > 0));
   const whereLabel = (printer: SavedPrinter) =>
     !printer.enabled
       ? "Turned off"
@@ -491,7 +513,9 @@ export function PrinterAdministration() {
                     {thisPc === "checking"
                       ? "Checking whether this computer can print..."
                       : thisPc.state === "missing"
-                        ? "To print from this computer, install the Seramet Print Bridge app."
+                        ? showPcSetup
+                          ? "To print from this computer, install the Seramet Print Bridge app."
+                          : "Not set up to print."
                         : thisPc.state === "blocked"
                           ? "The Seramet Print Bridge on this computer is blocking this website. Reinstall it from the download below."
                           : thisPc.state === "unpaired"
@@ -508,7 +532,20 @@ export function PrinterAdministration() {
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
+              {!showPcSetup && thisPc !== "checking" && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {pcReady && <Status>Connected</Status>}
+                  <Btn aria-expanded={false} onClick={() => setPcSetupOpen(true)}>
+                    {pcReady ? "Options" : "Set up this computer"}
+                  </Btn>
+                </div>
+              )}
+              <div className={showPcSetup ? "flex flex-wrap gap-2" : "hidden"}>
+                {pcSetupOpen && (pcReady || pcMissing) && (
+                  <Btn aria-expanded onClick={() => setPcSetupOpen(false)}>
+                    Hide
+                  </Btn>
+                )}
                 {thisPc !== "checking" && thisPc.state === "missing" && (
                   <a
                     href={printBridgeDownloadUrl}
@@ -549,23 +586,16 @@ export function PrinterAdministration() {
                 </Btn>
               </div>
             </div>
-            {thisPc !== "checking" && thisPc.state === "missing" && (
+            {showPcSetup && pcMissing && (
               <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-                <li>Download the app and open SerametPrintBridge.exe on this computer.</li>
-                <li>
-                  If Windows says &quot;Windows protected your PC&quot;, choose More info, then Run
-                  anyway.
-                </li>
-                <li>
-                  Come back here and choose Check again. If Chrome asks to access apps on this
-                  device, choose Allow.
-                </li>
+                <li>Download the app on that computer and open it.</li>
+                <li>If Windows warns you, choose More info, then Run anyway.</li>
+                <li>Come back and choose Check again. If Chrome asks for access, choose Allow.</li>
               </ol>
             )}
             {updateAvailable && (
               <p className="text-muted-foreground">
-                A new version of the print app is ready. Download and open it, then choose Check
-                again.
+                A new print app is ready. Download and open it, then choose Check again.
               </p>
             )}
           </section>
@@ -647,8 +677,6 @@ export function PrinterAdministration() {
               <thead>
                 <tr>
                   <TH>Name</TH>
-                  <TH>Connection</TH>
-                  <TH>Paper</TH>
                   <TH>Prints</TH>
                   <TH>Status</TH>
                   <TH>Actions</TH>
@@ -658,8 +686,6 @@ export function PrinterAdministration() {
                 {printers.map((printer) => (
                   <tr key={printer.id} className="align-top">
                     <TD className="font-semibold">{printer.name}</TD>
-                    <TD>{connectionLabel(printer.transport)}</TD>
-                    <TD>{printer.paperWidth}</TD>
                     <TD>
                       {printer.roles
                         .map((role) =>
@@ -668,13 +694,16 @@ export function PrinterAdministration() {
                             : role,
                         )
                         .join(", ") || "Nothing yet"}
+                      <div className="text-[12px] text-muted-foreground">
+                        {connectionLabel(printer.transport)} · {printer.paperWidth}
+                      </div>
                     </TD>
                     <TD>{whereLabel(printer)}</TD>
                     <TD>
                       <div className="flex flex-wrap gap-2">
                         {mayManage && (
                           <>
-                            {(["RECEIPT", "BILL", "FOOD_KOT"] as const).map((kind) => (
+                            {testsFor(printer.roles).map((kind) => (
                               <Btn
                                 key={kind}
                                 disabled={busy || !printer.enabled}

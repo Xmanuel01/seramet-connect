@@ -551,12 +551,12 @@ test("Sales subviews and authoritative table setup", async ({ browser }) => {
     await page.goto(path);
     await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
     if (path === "/marketplace")
-      for (const label of ["Orders", "Menu", "Stores", "History", "Needs attention"]) {
+      for (const label of ["Orders", "Menu", "Stores", "History"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
         evidence.push({ path, subview: label });
       }
     if (path === "/delivery")
-      for (const label of ["Active Deliveries", "Our riders", "Delivery apps", "All deliveries"]) {
+      for (const label of ["Finished", "All", "Active", "Riders", "Cash due"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
         evidence.push({ path, subview: label });
       }
