@@ -458,3 +458,152 @@ test("Employees, Payroll, Team Timecards, Imports and Image Manager are short on
     await expect(card.getByLabel("Upload photo for Pilot meal")).toBeAttached();
   });
 });
+
+// Owner request, 30 Dec 2026: "make the receipt, invoices to look like the orders page".
+test("Invoices and Receipts work like Orders on a phone and a computer", async ({
+  page,
+  request,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const headers = {
+    authorization: `Bearer ${fixture.managerAccessToken}`,
+    "x-seramet-tenant-id": fixture.tenantId,
+    "x-seramet-user-id": fixture.userId,
+    "x-seramet-branch-id": fixture.firstBranchId,
+  };
+  const api = async (path: string, data?: unknown) => {
+    const response = await request.fetch(`/api/seramet/${path}`, {
+      headers,
+      method: data ? "POST" : "GET",
+      ...(data ? { data } : {}),
+    });
+    expect(response.ok(), `${path}: ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const mutate = async (action: string, payload: unknown) =>
+    (
+      await api("transactions/mutate", {
+        action,
+        payload,
+        expectedRevision: (await api("transactions")).revision,
+        idempotencyKey: randomUUID(),
+      })
+    ).state as TransactionState;
+  const customer = `Wanjiru ${randomUUID().slice(0, 6)}`;
+  const ordered = await mutate("upsertAndSendKitchen", {
+    draft: {
+      tenantId: fixture.tenantId,
+      branchId: fixture.firstBranchId,
+      branch: fixture.firstBranchId,
+      customer,
+      channel: "TAKEAWAY",
+      cashier: fixture.userId,
+      lines: [
+        {
+          id: `line-${customer}`,
+          productId: "pilot-product",
+          name: "Pilot meal",
+          category: "MAIN MEALS",
+          quantity: 2,
+          unitPrice: 1000,
+          productionStation: "MAIN",
+        },
+      ],
+    },
+  });
+  const order = ordered.orders.find((row) => row.customer === customer)!;
+  const billed = await mutate("prepareInvoiceForPayment", { orderId: order.id });
+  if (!billed.paymentOperations?.drawerSessions?.some((row) => row.status === "OPEN"))
+    await mutate("openPaymentDrawer", {
+      input: {
+        tenantId: fixture.tenantId,
+        branchId: fixture.firstBranchId,
+        employeeId: fixture.userId,
+        openingFloatMinor: 0,
+        currency: "KES",
+      },
+    });
+
+  await page.route("**/api/seramet/**", (route) =>
+    route.continue({ headers: { ...route.request().headers(), ...headers } }),
+  );
+  await page.goto("/login?account=1");
+  await page.evaluate((f) => {
+    sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+    localStorage.setItem("seramet.session.tenant-id", f.tenantId);
+    localStorage.setItem("seramet.session.user-id", f.userId);
+    localStorage.setItem(
+      "seramet.session.branch-scope.v2",
+      JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
+    );
+  }, fixture);
+  const phone = { width: 390, height: 844 };
+  const computer = { width: 1280, height: 900 };
+  const shot = async (name: string) => {
+    await page.evaluate(() =>
+      Promise.all(document.getAnimations().map((motion) => motion.finished.catch(() => undefined))),
+    );
+    await page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  };
+  const line = page.getByRole("button", { name: new RegExp(customer) });
+
+  await test.step("Invoices: found, opened and settled from a phone", async () => {
+    await page.setViewportSize(phone);
+    await page.goto("/invoices");
+    await expect(line).toBeVisible();
+    expect((await line.boundingBox())!.y).toBeLessThan(700);
+    await shot("invoices-phone");
+    await line.click();
+    const sheet = page.getByRole("dialog", { name: customer });
+    await expect(sheet).toContainText("2 × Pilot meal");
+    await expect(sheet).toContainText("Still to collect");
+    await shot("invoice-phone-open");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize(computer);
+    await page.getByRole("row").filter({ hasText: customer }).getByText(customer).click();
+    const aside = page.getByRole("complementary", { name: "Selected invoice" });
+    await expect(aside.getByRole("button", { name: "Settle", exact: true })).toBeVisible();
+    await shot("invoices-computer");
+    await page.setViewportSize(phone);
+    await sheet.getByRole("button", { name: "Settle", exact: true }).click();
+    const settle = page.getByRole("dialog", { name: "Settle invoice", exact: true });
+    await settle.getByRole("button", { name: "Cash", exact: true }).click();
+    await settle.getByRole("button", { name: "Settle invoice", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Settlement recorded" })).toBeVisible();
+    await page.getByRole("button", { name: "Do not print", exact: true }).click();
+    // Paid, so it leaves the unpaid list and its sheet closes with it.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(line).toHaveCount(0);
+    await page.getByRole("button", { name: "Paid", exact: true }).click();
+    await expect(line).toBeVisible();
+  });
+
+  await test.step("Receipts: the same list, with the receipt's own actions", async () => {
+    await page.goto("/receipts");
+    await expect(line).toBeVisible();
+    await shot("receipts-phone");
+    await line.click();
+    const sheet = page.getByRole("dialog", { name: customer });
+    await expect(sheet).toContainText("Cash");
+    await expect(sheet.getByRole("button", { name: "Print a copy", exact: true })).toBeVisible();
+    await shot("receipt-phone-open");
+    // The preview needs a printer, so printing-operational.spec.ts covers it.
+    await sheet.getByRole("button", { name: "Email", exact: true }).click();
+    await expect(page.getByLabel("Recipient email")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize(computer);
+    await page.getByRole("row").filter({ hasText: customer }).getByText(customer).click();
+    await shot("receipts-computer");
+    // A day out of sight always says so.
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await page.getByRole("button", { name: "All dates", exact: true }).click();
+    await page.getByRole("button", { name: "Show receipts", exact: true }).click();
+    await expect(page.getByText("Showing all dates.")).toBeVisible();
+    await page.getByRole("button", { name: "Back to today", exact: true }).click();
+    await expect(page.getByText("Showing all dates.")).toHaveCount(0);
+  });
+});

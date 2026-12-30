@@ -21,10 +21,11 @@ import {
   type InvoiceSettlementPresentation,
 } from "@/lib/invoice-settlement-display";
 import { permissions } from "@/platform/permissions";
-import { AlertTriangle, CheckCircle2, Download, FileText, Mail, MessageCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable, SearchInput } from "@/components/app/Tabs";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordDayFilter, RecordFacts, RecordLines, RecordList } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 import {
   activeLocale,
@@ -32,13 +33,13 @@ import {
   currentDateKey,
   formatDateTime,
   formatMoney,
+  formatTime,
 } from "@/lib/currency";
 import { formatMinor, parseMajorAmount } from "@/payments/money";
 import type { AcceptedCurrency, FxPaymentQuote } from "@/onboarding/location-currency-types";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useAppContext } from "@/lib/app-context";
-import { formatFilterDate } from "@/lib/date-filters";
 import { TransactionEngine, type BillingRecord } from "@/lib/transaction-engine";
 import { SerametPrintService, type PrintJob } from "@/lib/seramet-print-service";
 import { billingDocumentToPrintOrder } from "@/lib/print-order-adapter";
@@ -69,6 +70,15 @@ import {
   useDocumentList,
   type InvoiceListStatus,
 } from "@/lib/use-document-list";
+
+const invoiceViews = [
+  { key: "Unpaid", label: "Unpaid" },
+  { key: "Paid", label: "Paid" },
+  { key: "Receivables", label: "Owed by apps" },
+  { key: "Pending", label: "Pending" },
+  { key: "All", label: "All" },
+] as const;
+type InvoiceView = (typeof invoiceViews)[number]["key"];
 
 export const Route = createFileRoute("/invoices")({
   head: () => ({
@@ -115,62 +125,16 @@ type PrintPreviewState = {
   job: PrintJob;
 };
 
-function InvoiceDeliveryActions({
-  row,
-  openPrintTemplate,
-  downloadPdf,
-  openEmail,
-  openWhatsApp,
-}: {
-  row: BillingRecord;
-  openPrintTemplate: (
-    invoice: BillingRecord,
-    documentType: PrintPreviewState["documentType"],
-  ) => void;
-  downloadPdf: (invoice: BillingRecord) => void;
-  openEmail: (invoice: BillingRecord) => void;
-  openWhatsApp: (invoice: BillingRecord) => void;
-}) {
-  return (
-    <div className="flex gap-1.5">
-      <button
-        type="button"
-        onClick={() => openPrintTemplate(row, row.paymentStatus === "PAID" ? "RECEIPT" : "BILL")}
-        className="grid h-8 w-8 place-items-center rounded-md border border-border hover:bg-secondary"
-        title={row.paymentStatus === "PAID" ? "Preview receipt" : "Preview bill"}
-      >
-        <FileText className="h-4 w-4" />
-      </button>
-      <button
-        type="button"
-        onClick={() => downloadPdf(row)}
-        className="grid h-8 w-8 place-items-center rounded-md border border-border hover:bg-secondary"
-        title="Download A4 PDF"
-      >
-        <Download className="h-4 w-4" />
-      </button>
-      <button
-        type="button"
-        onClick={() => openEmail(row)}
-        className="grid h-8 w-8 place-items-center rounded-md border border-border hover:bg-secondary"
-        title="Email invoice"
-      >
-        <Mail className="h-4 w-4" />
-      </button>
-      <button
-        type="button"
-        onClick={() => openWhatsApp(row)}
-        className="grid h-8 w-8 place-items-center rounded-md border border-border hover:bg-secondary"
-        title="Send WhatsApp invoice"
-      >
-        <MessageCircle className="h-4 w-4" />
-      </button>
-    </div>
-  );
-}
-
 function Invoices() {
+  // Ticked for merging, and the one whose details are open: ticking never opens an invoice.
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [openId, setOpenId] = useState("");
+  const clearChoice = () => {
+    setSelectedIds([]);
+    setOpenId("");
+  };
+  const [allTotals, setAllTotals] = useState(false);
+  const [uncertainCollections, setUncertainCollections] = useState<string[]>([]);
   const [voidInvoice, setVoidInvoice] = useState<BillingRecord | null>(null);
   const [splitInvoice, setSplitInvoice] = useState<BillingRecord | null>(null);
   const [settleInvoice, setSettleInvoice] = useState<BillingRecord | null>(null);
@@ -209,13 +173,10 @@ function Invoices() {
     }, 4000);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  const [statusFilter, setStatusFilter] = useState<
-    "All" | "Paid" | "Unpaid" | "Pending" | "Receivables"
-  >("Unpaid");
+  const [statusFilter, setStatusFilter] = useState<InvoiceView>("Unpaid");
   const {
     activeTenantId,
     branchId,
-    branchLabel,
     branchRecords,
     currentUser,
     matchesBranch,
@@ -242,6 +203,7 @@ function Invoices() {
     setReceiptPrompt(null);
     setFxQuote(null);
     setSelectedIds([]);
+    setOpenId("");
     setVoidInvoice(null);
     setPrintPreview(null);
   }, [scope]);
@@ -327,8 +289,6 @@ function Invoices() {
   const invoiceZone = (invoice: BillingRecord) =>
     branchRecords.find((candidate) => candidate.id === invoice.branchId)?.timezone ??
     invoiceTimeZone;
-  const issuedLabel = (invoice: BillingRecord) =>
-    formatDateTime(invoice.issuedAt, undefined, undefined, invoiceZone(invoice));
   // The same cutoff-adjusted day the server files the invoice under.
   const invoiceDay = (invoice: BillingRecord) => {
     const record = branchRecords.find((candidate) => candidate.id === invoice.branchId);
@@ -407,7 +367,6 @@ function Invoices() {
     ? (overview.rows.find((row) => row.currency === currency) ??
       summarizeInvoiceBalances([], currency))
     : localOverview;
-  const overdue = figures.overdue;
   const showSettleColumn = financialRows.some(
     (row) =>
       ["UNPAID", "PARTIAL"].includes(row.paymentStatus) ||
@@ -425,6 +384,8 @@ function Invoices() {
         canCollect={canCollect}
         mutate={mutate}
         onDone={setNotice}
+        uncertain={uncertainCollections.includes(row.id)}
+        onUncertain={() => setUncertainCollections((ids) => [...ids, row.id])}
       />
     ) : null;
   };
@@ -551,13 +512,6 @@ function Invoices() {
     }
   };
 
-  const splitFirstOpenBill = () => {
-    if (selectedBills.length !== 1) {
-      setWarning("Select one invoice before splitting.");
-      return;
-    }
-    openSplit(selectedBills[0]!);
-  };
   const openSplit = (invoice: BillingRecord) => {
     if (!loadedLocally(invoice)) return;
     if (!canSplit) {
@@ -570,15 +524,6 @@ function Invoices() {
     }
     splitScope.current = scope;
     setSplitInvoice(invoice);
-  };
-
-  const printSelectedInvoice = () => {
-    const bill = selectedBills[0];
-    if (!bill) {
-      setWarning("Select an invoice before printing.");
-      return;
-    }
-    openPrintTemplate(bill, "INVOICE");
   };
 
   const openSettle = (invoice: BillingRecord) => {
@@ -917,308 +862,286 @@ function Invoices() {
     }
   };
 
-  return (
-    <AppShell
-      title="Invoices"
-      subtitle={branchLabel}
-      actions={
-        <>
-          <Btn onClick={() => void mergeFirstOpenBills()}>Merge selected</Btn>
-          <Btn disabled={!canSplit} onClick={splitFirstOpenBill}>
-            Split selected
+  const timeOf = (invoice: BillingRecord) =>
+    periodDate
+      ? formatTime(
+          invoice.issuedAt,
+          { hour: "2-digit", minute: "2-digit" },
+          undefined,
+          invoiceZone(invoice),
+        )
+      : formatDateTime(invoice.issuedAt, undefined, undefined, invoiceZone(invoice));
+  const mayVoid = hasPermission(permissions.ordersCancel);
+  const openUnpaid = (invoice: BillingRecord) =>
+    invoice.status === "OPEN" && invoice.paymentStatus === "UNPAID" && invoice.paid === 0;
+  /** Taking the money, in the row and first among the invoice's actions. */
+  const payAction = (invoice: BillingRecord, variant: "default" | "primary" = "default") => (
+    <>
+      {invoice.status !== "VOID" && ["UNPAID", "PARTIAL"].includes(invoice.paymentStatus) && (
+        <Btn variant={variant} disabled={!canCollect} onClick={() => openSettle(invoice)}>
+          Settle
+        </Btn>
+      )}
+      {collectAction(invoice)}
+    </>
+  );
+  const actionsFor = (invoice: BillingRecord) => {
+    const paid = invoice.paymentStatus === "PAID";
+    const ticked = selectedIds.includes(invoice.id);
+    return (
+      <div className="grid gap-2">
+        {payAction(invoice, "primary")}
+        <div className="grid grid-cols-2 gap-2">
+          <Btn onClick={() => openPrintTemplate(invoice, paid ? "RECEIPT" : "BILL")}>
+            {paid ? "Print receipt" : "Print bill"}
           </Btn>
-          <Btn onClick={printSelectedInvoice}>Print invoice</Btn>
-          {hasPermission(permissions.ordersCancel) && (
+          <Btn onClick={() => openPrintTemplate(invoice, "INVOICE")}>Print invoice</Btn>
+          <Btn onClick={() => downloadPdf(invoice)}>Download PDF</Btn>
+          <Btn onClick={() => openEmail(invoice)}>Email</Btn>
+          <Btn onClick={() => openWhatsApp(invoice)}>WhatsApp</Btn>
+          {canSplit && openUnpaid(invoice) && (
+            <Btn onClick={() => openSplit(invoice)}>Split bill</Btn>
+          )}
+          {/* The phone list has no tick boxes, so an invoice is picked for merging here. */}
+          {openUnpaid(invoice) && (
             <Btn
-              variant="danger"
-              disabled={selectedBills.length !== 1}
-              onClick={() => setVoidInvoice(selectedBills[0]!)}
+              className="md:hidden"
+              onClick={() => {
+                toggleInvoice(invoice.id);
+                setOpenId("");
+              }}
             >
-              Void selected invoice / items
+              {ticked ? "Don't merge" : "Pick to merge"}
             </Btn>
           )}
-        </>
-      }
-    >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
-        <Metric label="Invoiced" value={figures.invoiced} money />
-        <Metric
-          label="Outstanding"
-          value={figures.outstanding}
-          money
-          invert
-          info="Money still to collect from customers or riders. Excludes marketplace payouts."
+          {mayVoid && invoice.status !== "VOID" && (
+            <Btn variant="danger" onClick={() => setVoidInvoice(invoice)}>
+              Void
+            </Btn>
+          )}
+        </div>
+      </div>
+    );
+  };
+  const detailsFor = (invoice: BillingRecord) => {
+    const balance = rowBalance(invoice);
+    return (
+      <div className="space-y-3 text-[13px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <Status>{statusLabel(invoice)}</Status>
+          <InvoiceSettlement presentation={settlementPresentation(invoice)} />
+        </div>
+        <RecordLines
+          lines={invoice.lines.map((line) => ({
+            id: line.id,
+            name: line.name,
+            quantity: line.quantity,
+            amount: formatMoney(line.quantity * line.unitPrice),
+          }))}
+          total={formatMoney(invoice.total)}
+          extra={[
+            { label: "Still to collect", value: moneyOrUnknown(balance?.customerDue) },
+            ...((balance?.receivable ?? 0) > 0
+              ? [{ label: "Owed by the app", value: moneyOrUnknown(balance?.receivable) }]
+              : []),
+          ]}
         />
-        <Metric
-          label="Receivables"
-          value={figures.receivables}
-          money
-          info="Outstanding payouts from marketplaces. Select Receivables in the status filter to see the invoices."
-        />
-        <Metric
-          label="Paid"
-          value={figures.paid}
-          money
-          info="Settled invoice value, including matched marketplace amounts before fees. Unsettled marketplace credit is only grouped under the Paid filter."
-        />
-        <Metric
-          label="Open / partial"
-          value={figures.openCount}
-          info="Invoices with customer or rider money still due."
+        <RecordFacts
+          facts={[
+            ["Customer", invoice.customer],
+            ["Table", invoice.table],
+            [invoice.orderIds.length === 1 ? "Order" : "Orders", invoice.orderIds.join(", ")],
+            ["Business day", invoiceDay(invoice)],
+          ]}
         />
       </div>
-      {!overview.rows && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          {overview.error
-            ? "Overview unavailable. Showing local till records only."
-            : "Showing local till records while the overview loads."}
-          {overview.error && (
-            <button type="button" className="ml-2 underline" onClick={overview.refresh}>
+    );
+  };
+
+  return (
+    <AppShell title="Invoices">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            {
+              label: periodDate === businessToday ? "Invoiced today" : "Invoiced",
+              value: formatMoney(figures.invoiced),
+            },
+            {
+              label: "Still to collect",
+              value: formatMoney(figures.outstanding),
+              warn: figures.outstanding > 0,
+            },
+            { label: "Paid", value: formatMoney(figures.paid) },
+            ...(allTotals
+              ? [
+                  { label: "Owed by apps", value: formatMoney(figures.receivables) },
+                  { label: "Overdue", value: formatMoney(figures.overdue) },
+                  { label: "Not fully paid", value: figures.openCount },
+                ]
+              : []),
+          ]}
+        />
+        {!overview.rows && (
+          <p className="text-xs text-muted-foreground">
+            {overview.error
+              ? "Totals couldn't be loaded. These are from this till only."
+              : "Totals are from this till while the rest loads."}
+            {overview.error && (
+              <button type="button" className="ml-2 underline" onClick={overview.refresh}>
+                Retry
+              </button>
+            )}
+          </p>
+        )}
+        {figures.unknownCount > 0 && (
+          <p role="status" className="text-xs text-warning">
+            {figures.unknownCount} invoice(s) have incomplete balances, so totals include only the
+            known amounts.
+          </p>
+        )}
+        {overview.rows?.some((row) => row.currency !== currency) && (
+          <p className="text-xs text-muted-foreground">
+            Totals show {currency}; other currencies are not added in.
+          </p>
+        )}
+        {notice && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-success/30 bg-success-soft px-4 py-3 text-[13px] font-semibold text-success"
+          >
+            <span>{notice.message}</span>
+            <button type="button" className="underline" onClick={() => setNotice("")}>
+              Dismiss
+            </button>
+          </div>
+        )}
+        {server.error && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning">
+            <span>{server.error} Records made on this till are still shown.</span>
+            <button type="button" className="font-semibold underline" onClick={server.refresh}>
               Retry
             </button>
-          )}
-        </p>
-      )}
-      {figures.unknownCount > 0 && (
-        <p role="status" className="mt-2 text-xs text-warning">
-          {figures.unknownCount} invoice(s) have incomplete balance evidence. Totals include known
-          amounts only.
-        </p>
-      )}
-      {overview.rows?.some((row) => row.currency !== currency) && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Overview shows {currency}; other currencies are not combined.
-        </p>
-      )}
-      {notice && (
-        <div
-          role="status"
-          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-success/30 bg-success-soft px-4 py-3 text-[13px] font-semibold text-success"
-        >
-          <span>{notice.message}</span>
-          <button type="button" className="underline" onClick={() => setNotice("")}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {server.error && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning">
-          <span>{server.error} Records made on this till are still shown.</span>
-          <button type="button" className="font-semibold underline" onClick={server.refresh}>
-            Retry
-          </button>
-        </div>
-      )}
-      {(server.hasMore || !periodDate) && (
-        <p className="mt-3 text-xs text-muted-foreground">
-          {server.hasMore
-            ? periodDate
-              ? "This date exceeds the document retrieval limit. The invoice list may be incomplete."
-              : "These are the newest records only. Pick a date to see the rest."
-            : `All dates shows the last ${RECENT_DOCUMENT_DAYS} days of invoices. Pick a date to see older ones.`}
-        </p>
-      )}
-      <Panel className="mt-4">
-        <PanelHead
-          title="Invoices"
-          sub={`${activeRows.length} active billing records; merged/split source records retained`}
-          right={
-            <SearchInput
-              placeholder="Search invoice or customer..."
-              value={search}
-              onChange={setSearch}
-            />
-          }
+          </div>
+        )}
+        <RecordDayFilter
+          label="invoices"
+          placeholder="Invoice, order or customer"
+          search={search}
+          onSearch={setSearch}
+          date={periodDate}
+          today={businessToday}
+          onDate={(date) => {
+            setPeriodDate(date);
+            clearChoice();
+          }}
         />
-        <div className="px-4 pt-3">
-          <Chips
-            items={[
-              { label: "Scope", value: branchLabel },
-              {
-                label: "Status",
-                value: statusFilter,
-                options: ["Unpaid", "Paid", "Receivables", "Pending", "All"],
-                selectedOption: statusFilter,
-                onOptionChange: (value) => setStatusFilter(value as typeof statusFilter),
-                onClear: () => setStatusFilter("All"),
-              },
-              {
-                label: "Period",
-                value: formatFilterDate(periodDate),
-                dateValue: periodDate,
-                onDateChange: setPeriodDate,
-                onClear: () => setPeriodDate(""),
-              },
-              { label: "Overdue exposure", value: formatMoney(overdue) },
-              {
-                label: "",
-                value: `${selectedIds.length} selected`,
-                onClear: () => setSelectedIds([]),
-              },
-            ]}
-            onClear={() => {
-              // Clear all goes back to today's invoices; older days show only when picked.
-              setStatusFilter("All");
-              setPeriodDate(null);
-              setSelectedIds([]);
+        {(server.hasMore || !periodDate) && (
+          <p className="text-xs text-muted-foreground">
+            {server.hasMore
+              ? periodDate
+                ? "There are too many invoices on this date to show them all."
+                : "These are the newest invoices only. Pick a date to see the rest."
+              : `This shows the last ${RECENT_DOCUMENT_DAYS} days. Pick a date to see older invoices.`}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <ViewChips
+            label="Which invoices"
+            views={invoiceViews}
+            value={statusFilter}
+            onChange={(next) => {
+              setStatusFilter(next);
+              clearChoice();
             }}
           />
-        </div>
-        <div className="hidden md:block">
-          <DataTable
-            cols={[
-              "",
-              "Invoice",
-              "Issued",
-              "Orders",
-              "Customer",
-              { l: "Amount", r: true },
-              { l: "Outstanding", r: true },
-              { l: "Receivable", r: true },
-              "Status",
-              "Settlement",
-              ...(showSettleColumn ? ["Settle"] : []),
-              "Delivery",
-            ]}
+          <button
+            type="button"
+            aria-expanded={allTotals}
+            onClick={() => setAllTotals((shown) => !shown)}
+            className="ml-auto min-h-11 text-[13px] font-semibold text-primary underline-offset-2 hover:underline md:min-h-9"
           >
-            {activeRows.map((row) => (
-              <tr key={row.id} className="hover:bg-secondary/50">
-                <TD>
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${invoiceDisplayName(row.id)}`}
-                    checked={selectedIds.includes(row.id)}
-                    onChange={() => toggleInvoice(row.id)}
-                    className="h-4 w-4 accent-primary"
-                  />
-                </TD>
-                <TD className="num font-semibold">
-                  <button
-                    type="button"
-                    className="text-left underline underline-offset-2"
-                    onClick={() => openSplit(row)}
-                  >
-                    {invoiceDisplayName(row.id)}
-                  </button>
-                </TD>
-                <TD className="num whitespace-nowrap text-muted-foreground">{issuedLabel(row)}</TD>
-                <TD className="num text-muted-foreground">{row.orderIds.join(", ")}</TD>
-                <TD>{row.customer}</TD>
-                <TD className="num text-right">{formatMoney(row.total)}</TD>
-                <TD className="num text-right font-semibold">
-                  {moneyOrUnknown(rowOutstanding(row))}
-                </TD>
-                <TD className="num text-right">{moneyOrUnknown(rowBalance(row)?.receivable)}</TD>
-                <TD>
-                  <Status>{statusLabel(row)}</Status>
-                </TD>
-                <TD>
-                  <InvoiceSettlement presentation={settlementPresentation(row)} />
-                </TD>
-                {showSettleColumn && (
-                  <TD>
-                    {row.status !== "VOID" && ["UNPAID", "PARTIAL"].includes(row.paymentStatus) && (
-                      <Btn onClick={() => openSettle(row)}>Settle</Btn>
-                    )}
-                    {collectAction(row)}
-                  </TD>
-                )}
-                <TD>
-                  <InvoiceDeliveryActions
-                    row={row}
-                    openPrintTemplate={openPrintTemplate}
-                    downloadPdf={downloadPdf}
-                    openEmail={openEmail}
-                    openWhatsApp={openWhatsApp}
-                  />
-                </TD>
-              </tr>
-            ))}
-          </DataTable>
+            {allTotals ? "Fewer totals" : "All totals"}
+          </button>
         </div>
-        <div className="mt-3 divide-y divide-border border-t border-border md:hidden">
-          {activeRows.map((row) => (
-            <article key={row.id} className="space-y-3 px-4 py-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${invoiceDisplayName(row.id)}`}
-                    checked={selectedIds.includes(row.id)}
-                    onChange={() => toggleInvoice(row.id)}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
-                  />
-                  <span className="min-w-0">
-                    <button
-                      type="button"
-                      className="num block text-left text-[13px] font-bold underline underline-offset-2"
-                      onClick={() => openSplit(row)}
-                    >
-                      {invoiceDisplayName(row.id)}
-                    </button>
-                    <span className="block truncate text-[12px] text-muted-foreground">
-                      {row.customer}
-                    </span>
-                  </span>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3 text-[12px]">
-                <div>
-                  <span className="block text-muted-foreground">Amount</span>
-                  <span className="num font-semibold">{formatMoney(row.total)}</span>
-                </div>
-                <div className="text-right">
-                  <span className="block text-muted-foreground">Outstanding</span>
-                  <span className="num font-bold">{moneyOrUnknown(rowOutstanding(row))}</span>
-                </div>
-                {row.status === "PROVIDER_RECEIVABLE" && (
-                  <div className="col-span-2">
-                    <span className="block text-muted-foreground">Receivable</span>
-                    <span className="num font-semibold">
-                      {moneyOrUnknown(rowBalance(row)?.receivable)}
-                    </span>
-                  </div>
-                )}
-                <div className="col-span-2 min-w-0">
-                  <span className="mb-1 block text-muted-foreground">Settlement</span>
-                  <InvoiceSettlement presentation={settlementPresentation(row)} />
-                </div>
-                <div className="col-span-2 min-w-0">
-                  <span className="block text-muted-foreground">Issued</span>
-                  <span className="num block truncate">{issuedLabel(row)}</span>
-                </div>
-                <div className="col-span-2 min-w-0">
-                  <span className="block text-muted-foreground">Orders</span>
-                  <span className="num block truncate">{row.orderIds.join(", ")}</span>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Status>{statusLabel(row)}</Status>
-                <div className="flex items-center gap-1.5">
-                  {showSettleColumn &&
-                    row.status !== "VOID" &&
-                    ["UNPAID", "PARTIAL"].includes(row.paymentStatus) && (
-                      <Btn onClick={() => openSettle(row)}>Settle</Btn>
-                    )}
-                  {collectAction(row)}
-                  <InvoiceDeliveryActions
-                    row={row}
-                    openPrintTemplate={openPrintTemplate}
-                    downloadPdf={downloadPdf}
-                    openEmail={openEmail}
-                    openWhatsApp={openWhatsApp}
-                  />
-                </div>
-              </div>
-            </article>
-          ))}
-          {activeRows.length === 0 && (
-            <div className="px-4 py-8 text-center text-[12px] text-muted-foreground">
-              No invoices match the current filters.
-            </div>
+        {selectedBills.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-[13px]">
+            <span className="mr-auto font-semibold">{selectedBills.length} selected</span>
+            <Btn
+              variant="primary"
+              disabled={selectedBills.length < 2}
+              onClick={() => void mergeFirstOpenBills()}
+            >
+              Merge into one
+            </Btn>
+            <Btn onClick={() => setSelectedIds([])}>Clear selection</Btn>
+          </div>
+        )}
+        <RecordList
+          label="Invoices"
+          one="invoice"
+          rows={activeRows}
+          name={(invoice) => invoiceDisplayName(invoice.id)}
+          openId={openId}
+          onOpen={setOpenId}
+          columns={[
+            { label: "Customer", cell: (invoice) => invoice.customer, className: "font-medium" },
+            { label: "Time", cell: timeOf, className: "num text-muted-foreground" },
+            {
+              label: "Status",
+              cell: (invoice) => {
+                const settlement = settlementPresentation(invoice);
+                return (
+                  <>
+                    <Status>{statusLabel(invoice)}</Status>
+                    <div className="mt-1 text-[12px] text-muted-foreground">
+                      {settlement.kind === "single"
+                        ? settlement.label
+                        : `Cash + ${settlement.provider}`}
+                    </div>
+                  </>
+                );
+              },
+            },
+            {
+              label: "To collect",
+              cell: (invoice) => moneyOrUnknown(rowOutstanding(invoice)),
+              right: true,
+            },
+            { label: "Total", cell: (invoice) => formatMoney(invoice.total), right: true },
+          ]}
+          trailing={showSettleColumn ? (invoice) => payAction(invoice) : undefined}
+          phone={(invoice) => ({
+            title: invoice.customer || invoiceDisplayName(invoice.id),
+            sub: `${selectedIds.includes(invoice.id) ? "Picked to merge · " : ""}${invoiceDisplayName(invoice.id)} · ${timeOf(invoice)}`,
+            amount: formatMoney(invoice.total),
+            status: <Status>{statusLabel(invoice)}</Status>,
+          })}
+          heading={(invoice) => ({
+            title: invoice.customer || invoiceDisplayName(invoice.id),
+            description: `${invoiceDisplayName(invoice.id)} · ${timeOf(invoice)}`,
+          })}
+          details={detailsFor}
+          actions={actionsFor}
+          selected={selectedIds}
+          onSelect={setSelectedIds}
+          emptyText={
+            search.trim()
+              ? "No invoices match this search."
+              : statusFilter === "Unpaid"
+                ? "No unpaid invoices here."
+                : "No invoices match this view."
+          }
+          sheetHidden={Boolean(
+            settleInvoice ||
+            receiptPrompt ||
+            printPreview ||
+            emailInvoice ||
+            splitInvoice ||
+            voidInvoice,
           )}
-        </div>
-      </Panel>
+        />
+      </div>
       <VoidOrderDialog
         key={voidInvoice?.id ?? "closed"}
         target={voidInvoice ? { ...voidInvoice, label: "invoice" } : null}
