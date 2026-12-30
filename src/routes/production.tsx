@@ -4,8 +4,9 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { CheckCircle2, Factory, Play, Plus, Printer, RefreshCw, XCircle } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { DataTable } from "@/components/app/Tabs";
-import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
+import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { QUANTITY_SCALE } from "@/inventory/quantity";
 import {
@@ -25,8 +26,7 @@ export const Route = createFileRoute("/production")({
       { title: "Production - Seramet" },
       {
         name: "description",
-        content:
-          "Authoritative production batch planning, execution, yield control and inventory posting.",
+        content: "Plan what the kitchen makes in bulk and record what came out.",
       },
     ],
   }),
@@ -80,10 +80,6 @@ function ProductionWorkspace() {
     return businessDate === row.business_date && row.status !== "CANCELLED";
   });
   const completedToday = todayRows.filter((row) => row.status === "COMPLETED");
-  const measured = completedToday.filter((row) => row.yield_variance_bps != null);
-  const meanVariance = measured.length
-    ? measured.reduce((sum, row) => sum + Number(row.yield_variance_bps), 0) / measured.length / 100
-    : null;
   const outputValueMinor = completedToday.reduce(
     (sum, row) => sum + Number(row.output_value_minor ?? 0),
     0,
@@ -120,7 +116,7 @@ function ProductionWorkspace() {
       await operation();
       setNotice(success);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Production operation failed");
+      setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
     } finally {
       actionLock.current = false;
       setBusy(false);
@@ -152,7 +148,7 @@ function ProductionWorkspace() {
           <Btn
             title={
               !canPlan
-                ? "Select a branch and use an authorized production planner account"
+                ? "Choose one branch, and ask the account owner if your role can plan production"
                 : undefined
             }
             variant="primary"
@@ -167,15 +163,13 @@ function ProductionWorkspace() {
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Runs today" value={todayRows.length} />
-        <Metric label="Output value" value={Math.round(toMajor(outputValueMinor))} money />
-        <Metric
-          label="Avg batch yield variance"
-          value={meanVariance === null ? "—" : meanVariance.toFixed(1) + "%"}
-        />
-        <Metric label="Runs in progress" value={inProgress} />
-      </div>
+      <TotalsStrip
+        items={[
+          { label: "Runs today", value: todayRows.length },
+          { label: "Being made", value: inProgress },
+          { label: "Value made today", value: formatMoneyMinor(outputValueMinor, currency) },
+        ]}
+      />
 
       {(notice || control.error || !authoritative || isAllBranches) && (
         <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
@@ -183,153 +177,151 @@ function ProductionWorkspace() {
             control.error ||
             (!authoritative
               ? "Can't reach Seramet right now. Check your connection, then refresh."
-              : "All branches is read-only for production actions. Select one branch to plan a batch.")}
+              : "Choose one branch at the top of the page to plan or start a run.")}
         </div>
       )}
 
       <Panel className="mt-4">
-        <PanelHead
-          title="Production runs"
-          sub="Recent runs (up to 200 per branch) · stock moves on completion"
-          right={<Factory className="h-4 w-4 text-primary" />}
-        />
-        <DataTable
-          cols={[
-            "Run",
-            "Branch",
-            "Item",
-            { l: "Planned", r: true },
-            { l: "Produced", r: true },
-            { l: "Variance", r: true },
-            { l: "Value", r: true },
-            "Warehouse",
-            "Status",
-            "Actions",
-          ]}
-        >
-          {rows.map((row) => (
-            <tr key={row.id} className="align-top hover:bg-secondary/50">
-              <TD>
-                <div className="num font-semibold">{shortId(row.id)}</div>
-                <div className="mt-1 text-[11px] text-muted-foreground">{row.business_date}</div>
-              </TD>
-              <TD>{branchNames.get(row.branch_id) ?? row.branch_id}</TD>
-              <TD>
-                <div className="font-semibold">{row.output_item_name}</div>
-                <div className="mt-1 text-[11px] text-muted-foreground">{row.recipe_name}</div>
-              </TD>
-              <TD className="num text-right">
-                {formatQuantity(row.planned_quantity_minor)} {row.unit_symbol ?? ""}
-              </TD>
-              <TD className="num text-right">
-                {row.actual_output_quantity_minor === null
-                  ? "—"
-                  : `${formatQuantity(row.actual_output_quantity_minor)} ${row.unit_symbol ?? ""}`}
-              </TD>
-              <TD
-                className={`num text-right font-semibold ${varianceClass(row.yield_variance_bps)}`}
-              >
-                {row.yield_variance_bps === null
-                  ? "—"
-                  : `${(row.yield_variance_bps / 100).toFixed(1)}%`}
-              </TD>
-              <TD className="num text-right">
-                {row.status === "COMPLETED"
-                  ? formatMoneyMinor(row.output_value_minor, currency)
-                  : "—"}
-              </TD>
-              <TD>{row.warehouse_name}</TD>
-              <TD>
-                <Status>{row.status.replaceAll("_", " ")}</Status>
-                {row.started_at && (
-                  <div className="mt-1 text-[11px] text-muted-foreground">
-                    Started {formatDateTime(row.started_at)}
-                  </div>
-                )}
-              </TD>
-              <TD>
-                <div className="flex min-w-[150px] flex-wrap gap-2">
-                  {row.linked_prep_id && ["PLANNED", "IN_PROGRESS"].includes(row.status) && (
-                    <Link to="/prep" className="text-[11px] font-semibold text-primary underline">
-                      Manage in Prep
-                    </Link>
-                  )}
-                  {!row.linked_prep_id && row.status === "PLANNED" && (
-                    <button
-                      type="button"
-                      disabled={!canStart || busy}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary disabled:opacity-40"
-                      onClick={() => void startBatch(row)}
-                    >
-                      <Play className="h-3 w-3" /> Start
-                    </button>
-                  )}
-                  {!row.linked_prep_id && row.status === "IN_PROGRESS" && (
-                    <button
-                      type="button"
-                      disabled={!canComplete || busy}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary disabled:opacity-40"
-                      onClick={() => setCompletion(row)}
-                    >
-                      <CheckCircle2 className="h-3 w-3" /> Complete
-                    </button>
-                  )}
-                  {["PLANNED", "IN_PROGRESS"].includes(row.status) && (
-                    <button
-                      type="button"
-                      disabled={!canCancel || busy}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-danger disabled:opacity-40"
-                      onClick={() => setCancellation(row)}
-                    >
-                      <XCircle className="h-3 w-3" /> Cancel
-                    </button>
-                  )}
-                  {["COMPLETED", "CANCELLED"].includes(row.status) && (
-                    <span className="text-[11px] text-muted-foreground">Closed</span>
-                  )}
-                </div>
-              </TD>
-            </tr>
-          ))}
-          {!rows.length && (
+        <PanelHead title="Production runs" sub="Stock changes when a run is finished." />
+        <ResponsiveTable className="w-full min-w-[860px]" phoneRow={{ end: 6, under: [1, 2] }}>
+          <thead>
             <tr>
-              <TD colSpan={10} className="py-10 text-center text-muted-foreground">
-                {control.status === "loading"
-                  ? "Loading production history…"
-                  : "No production batches have been recorded for the selected branch."}
-              </TD>
+              <TH>Item</TH>
+              <TH className="text-right">Planned</TH>
+              <TH className="text-right">Made</TH>
+              <TH className="text-right">Difference</TH>
+              <TH className="text-right">Value</TH>
+              <TH>Store</TH>
+              <TH>Status</TH>
+              <TH>Actions</TH>
             </tr>
-          )}
-        </DataTable>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id} className="align-top hover:bg-secondary/50">
+                <TD>
+                  <div className="font-semibold">{row.output_item_name}</div>
+                  <div className="mt-0.5 text-[12px] font-normal text-muted-foreground">
+                    {[
+                      row.recipe_name === row.output_item_name ? "" : row.recipe_name,
+                      row.business_date,
+                      isAllBranches ? (branchNames.get(row.branch_id) ?? "") : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                </TD>
+                <TD className="num text-right">
+                  {formatQuantity(row.planned_quantity_minor)} {row.unit_symbol ?? ""}
+                </TD>
+                <TD
+                  className="num text-right"
+                  {...(row.actual_output_quantity_minor === null ? { "data-phone-empty": "" } : {})}
+                >
+                  {row.actual_output_quantity_minor === null
+                    ? "—"
+                    : `${formatQuantity(row.actual_output_quantity_minor)} ${row.unit_symbol ?? ""}`}
+                </TD>
+                <TD
+                  className={`num text-right font-semibold ${varianceClass(row.yield_variance_bps)}`}
+                >
+                  {row.yield_variance_bps === null
+                    ? "—"
+                    : `${(row.yield_variance_bps / 100).toFixed(1)}%`}
+                </TD>
+                <TD className="num text-right">
+                  {row.status === "COMPLETED"
+                    ? formatMoneyMinor(row.output_value_minor, currency)
+                    : "—"}
+                </TD>
+                <TD>{row.warehouse_name}</TD>
+                <TD>
+                  <Status>{row.status.replaceAll("_", " ")}</Status>
+                  {row.started_at && (
+                    <div data-phone-more className="mt-1 text-[11px] text-muted-foreground">
+                      Started {formatDateTime(row.started_at)}
+                    </div>
+                  )}
+                </TD>
+                <TD>
+                  <div className="flex min-w-[150px] flex-wrap gap-2">
+                    {row.linked_prep_id && ["PLANNED", "IN_PROGRESS"].includes(row.status) && (
+                      <Link to="/prep" className="text-[11px] font-semibold text-primary underline">
+                        Manage in Prep
+                      </Link>
+                    )}
+                    {!row.linked_prep_id && row.status === "PLANNED" && (
+                      <button
+                        type="button"
+                        disabled={!canStart || busy}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary disabled:opacity-40"
+                        onClick={() => void startBatch(row)}
+                      >
+                        <Play className="h-3 w-3" /> Start
+                      </button>
+                    )}
+                    {!row.linked_prep_id && row.status === "IN_PROGRESS" && (
+                      <button
+                        type="button"
+                        disabled={!canComplete || busy}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary disabled:opacity-40"
+                        onClick={() => setCompletion(row)}
+                      >
+                        <CheckCircle2 className="h-3 w-3" /> Finish
+                      </button>
+                    )}
+                    {["PLANNED", "IN_PROGRESS"].includes(row.status) && (
+                      <button
+                        type="button"
+                        disabled={!canCancel || busy}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-danger disabled:opacity-40"
+                        onClick={() => setCancellation(row)}
+                      >
+                        <XCircle className="h-3 w-3" /> Cancel
+                      </button>
+                    )}
+                    {["COMPLETED", "CANCELLED"].includes(row.status) && (
+                      <span className="text-[11px] text-muted-foreground">Closed</span>
+                    )}
+                  </div>
+                </TD>
+              </tr>
+            ))}
+            {!rows.length && (
+              <tr>
+                <TD colSpan={8} className="py-10 text-center text-muted-foreground">
+                  {control.status === "loading" ? "Loading…" : "No production runs yet."}
+                </TD>
+              </tr>
+            )}
+          </tbody>
+        </ResponsiveTable>
       </Panel>
 
       {planOpen && !readyToPlan && (
         <Dialog open onOpenChange={setPlanOpen}>
           <DialogContent className="max-w-lg">
             <DialogHeader>
-              <DialogTitle>Production setup</DialogTitle>
+              <DialogTitle>Before your first run</DialogTitle>
             </DialogHeader>
             <div className="space-y-3 text-sm">
               {control.status !== "ready" ? (
-                <p>
-                  {control.error ||
-                    "Production setup is loading. Refresh the page if this persists."}
-                </p>
+                <p>{control.error || "Still loading. Try again in a moment."}</p>
               ) : (
                 <>
                   {!activeData?.production.recipes.length && (
                     <p>
-                      Create an active recipe linked to a prepared inventory item.{" "}
+                      Add a recipe for something you prepare and keep in stock.{" "}
                       <Link to="/recipes" className="text-primary underline">
-                        Configure recipes
+                        Set up recipes
                       </Link>
                     </p>
                   )}
                   {!activeData?.production.warehouses.length && (
                     <p>
-                      Configure an active warehouse for this branch.{" "}
+                      Add a store for this branch.{" "}
                       <Link to="/warehouses" className="text-primary underline">
-                        Configure warehouses
+                        Set up stores
                       </Link>
                     </p>
                   )}
@@ -340,7 +332,7 @@ function ProductionWorkspace() {
                   void control.refresh();
                 }}
               >
-                Refresh setup
+                Check again
               </Btn>
             </div>
           </DialogContent>
@@ -385,7 +377,7 @@ function ProductionWorkspace() {
               { actualOutputQuantityMicro: toMicro(quantity) },
             );
             setCompletion(null);
-          }, `${completion.recipe_name} completed and inventory movements posted.`);
+          }, `${completion.recipe_name} done. Stock is updated.`);
         }}
       />
 
@@ -481,7 +473,7 @@ function PlanProductionDialog({
             </select>
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Planned output">
+            <Field label="Amount to make">
               <input
                 className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
                 type="number"
@@ -497,7 +489,7 @@ function PlanProductionDialog({
               </div>
             </Field>
           </div>
-          <Field label="Warehouse">
+          <Field label="Store">
             <select
               className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
               value={resolvedWarehouse}
@@ -510,7 +502,7 @@ function PlanProductionDialog({
               ))}
             </select>
           </Field>
-          <Field label="Production station (optional)">
+          <Field label="Station (optional)">
             <select
               className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
               value={stationId}
@@ -524,13 +516,9 @@ function PlanProductionDialog({
               ))}
             </select>
           </Field>
-          <div className="flex items-center gap-1 rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
-            Planning doesn&apos;t change stock.
-            <InfoTip label="When does stock change?">
-              Planning does not deduct stock. Ingredient consumption and finished output are posted
-              atomically only when the run is completed.
-            </InfoTip>
-          </div>
+          <p className="rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
+            Stock changes only when you finish the run.
+          </p>
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={() => onOpenChange(false)}>
               Cancel
@@ -575,7 +563,7 @@ function CompleteProductionDialog({
     <Dialog open={Boolean(batch)} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Complete production run</DialogTitle>
+          <DialogTitle>Finish production run</DialogTitle>
         </DialogHeader>
         {batch && (
           <div className="space-y-4">
@@ -585,7 +573,7 @@ function CompleteProductionDialog({
                 Planned {formatQuantity(batch.planned_quantity_minor)} {batch.unit_symbol ?? ""}
               </div>
             </div>
-            <Field label="Actual output produced">
+            <Field label="Amount made">
               <input
                 className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
                 type="number"
@@ -596,8 +584,8 @@ function CompleteProductionDialog({
               />
             </Field>
             <div className="rounded-md border border-border p-3 text-[12px] text-muted-foreground">
-              Completing the batch posts recipe ingredient consumption and the finished output to
-              inventory. This cannot be cancelled afterward.
+              The ingredients come out of stock and what you made goes in. You can't cancel this
+              afterwards.
             </div>
             <div className="flex justify-end gap-2">
               <Btn disabled={busy} onClick={() => onOpenChange(false)}>
@@ -608,7 +596,7 @@ function CompleteProductionDialog({
                 disabled={busy || !(Number(quantity) > 0)}
                 onClick={() => onSubmit(quantity)}
               >
-                Complete & post stock
+                Finish and update stock
               </Btn>
             </div>
           </div>
@@ -639,8 +627,7 @@ function CancelProductionDialog({
         {batch && (
           <div className="space-y-4">
             <div className="text-sm">
-              Cancel <strong>{batch.output_item_name}</strong>? No inventory movement will be
-              created.
+              Cancel <strong>{batch.output_item_name}</strong>? Stock stays as it is.
             </div>
             <Field label="Reason">
               <textarea
@@ -683,11 +670,11 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 function toMicro(value: string) {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) {
-    throw new Error("Quantity must be greater than zero");
+    throw new Error("Enter an amount above zero.");
   }
   const scaled = Math.round(number * QUANTITY_SCALE);
   if (!Number.isSafeInteger(scaled) || scaled <= 0) {
-    throw new Error("Quantity is outside the supported range");
+    throw new Error("That amount is too large.");
   }
   return scaled;
 }

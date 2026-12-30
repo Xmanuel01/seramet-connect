@@ -272,7 +272,7 @@ for (const channelType of ["TAKEAWAY", "DINE_IN", "OWN_DELIVERY"]) {
       // has loaded its own copy, and Settle then asks to try again in a moment. Do that.
       const openSettle = () =>
         expect(async () => {
-          const notReady = page.getByRole("dialog", { name: "Selection required", exact: true });
+          const notReady = page.getByRole("dialog", { name: "Check this first", exact: true });
           if (await notReady.isVisible())
             await notReady.getByRole("button", { name: "OK", exact: true }).click();
           await page
@@ -313,7 +313,7 @@ for (const channelType of ["TAKEAWAY", "DINE_IN", "OWN_DELIVERY"]) {
           (await snapshot()).state.receipts.filter((row) => row.invoiceId === bill.id),
         ).toHaveLength(0);
         await page
-          .getByRole("dialog", { name: "Selection required", exact: true })
+          .getByRole("dialog", { name: "Check this first", exact: true })
           .getByRole("button", { name: "OK", exact: true })
           .click();
         await staff.setOffline(false);

@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
@@ -32,8 +33,7 @@ export const Route = createFileRoute("/prep")({
       { title: "Prep List - Seramet" },
       {
         name: "description",
-        content:
-          "Authoritative daily prep recommendations connected to recipes, Cookbook standards and production.",
+        content: "What the kitchen should prepare today, by station.",
       },
     ],
   }),
@@ -67,13 +67,12 @@ function PrepWorkspace() {
   const actionable = tasks.filter((task) => task.status !== "DISMISSED");
   const completed = actionable.filter((task) => task.status === "COMPLETED").length;
   const inProgress = actionable.filter((task) => task.status === "STARTED").length;
-  const completion = actionable.length ? Math.round((completed / actionable.length) * 100) : 0;
   const methodMissing = actionable.filter((task) => !task.cookbookPublished).length;
 
   const sections = useMemo(() => {
     const grouped = new Map<string, PrepTask[]>();
     for (const task of tasks) {
-      const label = task.stationName ?? "Unassigned station";
+      const label = task.stationName ?? "No station";
       grouped.set(label, [...(grouped.get(label) ?? []), task]);
     }
     return [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right));
@@ -109,7 +108,7 @@ function PrepWorkspace() {
       const outcome = await operation();
       setNotice(typeof outcome === "string" && outcome ? outcome : success);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Prep operation failed");
+      setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
     } finally {
       actionLock.current = false;
       setBusy(false);
@@ -143,22 +142,22 @@ function PrepWorkspace() {
             onClick={() =>
               void run(
                 () => prep.regenerate(),
-                "Prep regeneration requested. Refresh to check the updated list.",
+                "A new list is being made. Press Refresh in a minute to see it.",
               )
             }
           >
-            <RefreshCw className="h-4 w-4" /> Regenerate
+            <RefreshCw className="h-4 w-4" /> Suggest again
           </Btn>
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Metric label="Tasks today" value={actionable.length} />
-        <Metric label="Completed" value={completed} />
-        <Metric label="In progress" value={inProgress} />
-        <Metric label="Prep completion" value={completion} suffix="%" />
-        <Metric label="Missing method" value={methodMissing} invert={methodMissing > 0} />
-      </div>
+      <TotalsStrip
+        items={[
+          { label: "Prep done", value: `${completed} of ${actionable.length}` },
+          { label: "Being made", value: inProgress },
+          { label: "No method yet", value: methodMissing, warn: methodMissing > 0 },
+        ]}
+      />
 
       {(notice || prep.error || !authoritative || isAllBranches) && (
         <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
@@ -166,7 +165,7 @@ function PrepWorkspace() {
             prep.error ||
             (!authoritative
               ? "Can't reach Seramet right now. Check your connection, then refresh."
-              : "Choose one branch to use the prep plan.")}
+              : "Choose one branch at the top of the page first.")}
         </div>
       )}
 
@@ -223,12 +222,11 @@ function PrepWorkspace() {
         <Panel className="mt-4">
           <div className="p-12 text-center">
             <ClipboardList className="mx-auto h-10 w-10 text-muted-foreground" />
-            <div className="mt-3 text-sm font-semibold">No prep recommendations for today</div>
+            <div className="mt-3 text-sm font-semibold">Nothing to prepare today</div>
             <div className="mt-1 text-[12px] text-muted-foreground">
-              Create a manual prep task or regenerate suggestions after configuring production
-              recipes.{" "}
+              Add prep yourself, or set up recipes so Seramet can suggest it.{" "}
               <Link to="/recipes" className="text-primary underline">
-                Configure recipes
+                Set up recipes
               </Link>
               .
             </div>
@@ -246,7 +244,7 @@ function PrepWorkspace() {
             void run(async () => {
               await prep.command("/api/seramet/prep/create", { branchId, ...body });
               setCreating(false);
-            }, "Prep task created. Publish its Cookbook method before approval.")
+            }, "Prep added. Its recipe needs a written method before it can be approved.")
           }
         />
       )}
@@ -267,7 +265,7 @@ function PrepWorkspace() {
                 body,
               );
               setAdjusting(null);
-            }, adjusting.recipeName + " prep target updated.")
+            }, adjusting.recipeName + " amount changed.")
           }
         />
       ) : null}
@@ -289,7 +287,7 @@ function PrepWorkspace() {
                 },
               );
               setApproving(null);
-            }, approving.recipeName + " approved and linked to a planned production batch.")
+            }, approving.recipeName + " approved.")
           }
         />
       ) : null}
@@ -310,7 +308,7 @@ function PrepWorkspace() {
                 },
               );
               setCompleting(null);
-            }, completing.recipeName + " completed and inventory posted.")
+            }, completing.recipeName + " done. Stock is updated.")
           }
         />
       ) : null}
@@ -331,7 +329,7 @@ function PrepWorkspace() {
                 },
               );
               setDismissing(null);
-            }, dismissing.recipeName + " removed from today's active prep plan.")
+            }, dismissing.recipeName + " removed from today's list.")
           }
         />
       ) : null}
@@ -374,7 +372,7 @@ function PrepTaskCard({
         <div className="min-w-0">
           <div className="text-[14px] font-semibold">{task.recipeName}</div>
           <div className="mt-1 text-[11px] text-muted-foreground">
-            Recipe v{task.recipeVersion} · {task.outputItemName}
+            {task.outputItemName}
             {task.dueAt ? " · due " + formatDateTime(task.dueAt) : ""}
           </div>
         </div>
@@ -382,27 +380,23 @@ function PrepTaskCard({
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
-        <Mini label="Recommended" value={quantity(task.recommendedBatchMicro, task)} />
-        <Mini label="Prep target" value={quantity(task.effectiveTargetMicro, task)} />
-        <Mini label="Prepared" value={quantity(task.preparedAvailableMicro, task)} />
-        <Mini label="Forecast need" value={quantity(task.forecastRequiredMicro, task)} />
+        <Mini label="Suggested" value={quantity(task.recommendedBatchMicro, task)} />
+        <Mini label="To make" value={quantity(task.effectiveTargetMicro, task)} />
+        <Mini label="Ready now" value={quantity(task.preparedAvailableMicro, task)} />
+        <Mini label="Likely needed" value={quantity(task.forecastRequiredMicro, task)} />
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-        <Badge good={task.cookbookPublished}>
-          {task.cookbookPublished
-            ? "Cookbook r" + task.cookbook?.revision
-            : "Published method missing"}
-        </Badge>
-        <Badge good={task.recipeVersionCurrent}>
-          {task.recipeVersionCurrent ? "Current recipe" : "Recipe changed"}
-        </Badge>
-        <Badge good={task.quality !== "INSUFFICIENT_DATA"}>{task.quality}</Badge>
-        {task.productionStatus ? <Badge good>{task.productionStatus}</Badge> : null}
+        {/* Only what needs attention; a task with no labels is ready to go. */}
+        {!task.cookbookPublished && <Badge good={false}>No method yet</Badge>}
+        {!task.recipeVersionCurrent && <Badge good={false}>Recipe has changed</Badge>}
+        {task.quality === "INSUFFICIENT_DATA" && (
+          <Badge good={false}>Too few sales to suggest well</Badge>
+        )}
       </div>
 
       <div className="mt-3 flex flex-wrap gap-3">
-        <Action onClick={onView}>View standard</Action>
+        <Action onClick={onView}>View recipe</Action>
         {["RECOMMENDED", "ADJUSTED"].includes(task.status) && canPlan ? (
           <Action onClick={onAdjust} disabled={busy}>
             <Pencil className="h-3 w-3" /> Adjust
@@ -432,8 +426,8 @@ function PrepTaskCard({
 
       {!task.cookbookPublished && ["RECOMMENDED", "ADJUSTED", "APPROVED"].includes(task.status) ? (
         <div className="mt-3 rounded-md bg-warning/10 px-3 py-2 text-[11px] text-warning">
-          Publish the Cookbook method for recipe v{task.recipeVersion} before this prep task can be
-          approved or started.
+          Write and publish the method for this recipe in the Cookbook. Then this can be approved
+          and started.
         </div>
       ) : null}
     </article>
@@ -445,7 +439,7 @@ function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) 
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{task.recipeName} · Prep standard</DialogTitle>
+          <DialogTitle>{task.recipeName} · Recipe</DialogTitle>
         </DialogHeader>
         <div className="grid gap-4 md:grid-cols-3">
           <Info label="Target" value={quantity(task.effectiveTargetMicro, task)} />
@@ -453,7 +447,7 @@ function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) 
           <Info label="Cookbook" value={task.cookbook ? "r" + task.cookbook.revision : "Missing"} />
         </div>
 
-        <Section title="Scaled ingredients">
+        <Section title="Ingredients">
           <div className="overflow-hidden rounded-lg border border-border">
             {task.ingredients.map((ingredient) => (
               <div
@@ -467,7 +461,7 @@ function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) 
                     {ingredient.wasteFactorBps > 0
                       ? " · includes " +
                         (ingredient.wasteFactorBps / 100).toFixed(1) +
-                        "% process allowance"
+                        "% for waste"
                       : ""}
                   </div>
                 </div>
@@ -484,7 +478,7 @@ function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) 
           </div>
         </Section>
 
-        <Section title="Published method">
+        <Section title="Method">
           {task.cookbook?.method.length ? (
             <ol className="space-y-3">
               {task.cookbook.method.map((step, index) => (
@@ -659,8 +653,8 @@ function ApproveDialog({
           <DialogTitle>Approve prep · {task.recipeName}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
-          <Info label="Approved target" value={quantity(task.effectiveTargetMicro, task)} />
-          <Field label="Production warehouse">
+          <Info label="Amount to make" value={quantity(task.effectiveTargetMicro, task)} />
+          <Field label="Store to take ingredients from">
             <select
               className={inputClass}
               value={warehouseId}
@@ -674,8 +668,7 @@ function ApproveDialog({
             </select>
           </Field>
           <div className="rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
-            Stock moves only when the batch is completed. Check ingredient availability before
-            starting.
+            Stock changes only when the prep is finished. Check you have the ingredients first.
           </div>
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={onClose}>
@@ -725,8 +718,8 @@ function CompleteDialog({
             />
           </Field>
           <div className="rounded-md bg-warning/10 p-3 text-[12px] text-warning">
-            Planned ingredient quantities are deducted and actual output is added. Report any
-            material differences to your supervisor.
+            The planned ingredients come out of stock and what you made goes in. Tell your
+            supervisor if you used much more or less.
           </div>
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={onClose}>
@@ -737,7 +730,7 @@ function CompleteDialog({
               disabled={busy || toMicro(actual) <= 0}
               onClick={() => onSubmit(toMicro(actual))}
             >
-              Complete & post stock
+              Finish and update stock
             </Btn>
           </div>
         </div>
@@ -776,7 +769,7 @@ function DismissDialog({
           </Field>
           {task.productionBatchId ? (
             <div className="rounded-md bg-warning/10 p-3 text-[12px] text-warning">
-              The linked production batch will also be cancelled.
+              Its production run will be cancelled too.
             </div>
           ) : null}
           <div className="flex justify-end gap-2">
