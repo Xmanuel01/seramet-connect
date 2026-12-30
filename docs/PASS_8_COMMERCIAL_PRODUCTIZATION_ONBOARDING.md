@@ -142,17 +142,17 @@ Transition to `LIVE` reruns authoritative readiness. Eligible operational warnin
 
 The reproducible fixture contains 50 branches, 1,001 users, 5,000 menu items, 10,000 inventory items, 1,000 suppliers, 10,000 recipe components, and multiple devices/providers. The final parallel test run measured:
 
-| Operation | Time |
-| --- | ---: |
-| Setup summary | 21.34 ms |
-| Readiness check | 22.85 ms |
-| Branch listing | 2.95 ms |
-| Integration health | 10.06 ms |
-| Menu catalog | 64.00 ms |
-| Menu import preview | 209.02 ms |
-| Menu import queue | 2.25 ms |
+| Operation                 |      Time |
+| ------------------------- | --------: |
+| Setup summary             |  21.34 ms |
+| Readiness check           |  22.85 ms |
+| Branch listing            |   2.95 ms |
+| Integration health        |  10.06 ms |
+| Menu catalog              |  64.00 ms |
+| Menu import preview       | 209.02 ms |
+| Menu import queue         |   2.25 ms |
 | Menu import worker commit | 654.52 ms |
-| Inventory import preview | 263.92 ms |
+| Inventory import preview  | 263.92 ms |
 
 These are local test-environment measurements, not production scale claims.
 

@@ -38,27 +38,27 @@ The browser remains a presentation and command surface. It is not authoritative 
 
 ## Primary Abuse Paths And Controls
 
-| Threat | Impact | Required control |
-|---|---|---|
-| Cross-tenant customer lookup or merge | PII disclosure and destructive identity corruption | Composite tenant keys, actor-derived scope, cross-tenant foreign keys rejected, isolation tests |
-| Fuzzy name auto-merge | Unrelated histories and balances combined | Exact normalized identifier resolution only; explicit permissioned merge with aliases and audit |
-| Consent defaulted to granted | Unlawful or unwanted marketing | `UNKNOWN` default; channel-specific append-only consent; absence never eligible |
-| Withdrawal races queued campaign | Message sent after unsubscribe | Recheck latest consent and suppression at audience build and immediately before adapter send |
-| Marketing mislabeled transactional | Consent bypass | Separate communication purpose enum; marketing routes cannot request transactional purpose |
-| Loyalty double-spend | Negative or duplicated point value | Append-only ledger, transactional balance check, unique idempotency key, concurrent tests |
-| Voucher replay or usage-cap race | Duplicate promotional entitlement | Transactional redemption insert, unique source/idempotency constraints and authoritative usage count |
-| Gift-card token guessing or double-spend | Stored-value theft | Random high-entropy public token, stored token hash, atomic ledger capacity check, never log full token |
-| Gift-card issuance posted as sales revenue | Financial misstatement | Existing configured liability/accounting mapping; no hardcoded journal account |
-| Campaign retry duplicates a message | Spam and cost leakage | Stable delivery idempotency key, durable claim/lease, provider idempotency and delivery-event history |
-| Provider result falsely marked delivered | Misleading campaign metrics | `DELIVERED` only from supported provider evidence; otherwise `SENT` or `UNKNOWN` |
-| Template injection | Arbitrary execution or data disclosure | Allowlisted variables, inert interpolation, no expressions/eval, output length limits |
-| Sensitive/protected segmentation | Discrimination and privacy harm | Fixed non-sensitive field/operator allowlist; forbidden-trait vocabulary rejected server-side |
-| Hidden or speculative scoring | Opaque customer treatment | Deterministic documented RFM and historical value only; quality state and inputs retained |
-| Feedback treated as staff misconduct | Unfounded employment action | Feedback remains customer evidence; no automatic employee finding or compensation |
-| Unsafe anonymization | Broken financial/audit chain | Pseudonymize unnecessary identifiers, preserve posted financial references, append privacy events |
-| Customer export leakage | Bulk PII disclosure | Dedicated permission, tenant scope, bounded export schema, audit, no secrets/payment credentials |
-| AI exfiltration or protected-trait inference | PII disclosure and harmful profiling | Aggregate allowlisted CRM evidence, PII permission, minimization, protected-trait rejection and no AI mutations |
-| Provider credential disclosure | Campaign-account compromise | Managed secret references only; never return or log resolved secret |
+| Threat                                       | Impact                                             | Required control                                                                                                |
+| -------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Cross-tenant customer lookup or merge        | PII disclosure and destructive identity corruption | Composite tenant keys, actor-derived scope, cross-tenant foreign keys rejected, isolation tests                 |
+| Fuzzy name auto-merge                        | Unrelated histories and balances combined          | Exact normalized identifier resolution only; explicit permissioned merge with aliases and audit                 |
+| Consent defaulted to granted                 | Unlawful or unwanted marketing                     | `UNKNOWN` default; channel-specific append-only consent; absence never eligible                                 |
+| Withdrawal races queued campaign             | Message sent after unsubscribe                     | Recheck latest consent and suppression at audience build and immediately before adapter send                    |
+| Marketing mislabeled transactional           | Consent bypass                                     | Separate communication purpose enum; marketing routes cannot request transactional purpose                      |
+| Loyalty double-spend                         | Negative or duplicated point value                 | Append-only ledger, transactional balance check, unique idempotency key, concurrent tests                       |
+| Voucher replay or usage-cap race             | Duplicate promotional entitlement                  | Transactional redemption insert, unique source/idempotency constraints and authoritative usage count            |
+| Gift-card token guessing or double-spend     | Stored-value theft                                 | Random high-entropy public token, stored token hash, atomic ledger capacity check, never log full token         |
+| Gift-card issuance posted as sales revenue   | Financial misstatement                             | Existing configured liability/accounting mapping; no hardcoded journal account                                  |
+| Campaign retry duplicates a message          | Spam and cost leakage                              | Stable delivery idempotency key, durable claim/lease, provider idempotency and delivery-event history           |
+| Provider result falsely marked delivered     | Misleading campaign metrics                        | `DELIVERED` only from supported provider evidence; otherwise `SENT` or `UNKNOWN`                                |
+| Template injection                           | Arbitrary execution or data disclosure             | Allowlisted variables, inert interpolation, no expressions/eval, output length limits                           |
+| Sensitive/protected segmentation             | Discrimination and privacy harm                    | Fixed non-sensitive field/operator allowlist; forbidden-trait vocabulary rejected server-side                   |
+| Hidden or speculative scoring                | Opaque customer treatment                          | Deterministic documented RFM and historical value only; quality state and inputs retained                       |
+| Feedback treated as staff misconduct         | Unfounded employment action                        | Feedback remains customer evidence; no automatic employee finding or compensation                               |
+| Unsafe anonymization                         | Broken financial/audit chain                       | Pseudonymize unnecessary identifiers, preserve posted financial references, append privacy events               |
+| Customer export leakage                      | Bulk PII disclosure                                | Dedicated permission, tenant scope, bounded export schema, audit, no secrets/payment credentials                |
+| AI exfiltration or protected-trait inference | PII disclosure and harmful profiling               | Aggregate allowlisted CRM evidence, PII permission, minimization, protected-trait rejection and no AI mutations |
+| Provider credential disclosure               | Campaign-account compromise                        | Managed secret references only; never return or log resolved secret                                             |
 
 ## Financial And Concurrency Invariants
 

@@ -105,4 +105,3 @@ The Pass 5 queue runs targeted CRM metric recalculation, segment snapshots, camp
 - Customer aliases retain reversible merge history, but automated unmerge of a heavily transacted customer is intentionally not offered.
 - The customer portal is a server/profile foundation rather than a complete public self-service application.
 - Performance validation uses a scaled local SQLite fixture, not a production distributed load test.
-

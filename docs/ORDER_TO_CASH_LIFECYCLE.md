@@ -8,19 +8,19 @@ receipt, settlement and journal records remain separate and share tenant, branch
 
 ## Order and production states
 
-| Current state | Permitted operation | Result |
-| --- | --- | --- |
-| `HELD` | Release | `OPEN` |
-| `OPEN` | Send unsent lines | `SENT_TO_KITCHEN` |
-| `SENT_TO_KITCHEN` | Station starts | `IN_PROGRESS` |
-| `IN_PROGRESS` | Required stations ready | `READY` |
-| `READY` | Serve | `SERVED` |
-| `SENT_TO_KITCHEN`, `IN_PROGRESS`, `READY`, `SERVED` | Request bill | `BILL_REQUESTED` plus one open invoice |
-| `BILL_REQUESTED` | Prepare payment again | Existing payable invoice is returned |
-| `BILL_REQUESTED` | Confirm partial allocation | `PARTIALLY_PAID` |
-| `BILL_REQUESTED`, `PARTIALLY_PAID` | Confirm remaining allocation | `PAID` |
-| Operational unpaid state | Authorized cancellation with reason | `CANCELLED`; sent lines receive a cancellation amendment |
-| `PAID` | Refund workflow | Payment refund/reversal records; never ordinary cancellation |
+| Current state                                       | Permitted operation                 | Result                                                       |
+| --------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
+| `HELD`                                              | Release                             | `OPEN`                                                       |
+| `OPEN`                                              | Send unsent lines                   | `SENT_TO_KITCHEN`                                            |
+| `SENT_TO_KITCHEN`                                   | Station starts                      | `IN_PROGRESS`                                                |
+| `IN_PROGRESS`                                       | Required stations ready             | `READY`                                                      |
+| `READY`                                             | Serve                               | `SERVED`                                                     |
+| `SENT_TO_KITCHEN`, `IN_PROGRESS`, `READY`, `SERVED` | Request bill                        | `BILL_REQUESTED` plus one open invoice                       |
+| `BILL_REQUESTED`                                    | Prepare payment again               | Existing payable invoice is returned                         |
+| `BILL_REQUESTED`                                    | Confirm partial allocation          | `PARTIALLY_PAID`                                             |
+| `BILL_REQUESTED`, `PARTIALLY_PAID`                  | Confirm remaining allocation        | `PAID`                                                       |
+| Operational unpaid state                            | Authorized cancellation with reason | `CANCELLED`; sent lines receive a cancellation amendment     |
+| `PAID`                                              | Refund workflow                     | Payment refund/reversal records; never ordinary cancellation |
 
 Station status remains line-scoped. The parent order summarizes required station progress rather
 than replacing independent kitchen/bar states.
@@ -90,16 +90,16 @@ The authenticated actor supplies tenant and active branch. Entity tenant/branch 
 server-side. All-branch reporting scope does not authorize a POS payment in another active branch.
 The actor must switch through authorized branch assignment before mutating that branch.
 
-| Action | Permission |
-| --- | --- |
-| Create/update/send order | `orders.create` / `orders.update` |
-| Cancel order | `orders.cancel` |
-| Create, split or merge invoice | `invoices.manage` |
-| Collect configured payment | `payments.collect` |
-| Confirm provider result | `payments.confirm` |
-| Request/approve refund | `payments.refund.request` / `payments.refund.approve` |
-| Open/close drawer | `cash.open` / `cash.close` |
-| Reconcile payment | `payments.match` / reconciliation permissions |
+| Action                         | Permission                                            |
+| ------------------------------ | ----------------------------------------------------- |
+| Create/update/send order       | `orders.create` / `orders.update`                     |
+| Cancel order                   | `orders.cancel`                                       |
+| Create, split or merge invoice | `invoices.manage`                                     |
+| Collect configured payment     | `payments.collect`                                    |
+| Confirm provider result        | `payments.confirm`                                    |
+| Request/approve refund         | `payments.refund.request` / `payments.refund.approve` |
+| Open/close drawer              | `cash.open` / `cash.close`                            |
+| Reconcile payment              | `payments.match` / reconciliation permissions         |
 
 ## Known limitations
 
@@ -108,4 +108,3 @@ The actor must switch through authorized branch assignment before mutating that 
 - Manual card and bank records remain pending/manual evidence until their configured reconciliation
   source verifies them.
 - Live provider certification, credentials and printer hardware remain deployment dependencies.
-

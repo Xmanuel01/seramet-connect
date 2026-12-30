@@ -80,6 +80,7 @@ successful REST responses coexist; do not set the staging release approval
 flag until negative client tests and independent evidence are recorded.
 
 Current Supabase documentation:
+
 - https://supabase.com/docs/guides/api/securing-your-api
 - https://supabase.com/docs/guides/database/postgres/row-level-security
 - https://supabase.com/changelog/45329-breaking-change-tables-not-exposed-to-data-and-graphql-api-automatically

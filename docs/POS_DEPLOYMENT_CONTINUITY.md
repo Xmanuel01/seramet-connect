@@ -27,6 +27,7 @@ headers. Reference: https://developers.cloudflare.com/workers/versions-and-deplo
    asset sizes; it excludes source maps and never uploads or accesses the network.
    If it fails, discard the candidate output and investigate; never deploy a partially
    modified directory. Its internal budget is not proof of all Cloudflare platform limits.
+
 4. Verify the candidate's full static asset inventory, cache headers, API compatibility,
    and security of retained code. Keep only a bounded set of original, approved release
    assets; never chain merged directories indefinitely or retain revoked vulnerable assets.

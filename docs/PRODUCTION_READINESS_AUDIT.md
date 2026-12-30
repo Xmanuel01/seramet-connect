@@ -39,25 +39,25 @@ This audit does not treat an interface, fixture, local emulator or checklist as 
 
 ## Remaining launch blockers
 
-| Severity | Blocker | Evidence needed to close |
-| --- | --- | --- |
-| P0 deployment | Production PostgreSQL is not connected or migrated | Supabase migration URL, applied version 16, verified counts/invariants |
-| P0 deployment | Cloudflare production resources are not bound | Hyperdrive ID, Queue/DLQ, R2, scanner service, Worker/domain and readiness result |
-| P0 recovery | Backup is not configured and restore is not rehearsed | Approved retention/RPO/RTO, verified backup record and isolated restore report |
-| P1 staging | No production-like staging deployment exists | Staging URL, deployment record, clean-registration E2E and browser/security results |
-| P1 providers | Live providers are not certified | Enabled provider credentials, official scopes, callback/reconciliation acceptance |
-| P1 hardware | Physical KDS/printing/device agent is not accepted | Registered device, trust/revoke, print/KDS/failure-recovery sign-off |
-| P1 operations | External telemetry/WAF/alerts are not configured | Cloudflare rules, log/error sink, alert destinations and escalation drill |
+| Severity      | Blocker                                               | Evidence needed to close                                                            |
+| ------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| P0 deployment | Production PostgreSQL is not connected or migrated    | Supabase migration URL, applied version 16, verified counts/invariants              |
+| P0 deployment | Cloudflare production resources are not bound         | Hyperdrive ID, Queue/DLQ, R2, scanner service, Worker/domain and readiness result   |
+| P0 recovery   | Backup is not configured and restore is not rehearsed | Approved retention/RPO/RTO, verified backup record and isolated restore report      |
+| P1 staging    | No production-like staging deployment exists          | Staging URL, deployment record, clean-registration E2E and browser/security results |
+| P1 providers  | Live providers are not certified                      | Enabled provider credentials, official scopes, callback/reconciliation acceptance   |
+| P1 hardware   | Physical KDS/printing/device agent is not accepted    | Registered device, trust/revoke, print/KDS/failure-recovery sign-off                |
+| P1 operations | External telemetry/WAF/alerts are not configured      | Cloudflare rules, log/error sink, alert destinations and escalation drill           |
 
 ## Storage authority
 
-| Data | Authority | Browser allowance |
-| --- | --- | --- |
-| Orders, payments, journals, stock, audit, jobs, objects | PostgreSQL/R2 | Read cache only |
-| Offline POS commands | PostgreSQL after acknowledgement | Bounded pending command queue |
-| Guest cart/tracking convenience | Server on submit | Expiring minimized UX state |
-| Theme and selected branch | Server revalidates access | Preference only |
-| Development SQLite/snapshot | Development only | Never production |
+| Data                                                    | Authority                        | Browser allowance             |
+| ------------------------------------------------------- | -------------------------------- | ----------------------------- |
+| Orders, payments, journals, stock, audit, jobs, objects | PostgreSQL/R2                    | Read cache only               |
+| Offline POS commands                                    | PostgreSQL after acknowledgement | Bounded pending command queue |
+| Guest cart/tracking convenience                         | Server on submit                 | Expiring minimized UX state   |
+| Theme and selected branch                               | Server revalidates access        | Preference only               |
+| Development SQLite/snapshot                             | Development only                 | Never production              |
 
 ## Validation snapshot
 

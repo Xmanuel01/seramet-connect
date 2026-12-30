@@ -40,4 +40,3 @@ Only an empty candidate may be closed through `POST /api/seramet/setup/branches/
 ## Rollback
 
 Migration 20 is forward-only. Do not drop credential or ownership tables in place. If deployment verification fails, restore the pre-migration database backup and the prior application release together. Device activation performed after migration must be repeated because restored data will not know the issued credentials.
-

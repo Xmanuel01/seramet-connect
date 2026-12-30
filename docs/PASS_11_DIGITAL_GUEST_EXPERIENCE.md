@@ -124,4 +124,3 @@ No P0 or P1 Pass 11 issue remains after the implementation review. Production de
 - The manifest is a PWA foundation, not a claim of offline guest submission.
 - Notification and live digital-payment certification are provider/deployment responsibilities.
 - Seat utilization excludes sessions that have no factual party-size link; the evidence package discloses that limitation.
-

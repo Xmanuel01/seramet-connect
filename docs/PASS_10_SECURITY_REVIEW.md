@@ -30,14 +30,14 @@ This review supplements `PASS_10_THREAT_MODEL.md` and does not claim external pr
 
 ## Residual Risks
 
-| Severity | Risk | Required control |
-|---|---|---|
-| P2 | Incorrect imported consent provenance could permit unwanted marketing | Require reviewed provenance; imports cannot grant consent by default |
-| P2 | Staff with contact permission can access operational PII | Apply least privilege, audit access and retention policy |
-| P2 | Gift-card token theft can transfer spend authority | Protect delivery channel, expose full token once and support block workflow |
-| P2 | A future live provider adapter may implement weak webhook verification | Provider-specific review and certification before activation |
-| P3 | Correlated campaign conversion may be read as causal by an operator | Preserve attribution label and non-causal explanation in reporting |
-| P3 | Shared-screen receipts may expose membership details | Configure receipt display and train operators |
+| Severity | Risk                                                                   | Required control                                                            |
+| -------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| P2       | Incorrect imported consent provenance could permit unwanted marketing  | Require reviewed provenance; imports cannot grant consent by default        |
+| P2       | Staff with contact permission can access operational PII               | Apply least privilege, audit access and retention policy                    |
+| P2       | Gift-card token theft can transfer spend authority                     | Protect delivery channel, expose full token once and support block workflow |
+| P2       | A future live provider adapter may implement weak webhook verification | Provider-specific review and certification before activation                |
+| P3       | Correlated campaign conversion may be read as causal by an operator    | Preserve attribution label and non-causal explanation in reporting          |
+| P3       | Shared-screen receipts may expose membership details                   | Configure receipt display and train operators                               |
 
 ## Data Protection
 
@@ -54,4 +54,3 @@ Consent, privacy, loyalty, gift-card, voucher-redemption, campaign-event and fee
 ## External Certification Required
 
 No commercial communication provider is configured or certified in this repository. Before activation, validate its official API, authentication, secret rotation, webhook verification, retry/idempotency behavior, regional data processing and delivery-status semantics. Do not label a queued request as delivered without provider evidence.
-

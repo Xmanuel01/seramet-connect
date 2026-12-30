@@ -2,17 +2,17 @@
 
 ## Sources of truth
 
-| Data | Production authority | Browser use |
-| --- | --- | --- |
-| Orders, invoices, receipts | Server database | Replaceable read cache and pending offline command |
-| Payments, allocations, refunds | Server database | Display cache only; no offline digital confirmation |
-| Journals, settlements, reconciliation | Server database | Display cache only |
-| Inventory and receiving | Server database append-only movements | Draft count/command cache only |
-| Cash drawer and EOD | Server database | Pending permitted cash command only |
-| Provider events and outbox | Server database plus durable queue | None |
-| Audit | Append-only server table | Read-only display |
-| Configuration | Server normalized tables | In-memory copy; local persistence disabled in authoritative mode |
-| UI theme, branch-view preference, print bridge endpoint | Device localStorage | Authoritative only for that device preference |
+| Data                                                    | Production authority                  | Browser use                                                      |
+| ------------------------------------------------------- | ------------------------------------- | ---------------------------------------------------------------- |
+| Orders, invoices, receipts                              | Server database                       | Replaceable read cache and pending offline command               |
+| Payments, allocations, refunds                          | Server database                       | Display cache only; no offline digital confirmation              |
+| Journals, settlements, reconciliation                   | Server database                       | Display cache only                                               |
+| Inventory and receiving                                 | Server database append-only movements | Draft count/command cache only                                   |
+| Cash drawer and EOD                                     | Server database                       | Pending permitted cash command only                              |
+| Provider events and outbox                              | Server database plus durable queue    | None                                                             |
+| Audit                                                   | Append-only server table              | Read-only display                                                |
+| Configuration                                           | Server normalized tables              | In-memory copy; local persistence disabled in authoritative mode |
+| UI theme, branch-view preference, print bridge endpoint | Device localStorage                   | Authoritative only for that device preference                    |
 
 ## Repository boundary
 

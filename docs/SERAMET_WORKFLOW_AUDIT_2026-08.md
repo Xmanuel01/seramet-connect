@@ -39,6 +39,7 @@ other than adding the new links to `src/components/app/nav.ts`.
 ## 3. GAP DECISION REQUIRED
 
 ### GAP-001 — Rider assignment strategy default
+
 **Module:** Delivery.
 **Current Seramet behavior:** No dispatch strategy is stored; assignment is manual.
 **Expected workflow from specification:** Configurable strategy per branch (manual, round-robin,
@@ -48,6 +49,7 @@ first available, least active, first to accept).
 **Decision needed:** Which strategy is the default per branch, and who may change it?
 
 ### GAP-002 — Marketplace orders and own riders
+
 **Module:** Delivery.
 **Current Seramet behavior:** Marketplace channels are recorded as delivery tasks with a
 platform courier.
@@ -57,6 +59,7 @@ platform courier.
 **Decision needed:** Allowed, blocked, or manager-approved exception?
 
 ### GAP-003 — Leave approval levels
+
 **Module:** HR.
 **Current Seramet behavior:** Single approval state on each request.
 **Expected workflow:** Manager approval, then HR approval "if required".
@@ -65,6 +68,7 @@ platform courier.
 **Decision needed:** Which leave types or day thresholds trigger the second approval?
 
 ### GAP-004 — Accounting posting depth
+
 **Module:** Finance.
 **Current Seramet behavior:** Financial statements are produced from the transaction engine;
 `/general-ledger` now presents the account structure and journal shape.
@@ -75,6 +79,7 @@ depreciation, credit/debit notes and statements.
 **Decision needed:** Should Seramet own the ledger, or export to an external accounting system?
 
 ### GAP-005 — Fiscal / tax receipt compliance
+
 **Module:** Sell.
 **Current Seramet behavior:** Receipts and A4 invoices print business identity and totals.
 **Expected workflow:** Local fiscal rules where applicable.
@@ -83,6 +88,7 @@ depreciation, credit/debit notes and statements.
 **Decision needed:** Which tax regime and device/API must Seramet integrate with?
 
 ### GAP-006 — Notification retry policy
+
 **Module:** Notifications.
 **Current Seramet behavior:** Retry count and failure reason are logged; retry is manual.
 **Expected workflow:** Log created / sent / delivered / failed with retries.
@@ -91,6 +97,7 @@ depreciation, credit/debit notes and statements.
 **Decision needed:** Retry count, interval and who is alerted after final failure?
 
 ### GAP-007 — Persistence
+
 **Module:** Platform.
 **Current Seramet behavior:** Operational state is held client-side.
 **Expected workflow:** Permanent, auditable records that never disappear.

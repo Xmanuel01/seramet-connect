@@ -6,6 +6,7 @@ Never describe the documented plan as live protection or claim 302
 RLS findings cleared before an independent live check.
 
 ## Why this cannot be deployed blindly
+
 On 28 September 2026 the Supabase edge logs showed 28 successful REST
 Data API GETs in the past 24 hours, including users, roles, permission and
 branch endpoints. The requests carried API keys, but the recorded JWT role was
@@ -16,7 +17,7 @@ grants. **Do not infer the API is unused and turn it off blindly.**
 
 The source POS business backend uses direct PostgreSQL/Hyperdrive. The SQL
 in ops/sql/staging-public-schema-lockdown.sql revokes existing public client
-table/schema grants, opts the *executing migration role* out of future
+table/schema grants, opts the _executing migration role_ out of future
 implicit grants and turns on RLS for all currently unprotected public base
 tables; it creates no permissive policies. The other 148 mutable search-path
 findings and possibly callable SECURITY DEFINER functions remain separate
@@ -37,7 +38,7 @@ work and must be audited individually.
    CI schema). It is gated by a transaction-scoped PostgreSQL setting
    named seramet.staging_schema_lockdown_approved set to the exact value
    APPROVED_AFTER_ISOLATED_RESTORE. Ensure the runner independently
-   verifies the *staging project ref* vnymbavsbxorwxpebkot from its
+   verifies the _staging project ref_ vnymbavsbxorwxpebkot from its
    connection URL; the database's own name may simply be postgres.
    Never log database credentials or any table rows.
 4. Explicitly test previously legitimate REST clients. Any client that

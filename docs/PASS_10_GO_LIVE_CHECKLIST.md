@@ -67,4 +67,3 @@ Use this checklist per tenant and environment. A checked software control does n
 - [ ] Security review has no open P0/P1 finding.
 - [ ] Hardcode and secret scans are clean for production core.
 - [ ] Known limitations are accepted by the pilot owner.
-
