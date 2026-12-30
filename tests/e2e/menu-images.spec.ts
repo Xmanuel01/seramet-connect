@@ -214,7 +214,9 @@ test("manager retrieves real keyless photographs, approves them and sees them on
   await expect(page.getByRole("button", { name: /Generate Images/ })).toBeEnabled();
   await expect(page.getByText("Openverse does not endorse or certify Seramet.")).toBeVisible();
   await page.getByRole("button", { name: /Generate Images/ }).click();
-  await expect(page.getByText("REVIEW", { exact: true })).toHaveCount(2, { timeout: 90_000 });
+  await expect(page.getByText("Photo to approve", { exact: true })).toHaveCount(2, {
+    timeout: 90_000,
+  });
   const providerCheck = await page.evaluate(async () => {
     const response = await fetch("/api/seramet/menu-images");
     return response.json();
@@ -255,12 +257,12 @@ test("manager retrieves real keyless photographs, approves them and sees them on
   expect(approved.ok(), await approved.text()).toBe(true);
   await expect(dialog.getByRole("link", { name: "Openverse", exact: true }).first()).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.locator("article").getByText("APPROVED", { exact: true })).toBeVisible({
+  await expect(page.locator("article").getByText("Photo approved", { exact: true })).toBeVisible({
     timeout: 60_000,
   });
   const remaining = page
     .locator("article")
-    .filter({ has: page.getByText("REVIEW", { exact: true }) });
+    .filter({ has: page.getByText("Photo to approve", { exact: true }) });
   await remaining.getByRole("checkbox").check();
   const bulkResponse = page.waitForResponse(
     (response) =>
@@ -269,7 +271,7 @@ test("manager retrieves real keyless photographs, approves them and sees them on
   await page.getByRole("button", { name: "Approve selected photos" }).click();
   const bulkApproved = await bulkResponse;
   expect(bulkApproved.ok(), await bulkApproved.text()).toBe(true);
-  await expect(page.locator("article").getByText("APPROVED", { exact: true })).toHaveCount(2);
+  await expect(page.locator("article").getByText("Photo approved", { exact: true })).toHaveCount(2);
   const photo = page.locator('article img[alt="Ugali"]').first();
   await expect(photo).toBeVisible();
   await expect

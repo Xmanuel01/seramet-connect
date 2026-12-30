@@ -145,7 +145,10 @@ export function AttendanceWorkday({
         </span>
       </div>
       <div className="max-w-full overflow-x-auto border-y border-border">
-        <ResponsiveTable className="w-full min-w-[780px] text-sm">
+        <ResponsiveTable
+          className="w-full min-w-[780px] text-sm"
+          phoneRow={{ end: 6, under: [1, 2, 3] }}
+        >
           <thead>
             <tr>
               <TH>Employee</TH>
@@ -169,9 +172,15 @@ export function AttendanceWorkday({
                     </div>
                   )}
                 </TD>
-                <TD>{attendanceTime(current?.clockInAt ?? null, timezone)}</TD>
-                <TD>{attendanceTime(current?.clockOutAt ?? null, timezone)}</TD>
-                <TD>{current ? attendanceDuration(hours.workedMinutes) : "--"}</TD>
+                <TD {...(current ? {} : { "data-phone-empty": "" })}>
+                  {attendanceTime(current?.clockInAt ?? null, timezone)}
+                </TD>
+                <TD {...(current?.clockOutAt ? {} : { "data-phone-empty": "" })}>
+                  {attendanceTime(current?.clockOutAt ?? null, timezone)}
+                </TD>
+                <TD {...(current ? {} : { "data-phone-empty": "" })}>
+                  {current ? attendanceDuration(hours.workedMinutes) : "--"}
+                </TD>
                 <TD>
                   {current && !hours.unassessedDays
                     ? attendanceDuration(hours.overtimeMinutes)

@@ -1,8 +1,11 @@
+import { ChevronDown } from "lucide-react";
 import {
   Children,
   Fragment,
   cloneElement,
   isValidElement,
+  useState,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
   type TableHTMLAttributes,
@@ -12,6 +15,33 @@ import { cn } from "@/lib/utils";
 
 type Element = ReactElement<Record<string, unknown>>;
 type TableMode = "auto" | "matrix";
+
+/**
+ * How each row folds into one short line on a phone, by column number. Columns not named here
+ * wait behind a tap on the row. Wider screens show the ordinary table.
+ */
+export type PhoneRow = {
+  /** The name the row goes by. Default: the first column. */
+  title?: number;
+  /** A small picture before the name. */
+  lead?: number;
+  /** The one value worth seeing on the right. */
+  end?: number;
+  /** Short facts under the name. */
+  under?: readonly number[];
+  /** Facts under the name that make sense without their heading. */
+  plain?: readonly number[];
+};
+type PhoneRows = PhoneRow & { open: ReadonlySet<string>; toggle: (key: string) => void };
+
+const controls = "a,button,input,select,textarea,label,[role=menuitem]";
+
+function phonePart(phone: PhoneRow, index: number) {
+  if (index === (phone.title ?? 0)) return "title";
+  if (index === phone.lead) return "lead";
+  if (index === phone.end) return "end";
+  return phone.under?.includes(index) ? "under" : "rest";
+}
 
 function elements(nodes: ReactNode): Element[] | null {
   const result: Element[] = [];
@@ -60,7 +90,7 @@ function isCell(element: Element) {
 }
 
 /** Convert only unambiguous record tables. Complex tables keep their original structure and scroll. */
-function mobileRecordSections(children: ReactNode): ReactNode | null {
+function mobileRecordSections(children: ReactNode, phone?: PhoneRows): ReactNode | null {
   const sections = elements(children);
   if (
     !sections ||
@@ -129,18 +159,59 @@ function mobileRecordSections(children: ReactNode): ReactNode | null {
       } else {
         if (cells.length !== labels.length || cells.some((cell) => span(cell, "colSpan") !== 1))
           return null;
+        const key = String(row.key);
+        const folds = phone && cells.some((_, index) => phonePart(phone, index) === "rest");
+        const open = Boolean(folds && phone.open.has(key));
+        const rowClick = row.props.onClick as ((event: MouseEvent) => void) | undefined;
         newRows.push(
           cloneElement(
             row,
-            { role: "row" },
+            {
+              role: "row",
+              ...(phone ? { "data-phone-row": open ? "open" : folds ? "closed" : "short" } : {}),
+              ...(folds
+                ? {
+                    onClick: (event: MouseEvent) => {
+                      if (!window.matchMedia("(max-width: 767px)").matches) {
+                        rowClick?.(event);
+                        return;
+                      }
+                      // A dialog or menu opened from the row also reports its clicks here.
+                      const target = event.target as HTMLElement;
+                      if (event.currentTarget.contains(target) && !target.closest(controls))
+                        phone.toggle(key);
+                    },
+                  }
+                : {}),
+            },
             cells.map((cell, index) =>
               cloneElement(
                 cell,
                 {
                   role: cell.type === "th" || cell.type === TH ? "rowheader" : "cell",
                   "data-mobile-label": labels[index] || "Actions",
+                  ...(phone
+                    ? {
+                        "data-phone-part": phonePart(phone, index),
+                        ...(phone.plain?.includes(index) ? { "data-phone-plain": "" } : {}),
+                      }
+                    : {}),
                 },
                 <div className="seramet-record-value">{childrenOf(cell)}</div>,
+                folds && phonePart(phone, index) === "title" ? (
+                  <button
+                    type="button"
+                    className="seramet-row-toggle"
+                    aria-expanded={open}
+                    aria-label={open ? "Show less" : "Show more"}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      phone.toggle(key);
+                    }}
+                  >
+                    <ChevronDown className="h-4 w-4" aria-hidden />
+                  </button>
+                ) : null,
               ),
             ),
           ),
@@ -156,9 +227,20 @@ export function ResponsiveTable({
   children,
   className,
   mobileMode = "auto",
+  phoneRow,
   ...props
-}: TableHTMLAttributes<HTMLTableElement> & { mobileMode?: TableMode }) {
-  const records = mobileMode === "auto" ? mobileRecordSections(children) : null;
+}: TableHTMLAttributes<HTMLTableElement> & { mobileMode?: TableMode; phoneRow?: PhoneRow }) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (key: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  const records =
+    mobileMode === "auto"
+      ? mobileRecordSections(children, phoneRow && { ...phoneRow, open, toggle })
+      : null;
   // Keep one table and one set of controls mounted, even when a complex row requires the
   // scrollable fallback. At desktop widths the neutral wrapper does not affect the layout.
   return (

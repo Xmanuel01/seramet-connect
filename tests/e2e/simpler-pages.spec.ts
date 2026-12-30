@@ -268,3 +268,191 @@ test("Orders, Delivery, Marketplace, Printers and Users and access work on a pho
     await shot("marketplace-phone-open");
   });
 });
+
+// Owner request, 30 Dec 2026: one short line per person or item, and a tap for the rest.
+test("Employees, Payroll, Team Timecards, Imports and Image Manager are short on a phone", async ({
+  page,
+  request,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const headers = {
+    authorization: `Bearer ${fixture.managerAccessToken}`,
+    "x-seramet-tenant-id": fixture.tenantId,
+    "x-seramet-user-id": fixture.userId,
+    "x-seramet-branch-id": fixture.firstBranchId,
+  };
+  await page.route("**/api/seramet/**", (route) =>
+    route.continue({ headers: { ...route.request().headers(), ...headers } }),
+  );
+  const people = ["Amina Wanjiru", "Brian Otieno", "Catherine Njeri Kamau-Mwangi"].map(
+    (name, index) => ({ id: `person-${index}`, name }),
+  );
+  await page.route("**/api/seramet/attendance/payroll?*", (route) =>
+    route.fulfill({
+      json: {
+        employees: people.map((person, index) => ({
+          ...person,
+          employeeCode: `EMP-00${index + 1}`,
+          jobTitle: "Cashier",
+          daysWorked: 22,
+          workedMinutes: 10_560,
+          lateMinutes: index * 15,
+          openShifts: 0,
+          left: false,
+        })),
+      },
+    }),
+  );
+  const { ...attendance } = (await (
+    await request.get(`/api/seramet/attendance?branchId=${fixture.firstBranchId}`, { headers })
+  ).json()) as { businessDate: string; serverNow: string };
+  const session = {
+    id: "session-1",
+    employeeId: people[0]!.id,
+    employeeName: people[0]!.name,
+    branchId: fixture.firstBranchId,
+    version: 1,
+    businessDate: attendance.businessDate,
+    clockInAt: new Date(Date.parse(attendance.serverNow) - 3 * 3_600_000).toISOString(),
+    clockOutAt: attendance.serverNow,
+    workedMinutes: 180,
+    minutesLate: 12,
+    earlyDepartureMinutes: null,
+    clockInSource: "GEOFENCE",
+    clockOutSource: "SUPERVISOR",
+    scheduledMinutes: 480,
+  };
+  await page.route(/\/api\/seramet\/attendance\?/, (route) =>
+    route.fulfill({
+      json: {
+        ...attendance,
+        canManage: true,
+        records: [session],
+        employees: people.map((person) => ({
+          ...person,
+          employee_code: null,
+          scheduled_start: null,
+          scheduled_end: null,
+          rest_day: 0,
+          schedule_version: null,
+        })),
+      },
+    }),
+  );
+  await page.route("**/api/seramet/attendance/records?*", (route) =>
+    route.fulfill({
+      json: { records: [session], hasMore: false, summary: null, serverNow: attendance.serverNow },
+    }),
+  );
+  await page.goto("/login?account=1");
+  await page.evaluate((f) => {
+    sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+    localStorage.setItem("seramet.session.tenant-id", f.tenantId);
+    localStorage.setItem("seramet.session.user-id", f.userId);
+    localStorage.setItem(
+      "seramet.session.branch-scope.v2",
+      JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
+    );
+  }, fixture);
+  const phone = { width: 390, height: 844 };
+  const computer = { width: 1280, height: 900 };
+  const both = async (name: string) => {
+    for (const [size, viewport] of Object.entries({ computer, phone })) {
+      await page.setViewportSize(viewport);
+      await page.screenshot({
+        path: testInfo.outputPath(`${name}-${size}.png`),
+        fullPage: true,
+      });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+    }
+  };
+  /** The row is short, opens with a tap, and closes again. */
+  const opens = async (row: ReturnType<typeof page.locator>, hidden: string) => {
+    expect((await row.boundingBox())!.height).toBeLessThan(100);
+    const more = row.locator(`[data-mobile-label="${hidden}"]`);
+    await expect(more).toBeHidden();
+    await row.locator('[data-phone-part="title"]').click({ position: { x: 5, y: 5 } });
+    await expect(more).toBeVisible();
+    await expect(row.getByRole("button", { name: "Show less" })).toBeVisible();
+  };
+
+  await test.step("Employees: a tap opens the person, and Edit is there", async () => {
+    await page.setViewportSize(phone);
+    await page.goto("/employees");
+    const row = page.getByRole("row").filter({ hasText: "Pilot approver" });
+    await expect(row).toBeVisible();
+    await both("employees");
+    await opens(row, "Branch");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("employees-open.png") });
+    await row.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Edit employee" })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    // On a computer the whole row still opens the form.
+    await page.setViewportSize(computer);
+    await row.getByText("Pilot approver", { exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Edit employee" })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  });
+
+  await test.step("Payroll: net pay shows at once, and pay can be typed after a tap", async () => {
+    await page.setViewportSize(phone);
+    await page.goto("/payroll");
+    const row = page.getByRole("row").filter({ hasText: people[1]!.name });
+    await expect(row).toBeVisible();
+    await both("payroll");
+    await opens(row, "Monthly pay");
+    await page.screenshot({ path: testInfo.outputPath("payroll-open.png") });
+    const pay = row.getByLabel(`Monthly pay for ${people[1]!.name}`);
+    await pay.click();
+    await pay.fill("26000");
+    await expect(pay).toBeVisible();
+    await expect(pay).toHaveValue("26000");
+  });
+
+  await test.step("Team Timecards: times show at once, the correction after a tap", async () => {
+    await page.goto("/schedule");
+    const row = page.getByRole("row").filter({ hasText: people[0]!.name });
+    await expect(row).toBeVisible();
+    await both("workday");
+    await opens(row, "Late");
+    await page.screenshot({ path: testInfo.outputPath("workday-open.png") });
+    await page.getByRole("tab", { name: "Timecards", exact: true }).click();
+    const card = page.getByRole("row").filter({ hasText: people[0]!.name });
+    await expect(card).toContainText("Location verified / Supervisor exception");
+    await both("timecards");
+    await opens(card, "Actions");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await page.getByLabel("Status filter").selectOption("LATE");
+    await page.getByRole("button", { name: "Show timecards", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Filters, 1 in use" })).toBeVisible();
+    await page.getByLabel("Attendance period").selectOption("custom");
+    await expect(page.getByLabel("From business date")).toBeVisible();
+  });
+
+  await test.step("Imports: no internal codes, and the search box is usable", async () => {
+    await page.goto("/menu-import");
+    const row = page.getByRole("row", { name: "Edit Pilot meal", exact: true });
+    await expect(row).toContainText("Main meals");
+    await expect(page.getByText("MAIN_MEALS")).toHaveCount(0);
+    await both("imports");
+    expect((await row.boundingBox())!.height).toBeLessThan(100);
+    const search = page.getByPlaceholder("Search code, SKU, item or category");
+    expect((await search.boundingBox())!.width).toBeGreaterThan(280);
+    await search.fill("E2E-001");
+    await row.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("Image Manager: an item without a photo takes a few lines, not a screen", async () => {
+    await page.goto("/menu-images");
+    const card = page.getByRole("article").filter({ hasText: "Pilot meal" }).first();
+    await expect(card).toContainText("No photo");
+    await both("images");
+    expect((await card.boundingBox())!.height).toBeLessThan(160);
+    await expect(card.getByLabel("Upload photo for Pilot meal")).toBeAttached();
+  });
+});
