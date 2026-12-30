@@ -550,6 +550,39 @@ test("Invoices and Receipts work like Orders on a phone and a computer", async (
   };
   const line = page.getByRole("button", { name: new RegExp(customer) });
 
+  await test.step("Pending, Refunds and Online orders share the layout", async () => {
+    await page.goto("/pending");
+    for (const [size, viewport] of Object.entries({ phone, computer })) {
+      await page.setViewportSize(viewport);
+      if (size === "phone") await line.click();
+      else await page.getByRole("row").filter({ hasText: customer }).getByText(customer).click();
+      const chosen =
+        size === "phone"
+          ? page.getByRole("dialog", { name: customer })
+          : page.getByRole("complementary", { name: "Selected invoice" });
+      await expect(chosen).toContainText("Still to collect");
+      await expect(chosen.getByRole("button", { name: "Settle", exact: true })).toBeVisible();
+      await shot(`pending-${size}`);
+      if (size === "phone") await page.keyboard.press("Escape");
+    }
+    // Opens on every date, and says so when narrowed to one.
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await page.getByRole("button", { name: "Today", exact: true }).click();
+    await page.getByRole("button", { name: "Show pending invoices", exact: true }).click();
+    await page.getByRole("button", { name: "Show all dates", exact: true }).click();
+    for (const [path, search] of [
+      ["refunds", "Search refunds"],
+      ["online-orders", "Search orders"],
+    ] as const) {
+      await page.goto(`/${path}`);
+      await expect(page.getByRole("searchbox", { name: search, exact: true })).toBeVisible();
+      for (const [size, viewport] of Object.entries({ phone, computer })) {
+        await page.setViewportSize(viewport);
+        await shot(`${path}-${size}`);
+      }
+    }
+  });
+
   await test.step("Invoices: found, opened and settled from a phone", async () => {
     await page.setViewportSize(phone);
     await page.goto("/invoices");

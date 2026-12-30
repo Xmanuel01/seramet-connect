@@ -19,7 +19,7 @@ function RefundsPage() {
         />
       ) : (
         <p role="alert" className="p-4 text-sm text-muted-foreground">
-          You do not have permission to access refunds.
+          Your role can't open refunds. Ask the account owner for access.
         </p>
       )}
     </AppShell>

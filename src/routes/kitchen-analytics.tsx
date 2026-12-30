@@ -184,12 +184,12 @@ function KitchenAnalyticsWorkspace() {
               <PanelHead title="By station" />
               <ResponsiveTable
                 className="w-full min-w-[560px]"
-                phoneRow={{ end: 2, under: [1, 3] }}
+                phoneRow={{ end: 1, under: [2, 3] }}
               >
                 <thead>
                   <tr>
                     <TH>Station</TH>
-                    <TH className="text-right">Finished</TH>
+                    <TH className="text-right">Orders</TH>
                     <TH className="text-right">Late</TH>
                     <TH className="text-right">Cooking time</TH>
                     <TH className="text-right">Wait for pickup</TH>
@@ -208,9 +208,11 @@ function KitchenAnalyticsWorkspace() {
                         )}
                       </TD>
                       <TD className="num text-right">
-                        {station.completedCount} of {station.ticketCount}
+                        {station.completedCount} of {station.ticketCount} done
                       </TD>
-                      <TD className={`num text-right ${station.lateCount ? "text-warning" : ""}`}>
+                      <TD
+                        className={`num whitespace-nowrap text-right ${station.lateCount ? "text-warning" : ""}`}
+                      >
                         {late(station.lateCount, station.lateBps)}
                       </TD>
                       <TD className="num text-right">{duration(station.averagePrepMs)}</TD>
@@ -237,12 +239,12 @@ function KitchenAnalyticsWorkspace() {
               <PanelHead title="By day" />
               <ResponsiveTable
                 className="w-full min-w-[360px]"
-                phoneRow={{ end: 2, under: [1, 3] }}
+                phoneRow={{ end: 1, under: [2, 3] }}
               >
                 <thead>
                   <tr>
                     <TH>Day</TH>
-                    <TH className="text-right">Finished</TH>
+                    <TH className="text-right">Orders</TH>
                     <TH className="text-right">Late</TH>
                     <TH className="text-right">Cooking time</TH>
                   </tr>
@@ -254,9 +256,11 @@ function KitchenAnalyticsWorkspace() {
                         {formatFilterDate(day.businessDate, overview.periodEnd)}
                       </TD>
                       <TD className="num text-right">
-                        {day.completedCount} of {day.ticketCount}
+                        {day.completedCount} of {day.ticketCount} done
                       </TD>
-                      <TD className={`num text-right ${day.lateCount ? "text-warning" : ""}`}>
+                      <TD
+                        className={`num whitespace-nowrap text-right ${day.lateCount ? "text-warning" : ""}`}
+                      >
                         {late(day.lateCount, day.lateBps)}
                       </TD>
                       <TD className="num text-right">{duration(day.averagePrepMs)}</TD>

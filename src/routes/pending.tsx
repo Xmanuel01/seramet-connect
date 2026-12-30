@@ -8,8 +8,10 @@ import { useBusinessToday } from "@/hooks/use-business-today";
 import { mergeDocuments, RECENT_DOCUMENT_DAYS, useDocumentList } from "@/lib/use-document-list";
 import { appOrderBalance } from "@/payments/app-order-balance";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Chips, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable, SearchInput } from "@/components/app/Tabs";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordDayFilter, RecordFacts, RecordLines, RecordList } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
+import { invoiceDisplayName } from "@/lib/invoice-split";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +34,14 @@ import {
 import { getSerametAccessToken } from "@/lib/access-token";
 import { recordBusinessDate } from "@/lib/pos-workflow";
 
+const pendingViews = [
+  { key: "Pending", label: "Pending" },
+  { key: "Unpaid", label: "Unpaid" },
+  { key: "Paid", label: "Paid" },
+  { key: "All", label: "All" },
+] as const;
+type PendingView = (typeof pendingViews)[number]["key"];
+
 export const Route = createFileRoute("/pending")({
   head: () => ({
     meta: [
@@ -47,9 +57,7 @@ export const Route = createFileRoute("/pending")({
 
 function PendingInvoices() {
   const [periodDate, setPeriodDate] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"Pending" | "Unpaid" | "Paid" | "All">(
-    "Pending",
-  );
+  const [statusFilter, setStatusFilter] = useState<PendingView>("Pending");
   const [settleInvoice, setSettleInvoice] = useState<BillingRecord | null>(null);
   const [settlementMethod, setSettlementMethod] = useState("");
   const [settlementReference, setSettlementReference] = useState("");
@@ -58,16 +66,14 @@ function PendingInvoices() {
   const [receiptPrompt, setReceiptPrompt] = useState<BillingRecord | null>(null);
   const [warning, setWarning] = useState("");
   const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState("");
   const [settling, setSettling] = useState(false);
   const inFlight = useRef(false);
   const {
     activeTenantId,
-    branch,
     branchId,
-    branchLabel,
     branchRecords,
     currentUser,
-    isAllBranches,
     matchesBranch,
     hasPermission,
     timeZone,
@@ -82,6 +88,7 @@ function PendingInvoices() {
     setSettleInvoice(null);
     setReceiptPrompt(null);
     setWarning("");
+    setOpenId("");
   }, [scope]);
   const businessToday = useBusinessToday(
     branchRecords.find((branch) => branch.id === branchId)?.metadata["businessDayCutoffMinutes"],
@@ -122,7 +129,7 @@ function PendingInvoices() {
   const needle = search.trim().toLowerCase();
   const visibleRows = needle
     ? rows.filter((bill) =>
-        [bill.id, bill.customer, ...bill.orderIds].some((field) =>
+        [bill.id, invoiceDisplayName(bill.id), bill.customer, ...bill.orderIds].some((field) =>
           field.toLowerCase().includes(needle),
         ),
       )
@@ -132,8 +139,7 @@ function PendingInvoices() {
     rows
       .filter((bill) => bill.paid < bill.total)
       .map(billBusinessDate)
-      .sort()[0] ?? "None";
-  const paidCount = rows.filter((bill) => bill.paymentStatus === "PAID").length;
+      .sort()[0] ?? "";
 
   const settlementLabel = (invoice: BillingRecord) => {
     if (invoice.status === "PENDING") return "Pending";
@@ -186,24 +192,22 @@ function PendingInvoices() {
     }
     const result = printCustomerDocument(document, "RECEIPT");
     if (result.jobs.length === 0) {
-      setWarning(result.skipped[0] ?? "Printing is not configured for this branch.");
+      setWarning(result.skipped[0] ?? "No printer is set up for this branch.");
     }
   };
 
   const openSettle = (invoice: BillingRecord) => {
     if (!canCollect || inFlight.current) return;
     if (invoice.branchId && invoice.branchId !== branchId) {
-      setWarning("Switch to the invoice’s original branch before collecting payment.");
+      setWarning("This invoice is from another branch. Switch to that branch to take the payment.");
       return;
     }
     if (invoice.paymentStatus === "PROVIDER_RECEIVABLE" || appOrderBalance(state, invoice.id)) {
-      setWarning(
-        "Use Invoices to collect customer payments or reconcile marketplace payouts in Finance.",
-      );
+      setWarning("This is a delivery-app order. Take its cash on the Invoices page.");
       return;
     }
     if (!state.bills.some((bill) => bill.id === invoice.id)) {
-      setWarning("Invoice details are still loading. Refresh before collecting payment.");
+      setWarning("This invoice is still loading on this till. Try again in a moment.");
       return;
     }
     if (invoice.paymentStatus === "PAID") {
@@ -223,10 +227,10 @@ function PendingInvoices() {
 
   const confirmedInvoice = (result: Awaited<ReturnType<typeof mutate>>, invoice: BillingRecord) => {
     if (scopeRef.current !== scope)
-      throw new Error("Branch changed. Verify payment in the original branch.");
+      throw new Error("You changed branch. Check the payment on the invoice's own branch.");
     const saved = result?.state?.bills.find((bill) => bill.id === invoice.id);
     if (!saved || (result && "offline" in result && result.offline))
-      throw new Error("Payment not confirmed. Verify the invoice before retrying.");
+      throw new Error("Payment not confirmed. Check the invoice before trying again.");
     return saved;
   };
   const performSettlement = async () => {
@@ -254,7 +258,7 @@ function PendingInvoices() {
       : undefined;
     if (disposition === "PROVIDER_INITIATION_REQUIRED" && selectedSettlementMethod) {
       if (selectedSettlementMethod.requiresCustomer && !settlementCustomerPhone.trim()) {
-        setWarning("Enter the customer phone before initiating this payment.");
+        setWarning("Enter the customer's phone number first.");
         return;
       }
       const operation =
@@ -316,7 +320,7 @@ function PendingInvoices() {
     } catch {
       if (scopeRef.current !== scope) return;
       setSettleInvoice(null);
-      setWarning("Payment not confirmed. Verify the invoice before retrying.");
+      setWarning("Payment not confirmed. Check the invoice before trying again.");
       return;
     }
     if (disposition === "CONFIRMED") {
@@ -342,126 +346,151 @@ function PendingInvoices() {
     } catch {
       if (scopeRef.current !== scope) return;
       setSettleInvoice(null);
-      setWarning("Payment not confirmed. Verify the invoice before retrying.");
+      setWarning("Payment not confirmed. Check the invoice before trying again.");
     } finally {
       inFlight.current = false;
       setSettling(false);
     }
   };
 
+  const dayOf = (bill: BillingRecord) => formatFilterDate(billBusinessDate(bill), businessToday);
+  const statusOf = (bill: BillingRecord) => (
+    <Status>{bill.paymentStatus === "PAID" ? "Paid" : bill.status}</Status>
+  );
+  const settleButton = (bill: BillingRecord, variant: "default" | "primary" = "default") =>
+    bill.paymentStatus === "PAID" ? null : (
+      <Btn variant={variant} disabled={!canCollect || settling} onClick={() => openSettle(bill)}>
+        Settle
+      </Btn>
+    );
+
   return (
-    <AppShell
-      title="Pending"
-      subtitle={branchLabel}
-      actions={<Btn onClick={exportRows}>Export</Btn>}
-    >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Pending invoices" value={rows.length} />
-        <Metric label="Pending value" value={value} money invert />
-        <Metric label="Paid in view" value={paidCount} />
-        <Metric label="Branch scope" value={isAllBranches ? "All" : branch} />
-      </div>
-      {server.error && (
-        <div className="mt-4 rounded-md border border-warning/30 bg-warning-soft p-3 text-sm text-warning">
-          {server.error} Showing available local records.{" "}
-          <button type="button" onClick={server.refresh} className="underline">
-            Retry
-          </button>
-        </div>
-      )}
-      {(server.hasMore || !periodDate) && (
-        <p className="mt-3 text-xs text-muted-foreground">
-          {server.hasMore
-            ? periodDate
-              ? "This date exceeds the document retrieval limit. Totals may be incomplete."
-              : "These are the newest records only. Pick a date to see the rest."
-            : `All dates shows the last ${RECENT_DOCUMENT_DAYS} days of invoices. Pick a date to see older ones.`}
-        </p>
-      )}
-      <Panel className="mt-4">
-        <PanelHead
-          title="Pending settlements"
-          right={
-            <SearchInput
-              placeholder="Search pending invoice..."
-              value={search}
-              onChange={setSearch}
-            />
+    <AppShell title="Pending">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "Invoices", value: rows.length },
+            { label: "Still to collect", value: formatMoney(value), warn: value > 0 },
+            {
+              label: "Oldest unpaid",
+              value: oldest ? formatFilterDate(oldest, businessToday) : "None",
+            },
+          ]}
+        />
+        {server.error && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-4 py-3 text-[13px] text-warning">
+            <span>{server.error} Records made on this till are still shown.</span>
+            <button type="button" onClick={server.refresh} className="font-semibold underline">
+              Retry
+            </button>
+          </div>
+        )}
+        <RecordDayFilter
+          label="pending invoices"
+          placeholder="Invoice, order or customer"
+          search={search}
+          onSearch={setSearch}
+          date={periodDate}
+          today={businessToday}
+          opensOnAll
+          onDate={(date) => {
+            setPeriodDate(date ?? "");
+            setOpenId("");
+          }}
+          extra={
+            <Btn onClick={exportRows} disabled={!rows.length}>
+              Export {rows.length} {rows.length === 1 ? "invoice" : "invoices"}
+            </Btn>
           }
         />
-        <div className="px-4 pt-3">
-          <Chips
-            items={[
-              { label: "Scope", value: branchLabel },
-              {
-                label: "Status",
-                value: statusFilter,
-                options: ["Pending", "Unpaid", "Paid", "All"],
-                selectedOption: statusFilter,
-                onOptionChange: (value) => setStatusFilter(value as typeof statusFilter),
-                onClear: () => setStatusFilter("All"),
-              },
-              {
-                label: "Period",
-                value: formatFilterDate(periodDate),
-                dateValue: periodDate,
-                onDateChange: setPeriodDate,
-                onClear: () => setPeriodDate(""),
-              },
-              { label: "Oldest", value: oldest },
-            ]}
-            onClear={() => {
-              // Clear all goes back to today; older days show only when picked.
-              setStatusFilter("All");
-              setPeriodDate(businessToday);
-            }}
-          />
-        </div>
-        <DataTable
-          cols={[
-            "Invoice",
-            "Orders",
-            "Customer",
-            "Issued",
-            { l: "Outstanding", r: true },
-            "Settlement",
-            "Status",
-            "Settle",
+        {(server.hasMore || !periodDate) && (
+          <p className="text-xs text-muted-foreground">
+            {server.hasMore
+              ? periodDate
+                ? "There are too many invoices on this date to show them all, so totals may be incomplete."
+                : "These are the newest invoices only. Pick a date to see the rest."
+              : `This shows the last ${RECENT_DOCUMENT_DAYS} days. Pick a date to see older invoices.`}
+          </p>
+        )}
+        <ViewChips
+          label="Which invoices"
+          views={pendingViews}
+          value={statusFilter}
+          onChange={(next) => {
+            setStatusFilter(next);
+            setOpenId("");
+          }}
+        />
+        <RecordList
+          label="Pending invoices"
+          one="invoice"
+          rows={visibleRows}
+          name={(bill) => invoiceDisplayName(bill.id)}
+          openId={openId}
+          onOpen={setOpenId}
+          columns={[
+            { label: "Customer", cell: (bill) => bill.customer, className: "font-medium" },
+            { label: "Day", cell: dayOf, className: "num text-muted-foreground" },
+            { label: "Status", cell: statusOf },
+            {
+              label: "To collect",
+              cell: (bill) => formatMoney(bill.total - bill.paid),
+              right: true,
+            },
           ]}
-        >
-          {visibleRows.map((row) => (
-            <tr key={row.id} className="hover:bg-secondary/50">
-              <TD className="num font-semibold">{row.id}</TD>
-              <TD className="num text-muted-foreground">{row.orderIds.join(", ")}</TD>
-              <TD>{row.customer}</TD>
-              <TD className="text-muted-foreground">{billBusinessDate(row)}</TD>
-              <TD className="num text-right font-semibold">{formatMoney(row.total - row.paid)}</TD>
-              <TD>
-                <Status>{settlementLabel(row)}</Status>
-              </TD>
-              <TD>
-                <Status>{row.paymentStatus === "PAID" ? "Paid" : row.status}</Status>
-              </TD>
-              <TD>
-                {row.paymentStatus !== "PAID" ? (
-                  <Btn disabled={!canCollect || settling} onClick={() => openSettle(row)}>
-                    Settle
-                  </Btn>
-                ) : (
-                  <Status>Paid</Status>
-                )}
-              </TD>
-            </tr>
-          ))}
-          {visibleRows.length === 0 && (
-            <tr>
-              <TD className="text-muted-foreground" colSpan={8}>
-                No pending invoices match this filter.
-              </TD>
-            </tr>
+          trailing={(bill) => settleButton(bill)}
+          phone={(bill) => ({
+            title: bill.customer || invoiceDisplayName(bill.id),
+            sub: `${invoiceDisplayName(bill.id)} · ${dayOf(bill)}`,
+            amount: formatMoney(bill.total - bill.paid),
+            status: statusOf(bill),
+          })}
+          heading={(bill) => ({
+            title: bill.customer || invoiceDisplayName(bill.id),
+            description: `${invoiceDisplayName(bill.id)} · ${dayOf(bill)}`,
+          })}
+          actions={(bill) =>
+            bill.paymentStatus === "PAID" ? (
+              <Btn variant="primary" onClick={() => printReceipt(bill)}>
+                Print receipt
+              </Btn>
+            ) : (
+              settleButton(bill, "primary")
+            )
+          }
+          details={(bill) => (
+            <div className="space-y-3 text-[13px]">
+              <div className="flex flex-wrap items-center gap-2">
+                {statusOf(bill)}
+                <span className="text-muted-foreground">{settlementLabel(bill)}</span>
+              </div>
+              <RecordLines
+                lines={bill.lines.map((line) => ({
+                  id: line.id,
+                  name: line.name,
+                  quantity: line.quantity,
+                  amount: formatMoney(line.quantity * line.unitPrice),
+                }))}
+                total={formatMoney(bill.total)}
+                extra={[
+                  { label: "Paid so far", value: formatMoney(bill.paid) },
+                  { label: "Still to collect", value: formatMoney(bill.total - bill.paid) },
+                ]}
+              />
+              <RecordFacts
+                facts={[
+                  ["Table", bill.table],
+                  [bill.orderIds.length === 1 ? "Order" : "Orders", bill.orderIds.join(", ")],
+                ]}
+              />
+            </div>
           )}
-        </DataTable>
-      </Panel>
+          emptyText={
+            needle ? "No invoices match this search." : "No pending invoices in this view."
+          }
+          sheetHidden={Boolean(settleInvoice || receiptPrompt)}
+        />
+      </div>
       <Dialog
         open={!!settleInvoice}
         onOpenChange={(open) => !open && !inFlight.current && setSettleInvoice(null)}
@@ -470,7 +499,7 @@ function PendingInvoices() {
           <DialogHeader>
             <DialogTitle>Settle pending invoice</DialogTitle>
             <DialogDescription>
-              {settleInvoice?.id} - {settleInvoice?.customer}
+              {settleInvoice && invoiceDisplayName(settleInvoice.id)} - {settleInvoice?.customer}
             </DialogDescription>
           </DialogHeader>
           {settleInvoice && (
@@ -531,7 +560,7 @@ function PendingInvoices() {
                         )
                       }
                       className="h-10 rounded-md border border-border bg-card px-3 text-[13px] uppercase text-foreground outline-none"
-                      placeholder="Enter provider reference"
+                      placeholder="Enter the reference"
                     />
                   </label>
                 )}
@@ -585,7 +614,7 @@ function PendingInvoices() {
               <CheckCircle2 className="h-5 w-5 text-success" /> Settlement recorded
             </DialogTitle>
             <DialogDescription>
-              {receiptPrompt?.id} has been settled and moved into the paid receipt flow.
+              {receiptPrompt && invoiceDisplayName(receiptPrompt.id)} is paid.
             </DialogDescription>
           </DialogHeader>
           <div className="flex justify-end gap-2">
@@ -606,7 +635,7 @@ function PendingInvoices() {
         <DialogContent className="max-w-[420px] border-border bg-card">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-warning" /> Action needed
+              <AlertTriangle className="h-5 w-5 text-warning" /> Check this first
             </DialogTitle>
             <DialogDescription>{warning}</DialogDescription>
           </DialogHeader>
