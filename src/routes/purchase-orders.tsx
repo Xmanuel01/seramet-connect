@@ -1,13 +1,15 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ClipboardCheck, Download, PackageCheck, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordLines, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatDate, formatNumber, formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
+import { matchesSearch } from "@/lib/matches-search";
 import { majorFromMinor } from "@/payments/money";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import {
@@ -30,6 +32,14 @@ export const Route = createFileRoute("/purchase-orders")({
   component: PurchaseOrders,
 });
 
+const orderViews = [
+  { key: "all", label: "All" },
+  { key: "approve", label: "To approve" },
+  { key: "coming", label: "On the way" },
+  { key: "done", label: "Done" },
+] as const;
+type OrderView = (typeof orderViews)[number]["key"];
+
 function PurchaseOrders() {
   const { branchId, branchLabel, currency } = useAppContext();
   const { persistenceMode, backendStatus } = useTransactionEngine({ records: "open" });
@@ -48,7 +58,23 @@ function PurchaseOrders() {
     if (selectedId && !rows.some((row) => row.id === selectedId)) setSelectedId("");
   }, [rows, selectedId]);
 
-  const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
+  const selected = rows.find((row) => row.id === selectedId);
+  const [search, setSearch] = useState("");
+  const [view, setView] = useState<OrderView>("all");
+  const visible = rows.filter(
+    (row) =>
+      (view === "all" ||
+        (view === "approve" && row.status === "SUBMITTED") ||
+        (view === "coming" && ["APPROVED", "PARTIALLY_RECEIVED"].includes(row.status)) ||
+        (view === "done" && ["RECEIVED", "CANCELLED"].includes(row.status))) &&
+      matchesSearch(search, [
+        row.purchase_order_number,
+        row.supplier_name,
+        ...row.lines.map((line) => line.item_name),
+      ]),
+  );
+  const money = (row: ProcurementOrderRow, minor: number) =>
+    formatMoney(toMajor(Number(minor), row.currency), row.currency);
   const openRows = rows.filter((row) => !["RECEIVED", "CANCELLED"].includes(row.status));
   const submitted = rows.filter((row) => row.status === "SUBMITTED").length;
   const expected = rows.filter((row) =>
@@ -74,7 +100,7 @@ function PurchaseOrders() {
       setNotice(success);
       return true;
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Purchase order operation failed");
+      setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
       return false;
     } finally {
       setBusy(false);
@@ -114,13 +140,17 @@ function PurchaseOrders() {
     URL.revokeObjectURL(url);
   };
 
+  const message = !authoritative
+    ? "Can't reach Seramet right now. Check your connection, then refresh."
+    : notice || control.error;
+
   return (
     <AppShell
       title="Purchase orders"
       subtitle={branchLabel}
       actions={
         <>
-          <InventoryActionLink to="/requisitions">Requisitions</InventoryActionLink>
+          <InventoryActionLink to="/requisitions">Stock requests</InventoryActionLink>
           <Btn disabled={!rows.length} onClick={exportCsv}>
             <Download className="h-4 w-4" /> Export
           </Btn>
@@ -137,199 +167,132 @@ function PurchaseOrders() {
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Open POs" value={openRows.length} />
-        <Metric label="Awaiting approval" value={submitted} invert={submitted > 0} />
-        <Metric label="Deliveries expected" value={expected} />
-        <Metric label="On order (value)" value={commitmentValue} />
-      </div>
-
-      {(!authoritative || notice || control.error) && (
-        <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
-          {!authoritative
-            ? "Can't reach Seramet right now. Check your connection, then refresh."
-            : notice || control.error}
-        </div>
-      )}
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
-        <Panel className="self-start">
-          <PanelHead title="Purchase order register" sub={`${rows.length} recent orders`} />
-          <div className="divide-y divide-border">
-            {rows.map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                onClick={() => setSelectedId(row.id)}
-                className={`w-full px-4 py-3 text-left hover:bg-secondary/50 ${
-                  selected?.id === row.id ? "bg-accent/50" : ""
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="num text-[12px] font-bold">{row.purchase_order_number}</span>
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "To approve", value: submitted, warn: submitted > 0 },
+            { label: "Deliveries expected", value: expected },
+            { label: "On order", value: commitmentValue },
+          ]}
+        />
+        {message && (
+          <p
+            role="status"
+            className="rounded-md border border-border bg-card px-3 py-2 text-[13px]"
+          >
+            {message}
+          </p>
+        )}
+        <RecordSearch
+          label="purchase orders"
+          placeholder="Order, supplier or item"
+          value={search}
+          onChange={setSearch}
+        />
+        <ViewChips
+          label="Which orders"
+          views={orderViews}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            setSelectedId("");
+          }}
+        />
+        <RecordList
+          label="Purchase orders"
+          one="order"
+          rows={visible}
+          name={(row) => row.purchase_order_number}
+          openId={selectedId}
+          onOpen={setSelectedId}
+          columns={[
+            { label: "Supplier", cell: (row) => row.supplier_name, className: "font-medium" },
+            {
+              label: "Expected",
+              cell: (row) => (row.expected_at ? formatDate(row.expected_at) : "—"),
+              className: "text-muted-foreground",
+            },
+            {
+              label: "Status",
+              cell: (row) => (
+                <>
                   <Status>{displayStatus(row.status)}</Status>
-                </div>
-                <div className="mt-1 truncate text-[12px] text-muted-foreground">
-                  {row.supplier_name}
-                </div>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="num text-[12px] font-semibold">
-                    {formatMoney(toMajor(Number(row.total_minor), row.currency), row.currency)}
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {receivedPercent(row).toFixed(0)}% received
-                  </span>
-                </div>
-              </button>
-            ))}
-            {!rows.length && (
-              <div className="px-4 py-8 text-center text-[12px] text-muted-foreground">
-                No purchase orders in this branch yet.
-              </div>
-            )}
-          </div>
-        </Panel>
-
-        <Panel>
-          <PanelHead
-            title={selected?.purchase_order_number ?? "Purchase order detail"}
-            sub={
-              selected
-                ? `${selected.supplier_name} · created ${formatDate(selected.created_at)}`
-                : "Select or create a purchase order"
-            }
-            right={selected ? <Status>{displayStatus(selected.status)}</Status> : undefined}
-          />
-
-          {selected ? (
-            <>
-              <div className="grid gap-3 border-b border-border p-4 sm:grid-cols-2 lg:grid-cols-4">
-                <Info
-                  label="Requisition"
-                  value={requisitionNumber(data, selected.requisition_id) || "Direct purchase"}
-                />
-                <Info label="Warehouse" value={warehouseName(data, selected.warehouse_id)} />
-                <Info
-                  label="Expected"
-                  value={selected.expected_at ? formatDate(selected.expected_at) : "Not specified"}
-                />
-                <Info
-                  label="Approval"
-                  value={
-                    selected.approved_at
-                      ? `Approved ${formatDate(selected.approved_at)}`
-                      : selected.status === "SUBMITTED"
-                        ? "Awaiting approval"
-                        : displayStatus(selected.status)
-                  }
-                />
-              </div>
-
-              <div className="overflow-x-auto">
-                <ResponsiveTable className="w-full min-w-[760px]">
-                  <thead>
-                    <tr>
-                      <TH>Item</TH>
-                      <TH className="text-right">Ordered</TH>
-                      <TH className="text-right">Received</TH>
-                      <TH className="text-right">Progress</TH>
-                      <TH className="text-right">Unit price</TH>
-                      <TH className="text-right">Line total</TH>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selected.lines.map((line) => {
-                      const progress =
-                        Number(line.ordered_quantity_minor) > 0
-                          ? Math.min(
-                              100,
-                              (Number(line.received_purchase_quantity_minor) /
-                                Number(line.ordered_quantity_minor)) *
-                                100,
-                            )
-                          : 0;
-                      return (
-                        <tr key={line.id}>
-                          <TD>
-                            <div className="font-semibold">{line.item_name}</div>
-                            <div className="text-[11px] text-muted-foreground">
-                              {line.sku ?? "No SKU"}
-                            </div>
-                          </TD>
-                          <TD className="num text-right">
-                            {quantity(line.ordered_quantity_minor)} {line.unit_symbol ?? ""}
-                          </TD>
-                          <TD className="num text-right">
-                            {quantity(line.received_purchase_quantity_minor)}{" "}
-                            {line.unit_symbol ?? ""}
-                          </TD>
-                          <TD className="num text-right">{progress.toFixed(0)}%</TD>
-                          <TD className="num text-right">
-                            {formatMoney(
-                              toMajor(Number(line.unit_price_minor), selected.currency),
-                              selected.currency,
-                            )}
-                          </TD>
-                          <TD className="num text-right font-semibold">
-                            {formatMoney(
-                              toMajor(Number(line.line_total_minor), selected.currency),
-                              selected.currency,
-                            )}
-                          </TD>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </ResponsiveTable>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
-                <div>
-                  <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                    Order total
-                  </div>
-                  <div className="num text-[18px] font-bold">
-                    {formatMoney(
-                      toMajor(Number(selected.total_minor), selected.currency),
-                      selected.currency,
-                    )}
-                  </div>
-                  {selected.approval_reason && (
-                    <div className="mt-1 text-[11px] text-muted-foreground">
-                      Approval note: {selected.approval_reason}
+                  {receivedPercent(row) > 0 && (
+                    <div className="mt-1 text-[12px] text-muted-foreground">
+                      {receivedPercent(row).toFixed(0)}% received
                     </div>
                   )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Btn
-                    disabled={
-                      !authoritative || busy || !["SUBMITTED", "APPROVED"].includes(selected.status)
-                    }
-                    onClick={() => setAction("cancel")}
-                  >
-                    Cancel PO
-                  </Btn>
-                  {["APPROVED", "PARTIALLY_RECEIVED"].includes(selected.status) && (
-                    <InventoryActionLink to="/receiving">
-                      <PackageCheck className="h-4 w-4" /> Receive
-                    </InventoryActionLink>
-                  )}
-                  <Btn
-                    variant="primary"
-                    disabled={!authoritative || busy || selected.status !== "SUBMITTED"}
-                    onClick={() => setAction("approve")}
-                  >
-                    <ClipboardCheck className="h-4 w-4" /> Approve
-                  </Btn>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
-              Select or create a purchase order.
+                </>
+              ),
+            },
+            { label: "Total", cell: (row) => money(row, row.total_minor), right: true },
+          ]}
+          phone={(row) => ({
+            title: row.supplier_name,
+            sub: `${row.purchase_order_number} · ${receivedPercent(row).toFixed(0)}% received`,
+            amount: money(row, row.total_minor),
+            status: <Status>{displayStatus(row.status)}</Status>,
+          })}
+          heading={(row) => ({
+            title: row.supplier_name,
+            description: `${row.purchase_order_number} · ${formatDate(row.created_at)}`,
+          })}
+          details={(row) => (
+            <div className="space-y-3 text-[13px]">
+              <Status>{displayStatus(row.status)}</Status>
+              <RecordLines
+                lines={row.lines.map((line) => ({
+                  id: line.id,
+                  name: line.item_name,
+                  quantity:
+                    `${quantity(line.ordered_quantity_minor)} ${line.unit_symbol ?? ""}`.trim(),
+                  amount: money(row, line.line_total_minor),
+                  note: `${money(row, line.unit_price_minor)} each · ${quantity(line.received_purchase_quantity_minor)} received`,
+                }))}
+                total={money(row, row.total_minor)}
+              />
+              <RecordFacts
+                facts={[
+                  ["Store", warehouseName(data, row.warehouse_id)],
+                  ["Expected", row.expected_at ? formatDate(row.expected_at) : "No date set"],
+                  ["From request", requisitionNumber(data, row.requisition_id) || "None"],
+                  ["Approved", row.approved_at ? formatDate(row.approved_at) : undefined],
+                  ["Approval note", row.approval_reason ?? undefined],
+                ]}
+              />
             </div>
           )}
-        </Panel>
+          actions={(row) => (
+            <div className="grid gap-2">
+              {row.status === "SUBMITTED" && (
+                <Btn
+                  variant="primary"
+                  disabled={!authoritative || busy}
+                  onClick={() => setAction("approve")}
+                >
+                  <ClipboardCheck className="h-4 w-4" /> Approve
+                </Btn>
+              )}
+              {["APPROVED", "PARTIALLY_RECEIVED"].includes(row.status) && (
+                <InventoryActionLink to="/receiving">
+                  <PackageCheck className="h-4 w-4" /> Receive delivery
+                </InventoryActionLink>
+              )}
+              {["SUBMITTED", "APPROVED"].includes(row.status) && (
+                <Btn
+                  variant="danger"
+                  disabled={!authoritative || busy}
+                  onClick={() => setAction("cancel")}
+                >
+                  Cancel order
+                </Btn>
+              )}
+            </div>
+          )}
+          emptyText={rows.length ? "No orders match this view." : "No purchase orders yet."}
+          notice={notice}
+          sheetHidden={action !== null}
+        />
       </div>
 
       <CreatePurchaseOrderDialog
@@ -364,7 +327,7 @@ function PurchaseOrders() {
           return run(
             () => control.command(endpoint, reason.trim() ? { reason: reason.trim() } : {}),
             action === "approve"
-              ? `${selected.purchase_order_number} approved and ready for receiving.`
+              ? `${selected.purchase_order_number} approved. Receive it when it arrives.`
               : `${selected.purchase_order_number} cancelled.`,
           ).then((succeeded) => {
             if (succeeded) setAction(null);
@@ -789,15 +752,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       <span>{label}</span>
       {children}
     </label>
-  );
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className="mt-1 text-[13px] font-semibold">{value}</div>
-    </div>
   );
 }
 

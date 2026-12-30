@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable } from "@/components/app/Tabs";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { formatMoney, toMajor } from "@/lib/currency";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -14,8 +15,7 @@ export const Route = createFileRoute("/stock-count")({
       { title: "Stock Count - Seramet" },
       {
         name: "description",
-        content:
-          "Authoritative warehouse stock-count sessions with blind counting, review and approval.",
+        content: "Count what is in a store, then have someone approve the corrections.",
       },
     ],
   }),
@@ -121,9 +121,7 @@ function StockCount() {
               error?: string;
             };
             if (!response.ok || !body.counts) {
-              throw new Error(
-                body.message ?? body.error ?? `Stock count query failed (${response.status})`,
-              );
+              throw new Error(body.message ?? body.error ?? "Stock counts didn't load. Try again.");
             }
             return body.counts;
           }),
@@ -132,7 +130,7 @@ function StockCount() {
       setSessions(flattened);
       setSelectedId((value) => value || flattened[0]?.id || "");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Stock count query failed");
+      setNotice(error instanceof Error ? error.message : "Stock counts didn't load. Try again.");
     } finally {
       setLoading(false);
     }
@@ -159,9 +157,7 @@ function StockCount() {
           error?: string;
         };
         if (!response.ok || !body.detail) {
-          throw new Error(
-            body.message ?? body.error ?? `Stock count detail failed (${response.status})`,
-          );
+          throw new Error(body.message ?? body.error ?? "This count didn't load. Try again.");
         }
         return body.detail;
       })
@@ -182,7 +178,7 @@ function StockCount() {
       })
       .catch((error) => {
         if (!cancelled) {
-          setNotice(error instanceof Error ? error.message : "Stock count detail failed");
+          setNotice(error instanceof Error ? error.message : "This count didn't load. Try again.");
         }
       })
       .finally(() => {
@@ -246,9 +242,7 @@ function StockCount() {
         count?: { id?: string };
       };
       if (!response.ok) {
-        throw new Error(
-          payload.message ?? payload.error ?? `Stock count action failed (${response.status})`,
-        );
+        throw new Error(payload.message ?? payload.error ?? "That didn't work. Try again.");
       }
       await loadSessions();
       if (selectedId) {
@@ -271,7 +265,7 @@ function StockCount() {
     if (!detail) return false;
     const entered = detail.lines.filter((line) => counts[line.inventory_item_id]?.trim() !== "");
     if (!entered.length) {
-      setNotice("Enter at least one physical quantity before saving.");
+      setNotice("Enter at least one amount before saving.");
       return false;
     }
     const invalid = entered.find((line) => {
@@ -279,7 +273,7 @@ function StockCount() {
       return !Number.isFinite(value) || value < 0;
     });
     if (invalid) {
-      setNotice(`Enter a valid non-negative quantity for ${invalid.name}.`);
+      setNotice(`Enter zero or more for ${invalid.name}.`);
       return false;
     }
     const lines = entered.map((line) => ({
@@ -294,10 +288,10 @@ function StockCount() {
         `/api/seramet/inventory/stock-counts/${encodeURIComponent(detail.session.id)}/save`,
         { lines },
       );
-      if (announce) setNotice("Stock count draft saved.");
+      if (announce) setNotice("Saved. You can finish it later.");
       return true;
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Stock count draft could not be saved");
+      setNotice(error instanceof Error ? error.message : "That wasn't saved. Try again.");
       return false;
     }
   };
@@ -305,7 +299,7 @@ function StockCount() {
   const submit = async () => {
     if (!detail) return;
     if (locallyCounted !== detail.lines.length) {
-      setNotice("Count every item in the sheet before submitting for approval.");
+      setNotice("Count every item before sending it for approval.");
       return;
     }
     const saved = await saveDraft(false);
@@ -315,9 +309,9 @@ function StockCount() {
         `/api/seramet/inventory/stock-counts/${encodeURIComponent(detail.session.id)}/submit`,
         {},
       );
-      setNotice("Stock count submitted for approval.");
+      setNotice("Sent for approval.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Stock count could not be submitted");
+      setNotice(error instanceof Error ? error.message : "That wasn't sent. Try again.");
     }
   };
 
@@ -342,22 +336,22 @@ function StockCount() {
       )}
       {isAllBranches && (
         <div className="mb-4 flex items-center gap-1 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-[12px]">
-          Select one branch to start a stock count.
+          Choose one branch at the top of the page to start a count.
         </div>
       )}
 
       {showStart && !isAllBranches && (
         <Panel className="mb-4">
-          <PanelHead title="Start warehouse count" />
+          <PanelHead title="Start a count" />
           <div className="grid gap-3 p-4 md:grid-cols-3">
             <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
-              Warehouse
+              Store
               <select
                 className={inputClass}
                 value={warehouseId}
                 onChange={(event) => setWarehouseId(event.target.value)}
               >
-                <option value="">Select warehouse</option>
+                <option value="">Choose a store</option>
                 {currentWarehouses.map((warehouse) => (
                   <option key={warehouse.id} value={warehouse.id}>
                     {warehouse.name} ({warehouse.code})
@@ -371,7 +365,7 @@ function StockCount() {
                 checked={blindCount}
                 onChange={(event) => setBlindCount(event.target.checked)}
               />
-              Blind count — hide expected quantities from the counter
+              Hide the expected amounts from the person counting
             </label>
             <div className="flex items-end justify-end">
               <Btn
@@ -388,7 +382,7 @@ function StockCount() {
                       const id = payload.count?.id;
                       if (id) setSelectedId(id);
                       setShowStart(false);
-                      setNotice("Stock count session started.");
+                      setNotice("Count started.");
                     })
                     .catch((error) =>
                       setNotice(error instanceof Error ? error.message : "Could not start count"),
@@ -402,20 +396,21 @@ function StockCount() {
         </Panel>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Count sessions" value={sessions.length} />
-        <Metric label="Active counts" value={activeCount} invert={activeCount > 0} />
-        <Metric
-          label="Selected progress"
-          value={detail ? `${locallyCounted}/${detail.lines.length}` : "—"}
-        />
-        <Metric label="Posted variance" value={toMajor(varianceValue)} money />
-      </div>
+      <TotalsStrip
+        items={[
+          { label: "Counts not finished", value: activeCount, warn: activeCount > 0 },
+          {
+            label: "This count",
+            value: detail ? `${locallyCounted} of ${detail.lines.length} items` : "—",
+          },
+          { label: "Corrected by past counts", value: formatMoney(toMajor(varianceValue)) },
+        ]}
+      />
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-[320px_1fr]">
+      <div className="mt-4 grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
         <Panel>
-          <PanelHead title="Count history" />
-          <div className="max-h-[680px] overflow-auto divide-y divide-border">
+          <PanelHead title="Counts" />
+          <div className="max-h-56 divide-y divide-border overflow-auto xl:max-h-[680px]">
             {sessions.map((row) => (
               <button
                 type="button"
@@ -435,174 +430,188 @@ function StockCount() {
                   <Status>{row.status}</Status>
                 </div>
                 <div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
-                  <span>{row.blind_count ? "Blind count" : "Visible expected"}</span>
+                  <span>{row.blind_count ? "Expected amounts hidden" : ""}</span>
                   <span>
                     {row.variance_count === null
-                      ? "Variance hidden"
-                      : `${row.variance_count} variance(s)`}
+                      ? ""
+                      : `${row.variance_count} ${row.variance_count === 1 ? "difference" : "differences"}`}
                   </span>
                 </div>
               </button>
             ))}
             {!sessions.length && !loading && (
               <div className="px-4 py-10 text-center text-[12px] text-muted-foreground">
-                No stock count sessions yet.
+                No stock counts yet.
               </div>
             )}
           </div>
         </Panel>
 
-        <Panel>
+        <Panel className="min-w-0">
           {!detail ? (
             <div className="px-4 py-16 text-center text-[12px] text-muted-foreground">
-              Start or select a stock count session.
+              Start a count, or choose one from the list.
             </div>
           ) : (
             <>
               <PanelHead
                 title={detail.session.warehouse_name}
-                sub={`${detail.session.business_date} · snapshot ${detail.session.snapshot_at ?? "unavailable"}`}
+                sub={detail.session.business_date}
                 right={<Status>{detail.session.status}</Status>}
               />
-              <div className="grid grid-cols-2 gap-3 border-b border-border p-4 md:grid-cols-4">
-                <Metric label="Items" value={detail.lines.length} />
-                <Metric label="Counted" value={locallyCounted} />
-                <Metric
-                  label="Variance items"
-                  value={
-                    hideExpected
-                      ? "Hidden"
-                      : detail.lines.filter((line) => {
+              {!hideExpected && (
+                <div className="border-b border-border p-4">
+                  <TotalsStrip
+                    items={[
+                      { label: "Counted", value: `${locallyCounted} of ${detail.lines.length}` },
+                      {
+                        label: "Items that differ",
+                        value: detail.lines.filter((line) => {
                           const value = counts[line.inventory_item_id];
-                          if (value === undefined || value === "") return false;
                           return (
+                            value !== undefined &&
+                            value !== "" &&
                             line.expected_quantity_minor !== null &&
                             Math.round(Number(value) * 1_000_000) !== line.expected_quantity_minor
                           );
-                        }).length
-                  }
-                />
-                <Metric
-                  label="Variance value"
-                  value={hideExpected ? "Hidden" : Math.round(localVarianceValue)}
-                  {...(!hideExpected ? { money: true } : {})}
-                />
-              </div>
+                        }).length,
+                      },
+                      {
+                        label: "Difference",
+                        value: formatMoney(Math.round(localVarianceValue)),
+                      },
+                    ]}
+                  />
+                </div>
+              )}
 
               <div className="overflow-x-auto">
-                <DataTable
-                  cols={[
-                    "Item",
-                    "SKU",
-                    "Unit",
-                    { l: "Expected", r: true },
-                    { l: "Physical", r: true },
-                    { l: "Variance", r: true },
-                    { l: "Value impact", r: true },
-                    "Reason",
-                  ]}
+                <ResponsiveTable
+                  className="w-full min-w-[620px]"
+                  phoneRow={{ end: 2, under: [1, 3] }}
                 >
-                  {detail.lines.map((line) => {
-                    const raw = counts[line.inventory_item_id] ?? "";
-                    const entered = raw.trim() !== "";
-                    const physical = entered ? Number(raw) : null;
-                    const variance =
-                      physical === null || line.expected_quantity_minor === null
-                        ? null
-                        : physical - line.expected_quantity_minor / 1_000_000;
-                    const valueImpact =
-                      variance === null || line.unit_cost_minor === null
-                        ? null
-                        : variance * toMajor(line.unit_cost_minor);
-                    return (
-                      <tr key={line.id} className="hover:bg-secondary/50">
-                        <TD className="font-semibold">{line.name}</TD>
-                        <TD className="num text-muted-foreground">{line.sku ?? line.code}</TD>
-                        <TD className="text-muted-foreground">{line.unit_symbol ?? "unit"}</TD>
-                        <TD className="num text-right">
-                          {hideExpected || line.expected_quantity_minor === null
-                            ? "Hidden"
-                            : quantity(line.expected_quantity_minor)}
-                        </TD>
-                        <TD className="text-right">
-                          {editable ? (
-                            <input
-                              inputMode="decimal"
-                              min="0"
-                              value={raw}
-                              onChange={(event) =>
-                                setCounts((current) => ({
-                                  ...current,
-                                  [line.inventory_item_id]: event.target.value,
-                                }))
-                              }
-                              className="num h-9 w-24 rounded-md border border-border bg-card px-2 text-right text-[14px] font-semibold outline-none focus:ring-2 focus:ring-ring/40"
-                              placeholder="-"
-                            />
-                          ) : (
-                            <span className="num font-semibold">
-                              {quantity(line.counted_quantity_minor)}
-                            </span>
-                          )}
-                        </TD>
-                        <TD className="num text-right font-semibold">
-                          {hideExpected || variance === null
-                            ? "—"
-                            : variance > 0
-                              ? `+${formatQuantity(variance)}`
-                              : formatQuantity(variance)}
-                        </TD>
-                        <TD className="num text-right">
-                          {hideExpected || valueImpact === null || valueImpact === 0
-                            ? "—"
-                            : formatMoney(Math.round(valueImpact))}
-                        </TD>
-                        <TD>
-                          {editable ? (
-                            <select
-                              value={reasons[line.inventory_item_id] ?? ""}
-                              onChange={(event) =>
-                                setReasons((current) => ({
-                                  ...current,
-                                  [line.inventory_item_id]: event.target.value,
-                                }))
-                              }
-                              className="h-8 min-w-[150px] rounded-md border border-border bg-card px-2 text-[11px]"
-                            >
-                              <option value="">No reason yet</option>
-                              <option value="COUNT_CORRECTION">Count correction</option>
-                              <option value="WASTAGE_NOT_LOGGED">Wastage not logged</option>
-                              <option value="RECEIVING_ERROR">Receiving error</option>
-                              <option value="PORTION_VARIANCE">Portion variance</option>
-                              <option value="DAMAGE_OR_BREAKAGE">Damage / breakage</option>
-                              <option value="OTHER_VERIFIED">Other verified reason</option>
-                            </select>
-                          ) : (
-                            <span className="text-[11px] text-muted-foreground">
-                              {line.reason || "—"}
-                            </span>
-                          )}
-                        </TD>
-                      </tr>
-                    );
-                  })}
-                </DataTable>
+                  <thead>
+                    <tr>
+                      <TH>Item</TH>
+                      <TH className="text-right">Expected</TH>
+                      <TH className="text-right">Counted</TH>
+                      <TH className="text-right">Difference</TH>
+                      <TH className="text-right">Worth</TH>
+                      <TH>Reason</TH>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detail.lines.map((line) => {
+                      const raw = counts[line.inventory_item_id] ?? "";
+                      const entered = raw.trim() !== "";
+                      const physical = entered ? Number(raw) : null;
+                      const variance =
+                        physical === null || line.expected_quantity_minor === null
+                          ? null
+                          : physical - line.expected_quantity_minor / 1_000_000;
+                      const valueImpact =
+                        variance === null || line.unit_cost_minor === null
+                          ? null
+                          : variance * toMajor(line.unit_cost_minor);
+                      return (
+                        <tr key={line.id} className="hover:bg-secondary/50">
+                          <TD className="font-semibold">
+                            {line.name}
+                            <div className="text-[12px] font-normal text-muted-foreground">
+                              {[line.sku, line.unit_symbol].filter(Boolean).join(" · ")}
+                            </div>
+                          </TD>
+                          <TD
+                            className="num text-right"
+                            {...(hideExpected ? { "data-phone-empty": "" } : {})}
+                          >
+                            {hideExpected || line.expected_quantity_minor === null
+                              ? "Hidden"
+                              : quantity(line.expected_quantity_minor)}
+                          </TD>
+                          <TD className="text-right">
+                            {editable ? (
+                              <input
+                                inputMode="decimal"
+                                min="0"
+                                aria-label={`${line.name}, counted`}
+                                value={raw}
+                                onChange={(event) =>
+                                  setCounts((current) => ({
+                                    ...current,
+                                    [line.inventory_item_id]: event.target.value,
+                                  }))
+                                }
+                                className="num h-9 w-24 rounded-md border border-border bg-card px-2 text-right text-[14px] font-semibold outline-none focus:ring-2 focus:ring-ring/40"
+                                placeholder="-"
+                              />
+                            ) : (
+                              <span className="num font-semibold">
+                                {quantity(line.counted_quantity_minor)}
+                              </span>
+                            )}
+                          </TD>
+                          <TD
+                            className="num text-right font-semibold"
+                            {...(hideExpected || !variance ? { "data-phone-empty": "" } : {})}
+                          >
+                            {hideExpected || variance === null
+                              ? "—"
+                              : variance > 0
+                                ? `+${formatQuantity(variance)}`
+                                : formatQuantity(variance)}
+                          </TD>
+                          <TD className="num text-right">
+                            {hideExpected || valueImpact === null || valueImpact === 0
+                              ? "—"
+                              : formatMoney(Math.round(valueImpact))}
+                          </TD>
+                          <TD>
+                            {editable ? (
+                              <select
+                                aria-label={`${line.name}, reason`}
+                                value={reasons[line.inventory_item_id] ?? ""}
+                                onChange={(event) =>
+                                  setReasons((current) => ({
+                                    ...current,
+                                    [line.inventory_item_id]: event.target.value,
+                                  }))
+                                }
+                                className="h-8 min-w-[150px] rounded-md border border-border bg-card px-2 text-[11px]"
+                              >
+                                <option value="">No reason yet</option>
+                                <option value="COUNT_CORRECTION">Count correction</option>
+                                <option value="WASTAGE_NOT_LOGGED">Wastage not logged</option>
+                                <option value="RECEIVING_ERROR">Receiving error</option>
+                                <option value="PORTION_VARIANCE">Portions too big or small</option>
+                                <option value="DAMAGE_OR_BREAKAGE">Damage / breakage</option>
+                                <option value="OTHER_VERIFIED">Other reason</option>
+                              </select>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">
+                                {line.reason || "—"}
+                              </span>
+                            )}
+                          </TD>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </ResponsiveTable>
               </div>
 
               {(editable || submitted) && (
                 <div className="border-t border-border p-4">
                   <label className="mb-3 grid gap-1 text-[11px] font-semibold text-muted-foreground">
-                    {submitted
-                      ? "Approval / cancellation reason"
-                      : "Cancellation reason (if needed)"}
+                    {submitted ? "Reason or note" : "Reason, if you cancel this count"}
                     <input
                       value={decisionReason}
                       onChange={(event) => setDecisionReason(event.target.value)}
                       className={inputClass}
                       placeholder={
                         submitted
-                          ? "Example: Independent recount verified the variance"
-                          : "Required only when cancelling this count"
+                          ? "For example: counted again and it matches"
+                          : "Only needed when cancelling"
                       }
                     />
                   </label>
@@ -610,13 +619,13 @@ function StockCount() {
                     {editable && (
                       <>
                         <Btn disabled={busy} onClick={() => void saveDraft()}>
-                          Save draft
+                          Save for later
                         </Btn>
                         <Btn
                           disabled={busy}
                           onClick={() => {
                             if (!decisionReason.trim()) {
-                              setNotice("Enter a cancellation reason first.");
+                              setNotice("Say why you're cancelling first.");
                               return;
                             }
                             void post(
@@ -636,7 +645,7 @@ function StockCount() {
                           Cancel count
                         </Btn>
                         <Btn variant="primary" disabled={busy} onClick={() => void submit()}>
-                          Submit for approval
+                          Send for approval
                         </Btn>
                       </>
                     )}
@@ -659,7 +668,7 @@ function StockCount() {
                               )
                           }
                         >
-                          Reject / cancel
+                          Reject
                         </Btn>
                         <Btn
                           variant="primary"
@@ -669,19 +678,17 @@ function StockCount() {
                               `/api/seramet/inventory/stock-counts/${encodeURIComponent(detail.session.id)}/approve`,
                               decisionReason.trim() ? { reason: decisionReason.trim() } : {},
                             )
-                              .then(() =>
-                                setNotice("Stock count approved and posted to inventory."),
-                              )
+                              .then(() => setNotice("Approved. Stock is updated."))
                               .catch((error) =>
                                 setNotice(
                                   error instanceof Error
                                     ? error.message
-                                    : "Stock count could not be approved",
+                                    : "That wasn't approved. Try again.",
                                 ),
                               )
                           }
                         >
-                          Approve & post
+                          Approve and update stock
                         </Btn>
                       </>
                     )}

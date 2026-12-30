@@ -199,7 +199,10 @@ test("a chef requests items, the manager issues them and stock and COGS move onc
   const chefRow = chefPage.getByRole("row", { name: new RegExp(`Bread ${suffix}`) });
   await expect(chefRow.getByText("Awaiting approval")).toBeVisible();
   // A chef cannot approve or issue.
-  await expect(chefRow.getByRole("button", { name: "Issue" })).toHaveCount(0);
+  await chefRow.click();
+  const chefChoice = chefPage.getByRole("complementary", { name: "Selected issue" });
+  await expect(chefChoice.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+  await expect(chefChoice.getByRole("button", { name: /Issue|Approve/ })).toHaveCount(0);
   expect(onHand().quantity_minor).toBe(20 * KG);
   await chefContext.close();
 
@@ -209,7 +212,9 @@ test("a chef requests items, the manager issues them and stock and COGS move onc
   const cogsBefore = cogs();
   await page.goto("/store-issues");
   const row = page.getByRole("row", { name: new RegExp(`Bread ${suffix}`) });
-  await row.getByRole("button", { name: "Issue", exact: true }).click();
+  await row.click();
+  const chosen = page.getByRole("complementary", { name: "Selected issue" });
+  await chosen.getByRole("button", { name: "Issue", exact: true }).click();
   await page.getByLabel(`Flour ${suffix} quantity`).fill("3");
   await page.getByRole("button", { name: "Issue items", exact: true }).click();
   await expect(page.getByText("Items issued.")).toBeVisible();
@@ -249,7 +254,11 @@ test("a chef records items taken; rejecting it on review puts the stock back", a
   await page.goto("/store-issues");
   const row = page.getByRole("row", { name: new RegExp(`Taken ${suffix}`) });
   await expect(row.getByText("Taken - to review")).toBeVisible();
-  await row.getByRole("button", { name: "Reject", exact: true }).click();
+  await row.click();
+  await page
+    .getByRole("complementary", { name: "Selected issue" })
+    .getByRole("button", { name: "Reject", exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("Not taken - counted again");
   await dialog.getByRole("button", { name: "Reject", exact: true }).click();
@@ -257,4 +266,266 @@ test("a chef records items taken; rejecting it on review puts the stock back", a
   expect(onHand().quantity_minor).toBe(before);
   await page.screenshot({ path: "test-results/store-issues-desktop.png", fullPage: true });
   await managerContext.close();
+});
+
+// Owner request, 30 Dec 2026: every page that mirrors Orders has the same short list.
+test("buying, stock and customer pages are short lists that still do the work", async ({
+  browser,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await signInAs(context, page, fixture.managerAccessToken, fixture.userId);
+  const api = async (path: string, data: unknown) => {
+    const response = await context.request.post(`/api/seramet/${path}`, {
+      headers: {
+        authorization: `Bearer ${fixture.managerAccessToken}`,
+        "x-seramet-tenant-id": fixture.tenantId,
+        "x-seramet-branch-id": fixture.firstBranchId,
+      },
+      data,
+    });
+    expect(response.ok(), `${path}: ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const phone = { width: 390, height: 844 };
+  const computer = { width: 1280, height: 900 };
+  const both = async (name: string) => {
+    await expect(
+      page.getByRole("heading", { level: 1 }).or(page.getByRole("dialog")).first(),
+    ).toBeVisible();
+    for (const [size, viewport] of Object.entries({ phone, computer })) {
+      await page.setViewportSize(viewport);
+      await page.waitForTimeout(400);
+      await page.screenshot({
+        path: testInfo.outputPath(`${name}-${size}.png`),
+        animations: "disabled",
+      });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `${name} fits a ${size}`,
+      ).toBe(true);
+    }
+  };
+  const chosen = (one: string) => page.getByRole("complementary", { name: `Selected ${one}` });
+  const row = (text: string | RegExp) => page.getByRole("row").filter({ hasText: text });
+
+  const { warehouse: bar } = await api("inventory/warehouses", {
+    branchId: fixture.firstBranchId,
+    name: `Bar store ${suffix}`,
+    code: `BAR-${suffix}`,
+    locationType: "MAIN",
+  });
+  const { supplier } = await api("procurement/suppliers", {
+    name: `Unga Mills ${suffix}`,
+    code: `UM-${suffix}`,
+    currency: "KES",
+  });
+  const db = new DatabaseSync(resolve(".seramet", "development.sqlite"));
+  db.exec("PRAGMA busy_timeout = 5000");
+  const unitId = (
+    db
+      .prepare("SELECT base_unit_id FROM inventory_items WHERE tenant_id=? AND id=?")
+      .get(fixture.tenantId, itemId) as { base_unit_id: string }
+  ).base_unit_id;
+  // Transfers need the branch linked to its company.
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO legal_entities (tenant_id,id,code,legal_name,country_code,base_currency,status,created_by,created_at,updated_by,updated_at)
+     VALUES (?,'e2e-si-company','E2E-SI','Pilot Company','KE','KES','ACTIVE','system:e2e',?,'system:e2e',?) ON CONFLICT DO NOTHING`,
+  ).run(fixture.tenantId, now, now);
+  db.prepare(
+    `INSERT INTO enterprise_nodes (tenant_id,id,node_type,code,name,legal_entity_id,branch_id,status,effective_from,created_by,created_at,updated_by,updated_at)
+     VALUES (?,'e2e-si-branch','BRANCH','E2E-SI-BRANCH','Pilot Branch A','e2e-si-company',?,'ACTIVE',?,'system:e2e',?,'system:e2e',?) ON CONFLICT DO NOTHING`,
+  ).run(fixture.tenantId, fixture.firstBranchId, now, now, now);
+  db.close();
+  await api("procurement/requisitions", {
+    branchId: fixture.firstBranchId,
+    warehouseId,
+    sourceType: "MANUAL_REQUEST",
+    lines: [{ inventoryItemId: itemId, requestedQuantityMicro: 5 * KG, unitId }],
+  });
+  await api("procurement/purchase-orders", {
+    branchId: fixture.firstBranchId,
+    warehouseId,
+    supplierId: supplier.id,
+    currency: "KES",
+    overReceiptPolicy: "REJECT_OVER_RECEIPT",
+    lines: [
+      {
+        inventoryItemId: itemId,
+        purchaseUnitId: unitId,
+        quantityMicro: 10 * KG,
+        unitPriceMinor: 15_000,
+        taxMinor: 0,
+        discountMinor: 0,
+      },
+    ],
+  });
+
+  await test.step("Stock requests", async () => {
+    await page.goto("/requisitions");
+    await expect(row(`Flour ${suffix}`)).toBeVisible();
+    await both("stock-requests");
+  });
+
+  await test.step("Purchase orders: approve from the chosen order", async () => {
+    await page.goto("/purchase-orders");
+    await row(supplier.name).click();
+    await both("purchase-orders");
+    await chosen("order")
+      .getByRole("button", { name: /^Approve/ })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox").fill("Agreed price");
+    await dialog.getByRole("button", { name: /^Approve/ }).click();
+    await expect(row(supplier.name)).toContainText("Approved");
+  });
+
+  await test.step("Receiving: one short row per item, saved at the bottom", async () => {
+    const before = onHand().quantity_minor;
+    await page.setViewportSize(phone);
+    await page.goto("/receiving");
+    const box = page.getByLabel(`Flour ${suffix}, received now`);
+    await expect(box).toBeVisible();
+    await box.fill("10");
+    await both("receiving");
+    await page.setViewportSize(phone);
+    await page.getByRole("button", { name: "Save delivery", exact: true }).last().click();
+    await expect(page.getByText(/delivery saved/).first()).toBeVisible();
+    expect(onHand().quantity_minor).toBe(before + 10 * KG);
+  });
+
+  await test.step("Supplier bills", async () => {
+    await page.goto("/supplier-bills");
+    await expect(page.getByRole("searchbox", { name: /^Search .*bills/ })).toBeVisible();
+    await both("supplier-bills");
+  });
+
+  await test.step("Transfers: approve, send and receive from the chosen transfer", async () => {
+    const before = onHand().quantity_minor;
+    await api("inventory/transfers/request", {
+      sourceBranchId: fixture.firstBranchId,
+      sourceWarehouseId: warehouseId,
+      destinationBranchId: fixture.firstBranchId,
+      destinationWarehouseId: bar.id,
+      idempotencyKey: randomUUID(),
+      lines: [{ inventoryItemId: itemId, quantityMicro: 2 * KG }],
+    });
+    await page.setViewportSize(computer);
+    await page.goto("/transfers");
+    await row(bar.name).click();
+    await expect(chosen("transfer")).toContainText(`Flour ${suffix}`);
+    await both("transfers");
+    await chosen("transfer").getByRole("button", { name: "Approve", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Approve transfer" })
+      .getByRole("button", { name: "Approve", exact: true })
+      .click();
+    await chosen("transfer").getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByText(/^Sent\./).first()).toBeVisible();
+    expect(onHand().quantity_minor).toBe(before - 2 * KG);
+    await chosen("transfer").getByRole("button", { name: "Receive", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(`Flour ${suffix}`);
+    await both("transfer-receive");
+    await dialog.getByRole("button", { name: "Save delivery", exact: true }).click();
+    await expect(page.getByText(/^Received\./).first()).toBeVisible();
+  });
+
+  await test.step("Stock count: one short row per item with its box", async () => {
+    await page.goto("/stock-count");
+    await page.getByRole("button", { name: "Start count", exact: true }).first().click();
+    await page.getByRole("combobox", { name: /^Store/ }).selectOption(warehouseId);
+    await page.getByRole("button", { name: "Start count", exact: true }).last().click();
+    await page.setViewportSize(phone);
+    await page.getByLabel(`Flour ${suffix}, counted`).fill("1");
+    await both("stock-count");
+    await expect(
+      page.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toBeInViewport({
+      ratio: 1,
+    });
+    await page.getByRole("button", { name: "Save for later", exact: true }).click();
+    await expect(page.getByText("Saved. You can finish it later.")).toBeVisible();
+  });
+
+  const { customer } = await api("crm/customers", {
+    displayName: `Achieng ${suffix}`,
+    createdSource: "OPERATOR",
+  });
+
+  await test.step("Vouchers", async () => {
+    await api("crm/vouchers", {
+      code: `TEA${suffix}`,
+      name: `Free tea ${suffix}`,
+      validFrom: new Date().toISOString(),
+      branchIds: [],
+      channels: [],
+      itemIds: [],
+      categoryCodes: [],
+      minimumSpendMinor: 0,
+      currency: "KES",
+      discountType: "FIXED_MINOR",
+      discountValue: 20_000,
+      customerSpecific: false,
+      singleUse: false,
+      stackingPolicy: "BLOCK",
+    });
+    await page.goto("/vouchers");
+    await page.setViewportSize(computer);
+    await row(`Free tea ${suffix}`).click();
+    await expect(chosen("voucher").getByRole("button", { name: "Give one out" })).toBeVisible();
+    await both("vouchers");
+  });
+
+  await test.step("Gift cards", async () => {
+    await page.goto("/gift-cards");
+    await expect(page.getByText("Check a card's balance", { exact: true })).toBeVisible();
+    await both("gift-cards");
+  });
+
+  await test.step("Feedback: mark as dealt with", async () => {
+    const { categories } = await (
+      await context.request.get("/api/seramet/crm/feedback/categories", {
+        headers: {
+          authorization: `Bearer ${fixture.managerAccessToken}`,
+          "x-seramet-tenant-id": fixture.tenantId,
+          "x-seramet-branch-id": fixture.firstBranchId,
+        },
+      })
+    ).json();
+    await api("crm/feedback", {
+      branchId: fixture.firstBranchId,
+      customerId: customer.id,
+      categoryId: categories[0].id,
+      surveyType: "GENERAL",
+      rating: 4,
+      comment: `Cold food ${suffix}`,
+      source: "OPERATOR_ENTRY",
+    });
+    await page.goto("/feedback");
+    await row(`Cold food ${suffix}`).click();
+    await both("feedback");
+    await chosen("comment").getByRole("button", { name: "Mark as dealt with" }).click();
+    await expect(row(`Cold food ${suffix}`)).toContainText("Resolved");
+  });
+
+  await test.step("Privacy requests: removing details asks first", async () => {
+    await api("crm/privacy", {
+      customerId: customer.id,
+      requestType: "ANONYMIZATION",
+      requestReference: `PR-${suffix}`,
+    });
+    await page.goto("/privacy-requests");
+    await row(customer.displayName ?? `Achieng ${suffix}`).click();
+    await both("privacy");
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await chosen("request").getByRole("button", { name: "Remove their details" }).click();
+    await expect(row(`Achieng ${suffix}`)).toBeVisible();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await chosen("request").getByRole("button", { name: "Remove their details" }).click();
+    await expect(page.getByText(/^Customer details removed/).first()).toBeVisible();
+  });
+  await context.close();
 });

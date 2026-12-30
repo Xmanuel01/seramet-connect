@@ -1,14 +1,16 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardCheck, Download, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { requisitionCsv } from "@/inventory/requisition-export";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordLines, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatDate, formatNumber } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
+import { matchesSearch } from "@/lib/matches-search";
 import { StaffStockRequests } from "@/components/app/StaffStockRequests";
 import { permissions } from "@/platform/permissions";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -44,6 +46,14 @@ function Requisitions() {
   );
 }
 
+const requestViews = [
+  { key: "all", label: "All" },
+  { key: "approve", label: "To approve" },
+  { key: "order", label: "To order" },
+  { key: "done", label: "Done" },
+] as const;
+type RequestView = (typeof requestViews)[number]["key"];
+
 function RequisitionWorkspace() {
   const { branchId, branchLabel, isAllBranches, hasPermission } = useAppContext();
   const { persistenceMode, backendStatus } = useTransactionEngine({ records: "open" });
@@ -59,7 +69,23 @@ function RequisitionWorkspace() {
 
   const data = control.data.find((row) => row.branchId === branchId);
   const rows = useMemo(() => data?.procurement.requisitions ?? [], [data]);
-  const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
+  const selected = rows.find((row) => row.id === selectedId);
+  const [search, setSearch] = useState("");
+  const [view, setView] = useState<RequestView>("all");
+  const itemsOf = (row: (typeof rows)[number]) => {
+    const [first, ...rest] = row.lines;
+    return first
+      ? `${first.item_name}${rest.length ? ` and ${rest.length} more` : ""}`
+      : "No items";
+  };
+  const visible = rows.filter(
+    (row) =>
+      (view === "all" ||
+        (view === "approve" && row.status === "SUBMITTED") ||
+        (view === "order" && ["APPROVED", "PARTIALLY_ORDERED"].includes(row.status)) ||
+        (view === "done" && ["ORDERED", "REJECTED", "CANCELLED"].includes(row.status))) &&
+      matchesSearch(search, [row.requisition_number, ...row.lines.map((line) => line.item_name)]),
+  );
 
   useEffect(() => {
     if (selectedId && !rows.some((row) => row.id === selectedId)) setSelectedId("");
@@ -67,9 +93,6 @@ function RequisitionWorkspace() {
 
   const submitted = rows.filter((row) => row.status === "SUBMITTED").length;
   const approved = rows.filter((row) => row.status === "APPROVED").length;
-  const ordered = rows.filter((row) =>
-    ["PARTIALLY_ORDERED", "ORDERED"].includes(row.status),
-  ).length;
   const critical = rows.filter(
     (row) =>
       row.required_at &&
@@ -100,13 +123,17 @@ function RequisitionWorkspace() {
       setNotice(success);
       return true;
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Requisition operation failed");
+      setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
       return false;
     } finally {
       actionLock.current = false;
       setBusy(false);
     }
   };
+
+  const message = !authoritative
+    ? "Can't reach Seramet right now. Check your connection, then refresh."
+    : notice || control.error;
 
   return (
     <AppShell
@@ -140,155 +167,131 @@ function RequisitionWorkspace() {
               setCreateOpen(true);
             }}
           >
-            <Plus className="h-4 w-4" /> New requisition
+            <Plus className="h-4 w-4" /> New request
           </Btn>
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Submitted" value={submitted} />
-        <Metric label="Approved" value={approved} />
-        <Metric label="Ordered" value={ordered} />
-        <Metric label="Required ≤24h" value={critical} invert={critical > 0} />
-      </div>
-
-      {(!authoritative || notice || control.error) && (
-        <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
-          {!authoritative
-            ? "Can't reach Seramet right now. Check your connection, then refresh."
-            : notice || control.error}
-        </div>
-      )}
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-        <Panel className="self-start">
-          <PanelHead title="Requests" sub={`${rows.length} recent`} />
-          <div className="divide-y divide-border">
-            {rows.map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                onClick={() => setSelectedId(row.id)}
-                className={`w-full px-4 py-3 text-left hover:bg-secondary/50 ${
-                  selected?.id === row.id ? "bg-accent/50" : ""
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="num text-[12px] font-bold">{row.requisition_number}</span>
-                  <Status>{displayStatus(row.status)}</Status>
-                </div>
-                <div className="mt-1 text-[12px] text-muted-foreground">
-                  {displayStatus(row.source_type)} · {row.lines.length} line
-                  {row.lines.length === 1 ? "" : "s"}
-                </div>
-                <div className="mt-1 text-[11px] text-muted-foreground">
-                  {row.required_at
-                    ? `Required ${formatDate(row.required_at)}`
-                    : `Created ${formatDate(row.created_at)}`}
-                </div>
-              </button>
-            ))}
-            {!rows.length && (
-              <div className="px-4 py-8 text-center text-[12px] text-muted-foreground">
-                No requisitions in this branch yet.
-              </div>
-            )}
-          </div>
-        </Panel>
-
-        <Panel>
-          <PanelHead
-            title={selected?.requisition_number ?? "Requisition detail"}
-            sub={
-              selected
-                ? `${displayStatus(selected.source_type)} · created ${formatDate(selected.created_at)}`
-                : "Select or create a requisition"
-            }
-            right={selected ? <Status>{displayStatus(selected.status)}</Status> : undefined}
-          />
-          {selected ? (
-            <>
-              <div className="grid gap-3 border-b border-border p-4 sm:grid-cols-3">
-                <Info label="Warehouse" value={warehouseName(data, selected.warehouse_id)} />
-                <Info
-                  label="Required"
-                  value={selected.required_at ? formatDate(selected.required_at) : "Not specified"}
-                />
-                <Info
-                  label="Approval"
-                  value={
-                    selected.approved_at
-                      ? `Approved ${formatDate(selected.approved_at)}`
-                      : selected.status === "SUBMITTED"
-                        ? "Awaiting approval"
-                        : displayStatus(selected.status)
-                  }
-                />
-              </div>
-              <div className="overflow-x-auto">
-                <ResponsiveTable className="w-full min-w-[680px]">
-                  <thead>
-                    <tr>
-                      <TH>Item</TH>
-                      <TH className="text-right">Requested</TH>
-                      <TH className="text-right">Ordered</TH>
-                      <TH>Notes</TH>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selected.lines.map((line) => (
-                      <tr key={line.id}>
-                        <TD>
-                          <div className="font-semibold">{line.item_name}</div>
-                          <div className="text-[11px] text-muted-foreground">
-                            {line.sku ?? "No SKU"}
-                          </div>
-                        </TD>
-                        <TD className="num text-right">
-                          {quantity(line.requested_quantity_minor)} {line.unit_symbol ?? ""}
-                        </TD>
-                        <TD className="num text-right">
-                          {quantity(line.ordered_quantity_minor)} {line.unit_symbol ?? ""}
-                        </TD>
-                        <TD className="max-w-[260px] text-muted-foreground">{line.notes || "—"}</TD>
-                      </tr>
-                    ))}
-                  </tbody>
-                </ResponsiveTable>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
-                <div className="text-[12px] text-muted-foreground">
-                  Requested by{" "}
-                  <span className="font-semibold text-foreground">{selected.requested_by}</span>
-                  {selected.approval_reason ? ` · ${selected.approval_reason}` : ""}
-                </div>
-                <div className="flex gap-2">
-                  {selected.status === "APPROVED" && (
-                    <InventoryActionLink to="/purchase-orders">Continue to PO</InventoryActionLink>
-                  )}
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "To approve", value: submitted, warn: submitted > 0 },
+            { label: "Approved, not ordered", value: approved },
+            { label: "Needed within a day", value: critical, warn: critical > 0 },
+          ]}
+        />
+        {message && (
+          <p
+            role="status"
+            className="rounded-md border border-border bg-card px-3 py-2 text-[13px]"
+          >
+            {message}
+          </p>
+        )}
+        <RecordSearch
+          label="stock requests"
+          placeholder="Request or item"
+          value={search}
+          onChange={setSearch}
+        />
+        <ViewChips
+          label="Which requests"
+          views={requestViews}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            setSelectedId("");
+          }}
+        />
+        <RecordList
+          label="Stock requests"
+          one="request"
+          rows={visible}
+          name={(row) => row.requisition_number}
+          openId={selectedId}
+          onOpen={setSelectedId}
+          columns={[
+            { label: "Items", cell: itemsOf, className: "font-medium" },
+            {
+              label: "Needed by",
+              cell: (row) => (row.required_at ? formatDate(row.required_at) : "—"),
+              className: "text-muted-foreground",
+            },
+            {
+              label: "Asked",
+              cell: (row) => formatDate(row.created_at),
+              className: "text-muted-foreground",
+            },
+            { label: "Status", cell: (row) => <Status>{displayStatus(row.status)}</Status> },
+          ]}
+          phone={(row) => ({
+            title: itemsOf(row),
+            sub: `${row.requisition_number} · ${
+              row.required_at
+                ? `Needed by ${formatDate(row.required_at)}`
+                : `Asked ${formatDate(row.created_at)}`
+            }`,
+            amount: "",
+            status: <Status>{displayStatus(row.status)}</Status>,
+          })}
+          heading={(row) => ({
+            title: row.requisition_number,
+            description: `${displayStatus(row.source_type)} · ${formatDate(row.created_at)}`,
+          })}
+          details={(row) => (
+            <div className="space-y-3 text-[13px]">
+              <Status>{displayStatus(row.status)}</Status>
+              <RecordLines
+                lines={row.lines.map((line) => ({
+                  id: line.id,
+                  name: line.item_name,
+                  quantity:
+                    `${quantity(line.requested_quantity_minor)} ${line.unit_symbol ?? ""}`.trim(),
+                  note:
+                    [
+                      Number(line.ordered_quantity_minor) > 0
+                        ? `${quantity(line.ordered_quantity_minor)} ordered`
+                        : "",
+                      line.notes ?? "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || undefined,
+                }))}
+              />
+              <RecordFacts
+                facts={[
+                  ["Store", warehouseName(data, row.warehouse_id)],
+                  ["Needed by", row.required_at ? formatDate(row.required_at) : "No date set"],
+                  ["Asked by", row.requested_by],
+                  ["Approved", row.approved_at ? formatDate(row.approved_at) : undefined],
+                  ["Approval note", row.approval_reason ?? undefined],
+                ]}
+              />
+            </div>
+          )}
+          actions={(row) => (
+            <div className="grid gap-2">
+              {row.status === "SUBMITTED" &&
+                hasPermission(permissions.procurementRequisitionApprove) && (
                   <Btn
                     variant="primary"
-                    disabled={
-                      !authoritative ||
-                      control.status !== "ready" ||
-                      busy ||
-                      isAllBranches ||
-                      !hasPermission(permissions.procurementRequisitionApprove) ||
-                      selected.status !== "SUBMITTED"
-                    }
+                    disabled={!authoritative || control.status !== "ready" || busy || isAllBranches}
                     onClick={() => setApproveOpen(true)}
                   >
                     <ClipboardCheck className="h-4 w-4" /> Approve
                   </Btn>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-center gap-1 p-8 text-center text-[13px] text-muted-foreground">
-              No stock requests yet.
+                )}
+              {row.status === "APPROVED" && (
+                <InventoryActionLink to="/purchase-orders">
+                  Make a purchase order
+                </InventoryActionLink>
+              )}
             </div>
           )}
-        </Panel>
+          emptyText={rows.length ? "No requests match this view." : "No stock requests yet."}
+          notice={notice}
+          sheetHidden={approveOpen}
+        />
       </div>
 
       <CreateRequisitionDialog
@@ -304,7 +307,7 @@ function RequisitionWorkspace() {
                 ...(body as Record<string, unknown>),
                 id: requestId.current,
               }),
-            "Requisition submitted for approval.",
+            "Request sent for approval.",
           ).then((succeeded) => {
             if (succeeded) setCreateOpen(false);
           })
@@ -324,7 +327,7 @@ function RequisitionWorkspace() {
                     `/api/seramet/procurement/requisitions/${encodeURIComponent(selected.id)}/approve`,
                     reason.trim() ? { reason: reason.trim() } : {},
                   ),
-                `${selected.requisition_number} approved and ready for purchase ordering.`,
+                `${selected.requisition_number} approved. You can order it now.`,
               ).then((succeeded) => {
                 if (succeeded) setApproveOpen(false);
               })
@@ -415,7 +418,7 @@ function CreateRequisitionDialog({
     >
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>New purchase requisition</DialogTitle>
+          <DialogTitle>New stock request</DialogTitle>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Warehouse">
@@ -627,15 +630,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <span>{label}</span>
       {children}
     </label>
-  );
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className="mt-1 text-[13px] font-semibold">{value}</div>
-    </div>
   );
 }
 

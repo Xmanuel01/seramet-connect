@@ -4,7 +4,8 @@ import { InventoryActionLink } from "@/inventory/inventory-action-link";
 import { useEffect, useMemo, useState } from "react";
 import { PackageCheck, RefreshCw, RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import { formatDate, formatNumber, formatMoney, toMajor, toMinor } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -19,8 +20,7 @@ export const Route = createFileRoute("/receiving")({
       { title: "Receiving - Seramet" },
       {
         name: "description",
-        content:
-          "Authoritative goods receiving with quantity, price, quality, lot and expiry controls.",
+        content: "Record what a supplier delivered, item by item.",
       },
     ],
   }),
@@ -159,7 +159,6 @@ function Receiving() {
     0,
   );
   const acceptedMinor = worksheet.reduce((sum, line) => sum + line.valueMinor, 0);
-  const rejectedLines = worksheet.filter((line) => line.rejectedMicro > 0).length;
   const postingLines = worksheet.filter((line) => line.receivedMicro > 0);
   const invalidLines = postingLines.filter((line) => !line.valid);
   const receipts = data?.procurement.receipts ?? [];
@@ -203,15 +202,27 @@ function Receiving() {
         })),
       });
       setNotice(
-        `${po.purchase_order_number} receipt posted. Inventory, supplier pricing and PO progress were updated.`,
+        `${po.purchase_order_number} delivery saved. Stock, prices and the order are updated.`,
       );
       setIdempotencyKey(crypto.randomUUID());
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Goods receipt could not be posted");
+      setNotice(error instanceof Error ? error.message : "The delivery wasn't saved. Try again.");
     } finally {
       setBusy(false);
     }
   };
+
+  const saveButton = (
+    <Btn
+      variant="primary"
+      disabled={
+        !authoritative || !po || busy || postingLines.length === 0 || invalidLines.length > 0
+      }
+      onClick={() => void postReceipt()}
+    >
+      <PackageCheck className="h-4 w-4" /> Save delivery
+    </Btn>
+  );
 
   return (
     <AppShell
@@ -228,34 +239,23 @@ function Receiving() {
           <Btn disabled={!po || busy} onClick={resetDraft}>
             <RotateCcw className="h-4 w-4" /> Reset
           </Btn>
-          <Btn
-            variant="primary"
-            disabled={
-              !authoritative || !po || busy || postingLines.length === 0 || invalidLines.length > 0
-            }
-            onClick={() => void postReceipt()}
-          >
-            <PackageCheck className="h-4 w-4" /> Save delivery
-          </Btn>
+          {saveButton}
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric
-          label="Expected remaining"
-          value={formatMoney(toMajor(expectedMinor, po?.currency), po?.currency)}
-        />
-        <Metric
-          label="Accepted now"
-          value={formatMoney(toMajor(acceptedMinor, po?.currency), po?.currency)}
-        />
-        <Metric label="Rejected lines" value={rejectedLines} invert={rejectedLines > 0} />
-        <Metric
-          label="Lines ready"
-          value={`${postingLines.length - invalidLines.length}/${postingLines.length}`}
-          invert={invalidLines.length > 0}
-        />
-      </div>
+      <TotalsStrip
+        items={[
+          {
+            label: "Expected",
+            value: formatMoney(toMajor(expectedMinor, po?.currency), po?.currency),
+          },
+          {
+            label: "Accepting now",
+            value: formatMoney(toMajor(acceptedMinor, po?.currency), po?.currency),
+          },
+          { label: "Items to fix", value: invalidLines.length, warn: invalidLines.length > 0 },
+        ]}
+      />
 
       {(!authoritative || notice || control.error) && (
         <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
@@ -267,7 +267,7 @@ function Receiving() {
 
       <Panel className="mt-4">
         <PanelHead
-          title="Receiving worksheet"
+          title="What arrived"
           right={
             available.length > 1 ? (
               <select
@@ -293,29 +293,32 @@ function Receiving() {
           </div>
         ) : (
           <>
-            <div className="grid gap-3 border-b border-border px-4 py-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 border-b border-border px-4 py-3 sm:grid-cols-4">
               <Info label="Supplier" value={po.supplier_name} />
-              <Info label="Warehouse" value={warehouseName(data, po.warehouse_id)} />
+              <Info label="Store" value={warehouseName(data, po.warehouse_id)} />
               <Info
                 label="Expected"
                 value={po.expected_at ? formatDate(po.expected_at) : "Not specified"}
               />
-              <Info label="Over-receipt" value={overReceiptLabel(po)} />
+              <Info label="More than ordered" value={overReceiptLabel(po)} />
             </div>
 
             <div className="overflow-x-auto">
-              <ResponsiveTable className="w-full min-w-[1320px]">
+              <ResponsiveTable
+                className="w-full min-w-[1320px]"
+                phoneRow={{ end: 4, under: [3, 11], plain: [11] }}
+              >
                 <thead>
                   <tr>
                     <TH>Item</TH>
                     <TH className="text-right">Ordered</TH>
-                    <TH className="text-right">Previously received</TH>
-                    <TH className="text-right">Remaining</TH>
+                    <TH className="text-right">Came before</TH>
+                    <TH className="text-right">Still to come</TH>
                     <TH className="text-right">Receive now</TH>
                     <TH className="text-right">Reject</TH>
                     <TH className="text-right">Accept</TH>
                     <TH className="text-right">Unit price</TH>
-                    <TH>Lot / batch</TH>
+                    <TH>Batch number</TH>
                     <TH>Expiry</TH>
                     <TH>Notes</TH>
                     <TH>Status</TH>
@@ -326,18 +329,18 @@ function Receiving() {
                     const unit = line.unit_symbol ?? "unit";
                     const status = line.valid
                       ? line.rejectedMicro > 0
-                        ? "Exception"
+                        ? "Some rejected"
                         : "Ready"
                       : line.receivedMicro === 0
                         ? "Skipped"
-                        : "Attention";
+                        : "Check this";
                     return (
                       <tr key={line.id}>
                         <TD>
                           <div className="font-semibold">{line.item_name}</div>
                           <div className="text-[11px] text-muted-foreground">
                             {line.sku ?? "No SKU"}
-                            {line.expiryRequired ? " · lot + expiry required" : ""}
+                            {line.expiryRequired ? " · needs batch number and expiry" : ""}
                           </div>
                         </TD>
                         <TD className="num text-right">
@@ -352,6 +355,7 @@ function Receiving() {
                         <TD className="text-right">
                           <QuantityInput
                             value={line.entry.received}
+                            label={`${line.item_name}, received now`}
                             unit={unit}
                             onChange={(value) => patchLine(line.id, { received: value })}
                           />
@@ -359,6 +363,7 @@ function Receiving() {
                         <TD className="text-right">
                           <QuantityInput
                             value={line.entry.rejected}
+                            label={`${line.item_name}, rejected`}
                             unit={unit}
                             onChange={(value) => patchLine(line.id, { rejected: value })}
                           />
@@ -414,7 +419,7 @@ function Receiving() {
                           <Status>{status}</Status>
                           {!line.withinPolicy && (
                             <div className="mt-1 max-w-36 text-[10px] text-destructive">
-                              Accepted quantity exceeds this PO's over-receipt policy.
+                              That's more than this order allows.
                             </div>
                           )}
                         </TD>
@@ -426,10 +431,7 @@ function Receiving() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
-              <div className="text-[12px] text-muted-foreground">
-                Receipt key <span className="num">{idempotencyKey.slice(0, 8)}</span>
-              </div>
-              <div className="text-right">
+              <div>
                 <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
                   Accepted value
                 </div>
@@ -437,27 +439,31 @@ function Receiving() {
                   {formatMoney(toMajor(acceptedMinor, po.currency), po.currency)}
                 </div>
               </div>
+              {saveButton}
             </div>
           </>
         )}
       </Panel>
 
       <Panel className="mt-4">
-        <PanelHead title="Receipt history" />
+        <PanelHead title="Past deliveries" />
         {!receipts.length ? (
           <div className="p-6 text-center text-[12px] text-muted-foreground">
-            No goods receipts have been posted in this branch yet.
+            No deliveries received yet.
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <ResponsiveTable className="w-full min-w-[780px]">
+            <ResponsiveTable
+              className="w-full min-w-[780px]"
+              phoneRow={{ title: 2, end: 5, under: [0, 3, 6], plain: [0, 3, 6] }}
+            >
               <thead>
                 <tr>
-                  <TH>Receipt</TH>
+                  <TH>Delivery</TH>
                   <TH>Purchase order</TH>
                   <TH>Supplier</TH>
-                  <TH>Business date</TH>
-                  <TH className="text-right">Lines</TH>
+                  <TH>Day</TH>
+                  <TH className="text-right">Items</TH>
                   <TH className="text-right">Value</TH>
                   <TH>Status</TH>
                 </tr>
@@ -545,10 +551,12 @@ function overReceiptLabel(order: ProcurementOrderRow) {
 
 function QuantityInput({
   value,
+  label,
   unit,
   onChange,
 }: {
   value: string;
+  label: string;
   unit: string;
   onChange: (value: string) => void;
 }) {
@@ -556,6 +564,7 @@ function QuantityInput({
     <>
       <input
         inputMode="decimal"
+        aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className="num h-8 w-24 rounded-md border border-border bg-card px-2 text-right text-[12px] outline-none focus:border-primary"
