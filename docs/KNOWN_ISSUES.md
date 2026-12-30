@@ -2,7 +2,7 @@
 
 ## KI-457-DELIVERIES-NOT-LISTED: Takeaways sent with a rider were missing from Deliveries, and nothing showed a total
 
-- 2026-12-29, P2, fixed in [#457](https://github.com/Xmanuel01/seramet-connect/pull/457), not released. Owner: delivery. Found on `main` at `4262e839`. Requested by the owner.
+- 2026-12-29, P2, fixed in [#457](https://github.com/Xmanuel01/seramet-connect/pull/457), live since 2026-12-30 02:24 EAT (approved `db0be027`, merge `1695e17e`). Open: the acceptance check below. Owner: delivery. Found on `main` at `4262e839`. Requested by the owner.
 - Cause, read in the source: `src/routes/delivery.tsx` dropped every order on a dine-in, takeaway or kiosk channel, so a takeaway with a rider fee or address never appeared. The page also opened on an overview of six active orders, and it had no list by date and no total. End of day and Reports showed fees only, or nothing.
 - Verified read-only in production: five takeaways with a rider fee, in two restaurants, were not listed.
 - Also fixed: a hand-typed app order whose rider had taken the food still read "Ready for pickup" and stayed active. It now reads "Handed to rider" and counts as finished.

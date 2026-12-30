@@ -16,6 +16,7 @@ import { canAccessPath } from "@/platform/module-access-registry";
 import {
   buildKitchenTickets,
   configuredStation,
+  hasLeftKitchen,
   nextForwardKitchenState,
   shouldShowKitchenOrder,
   type KitchenTicket,
@@ -37,6 +38,7 @@ export const Route = createFileRoute("/bar")({
 });
 
 function BarModule() {
+  const [history, setHistory] = useState(false);
   const { activeTenantId, branchId, currentUser, isAllBranches } = useAppContext();
   if (isAllBranches) {
     return (
@@ -47,10 +49,23 @@ function BarModule() {
       </AppShell>
     );
   }
-  return <BarWorkspace key={`${activeTenantId}:${branchId}:${currentUser.id}`} />;
+  // A fresh screen for each view: active work loads open records only, the history everything.
+  return (
+    <BarWorkspace
+      key={`${activeTenantId}:${branchId}:${currentUser.id}:${history}`}
+      history={history}
+      setHistory={setHistory}
+    />
+  );
 }
 
-function BarWorkspace() {
+function BarWorkspace({
+  history,
+  setHistory,
+}: {
+  history: boolean;
+  setHistory: (value: boolean) => void;
+}) {
   const {
     activeTenantId,
     branch,
@@ -65,7 +80,9 @@ function BarWorkspace() {
     platformState,
     role,
   } = useAppContext();
-  const { state, mutate, backendStatus } = useTransactionEngine();
+  const { state, mutate, backendStatus } = useTransactionEngine({
+    records: history ? "all" : "open",
+  });
   const { items: menuItems } = useOperationalMenu({
     tenantId: activeTenantId,
     branchId,
@@ -78,7 +95,6 @@ function BarWorkspace() {
   const [clock, setClock] = useState(() => Date.now());
   const [busyId, setBusyId] = useState("");
   const actionLock = useRef(false);
-  const [history, setHistory] = useState(false);
   const [historyDate, setHistoryDate] = useState("");
   useEffect(() => {
     const update = () => {
@@ -144,11 +160,11 @@ function BarWorkspace() {
     [configuredStations, matchesBranch, menuItems, state.orders, clock, history, isBarStation],
   );
 
-  const barTickets = allBarTickets.filter((ticket) => ticket.state !== "SERVED");
+  const hasLeft = (ticket: KitchenTicket) => hasLeftKitchen(ticket, clock, zone, cutoff);
+  const barTickets = allBarTickets.filter((ticket) => !hasLeft(ticket));
   const visibleTickets = history
     ? allBarTickets.filter(
-        (ticket) =>
-          ticket.state === "SERVED" && (!historyDate || ticketDay(ticket) === historyDate),
+        (ticket) => hasLeft(ticket) && (!historyDate || ticketDay(ticket) === historyDate),
       )
     : barTickets;
   const ordersById = useMemo(
@@ -186,7 +202,8 @@ function BarWorkspace() {
       ticket.state !== "READY" &&
       ticket.slaState === "LATE",
   ).length;
-  const mayOperate = (ticket: KitchenTicket) => canOperate && !closedDays.has(ticketDay(ticket));
+  const mayOperate = (ticket: KitchenTicket) =>
+    canOperate && !history && !closedDays.has(ticketDay(ticket));
   const canReviewPrint = canAccessPath(moduleAccess, "/seramet-printers");
 
   const moveTicket = async (ticket: KitchenTicket) => {
@@ -281,7 +298,7 @@ function BarWorkspace() {
       <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <Panel>
           <PanelHead
-            title={history ? "Served tickets" : "Bar orders"}
+            title={history ? "Past tickets" : "Bar orders"}
             right={<Martini className="h-4 w-4 text-primary" />}
           />
           <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-sm">
@@ -299,7 +316,7 @@ function BarWorkspace() {
               onClick={() => setHistory(true)}
               className={history ? "font-semibold text-primary" : "text-muted-foreground"}
             >
-              Served
+              History
             </button>
             {history && (
               <label className="text-xs">
@@ -350,7 +367,9 @@ function BarWorkspace() {
                       <span className="text-xs text-muted-foreground">
                         {ticket.state === "SERVED"
                           ? "Historical ticket"
-                          : "Earlier / closed day · review"}
+                          : history
+                            ? "Not marked served"
+                            : "Earlier / closed day · review"}
                       </span>
                     ) : ticket.state === "READY" || ticket.state === "SERVED" ? (
                       <span className="text-xs text-muted-foreground">Preparation complete</span>
@@ -386,7 +405,7 @@ function BarWorkspace() {
                   <TD>
                     <div className="space-y-2">
                       <Status>{ticket.state}</Status>
-                      {next && (
+                      {next && !history && (
                         <button
                           className="block text-[11px] font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
                           disabled={!mayOperate(ticket) || !!busyId}

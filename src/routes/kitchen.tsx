@@ -17,6 +17,7 @@ import type { OrderForPrint, PrintJob, ProductionStation } from "@/lib/seramet-p
 import type { TransactionOrder } from "@/lib/transaction-engine";
 import {
   buildKitchenTickets,
+  hasLeftKitchen,
   nextForwardKitchenState,
   shouldShowKitchenOrder,
   type KitchenSlaState,
@@ -60,10 +61,18 @@ function KDS() {
     branchId,
     isAllBranches,
   );
+  const [history, setHistory] = useState(false);
   if (availability !== "ENABLED") {
     return <KitchenDisplayUnavailable reason={availability} />;
   }
-  return <ActiveKDS key={`${activeTenantId}:${branchId}:${currentUser.id}`} />;
+  // A fresh screen for each view: active work loads open records only, the history everything.
+  return (
+    <ActiveKDS
+      key={`${activeTenantId}:${branchId}:${currentUser.id}:${history}`}
+      history={history}
+      setHistory={setHistory}
+    />
+  );
 }
 
 function KitchenDisplayUnavailable({
@@ -110,7 +119,13 @@ function KitchenDisplayUnavailable({
   );
 }
 
-function ActiveKDS() {
+function ActiveKDS({
+  history,
+  setHistory,
+}: {
+  history: boolean;
+  setHistory: (value: boolean) => void;
+}) {
   const {
     activeTenantId,
     branch,
@@ -124,7 +139,7 @@ function ActiveKDS() {
     role,
   } = useAppContext();
   const { state, mutate, backendStatus, pendingSyncCount, offlineStorageAvailable } =
-    useTransactionEngine();
+    useTransactionEngine({ records: history ? "all" : "open" });
   const { items: menuItems } = useOperationalMenu({
     tenantId: activeTenantId,
     branchId,
@@ -149,7 +164,6 @@ function ActiveKDS() {
   const [clock, setClock] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const [history, setHistory] = useState(false);
   const [historyDate, setHistoryDate] = useState("");
   useEffect(() => {
     const update = () => {
@@ -193,9 +207,18 @@ function ActiveKDS() {
         .filter((order) => matchesBranch(order.branchId ?? order.branch))
         .filter((order) => history || shouldShowKitchenOrder(order))
         .flatMap((order) => buildKitchenTickets(order, configuredStations, menuItems, clock))
-        .filter((ticket) => (history ? ticket.state === "SERVED" : ticket.state !== "SERVED"))
+        .filter((ticket) => hasLeftKitchen(ticket, clock, kitchenTimeZone, cutoff) === history)
         .sort((a, b) => b.ageMinutes - a.ageMinutes),
-    [configuredStations, matchesBranch, menuItems, state.orders, clock, history],
+    [
+      configuredStations,
+      matchesBranch,
+      menuItems,
+      state.orders,
+      clock,
+      history,
+      kitchenTimeZone,
+      cutoff,
+    ],
   );
 
   const stations = useMemo(
@@ -239,6 +262,24 @@ function ActiveKDS() {
     late: timedRows.filter((ticket) => ticket.slaState === "LATE").length,
     untargeted: timedRows.filter((ticket) => ticket.slaState === "UNTARGETED").length,
   };
+  const columns = history
+    ? [
+        {
+          key: "SERVED",
+          label: "Served",
+          tickets: visibleRows.filter((ticket) => ticket.state === "SERVED"),
+        },
+        {
+          key: "UNSERVED",
+          label: "Not marked served",
+          tickets: visibleRows.filter((ticket) => ticket.state !== "SERVED"),
+        },
+      ]
+    : kdsCols.map((state) => ({
+        key: state,
+        label: state,
+        tickets: visibleRows.filter((ticket) => ticket.state === state),
+      }));
   const updateTicket = async (ticket: KitchenTicket, recall = false) => {
     const next = recall ? "PREPARING" : nextForwardKitchenState(ticket.state);
     if (
@@ -316,7 +357,8 @@ function ActiveKDS() {
               )}
             </div>
             <p className="mt-1 text-[12px] text-muted-foreground">
-              {branchLabel} · {visibleRows.length} {history ? "served" : "open"} tickets
+              {branchLabel} · {visibleRows.length} {history ? "past" : "open"} tickets
+              {history && backendStatus === "loading" ? " · loading" : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-[12px] font-semibold">
@@ -329,22 +371,8 @@ function ActiveKDS() {
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <StationFilter
-            active={!history}
-            label="Active"
-            onClick={() => {
-              setHistory(false);
-              setSelectedStation("ALL");
-            }}
-          />
-          <StationFilter
-            active={history}
-            label="Served"
-            onClick={() => {
-              setHistory(true);
-              setSelectedStation("ALL");
-            }}
-          />
+          <StationFilter active={!history} label="Active" onClick={() => setHistory(false)} />
+          <StationFilter active={history} label="History" onClick={() => setHistory(true)} />
           {history && (
             <label className="text-xs">
               Ticket date{" "}
@@ -392,48 +420,45 @@ function ActiveKDS() {
       </div>
 
       <div className="grid gap-3 p-3 md:grid-cols-3">
-        {(history ? (["SERVED"] as KitchenState[]) : kdsCols).map((column) => (
+        {columns.map(({ key: column, label, tickets }) => (
           <div key={column} className="rounded-xl bg-secondary/50 p-2">
             <div className="flex items-center justify-between px-2 py-2">
-              <h2 className="text-[12px] font-bold uppercase tracking-[0.12em]">{column}</h2>
+              <h2 className="text-[12px] font-bold uppercase tracking-[0.12em]">{label}</h2>
               <span className="num rounded bg-card px-1.5 text-[12px] font-bold">
-                {visibleRows.filter((ticket) => ticket.state === column).length}
+                {tickets.length}
               </span>
             </div>
             <div className="space-y-2">
-              {visibleRows
-                .filter((ticket) => ticket.state === column)
-                .map((ticket) => (
-                  <KitchenTicketCard
-                    key={ticket.id}
-                    ticket={ticket}
-                    order={state.orders.find((order) => order.id === ticket.orderId)}
-                    printJob={latestPhysicalPrintJob(printJobs, ticket)}
-                    canPrint={Boolean(canPrintProduction) && canReviewPrint && !history}
-                    canOperate={mayOperate(ticket) && !busy}
-                    canRecall={canRecall && mayOperate(ticket) && !busy}
-                    timeZone={kitchenTimeZone}
-                    historical={ticketDay(ticket) !== today || closedDays.has(ticketDay(ticket))}
-                    recalling={recallTicketId === ticket.id}
-                    recallReason={recallReason}
-                    onRecallReason={setRecallReason}
-                    onBeginRecall={() => {
-                      setRecallTicketId(ticket.id);
-                      setRecallReason("");
-                    }}
-                    onCancelRecall={() => {
-                      setRecallTicketId("");
-                      setRecallReason("");
-                    }}
-                    onConfirmRecall={() => void updateTicket(ticket, true)}
-                    onAdvance={() => void updateTicket(ticket)}
-                    onReprint={() => reprintTicket(ticket)}
-                    onRetryPrint={() => retryTicketPrint(ticket)}
-                  />
-                ))}
-              {visibleRows.filter((ticket) => ticket.state === column).length === 0 && (
-                <EmptyQueue />
-              )}
+              {tickets.map((ticket) => (
+                <KitchenTicketCard
+                  key={ticket.id}
+                  ticket={ticket}
+                  order={state.orders.find((order) => order.id === ticket.orderId)}
+                  printJob={latestPhysicalPrintJob(printJobs, ticket)}
+                  canPrint={Boolean(canPrintProduction) && canReviewPrint && !history}
+                  canOperate={mayOperate(ticket) && !busy}
+                  canRecall={canRecall && mayOperate(ticket) && !busy}
+                  timeZone={kitchenTimeZone}
+                  historical={ticketDay(ticket) !== today || closedDays.has(ticketDay(ticket))}
+                  inHistory={history}
+                  recalling={recallTicketId === ticket.id}
+                  recallReason={recallReason}
+                  onRecallReason={setRecallReason}
+                  onBeginRecall={() => {
+                    setRecallTicketId(ticket.id);
+                    setRecallReason("");
+                  }}
+                  onCancelRecall={() => {
+                    setRecallTicketId("");
+                    setRecallReason("");
+                  }}
+                  onConfirmRecall={() => void updateTicket(ticket, true)}
+                  onAdvance={() => void updateTicket(ticket)}
+                  onReprint={() => reprintTicket(ticket)}
+                  onRetryPrint={() => retryTicketPrint(ticket)}
+                />
+              ))}
+              {tickets.length === 0 && <EmptyQueue />}
             </div>
           </div>
         ))}
@@ -451,6 +476,7 @@ function KitchenTicketCard({
   canRecall,
   timeZone,
   historical,
+  inHistory,
   recalling,
   recallReason,
   onRecallReason,
@@ -469,6 +495,7 @@ function KitchenTicketCard({
   canRecall: boolean;
   timeZone: string;
   historical: boolean;
+  inHistory: boolean;
   recalling: boolean;
   recallReason: string;
   onRecallReason: (value: string) => void;
@@ -512,7 +539,9 @@ function KitchenTicketCard({
           {historical
             ? ticket.state === "SERVED"
               ? "Historical"
-              : "Earlier / closed day · review"
+              : inHistory
+                ? "Not marked served"
+                : "Earlier / closed day · review"
             : ticket.state === "READY" || ticket.state === "SERVED"
               ? "Preparation complete"
               : `${ticket.ageMinutes} min${ticket.targetMinutes ? ` / ${ticket.targetMinutes}` : ""}`}
@@ -573,7 +602,7 @@ function KitchenTicketCard({
         </div>
       ) : (
         <div className="mt-3 grid grid-cols-2 gap-2">
-          {next ? (
+          {next && !inHistory ? (
             <button
               onClick={onAdvance}
               disabled={!canOperate}
