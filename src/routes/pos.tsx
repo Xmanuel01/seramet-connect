@@ -22,6 +22,13 @@ import { OrderIsland, type OrderIslandNotice } from "@/components/app/OrderIslan
 import { PanelResizeHandle } from "@/components/app/PanelResizeHandle";
 import { usePanelWidth } from "@/hooks/use-panel-width";
 import { PosCustomerPicker } from "@/components/app/PosCustomerPicker";
+import { DeliveryCustomerSuggestions } from "@/components/app/DeliveryCustomerSuggestions";
+import {
+  describesCustomer,
+  fillFromCustomer,
+  savedDeliveryCharge,
+  type DeliveryFields,
+} from "@/crm/delivery-autofill";
 import { VoidOrderDialog } from "@/components/app/VoidOrderDialog";
 import { orderChannelDispatchError } from "@/orders/order-channel-service";
 import { UpcomingScheduledOrders } from "@/components/app/UpcomingScheduledOrders";
@@ -306,6 +313,11 @@ function POS() {
     recoveredApp?.deliveryCharge,
   );
   const deliveryAmountInput = useRef<HTMLInputElement>(null);
+  // What the last picked customer filled in, to tell it from what the cashier typed.
+  const lastDeliveryFill = useRef<DeliveryFields | null>(null);
+  // The delivery field being typed in, which suggests saved customers.
+  const [deliverySearch, setDeliverySearch] = useState<"name" | "phone" | null>(null);
+  const [customerSaveFailure, setCustomerSaveFailure] = useState("");
   // A delivery-app order typed in by hand: the app's number and any part due on delivery.
   const [appOrderNumber, setAppOrderNumber] = useState(recoveredApp?.appOrderNumber ?? "");
   const [dueOnDelivery, setDueOnDelivery] = useState(recoveredApp?.dueOnDelivery ?? "");
@@ -574,46 +586,72 @@ function POS() {
     doorNumber,
   ]);
   const selectedOrderUnavailable = Boolean(activeOrderId && !activeOrder);
-  /** A picked customer fills in the delivery details staff haven't typed yet. */
+  /** A picked customer fills in the delivery form; see fillFromCustomer for what is kept. */
   const fillDeliveryFrom = (customer: PosCustomerIdentity) => {
-    if (channelLocked) return;
-    if (!recipientName.trim()) setRecipientName(customer.displayName);
-    if (customer.phone && !deliveryPhone.trim()) setDeliveryPhone(customer.phone);
-    const saved = customer.delivery;
-    if (!saved) return;
-    if (saved.address && !deliveryAddress.trim()) setDeliveryAddress(saved.address);
-    if (saved.doorNumber && !doorNumber.trim()) setDoorNumber(saved.doorNumber);
-    const settings = deliverySettings(selectedChannel);
-    if (
-      saved.deliveryAmountMinor !== undefined &&
-      !deliveryCharge &&
-      settings?.allowOrderAmount &&
-      !activeOrder?.externalSource
-    )
-      setDeliveryCharge({
-        source: "ORDER",
-        amountMinor: saved.deliveryAmountMinor,
-        beneficiary: settings.beneficiary,
-      });
+    if (channelLocked || activeOrder?.externalSource) return;
+    const next = fillFromCustomer(
+      {
+        name: recipientName,
+        phone: deliveryPhone,
+        address: deliveryAddress,
+        doorNumber,
+        charge: deliveryCharge,
+      },
+      lastDeliveryFill.current,
+      customer,
+      deliverySettings(selectedChannel),
+      branchId,
+    );
+    lastDeliveryFill.current = next;
+    setRecipientName(next.name);
+    setDeliveryPhone(next.phone);
+    setDeliveryAddress(next.address);
+    setDoorNumber(next.doorNumber);
+    setDeliveryCharge(next.charge);
+  };
+  const selectCustomer = (customer: PosCustomerIdentity | null) => {
+    setRecoverCustomerId(null);
+    setCustomerSelection({
+      tenantId: activeTenantId,
+      branchId,
+      orderId: activeOrder?.id ?? null,
+      customer,
+    });
+    setDeliverySearch(null);
+    if (customer) fillDeliveryFrom(customer);
   };
   /**
    * Keeps a delivery customer's details once their order is placed, so the next order can be
-   * filled in from a search. Saved only with a phone or a picked customer; a failure (for
-   * example, no permission to manage customers) never affects the order.
+   * filled in from a search. Needs a name with a phone or an address, or a picked customer. A
+   * failure never affects the order; it is shown beside the next one. Delivery-app orders are
+   * left out: their phone is often the app's, shared between customers.
    */
   const rememberDeliveryCustomer = () => {
-    const name = recipientName.trim() || linkedCustomer?.displayName || "";
+    if (!showDelivery || activeOrder?.externalSource) return;
+    if (!hasPermission(permissions.crmCustomerManage)) return;
     const phone = deliveryPhone.trim();
-    if (!name || (!phone && !linkedCustomer)) return;
-    if (!deliveryAddress.trim() && !doorNumber.trim() && !phone) return;
+    const address = deliveryAddress.trim();
+    const door = doorNumber.trim();
+    // Typed over with somebody else: save that person, not the picked customer.
+    const picked =
+      linkedCustomer && describesCustomer(linkedCustomer, { name: recipientName, phone })
+        ? linkedCustomer
+        : null;
+    const name = recipientName.trim() || picked?.displayName || "";
+    if (!name || (!phone && !address && !(picked && (door || deliveryCharge)))) return;
+    setCustomerSaveFailure("");
     void customerCommand("/api/seramet/crm/customers/delivery-details", {
-      ...(linkedCustomer ? { customerId: linkedCustomer.id } : {}),
+      ...(picked ? { customerId: picked.id } : {}),
       displayName: name,
       ...(phone ? { phone } : {}),
-      ...(deliveryAddress.trim() ? { address: deliveryAddress.trim() } : {}),
-      ...(doorNumber.trim() ? { doorNumber: doorNumber.trim() } : {}),
+      ...(address ? { address } : {}),
+      ...(door ? { doorNumber: door } : {}),
       ...(deliveryCharge ? { deliveryAmountMinor: deliveryCharge.amountMinor } : {}),
-    }).catch(() => undefined);
+    }).catch(() =>
+      setCustomerSaveFailure(
+        `${name}'s details weren't saved for next time. Their order isn't affected.`,
+      ),
+    );
   };
   const mutateTransaction: typeof mutateBackendTransaction = async (
     action,
@@ -753,7 +791,18 @@ function POS() {
     if (activeOrderId || channelLocked || id === orderSource) return;
     setShowAllActiveOrders(false);
     setActiveOrderFilterNotice("");
-    setDeliveryCharge(undefined);
+    // A customer picked before the channel still brings their saved delivery amount.
+    const filled = lastDeliveryFill.current;
+    const charge =
+      filled && linkedCustomer && filled.address === deliveryAddress.trim()
+        ? savedDeliveryCharge(
+            deliverySettings(orderChannels.find((channel) => channel.id === id)),
+            branchId,
+            linkedCustomer.delivery?.deliveryAmountMinor,
+          )
+        : undefined;
+    if (filled) lastDeliveryFill.current = { ...filled, charge };
+    setDeliveryCharge(charge);
     setAppOrderNumber("");
     setDueOnDelivery("");
     setAppReadyBy("");
@@ -984,6 +1033,21 @@ function POS() {
     configuredDelivery?.fulfilment === "PROVIDER" ||
     selectedChannel?.channelType === "OWN_DELIVERY" ||
     selectedChannel?.requiresAddress;
+  const suggestCustomers =
+    Boolean(showDelivery) &&
+    !channelLocked &&
+    !activeOrder?.externalSource &&
+    backendStatus === "synced" &&
+    hasPermission(permissions.crmCustomerView);
+  const deliverySaveHint = customerSaveFailure
+    ? customerSaveFailure
+    : channelLocked || activeOrder?.externalSource || !recipientName.trim()
+      ? ""
+      : !hasPermission(permissions.crmCustomerManage)
+        ? "Your role can't save customers for next time. Ask a manager for access to Customers."
+        : !linkedCustomer && !deliveryPhone.trim() && !deliveryAddress.trim()
+          ? "Add a phone number or address to save this customer for next time."
+          : "";
   const deliveryAmountMinor = deliveryCharge?.amountMinor ?? 0;
   const invoicePricing = posInvoicePricing({
     currency: tenant.defaultCurrency,
@@ -1257,6 +1321,8 @@ function POS() {
     setDeliveryPhone("");
     setDoorNumber("");
     setDeliveryCharge(undefined);
+    lastDeliveryFill.current = null;
+    setDeliverySearch(null);
     setAppOrderNumber("");
     setDueOnDelivery("");
     setAppReadyBy("");
@@ -1697,6 +1763,15 @@ function POS() {
         return;
       }
       billAccepted = true;
+      // Details added while billing are kept; an older order billed as it was changes nothing.
+      const placed = activeOrder.delivery;
+      if (
+        recipientName.trim() !== (placed?.recipientName ?? "") ||
+        deliveryPhone.trim() !== (placed?.phone ?? "") ||
+        deliveryAddress.trim() !== (placed?.address ?? "") ||
+        doorNumber.trim() !== (placed?.doorNumber ?? "")
+      )
+        rememberDeliveryCustomer();
       const invoice = billed.state.bills.find((bill) => bill.orderIds.includes(activeOrder.id));
       if (!invoice) throw new Error("The invoice isn't available yet. Check Invoices.");
       if (printBill) {
@@ -2191,8 +2266,8 @@ function POS() {
                 </div>
               )}
             </div>
-            <div className="mb-3 flex min-w-0 items-center gap-2">
-              <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3">
+            <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2">
+              <div className="flex h-10 min-w-48 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3">
                 <Search className="h-4 w-4 text-muted-foreground" />
                 <input
                   value={searchQuery}
@@ -2238,16 +2313,7 @@ function POS() {
                   backendStatus !== "synced" ||
                   Boolean(activeOrder && billedOrderIds.has(activeOrder.id))
                 }
-                onSelect={(customer) => {
-                  setRecoverCustomerId(null);
-                  setCustomerSelection({
-                    tenantId: activeTenantId,
-                    branchId,
-                    orderId: activeOrder?.id ?? null,
-                    customer,
-                  });
-                  if (customer) fillDeliveryFrom(customer);
-                }}
+                onSelect={selectCustomer}
               />
             </div>
             <UpcomingScheduledOrders
@@ -2267,20 +2333,42 @@ function POS() {
             {(showDelivery || selectedChannel?.requiresCustomer) && (
               <div className="mb-3 grid gap-2 sm:grid-cols-2">
                 {(showDelivery || selectedChannel?.requiresCustomer) && (
-                  <label className="grid gap-1 text-xs font-semibold">
-                    Customer name
-                    {showDelivery && !selectedChannel?.requiresCustomer ? " (optional)" : ""}
-                    <input
-                      value={recipientName}
-                      onChange={(event) => setRecipientName(event.target.value)}
-                      maxLength={120}
-                      disabled={
-                        channelLocked && Boolean(activeOrder?.delivery?.recipientName?.trim())
-                      }
-                      autoComplete="off"
-                      className="h-10 min-w-0 rounded-md border border-border bg-card px-3 font-normal"
-                    />
-                  </label>
+                  <div
+                    className="relative"
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget))
+                        setDeliverySearch(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") setDeliverySearch(null);
+                    }}
+                  >
+                    <label className="grid gap-1 text-xs font-semibold">
+                      Customer name
+                      {showDelivery && !selectedChannel?.requiresCustomer ? " (optional)" : ""}
+                      <input
+                        value={recipientName}
+                        onChange={(event) => {
+                          setRecipientName(event.target.value);
+                          setDeliverySearch("name");
+                        }}
+                        maxLength={120}
+                        disabled={
+                          channelLocked && Boolean(activeOrder?.delivery?.recipientName?.trim())
+                        }
+                        autoComplete="off"
+                        className="h-10 min-w-0 rounded-md border border-border bg-card px-3 font-normal"
+                      />
+                    </label>
+                    {suggestCustomers && deliverySearch === "name" && (
+                      <DeliveryCustomerSuggestions
+                        term={recipientName}
+                        branchId={branchId}
+                        currency={tenant.defaultCurrency}
+                        onPick={selectCustomer}
+                      />
+                    )}
+                  </div>
                 )}
                 {showDelivery && (
                   <label className="grid gap-1 text-xs font-semibold">
@@ -2297,17 +2385,40 @@ function POS() {
                 )}
                 {showDelivery && (
                   <>
-                    <label className="grid gap-1 text-xs font-semibold">
-                      Phone number (optional)
-                      <input
-                        type="tel"
-                        maxLength={64}
-                        value={deliveryPhone}
-                        disabled={!!activeOrder?.externalSource}
-                        onChange={(event) => setDeliveryPhone(event.target.value)}
-                        className="h-10 min-w-0 rounded-md border border-border bg-card px-3 font-normal"
-                      />
-                    </label>
+                    <div
+                      className="relative"
+                      onBlur={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget))
+                          setDeliverySearch(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") setDeliverySearch(null);
+                      }}
+                    >
+                      <label className="grid gap-1 text-xs font-semibold">
+                        Phone number (optional)
+                        <input
+                          autoComplete="off"
+                          type="tel"
+                          maxLength={64}
+                          value={deliveryPhone}
+                          disabled={!!activeOrder?.externalSource}
+                          onChange={(event) => {
+                            setDeliveryPhone(event.target.value);
+                            setDeliverySearch("phone");
+                          }}
+                          className="h-10 min-w-0 rounded-md border border-border bg-card px-3 font-normal"
+                        />
+                      </label>
+                      {suggestCustomers && deliverySearch === "phone" && (
+                        <DeliveryCustomerSuggestions
+                          term={deliveryPhone}
+                          branchId={branchId}
+                          currency={tenant.defaultCurrency}
+                          onPick={selectCustomer}
+                        />
+                      )}
+                    </div>
                     <label className="grid gap-1 text-xs font-semibold">
                       Door / unit number (optional)
                       <input
@@ -2321,6 +2432,14 @@ function POS() {
                   </>
                 )}
               </div>
+            )}
+            {showDelivery && deliverySaveHint && (
+              <p
+                role="status"
+                className={`mb-3 text-[11px] ${customerSaveFailure ? "font-semibold text-warning" : "text-muted-foreground"}`}
+              >
+                {deliverySaveHint}
+              </p>
             )}
             {takesAppOrderNumber && (
               <div className="mb-3 grid gap-2 sm:grid-cols-2">

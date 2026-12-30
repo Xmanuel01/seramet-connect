@@ -86,7 +86,7 @@
     "seroval": "1.6.11",
     "cross-spawn": "7.1.2",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.12"
+      "minimatch": "11.0.28"
     }
   },
   "devDependencies": {

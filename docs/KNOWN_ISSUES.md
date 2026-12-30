@@ -1,5 +1,15 @@
 # Known issues and evidence
 
+## KI-460-DELIVERY-CUSTOMER-REUSE: Delivery customers had to be typed again on every order
+
+- 2026-12-30, P2, fixed in the implementing PR, not released. Owner: POS / CRM. Found on `main` at `a99040fe`. Requested by the owner.
+- Cause: details were saved after an order only with a phone number, a failed save was silent, and the lookup was a separate button away from the delivery form. Verified read-only in production (one branch, 28 to 29 Dec): 2 of 13 delivery orders had a name and phone, and both were saved.
+- Fix: typing a name or part of a phone in the delivery form suggests saved customers, and picking one fills in name, phone, address, door and delivery amount (`src/crm/delivery-autofill.ts`). A name with an address is now enough to save. The same name at the same address is the same customer until they have a phone. A blank door or amount keeps the saved one while the address is unchanged. A failed save, or a role that can't save, is shown.
+- Also fixed: picking a second customer kept the first one's address; details typed over a picked customer were saved onto that customer; on a phone, a picked customer squeezed out the dish search.
+- Left out on purpose: orders received from a delivery app, whose phone may be shared between customers.
+- Open: a role needs Customers access to find or save customers, and the standard Cashier and Supervisor roles have none. Owner decision per restaurant. In a restaurant with several branches, a phone already saved at a branch the cashier can't see is refused and shown as not saved.
+- Evidence: `delivery-details.test.ts`, `delivery-autofill.test.ts`, `tests/e2e/pos-delivery-customer.spec.ts`. Acceptance: on the live till, a repeat customer's second order is filled in from a search.
+
 ## KI-457-DELIVERIES-NOT-LISTED: Takeaways sent with a rider were missing from Deliveries, and nothing showed a total
 
 - 2026-12-29, P2, fixed in [#457](https://github.com/Xmanuel01/seramet-connect/pull/457), live since 2026-12-30 02:24 EAT (approved `db0be027`, merge `1695e17e`). Open: the acceptance check below. Owner: delivery. Found on `main` at `4262e839`. Requested by the owner.
