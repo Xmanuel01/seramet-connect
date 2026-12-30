@@ -163,6 +163,37 @@ describe("a sale sent live", () => {
     );
   });
 
+  it("charges the changed quantity when an order already in the kitchen is amended", () => {
+    state = TransactionEngine.createOrder(
+      state,
+      draft({ lines: [line(), line({ id: "l2", quantity: 1 })] }),
+    );
+    state = TransactionEngine.sendToKitchen(state, state.orders[0]!.id, "Cashier");
+    const order = state.orders[0]!;
+    expect(order.lines.every((row) => row.sentAt)).toBe(true);
+    const [first, second] = order.lines;
+    const amended = (lines: OrderDraft["lines"]) =>
+      TransactionEngine.amendKitchenOrder(
+        state,
+        order.id,
+        check(draft({ lines }), order.id, "amendKitchenOrder").draft,
+        "Supervisor",
+      ).orders[0]!.total;
+    expect(order.total).toBe(1350);
+    expect(amended([{ ...first!, quantity: 3 }, { ...second! }])).toBe(1800);
+    expect(amended([{ ...first!, quantity: 1 }, { ...second! }])).toBe(900);
+    expect(amended([{ ...first! }])).toBe(900);
+    expect(amended([])).toBe(0);
+    // Every other command keeps what the kitchen was sent.
+    const kept = check(draft({ lines: [{ ...first!, quantity: 9 }, { ...second! }] }), order.id);
+    expect(kept.draft.financialOverride?.total).toBe(1350);
+  });
+
+  it("does not make a line free because the request calls it cancelled", () => {
+    const checked = check(draft({ lines: [line({ productionStatus: "CANCELLED" })] }));
+    expect(checked.draft.financialOverride?.total).toBe(900);
+  });
+
   it("leaves a connected app's own prices and totals alone", () => {
     state = TransactionEngine.createOrder(state, draft({ lines: [line({ unitPrice: 333 })] }));
     const order = state.orders[0]!;

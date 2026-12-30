@@ -169,12 +169,18 @@ export function checkLiveSale(
   // An app's or a guest's order keeps the totals it was accepted with.
   if (existing?.externalSource || existing?.guestContext) return input.payload;
   const currency = configuration.getTenant(input.tenantId).defaultCurrency;
+  // Other commands keep a line the kitchen has as it was sent; an amendment replaces it.
+  const amending = input.action === "amendKitchenOrder";
   const priced = draft.lines
+    .filter((line) => {
+      // Only a line already cancelled on the order is free, not one the request calls cancelled.
+      if (storedById.get(line.id)?.productionStatus !== "CANCELLED") return true;
+      return amending && line.productionStatus !== "CANCELLED";
+    })
     .map((line) => {
       const stored = storedById.get(line.id);
-      return stored?.sentAt ? stored : line;
+      return stored?.sentAt && !amending ? stored : line;
     })
-    .filter((line) => line.productionStatus !== "CANCELLED")
     .map((line) => {
       const item = line.productId ? menu.items.get(line.productId) : undefined;
       return {
