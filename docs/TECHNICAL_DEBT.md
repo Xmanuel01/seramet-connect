@@ -231,3 +231,12 @@ projection, no double count and working-set efficiency in PostgreSQL.
 - **Kitchen and bar, decided by the owner on 2026-12-30, branch `feat/kitchen-past-days`, not released:** a ticket nobody marked served leaves the active screen when its business day is over and stays under History, "Not marked served". The newest item still to be served decides, so items added on a later day keep the ticket. Food sent in the last 6 hours stays, whatever the day. The order itself is not changed. Before this, 18 such paid orders in three restaurants were still on screen, the oldest from 11 November. The active view now uses `records=open`; History loads everything.
 - **Next:** server lists by date for Orders and Deliveries, as Invoices and Receipts already have.
 - **Acceptance:** the median at 1,000 orders stays within twice the median at 168, with every closing figure still matching.
+
+## TD-460-AUDIT-EXCEPTIONS-EXPIRE: Two dependency exceptions lapse after 2026-12-31
+
+- 2026-12-30, medium, open, [#460](https://github.com/Xmanuel01/seramet-connect/pull/460). Module: CI. Owner decision needed.
+- `scripts/audit-exceptions.json` allows GHSA-g3hv-75wg-m249 (`minimatch` 3.1.5 through eslint 9) and GHSA-fc5q-39xc-vjpf (`picomatch` up to 4.0.7) until 2026-12-31. After that `validate` fails on every PR.
+- Checked on 2026-12-30: npm has no `picomatch` after 4.0.7. eslint 10.17.0 exists; whether it and its plugins work here has not been tried.
+- **Next:** try eslint 10 for the first. For the second, the owner renews the dated exception or waits for a patch.
+- **Acceptance:** `node scripts/audit-dependencies.mjs` passes in January without an expired entry.
+- Separately, GHSA-p9q2-3w37-w9wr (`minimatch` 11.0.0 to 11.0.24) made `validate` fail on `main` at `a99040fe`. #460 upgrades it to 11.0.28 and 11.0.31, with no exception.
