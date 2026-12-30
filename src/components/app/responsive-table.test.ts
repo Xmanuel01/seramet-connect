@@ -71,4 +71,32 @@ describe("mobile record presentation", () => {
     );
     expect(matrix).toContain("seramet-matrix-scroll");
   });
+  it("folds a record into one phone line and keeps the rest behind a labelled button", () => {
+    const table = (phoneRow?: { end: number; under: number[] }) =>
+      renderToStaticMarkup(
+        e(
+          ResponsiveTable,
+          { phoneRow },
+          e(
+            "thead",
+            null,
+            e("tr", null, e(TH, null, "Employee"), e(TH, null, "Late"), e(TH, null, "Net pay")),
+          ),
+          e(
+            "tbody",
+            null,
+            e("tr", { key: "a" }, e(TD, null, "Amina"), e(TD, null, "5"), e(TD, null, "KSh 500")),
+          ),
+        ),
+      );
+    const folded = table({ end: 2, under: [] });
+    expect(folded).toContain('data-phone-row="closed"');
+    expect(folded).toContain('data-phone-part="rest"');
+    expect(folded).toContain('aria-expanded="false"');
+    // Nothing to open: no button that does nothing.
+    const short = table({ end: 2, under: [1] });
+    expect(short).toContain('data-phone-row="short"');
+    expect(short).not.toContain("<button");
+    expect(table()).not.toContain("data-phone");
+  });
 });

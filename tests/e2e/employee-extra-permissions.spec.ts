@@ -51,9 +51,16 @@ for (const viewport of [
     };
     const name = employees.find((employee) => employee.id === chef.id)!.name;
     const open = async () => {
+      // On a phone a tap on the person opens the row first; it may still be open.
+      const more = page
+        .getByRole("row")
+        .filter({ hasText: name })
+        .getByRole("button", { name: "Show more", exact: true });
+      if (await more.isVisible()) await more.click();
       await page.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
       await page.getByRole("menuitem", { name: "Extra permissions", exact: true }).click();
     };
+    await expect(page.getByRole("row").filter({ hasText: name })).toBeVisible();
     await open();
     const dialog = page.getByRole("dialog", { name: `Extra permissions for ${name}` });
     // What the chef's role gives is on, and can't be taken away here.
@@ -78,6 +85,7 @@ for (const viewport of [
     };
     expect((await access()).extraPermissions).toEqual(["pos.access"]);
 
+    await expect(page.getByRole("row").filter({ hasText: name })).toBeVisible();
     await open();
     await dialog.locator("summary").filter({ hasText: "Sales & front of house" }).click();
     await pos.getByRole("radio", { name: "No access", exact: true }).click();

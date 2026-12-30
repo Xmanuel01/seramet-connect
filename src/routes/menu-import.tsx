@@ -1,4 +1,5 @@
 import { ResponsiveTable } from "@/components/app/ResponsiveTable";
+import { categoryName, readableItemCode } from "@/lib/menu-labels";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PhotoCredit } from "@/components/app/PhotoCredit";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
@@ -807,7 +808,7 @@ function MenuImport() {
               }
             />
             <div className="flex flex-wrap items-end gap-3 border-b border-border p-3">
-              <label className="relative block min-w-48 flex-1 sm:max-w-sm">
+              <label className="relative block basis-full sm:max-w-sm sm:flex-1 sm:basis-48">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <input
                   value={catalogQuery}
@@ -832,7 +833,7 @@ function MenuImport() {
                   <option value="ALL">All categories</option>
                   {categoryCodes.map((code) => (
                     <option key={code} value={code}>
-                      {code}
+                      {categoryName(code)}
                     </option>
                   ))}
                 </select>
@@ -863,13 +864,15 @@ function MenuImport() {
               </div>
             )}
             <div className="overflow-x-auto">
-              <ResponsiveTable className="w-full min-w-[700px]">
+              <ResponsiveTable
+                className="w-full min-w-[700px]"
+                phoneRow={{ lead: 0, title: 1, end: 3, under: [2, 4, 5], plain: [2, 5] }}
+              >
                 <thead>
                   <tr>
                     <TH className="w-12">
                       <span className="sr-only">Photo</span>
                     </TH>
-                    <TH>Code</TH>
                     <TH>Item</TH>
                     <TH>Category</TH>
                     <TH className="text-right">Price</TH>
@@ -892,7 +895,7 @@ function MenuImport() {
                       }}
                       className="cursor-pointer hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:outline-none"
                     >
-                      <TD>
+                      <TD {...(item.image_url ? {} : { "data-phone-empty": "" })}>
                         {item.image_url ? (
                           <img
                             src={item.image_url}
@@ -904,19 +907,25 @@ function MenuImport() {
                           <div className="h-9 w-9 rounded-md bg-secondary" />
                         )}
                       </TD>
-                      <TD className="font-semibold">{item.code}</TD>
                       <TD>
-                        {item.name}
+                        <span className="font-semibold">{item.name}</span>
+                        {readableItemCode(item.code) && (
+                          <div className="text-xs font-normal text-muted-foreground">
+                            {readableItemCode(item.code)}
+                          </div>
+                        )}
                         <PhotoCredit credit={item.image_credit} />
                       </TD>
-                      <TD>{item.category_code}</TD>
+                      <TD>{categoryName(item.category_code)}</TD>
                       <TD className="num text-right">
                         {formatMoney(
                           item.branch_price_minor ?? item.selling_price_minor,
                           item.currency,
                         )}
                       </TD>
-                      <TD>{item.recipe_reference ?? "Not linked"}</TD>
+                      <TD {...(item.recipe_reference ? {} : { "data-phone-empty": "" })}>
+                        {item.recipe_reference ?? "Not linked"}
+                      </TD>
                       <TD>
                         <Status>
                           {isAllBranches
@@ -930,7 +939,7 @@ function MenuImport() {
                   ))}
                   {!visibleCatalog.length && centre.menuCatalogStatus !== "error" && (
                     <tr>
-                      <TD colSpan={7} className="py-10 text-center text-muted-foreground">
+                      <TD colSpan={6} className="py-10 text-center text-muted-foreground">
                         {catalogQuery
                           ? "No items match this search."
                           : isAllBranches

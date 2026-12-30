@@ -234,9 +234,8 @@ projection, no double count and working-set efficiency in PostgreSQL.
 
 ## TD-460-AUDIT-EXCEPTIONS-EXPIRE: Two dependency exceptions lapse after 2026-12-31
 
-- 2026-12-30, medium, open, [#460](https://github.com/Xmanuel01/seramet-connect/pull/460). Module: CI. Owner decision needed.
-- `scripts/audit-exceptions.json` allows GHSA-g3hv-75wg-m249 (`minimatch` 3.1.5 through eslint 9) and GHSA-fc5q-39xc-vjpf (`picomatch` up to 4.0.7) until 2026-12-31. After that `validate` fails on every PR.
-- Checked on 2026-12-30: npm has no `picomatch` after 4.0.7. eslint 10.17.0 exists; whether it and its plugins work here has not been tried.
-- **Next:** try eslint 10 for the first. For the second, the owner renews the dated exception or waits for a patch.
-- **Acceptance:** `node scripts/audit-dependencies.mjs` passes in January without an expired entry.
-- Separately, GHSA-p9q2-3w37-w9wr (`minimatch` 11.0.0 to 11.0.24) made `validate` fail on `main` at `a99040fe`. #460 upgrades it to 11.0.28 and 11.0.31, with no exception.
+- Recorded 2026-12-30, medium. Fixed in the implementing PR. Module: CI.
+- `scripts/audit-exceptions.json` allowed GHSA-g3hv-75wg-m249 (`minimatch` 3.1.5 through eslint 9) and GHSA-fc5q-39xc-vjpf (`picomatch` up to 4.0.7) until 2026-12-31, after which `validate` would have failed on every PR.
+- On 2026-12-30 the npm advisory service stopped reporting both for the installed versions, while still reporting other advisories for older versions of the same packages and for a known-vulnerable control package. Both exceptions are removed; nothing was renewed or ignored. If either advisory returns, `validate` fails again, as it should.
+- Tried and not needed: eslint 10.17.0 with `@eslint/js` 10 and `eslint-plugin-react-hooks` 7 installs cleanly, but its new default rules report 225 errors in existing code.
+- **Evidence:** `node scripts/audit-dependencies.mjs` passes with no exceptions.

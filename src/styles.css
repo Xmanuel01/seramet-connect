@@ -705,6 +705,9 @@
 .seramet-record-value {
   display: contents;
 }
+.seramet-row-toggle {
+  display: none;
+}
 
 @media (max-width: 767px) {
   .seramet-mobile-main,
@@ -962,6 +965,116 @@
   }
   .seramet-record-table > tbody > tr[data-mobile-full-row] > :is(td, th)::before {
     content: none;
+  }
+
+  /* One short line per record (ResponsiveTable phoneRow); a tap opens the rest. */
+  .seramet-record-table > tbody:has(> tr[data-phone-row]) {
+    gap: 0;
+    padding: 0;
+  }
+  .seramet-record-table > tbody > tr[data-phone-row] {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.75rem;
+    padding: 0.625rem 1rem;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .seramet-record-table > tbody > tr[data-phone-row]:last-child {
+    border-bottom: 0;
+  }
+  .seramet-record-table > tbody > tr:is([data-phone-row="open"], [data-phone-row="closed"]) {
+    padding-right: 3rem;
+    cursor: pointer;
+  }
+  /* Ends the first line, after the name and its value. */
+  .seramet-record-table > tbody > tr[data-phone-row]::after {
+    content: "";
+    order: 2;
+    flex: 0 0 100%;
+  }
+  .seramet-record-table > tbody > tr[data-phone-row] > :is(td, th) {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th)[data-phone-part="lead"] {
+    order: -1;
+    flex: 0 0 auto;
+    width: auto;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th)[data-phone-part="title"] {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 45%;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th)[data-phone-part="end"] {
+    order: 1;
+    flex: 0 1 auto;
+    text-align: right;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th)[data-phone-part="under"] {
+    order: 3;
+    margin-top: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+  }
+  .seramet-record-table > tbody > tr > :is(td, th)[data-phone-part="under"]::before {
+    margin-right: 0.25rem;
+    font-size: inherit;
+    font-weight: 400;
+  }
+  .seramet-record-table
+    > tbody
+    > tr
+    > [data-phone-part="under"]:not([data-phone-plain])
+    .seramet-record-value {
+    display: inline;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .seramet-record-table
+    > tbody
+    > tr
+    > :is(
+      [data-phone-part="lead"],
+      [data-phone-part="title"],
+      [data-phone-part="end"],
+      [data-phone-plain]
+    )::before {
+    content: none;
+  }
+  .seramet-record-table > tbody > tr > :is(td, th)[data-phone-part="rest"] {
+    order: 4;
+    flex: 0 0 100%;
+    display: grid;
+    margin-top: 0.5rem;
+  }
+  .seramet-record-table
+    > tbody
+    > tr:not([data-phone-row="open"])
+    > :is([data-phone-part="rest"], [data-phone-empty]),
+  .seramet-record-table > tbody > tr:not([data-phone-row="open"]) [data-phone-more],
+  .seramet-record-table > tbody > tr > [data-phone-part="lead"][data-phone-empty] {
+    display: none;
+  }
+  .seramet-row-toggle {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    color: var(--muted-foreground);
+  }
+  .seramet-row-toggle[aria-expanded="true"] svg {
+    transform: rotate(180deg);
   }
 }
 @media (max-width: 359px) {

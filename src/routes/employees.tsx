@@ -5,7 +5,8 @@ import { MoreHorizontal, Plus, RefreshCcw, ShieldCheck, UserPlus, X } from "luci
 import { AppShell } from "@/components/app/AppShell";
 import { EmployeeExtraPermissions } from "@/components/app/EmployeeExtraPermissions";
 import { EmployeeStationAccess } from "@/components/app/EmployeeStationAccess";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -532,15 +533,13 @@ function Employees() {
         </Btn>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Employees" value={employees.length - former.length} />
-        <Metric label="Active" value={active.length} />
-        <Metric label="Locked" value={locked.length} invert={locked.length > 0} />
-        <Metric
-          label="Branches"
-          value={new Set(active.map((employee) => employee.primary_branch_id)).size}
-        />
-      </div>
+      <TotalsStrip
+        items={[
+          { label: "Employees", value: employees.length - former.length },
+          { label: "Active", value: active.length },
+          { label: "PIN locked", value: locked.length, warn: locked.length > 0 },
+        ]}
+      />
 
       {!canManage && (
         <p role="status" className="mt-4 rounded-md border border-border bg-card px-4 py-3 text-sm">
@@ -809,7 +808,10 @@ function Employees() {
             </div>
           }
         />
-        <ResponsiveTable className="w-full min-w-[640px]">
+        <ResponsiveTable
+          className="w-full min-w-[640px]"
+          phoneRow={{ end: 4, under: [1, 3], plain: [1, 3] }}
+        >
           <thead>
             <tr>
               <TH>Employee</TH>
@@ -842,12 +844,14 @@ function Employees() {
                         </span>
                       ) : null}
                     </div>
-                    <div className="text-xs text-muted-foreground">
+                    <div data-phone-more className="text-xs text-muted-foreground">
                       {[employee.employee_code, employee.email].filter(Boolean).join(" · ") ||
                         "No code or email"}
                     </div>
                   </TD>
-                  <TD>{employee.job_title ?? "—"}</TD>
+                  <TD {...(employee.job_title ? {} : { "data-phone-empty": "" })}>
+                    {employee.job_title ?? "—"}
+                  </TD>
                   <TD>
                     {branchRecords.find((branch) => branch.id === employee.primary_branch_id)
                       ?.name ?? "—"}
@@ -864,11 +868,20 @@ function Employees() {
                   </TD>
                   {canManage && (
                     <TD className="text-right" onClick={(event) => event.stopPropagation()}>
+                      {canEdit(employee) && (
+                        <Btn
+                          className="mr-2 md:hidden"
+                          disabled={busy}
+                          onClick={() => startEdit(employee)}
+                        >
+                          Edit
+                        </Btn>
+                      )}
                       <DropdownMenu>
                         <DropdownMenuTrigger
                           disabled={busy}
                           aria-label={`Actions for ${employee.name}`}
-                          className="inline-grid h-8 w-8 place-items-center rounded-md border border-border hover:bg-secondary disabled:opacity-50"
+                          className="inline-grid h-11 w-11 place-items-center rounded-md border border-border align-middle hover:bg-secondary disabled:opacity-50 md:h-8 md:w-8"
                         >
                           <MoreHorizontal className="h-4 w-4" />
                         </DropdownMenuTrigger>

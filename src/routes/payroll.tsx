@@ -3,7 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, RefreshCcw } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, TD, TH } from "@/components/app/ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { Btn, Panel, TD, TH } from "@/components/app/ui";
 import { activeCurrency, formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
@@ -241,22 +242,20 @@ function Payroll() {
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Metric label="Employees" value={rows.length} />
-            <Metric label="Monthly pay" value={total("basePay")} money />
-            <Metric
-              label="Late deductions"
-              value={total("lateDeduction")}
-              money
-              invert={total("lateDeduction") > 0}
-            />
-            <Metric
-              label="Net pay"
-              value={total("netPay")}
-              money
-              info="Monthly pay less late minutes at each employee's per-minute rate (26 days of 8 hours). Taxes and statutory deductions aren't included."
-            />
-          </div>
+          <TotalsStrip
+            items={[
+              { label: "Monthly pay", value: formatMoney(total("basePay")) },
+              {
+                label: "Late deductions",
+                value: formatMoney(total("lateDeduction")),
+                warn: total("lateDeduction") > 0,
+              },
+              { label: "Net pay", value: formatMoney(total("netPay")) },
+            ]}
+          />
+          <p className="mt-2 text-xs text-muted-foreground">
+            Net pay is monthly pay less lateness. It leaves out taxes and statutory deductions.
+          </p>
           {notice && (
             <p
               role="status"
@@ -266,7 +265,10 @@ function Payroll() {
             </p>
           )}
           <Panel className="mt-4 overflow-x-auto">
-            <ResponsiveTable className="w-full min-w-[820px]">
+            <ResponsiveTable
+              className="w-full min-w-[820px]"
+              phoneRow={{ end: 6, under: [1, 2, 5] }}
+            >
               <thead>
                 <tr>
                   <TH>Employee</TH>
@@ -317,6 +319,7 @@ function Payroll() {
                       />
                     </TD>
                     <TD
+                      {...(row.lateDeduction ? {} : { "data-phone-empty": "" })}
                       className={`num text-right ${row.lateDeduction ? "text-danger" : "text-muted-foreground"}`}
                     >
                       {row.lateDeduction ? formatMoney(row.lateDeduction) : "—"}

@@ -1,12 +1,11 @@
 # Known issues and evidence
 
-## KI-462-REFUND-APPROVAL-TEST: The refund approval browser test fails on main
+## KI-462-REFUND-APPROVAL-TEST: The refund approval browser test failed on main
 
-- 2026-12-30, severity not known, open. Owner: payments. Seen on `main` at `3fc7493e` and on the branch of #462, which does not touch refunds.
-- Observed: `tests/e2e/audit-corrections.spec.ts`, "refund request/approval uses exact receipt and selection", waits 90 s because "Approve selected" stays disabled. This suite is not part of the pull-request checks, so nothing reported it.
-- Not known: whether the page or the test is out of date. No live refund was looked at.
-- **Next:** read why the button is disabled for that request (approver, amount or selection), then fix the page or the test and add the suite to the checks.
-- Acceptance: the suite passes on `main`.
+- 2026-12-30, low, fixed in the implementing PR, not released. Owner: payments. Seen on `main` at `3fc7493e`.
+- Cause: the test was out of date. Since refunds need a second person, "Approve selected" stays disabled for whoever asked for the refund, and the test used one person for both. The rule itself is right and unchanged, on the page and on the server.
+- Fix: the test approves as a second person and checks that the first cannot and is told why. The app itself did not change.
+- Still open: `tests/e2e/audit-corrections.spec.ts` is not one of the pull-request checks, so it can go out of date unnoticed again. Adding it costs about two minutes a run and needs its own seeded job.
 
 ## KI-460-DELIVERY-CUSTOMER-REUSE: Delivery customers had to be typed again on every order
 

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
+import { TotalsStrip } from "@/components/app/page-parts";
 import { Btn } from "@/components/app/ui";
 import { PhotoCredit } from "@/components/app/PhotoCredit";
 import {
@@ -26,6 +27,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { invalidateOperationalMenu } from "@/hooks/operational-menu-cache";
 import { menuImageUploadFile } from "@/lib/menu-image-mapping";
+import { categoryName } from "@/lib/menu-labels";
 import { buildPhotoQuery } from "@/menu-images/matching";
 import type {
   ImageHistory,
@@ -173,6 +175,17 @@ function searchReason(search: ImageSearch) {
   return search.retry_at && search.error === "Photo provider unavailable (429)"
     ? "Photo searches are temporarily rate limited"
     : search.error;
+}
+
+function photoStatus(entry: ImageMenuItem, search?: ImageSearch) {
+  if (search?.retry_at) return "Waiting for provider";
+  if (search?.status === "QUEUED") return "Waiting to search";
+  if (search?.status === "SEARCHING") return "Searching";
+  if (search?.status === "REVIEW") return "Photo to approve";
+  if (search?.status === "NO_MATCH") return "No matching photo found";
+  if (search?.status === "FAILED") return "Search failed";
+  if (!entry.imageUrl) return "No photo";
+  return search?.status === "APPROVED" ? "Photo approved" : "Photo added";
 }
 
 function MenuImages() {
@@ -407,27 +420,16 @@ function MenuImages() {
         {!data && <p role="status">Loading menu photographs...</p>}
         {data && (
           <>
-            <div className="grid grid-cols-2 gap-4 border-y border-border py-4 sm:grid-cols-3 xl:grid-cols-6">
-              {[
-                ["Menu items", items.length],
-                ["With photos", withImages],
-                ["Missing photos", items.length - withImages],
-                ["Awaiting approval", review.length],
-                ["Failed searches", failed.length],
-                [
-                  "Completion",
-                  `${items.length ? Math.round((withImages / items.length) * 100) : 0}%`,
-                ],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <p className="text-xs text-muted-foreground">{label}</p>
-                  <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-                </div>
-              ))}
-            </div>
+            <TotalsStrip
+              items={[
+                { label: "With photos", value: `${withImages} of ${items.length}` },
+                { label: "Awaiting approval", value: review.length, warn: review.length > 0 },
+                { label: "Failed searches", value: failed.length, warn: failed.length > 0 },
+              ]}
+            />
             {!data.enabled && (
               <p className="bg-warning-soft p-3 rounded-md">
-                Photo sourcing is awaiting provider configuration. Custom uploads remain available.
+                Photo search isn't set up yet. You can still upload your own photos.
               </p>
             )}
             <div className="flex flex-wrap gap-2 items-center">
@@ -452,7 +454,9 @@ function MenuImages() {
               >
                 <option value="">All categories</option>
                 {[...new Set(items.map((entry) => entry.category))].sort().map((name) => (
-                  <option key={name}>{name}</option>
+                  <option key={name} value={name}>
+                    {categoryName(name)}
+                  </option>
                 ))}
               </select>
               <select
@@ -619,12 +623,15 @@ function MenuImages() {
                 return (
                   <article
                     key={entry.id}
-                    className="min-w-0 rounded-lg border border-border bg-card p-3"
+                    className="min-w-0 rounded-lg border border-border bg-card p-3 max-sm:flex max-sm:flex-wrap max-sm:gap-x-3"
                   >
-                    <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="mb-2 flex min-w-0 flex-1 items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h2 className="text-sm font-semibold break-words">{entry.name}</h2>
-                        <p className="text-xs text-muted-foreground">{entry.category}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {categoryName(entry.category)}
+                        </p>
+                        <p className="mt-1 text-xs">{photoStatus(entry, result)}</p>
                       </div>
                       <input
                         aria-label={`Select ${entry.name}`}
@@ -640,17 +647,18 @@ function MenuImages() {
                         }
                       />
                     </div>
-                    <Photo url={entry.imageUrl} name={entry.name} />
+                    {entry.imageUrl && (
+                      <div className="max-sm:order-first max-sm:w-20">
+                        <Photo url={entry.imageUrl} name={entry.name} />
+                      </div>
+                    )}
+                    <div className="hidden max-sm:block max-sm:basis-full" />
                     <PhotoCredit credit={entry.imageCredit} />
-                    <p className="mt-2 text-xs text-muted-foreground break-words">
-                      {entry.branches.map((b) => b.name).join(", ")}
-                    </p>
-                    <p className="mt-2 text-xs">
-                      {result?.retry_at
-                        ? "Waiting for provider"
-                        : (result?.status.replaceAll("_", " ") ??
-                          (entry.imageUrl ? "Photo assigned" : "No photo"))}
-                    </p>
+                    {entry.branches.length > 1 && (
+                      <p className="mt-2 text-xs text-muted-foreground break-words">
+                        {entry.branches.map((b) => b.name).join(", ")}
+                      </p>
+                    )}
                     {result?.error && (
                       <p
                         className={`mt-1 text-xs break-words ${result.retry_at ? "text-warning" : "text-destructive"}`}
@@ -680,7 +688,7 @@ function MenuImages() {
                         </div>
                       </div>
                     )}
-                    <div className="mt-3 flex flex-wrap gap-2">
+                    <div className="mt-3 flex flex-wrap gap-2 max-sm:basis-full">
                       <Btn
                         title="Search and review photos"
                         aria-label={`Search photo for ${entry.name}`}
@@ -724,26 +732,28 @@ function MenuImages() {
                       >
                         <History size={16} />
                       </Btn>
-                      <Btn
-                        title="Remove photo"
-                        aria-label={`Remove photo for ${entry.name}`}
-                        disabled={busy || !entry.imageUrl || !can(permissions.menuImagesDelete)}
-                        onClick={() => {
-                          if (
-                            window.confirm(`Remove ${entry.name}'s photo? It remains in history.`)
-                          )
-                            void work(() =>
-                              request({
-                                action: "remove",
-                                itemId: entry.id,
-                                branchId,
-                                expectedImage: entry.imageUrl,
-                              }),
-                            );
-                        }}
-                      >
-                        <Trash2 size={16} />
-                      </Btn>
+                      {entry.imageUrl && (
+                        <Btn
+                          title="Remove photo"
+                          aria-label={`Remove photo for ${entry.name}`}
+                          disabled={busy || !can(permissions.menuImagesDelete)}
+                          onClick={() => {
+                            if (
+                              window.confirm(`Remove ${entry.name}'s photo? It remains in history.`)
+                            )
+                              void work(() =>
+                                request({
+                                  action: "remove",
+                                  itemId: entry.id,
+                                  branchId,
+                                  expectedImage: entry.imageUrl,
+                                }),
+                              );
+                          }}
+                        >
+                          <Trash2 size={16} />
+                        </Btn>
+                      )}
                     </div>
                   </article>
                 );
@@ -843,7 +853,7 @@ function MenuImages() {
         <DialogContent className="max-w-5xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{item?.name}</DialogTitle>
-            <DialogDescription>{item?.category}</DialogDescription>
+            <DialogDescription>{item && categoryName(item.category)}</DialogDescription>
           </DialogHeader>
           {error && (
             <p role="alert" className="rounded-md bg-danger-soft p-3 text-danger">

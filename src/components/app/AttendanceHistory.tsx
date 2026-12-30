@@ -9,6 +9,7 @@ import {
   PencilLine,
   FileDown,
 } from "lucide-react";
+import { FilterSheet } from "@/components/app/page-parts";
 import { Btn, PanelHead, TD, TH } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { attendanceCollection, attendanceTime } from "@/lib/attendance-display";
@@ -52,6 +53,12 @@ type Event = {
   before_json: string;
   after_json: string;
 };
+const sourceNames = [
+  ["GEOFENCE", "Location verified"],
+  ["SUPERVISOR", "Supervisor exception"],
+] as const;
+const sourceName = (source: string) =>
+  sourceNames.find(([value]) => value === source)?.[1] ?? source;
 const input = "min-h-11 min-w-0 w-full rounded-md border border-input bg-background px-3 text-sm";
 export function AttendanceHistory({
   scope,
@@ -267,8 +274,8 @@ export function AttendanceHistory({
           </div>
         }
       />
-      <div className="flex flex-wrap gap-2 px-4 pt-4">
-        <label className="flex items-center gap-2 text-sm">
+      <div className="flex flex-wrap items-end gap-3 border-b border-border p-4">
+        <label className="flex items-center gap-2 text-sm max-sm:basis-full">
           Period
           <select
             aria-label="Attendance period"
@@ -283,100 +290,102 @@ export function AttendanceHistory({
             <option value="custom">Custom range</option>
           </select>
         </label>
-      </div>
-      <div className="grid gap-3 border-b border-border p-4 sm:grid-cols-2 lg:grid-cols-6">
-        <label className="grid gap-1 text-xs font-semibold">
-          From business date
-          <input
-            className={input}
-            type="date"
-            value={from}
-            onChange={(e) => {
-              setOffset(0);
-              setFrom(e.target.value);
-              setPeriod("custom");
-            }}
-          />
-        </label>
-        <label className="grid gap-1 text-xs font-semibold">
-          To business date
-          <input
-            className={input}
-            type="date"
-            value={to}
-            onChange={(e) => {
-              setOffset(0);
-              setTo(e.target.value);
-              setPeriod("custom");
-            }}
-          />
-        </label>
-        {managed && (
+        {period === "custom" && (
+          <>
+            <label className="grid gap-1 text-xs font-semibold">
+              From business date
+              <input
+                className={input}
+                type="date"
+                value={from}
+                onChange={(e) => {
+                  setOffset(0);
+                  setFrom(e.target.value);
+                  setPeriod("custom");
+                }}
+              />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold">
+              To business date
+              <input
+                className={input}
+                type="date"
+                value={to}
+                onChange={(e) => {
+                  setOffset(0);
+                  setTo(e.target.value);
+                  setPeriod("custom");
+                }}
+              />
+            </label>
+          </>
+        )}
+        <FilterSheet
+          active={[employee, status !== "ALL", source !== "ALL"].filter(Boolean).length}
+          doneLabel="Show timecards"
+        >
+          {managed && (
+            <label className="grid gap-1 text-xs font-semibold">
+              Employee filter
+              <select
+                className={input}
+                value={employee}
+                onChange={(e) => {
+                  setOffset(0);
+                  setEmployee(e.target.value);
+                }}
+              >
+                <option value="">All employees</option>
+                {employees.map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="grid gap-1 text-xs font-semibold">
-            Employee filter
+            Status filter
             <select
               className={input}
-              value={employee}
+              value={status}
               onChange={(e) => {
                 setOffset(0);
-                setEmployee(e.target.value);
+                setStatus(e.target.value);
               }}
             >
-              <option value="">All employees</option>
-              {employees.map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
+              {[
+                ["ALL", "All statuses"],
+                ["OPEN", "Working"],
+                ["COMPLETED", "Completed"],
+                ["LATE", "Late arrivals"],
+                ["EXCEPTION", "Exceptions"],
+              ].map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
                 </option>
               ))}
             </select>
           </label>
-        )}
-        <label className="grid gap-1 text-xs font-semibold">
-          Status filter
-          <select
-            className={input}
-            value={status}
-            onChange={(e) => {
-              setOffset(0);
-              setStatus(e.target.value);
-            }}
-          >
-            {[
-              ["ALL", "All statuses"],
-              ["OPEN", "Working"],
-              ["COMPLETED", "Completed"],
-              ["LATE", "Late arrivals"],
-              ["EXCEPTION", "Exceptions"],
-            ].map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-xs font-semibold">
-          Verification filter
-          <select
-            className={input}
-            value={source}
-            onChange={(e) => {
-              setOffset(0);
-              setSource(e.target.value);
-            }}
-          >
-            {[
-              ["ALL", "All methods"],
-              ["GEOFENCE", "Location verified"],
-              ["SUPERVISOR", "Supervisor exception"],
-            ].map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+          <label className="grid gap-1 text-xs font-semibold">
+            Verification filter
+            <select
+              className={input}
+              value={source}
+              onChange={(e) => {
+                setOffset(0);
+                setSource(e.target.value);
+              }}
+            >
+              {[["ALL", "All methods"], ...sourceNames].map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </FilterSheet>
         <Btn
-          className="self-end"
           disabled={busy}
           onClick={() => setRefresh((value) => value + 1)}
           title="Refresh timesheets"
@@ -426,7 +435,10 @@ export function AttendanceHistory({
         />
       )}
       <div className="overflow-x-auto">
-        <ResponsiveTable className="w-full min-w-[720px]">
+        <ResponsiveTable
+          className="w-full min-w-[720px]"
+          phoneRow={{ end: 3, under: [1, 2, 4], plain: [4] }}
+        >
           <thead>
             <tr>
               <TH>Employee / business date</TH>
@@ -452,7 +464,7 @@ export function AttendanceHistory({
                     ? "In progress"
                     : attendanceDuration(row.workedMinutes)}
                 </TD>
-                <TD>
+                <TD {...(row.minutesLate || !row.clockOutAt ? {} : { "data-phone-empty": "" })}>
                   {row.missingClockOut ||
                   (!row.clockOutAt &&
                     row.scheduledMinutes == null &&
@@ -464,9 +476,9 @@ export function AttendanceHistory({
                       : `${row.minutesLate} min late`}
                 </TD>
                 <TD>
-                  {row.clockInSource}
+                  {sourceName(row.clockInSource)}
                   {row.clockOutSource && row.clockOutSource !== row.clockInSource
-                    ? " / " + row.clockOutSource
+                    ? " / " + sourceName(row.clockOutSource)
                     : ""}
                 </TD>
                 <TD>

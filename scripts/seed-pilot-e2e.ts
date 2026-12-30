@@ -32,6 +32,9 @@ const jwtSecret = requiredEnvironment("SERAMET_JWT_SECRET");
 const jwtIssuer = requiredEnvironment("SERAMET_JWT_ISSUER");
 const jwtAudience = requiredEnvironment("SERAMET_JWT_AUDIENCE");
 const managerSessionId = `e2e-session-${suffix}`;
+// The same access as the manager: some decisions need a second person.
+const approverUserId = `e2e-approver-${suffix}`;
+const approverSessionId = `e2e-approver-session-${suffix}`;
 const restrictedSessionId = `e2e-restricted-session-${suffix}`;
 const trustedDeviceId = `e2e-device-${suffix}`;
 const secondDeviceId = `e2e-device-b-${suffix}`;
@@ -162,6 +165,19 @@ try {
     )
     .bind(
       tenantId,
+      approverUserId,
+      `${approverUserId}@test.invalid`,
+      "Pilot approver",
+      stamp,
+      stamp,
+    )
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO users (tenant_id,id,email,name,password_version,active,payload_json,created_at,updated_at) VALUES (?,?,?,?,1,1,'{}',?,?)",
+    )
+    .bind(
+      tenantId,
       restrictedUserId,
       `${restrictedUserId}@test.invalid`,
       "Restricted manager",
@@ -171,6 +187,7 @@ try {
     .run();
   for (const [sessionId, sessionUserId] of [
     [managerSessionId, userId],
+    [approverSessionId, approverUserId],
     [restrictedSessionId, restrictedUserId],
   ]) {
     await db
@@ -193,6 +210,27 @@ try {
   await db
     .prepare("INSERT INTO user_roles (tenant_id,user_id,role_id) VALUES (?,?,?)")
     .bind(tenantId, userId, roleId)
+    .run();
+  await db
+    .prepare("INSERT INTO user_roles (tenant_id,user_id,role_id) VALUES (?,?,?)")
+    .bind(tenantId, approverUserId, roleId)
+    .run();
+  await db
+    .prepare("INSERT INTO user_branches (tenant_id,user_id,branch_id) VALUES (?,?,?)")
+    .bind(tenantId, approverUserId, firstBranchId)
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO user_primary_branches (tenant_id,user_id,branch_id,assigned_by,assigned_at,reason) VALUES (?,?,?,?,?,?)",
+    )
+    .bind(
+      tenantId,
+      approverUserId,
+      firstBranchId,
+      "system:e2e",
+      stamp,
+      "Disposable browser fixture",
+    )
     .run();
   await db
     .prepare("INSERT INTO pos_security_policies(tenant_id,updated_by,updated_at) VALUES (?,?,?)")
@@ -395,6 +433,8 @@ try {
         restrictedUserId,
         staff,
         managerAccessToken: signToken(userId, managerSessionId, trustedDeviceId),
+        approverUserId,
+        approverAccessToken: signToken(approverUserId, approverSessionId, trustedDeviceId),
         secondBranchAccessToken: signToken(userId, managerSessionId, secondDeviceId),
         phoneAccessToken: signToken(userId, managerSessionId),
         trustedAccessToken: signToken(userId, managerSessionId, trustedDeviceId),
