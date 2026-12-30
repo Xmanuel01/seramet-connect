@@ -46,15 +46,15 @@ their continued availability and independent key custody must be checked before 
 
 ## Coverage
 
-| Boundary                           | Actual evidence                                                        | Remaining requirement                                                                              |
-| ---------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Public PostgreSQL application data | 328 tables restored; persisted-row digests and schema evidence match   | Repeat on final revision; verify privileges and application recovery                               |
-| Supabase Auth and other schemas    | Not included in this logical backup                                    | Verify managed coverage and isolated Auth recovery                                                 |
-| R2 objects                         | Not included                                                           | Verified object export/retention and checksum restoration procedure                                |
-| Roles, grants, passwords           | Deliberately excluded; inert NOLOGIN policy roles in disposable target | Approved privilege reconstruction and negative authorization tests                                 |
-| Application configuration          | Public database configuration included where stored in public tables   | Independently recover Worker bindings, domains, queues, cron and deployment metadata               |
-| Secrets and backup key             | Existing protected secrets successfully consumed by workflow           | Independently recoverable key/credential custody; never commit values                              |
-| Managed backups/PITR               | UNKNOWN: no accessible authenticated dashboard/API evidence            | Inspect actual inventory, retention, status and recoverable window; do not purchase/enable add-ons |
+| Boundary | Actual evidence | Remaining requirement |
+| --- | --- | --- |
+| Public PostgreSQL application data | 328 tables restored; persisted-row digests and schema evidence match | Repeat on final revision; verify privileges and application recovery |
+| Supabase Auth and other schemas | Not included in this logical backup | Verify managed coverage and isolated Auth recovery |
+| R2 objects | Not included | Verified object export/retention and checksum restoration procedure |
+| Roles, grants, passwords | Deliberately excluded; inert NOLOGIN policy roles in disposable target | Approved privilege reconstruction and negative authorization tests |
+| Application configuration | Public database configuration included where stored in public tables | Independently recover Worker bindings, domains, queues, cron and deployment metadata |
+| Secrets and backup key | Existing protected secrets successfully consumed by workflow | Independently recoverable key/credential custody; never commit values |
+| Managed backups/PITR | UNKNOWN: no accessible authenticated dashboard/API evidence | Inspect actual inventory, retention, status and recoverable window; do not purchase/enable add-ons |
 
 ## PRR-289-recovery-coverage
 

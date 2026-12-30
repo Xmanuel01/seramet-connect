@@ -64,3 +64,4 @@ The Branches page is an operational read model. Mutation is routed to the server
 ## Audit coverage
 
 Registration, owner transfer, employee creation, PIN reset, device activation/revocation, POS login attempts, branch creation, duplicate reconciliation, setup and go-live emit authoritative audit or security-attempt records without credentials.
+

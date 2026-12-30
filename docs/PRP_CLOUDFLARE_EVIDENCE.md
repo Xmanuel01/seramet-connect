@@ -41,23 +41,23 @@ below for resources successfully read; it does not resolve missing WAF/R2 access
 Only GET management calls and an aggregate GraphQL analytics query were used.
 No deployment or infrastructure changes were made.
 
-| Authenticated read       | Observed result, 08:58-09:04 UTC                                                                                                                                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Active deployment        | `16e9c8ed-5c1e-41b9-9133-3fa34c8f862c`, version `df74f490-1837-4036-a966-b9bf586eec73`, 100% traffic                                                                                                                                  |
-| Version identity         | `SERAMET_BUILD_ID=88223c7a549339a43bdb9efb39f16d35da77596b`, environment production; matches live health                                                                                                                              |
-| Domain                   | `pos.seramet.co.ke` -> service `seramet-connect`, environment production, zone `beb68fc0acc28701df1f3de5cfa78f60`                                                                                                                     |
-| Previous deployment      | `cb41e98d-516e-49df-9014-bed98e029631`, version `64e1d761-65cc-4761-b9e9-93dd3028c7de`, build `7d21ab11108975296760f91c0e1a3e4afc9344ed`; not yet certified schema-compatible rollback                                                |
-| Version runtime bindings | Hyperdrive, production R2, scan/work queue and realtime Durable Object bindings all present in active version resources                                                                                                               |
-| Placement                | Active version resource reports targeted `aws:eu-west-1`; general settings endpoint returned an empty placement object, so version resources were inspected directly                                                                  |
-| Hyperdrive               | `seramet-production-live-db`, origin limit 15, caching disabled, PostgreSQL port 5432, `mtls.sslmode=verify-full`, configured CA certificate ID present; private origin/user/password not printed                                     |
-| Work consumer            | `seramet-connect`, batch 50, max wait 5000ms, retries 5, concurrency 2, live DLQ attached                                                                                                                                             |
-| Scanner consumer         | `seramet-file-scanner-production`, batch 1, max wait 1000ms, retries 3, concurrency 1, retry delay 30; scan DLQ attached                                                                                                              |
-| Queue point metrics      | Work, work DLQ, scan, scan DLQ each backlog_count=0, backlog_bytes=0, oldest_message_timestamp_ms=0 at 09:02:52-09:02:57 UTC; no messages fetched or acknowledged                                                                     |
-| Cron                     | `*/1 * * * *` present; invocation success history not yet proven                                                                                                                                                                      |
-| Durable Objects          | Namespace `369a6d05533c4d8397f1daf92553c87e`, class `SerametRealtimeHub`, SQLite enabled                                                                                                                                              |
-| Worker alternate origin  | workers.dev enabled; preview URLs disabled; effective authentication/origin parity still requires bounded verification                                                                                                                |
-| R2 read                  | Bucket detail API returned code 10042, 'Please enable R2 through the Cloudflare Dashboard', despite the active version binding. Bucket existence, recovery and account capability remain unverified; no enablement/purchase attempted |
-| WAF / bot settings       | Both zone rulesets and bot-management reads returned HTTP 403 after login; no policy conclusion or mutation                                                                                                                           |
+| Authenticated read | Observed result, 08:58-09:04 UTC |
+| --- | --- |
+| Active deployment | `16e9c8ed-5c1e-41b9-9133-3fa34c8f862c`, version `df74f490-1837-4036-a966-b9bf586eec73`, 100% traffic |
+| Version identity | `SERAMET_BUILD_ID=88223c7a549339a43bdb9efb39f16d35da77596b`, environment production; matches live health |
+| Domain | `pos.seramet.co.ke` -> service `seramet-connect`, environment production, zone `beb68fc0acc28701df1f3de5cfa78f60` |
+| Previous deployment | `cb41e98d-516e-49df-9014-bed98e029631`, version `64e1d761-65cc-4761-b9e9-93dd3028c7de`, build `7d21ab11108975296760f91c0e1a3e4afc9344ed`; not yet certified schema-compatible rollback |
+| Version runtime bindings | Hyperdrive, production R2, scan/work queue and realtime Durable Object bindings all present in active version resources |
+| Placement | Active version resource reports targeted `aws:eu-west-1`; general settings endpoint returned an empty placement object, so version resources were inspected directly |
+| Hyperdrive | `seramet-production-live-db`, origin limit 15, caching disabled, PostgreSQL port 5432, `mtls.sslmode=verify-full`, configured CA certificate ID present; private origin/user/password not printed |
+| Work consumer | `seramet-connect`, batch 50, max wait 5000ms, retries 5, concurrency 2, live DLQ attached |
+| Scanner consumer | `seramet-file-scanner-production`, batch 1, max wait 1000ms, retries 3, concurrency 1, retry delay 30; scan DLQ attached |
+| Queue point metrics | Work, work DLQ, scan, scan DLQ each backlog_count=0, backlog_bytes=0, oldest_message_timestamp_ms=0 at 09:02:52-09:02:57 UTC; no messages fetched or acknowledged |
+| Cron | `*/1 * * * *` present; invocation success history not yet proven |
+| Durable Objects | Namespace `369a6d05533c4d8397f1daf92553c87e`, class `SerametRealtimeHub`, SQLite enabled |
+| Worker alternate origin | workers.dev enabled; preview URLs disabled; effective authentication/origin parity still requires bounded verification |
+| R2 read | Bucket detail API returned code 10042, 'Please enable R2 through the Cloudflare Dashboard', despite the active version binding. Bucket existence, recovery and account capability remain unverified; no enablement/purchase attempted |
+| WAF / bot settings | Both zone rulesets and bot-management reads returned HTTP 403 after login; no policy conclusion or mutation |
 
 The active deployment timestamp (2026-11-30 15:34:57 UTC) follows the Git main
 merge at 15:32:29 UTC that day. The service modified timestamp on December 13
@@ -130,11 +130,11 @@ The existing OAuth token was used only in memory and was not printed or saved.
 - Durations are single client-observed request/body-read samples, not Worker CPU,
   origin latency, percentiles, or an SLO measurement.
 
-| Source                                                         | Client UTC   | Result                                                                                                                                                           |
-| -------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET https://pos.seramet.co.ke/api/seramet/health/live`        | 08:39:08.148 | HTTP 200; `ok=true`; 736 ms; server Date 08:39:14 GMT; ray `a693a83b3b8ec889-LIS`                                                                                |
+| Source | Client UTC | Result |
+| --- | --- | --- |
+| `GET https://pos.seramet.co.ke/api/seramet/health/live` | 08:39:08.148 | HTTP 200; `ok=true`; 736 ms; server Date 08:39:14 GMT; ray `a693a83b3b8ec889-LIS` |
 | `GET https://pos.seramet.co.ke/api/seramet/health/operational` | 08:39:25.164 | HTTP 200; `ok=true`; exact SHA above; production/schema 39/database authoritative/queue available; 1107 ms; server Date 08:39:31 GMT; ray `a693a8a5cda841b1-LIS` |
-| `GET https://pos.seramet.co.ke/api/seramet/health/ready`       | 08:39:44.811 | HTTP 200; same SHA and fields; `issues=[]`; `queueConsumerVerification=NOT_PERFORMED`; 1091 ms; server Date 08:39:51 GMT; ray `a693a9201a85c19d-LIS`             |
+| `GET https://pos.seramet.co.ke/api/seramet/health/ready` | 08:39:44.811 | HTTP 200; same SHA and fields; `issues=[]`; `queueConsumerVerification=NOT_PERFORMED`; 1091 ms; server Date 08:39:51 GMT; ray `a693a9201a85c19d-LIS` |
 
 All three responses reported `server: cloudflare` and `cache-control: no-store`.
 Operational and readiness source checks database availability/current schema in
@@ -148,10 +148,10 @@ database probe does not independently identify the deployed Hyperdrive config.
 API base: `https://api.cloudflare.com/client/v4`.
 Requested account: `8ee23e839ee7d7c26ae144aeac841c88`.
 
-| Source                                                                                       | Client UTC   | Actual response                                                 |
-| -------------------------------------------------------------------------------------------- | ------------ | --------------------------------------------------------------- |
+| Source | Client UTC | Actual response |
+| --- | --- | --- |
 | `GET /accounts/8ee23e839ee7d7c26ae144aeac841c88/workers/scripts/seramet-connect/deployments` | 08:37:47.108 | HTTP 401; `success=false`; code `10000`, `Authentication error` |
-| `GET /accounts/8ee23e839ee7d7c26ae144aeac841c88`                                             | 08:40:05.799 | HTTP 403; `success=false`; code `9109`, `Invalid access token`  |
+| `GET /accounts/8ee23e839ee7d7c26ae144aeac841c88` | 08:40:05.799 | HTTP 403; `success=false`; code `9109`, `Invalid access token` |
 
 The designated Wrangler config exists; its OAuth expiration metadata is
 `2026-11-29T08:46:55.327Z`. No refresh/login was attempted. Process environment
@@ -174,19 +174,19 @@ invalid token; unavailable evidence is not an empty-resource result.
 The following expected resource settings come from the exact reported build's
 source, not a live Cloudflare configuration response.
 
-| Area                           | Observed evidence / expected source configuration                                                                                                     | Remaining proof and exact blocker                                                                                                                                                                 |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker identity                | Health-reported SHA verified at both endpoints                                                                                                        | Deployment/version UUID, deployment time, percentage routing, deployed build annotation and settings unavailable: invalid OAuth token and no browser                                              |
-| Domain                         | HTTPS health responses reached `pos.seramet.co.ke` without redirect and with normal certificate verification                                          | Worker custom-domain/zone-route ownership and all alternate domains unknown: account/zone read access unavailable                                                                                 |
-| Hyperdrive                     | Source binding `SERAMET_HYPERDRIVE` -> `4538af733065451c94d47beb2028390e`; application DB checks succeed                                              | Live config, origin identity, TLS mode/CA, caching, pool size and connection/error metrics unknown: authenticated config/analytics unavailable                                                    |
-| Hyperdrive historical settings | `docs/PRODUCTION_RUNTIME_BINDINGS.md` records `seramet-production-live-db`, `verify-full`, pinned Supabase CA, five connections, caching disabled     | Historical documentation is not current verification; no direct origin connection or diagnostic query executed                                                                                    |
-| Work queue / DLQ               | Source `seramet-production-live-work` -> `seramet-production-live-dlq`; batch size 50, batch timeout 5 seconds, max retries 5, max concurrency 2      | Deployed consumer settings, DLQ attachment, backlog/depth, retry counts and consumption unknown: queue API/analytics inaccessible; health explicitly says consumer verification not performed     |
-| Scanner queue                  | Source producer `SERAMET_SCAN_QUEUE` -> `seramet-production-file-scan`                                                                                | Scanner consumer/DLQ/retries/backlog not verified; no queue messages read, sent, acknowledged, retried or purged                                                                                  |
-| Cron                           | `scripts/render-cloudflare-config.mjs` declares `*/1 * * * *`; native build config inspected above does not declare `triggers`; scheduled hook exists | Actual schedule and successful invocation history unknown: schedules/analytics inaccessible. Neither presence nor absence can be inferred from these different build paths                        |
-| R2                             | Source `SERAMET_OBJECTS` -> `seramet-production-objects`; historical doc calls it private                                                             | Live binding, bucket existence/settings, public access, retention and recovery unverified: R2 management API inaccessible; no object reads/listing/writes                                         |
-| Durable Objects                | Source `SERAMET_REALTIME_HUB`, class `SerametRealtimeHub`, migration tag `v1-realtime-hub`, SQLite class                                              | Deployed namespace/migration state and aggregate activity/errors unknown: Worker/DO management API and analytics inaccessible; no DO invocation/storage access                                    |
-| Errors / latency / CPU         | Three successful bounded public health samples above                                                                                                  | No aggregate request/error rate, p50/p95/p99 duration, CPU or resource-limit evidence; analytics inaccessible. Health samples cannot certify traffic-wide behavior                                |
-| WAF                            | These three health requests were allowed through Cloudflare                                                                                           | Zone/account WAF rules, overrides, rate limits, managed rules and aggregate challenge/block/error metrics unknown: authenticated zone/security access unavailable; no attack simulation performed |
+| Area | Observed evidence / expected source configuration | Remaining proof and exact blocker |
+| --- | --- | --- |
+| Worker identity | Health-reported SHA verified at both endpoints | Deployment/version UUID, deployment time, percentage routing, deployed build annotation and settings unavailable: invalid OAuth token and no browser |
+| Domain | HTTPS health responses reached `pos.seramet.co.ke` without redirect and with normal certificate verification | Worker custom-domain/zone-route ownership and all alternate domains unknown: account/zone read access unavailable |
+| Hyperdrive | Source binding `SERAMET_HYPERDRIVE` -> `4538af733065451c94d47beb2028390e`; application DB checks succeed | Live config, origin identity, TLS mode/CA, caching, pool size and connection/error metrics unknown: authenticated config/analytics unavailable |
+| Hyperdrive historical settings | `docs/PRODUCTION_RUNTIME_BINDINGS.md` records `seramet-production-live-db`, `verify-full`, pinned Supabase CA, five connections, caching disabled | Historical documentation is not current verification; no direct origin connection or diagnostic query executed |
+| Work queue / DLQ | Source `seramet-production-live-work` -> `seramet-production-live-dlq`; batch size 50, batch timeout 5 seconds, max retries 5, max concurrency 2 | Deployed consumer settings, DLQ attachment, backlog/depth, retry counts and consumption unknown: queue API/analytics inaccessible; health explicitly says consumer verification not performed |
+| Scanner queue | Source producer `SERAMET_SCAN_QUEUE` -> `seramet-production-file-scan` | Scanner consumer/DLQ/retries/backlog not verified; no queue messages read, sent, acknowledged, retried or purged |
+| Cron | `scripts/render-cloudflare-config.mjs` declares `*/1 * * * *`; native build config inspected above does not declare `triggers`; scheduled hook exists | Actual schedule and successful invocation history unknown: schedules/analytics inaccessible. Neither presence nor absence can be inferred from these different build paths |
+| R2 | Source `SERAMET_OBJECTS` -> `seramet-production-objects`; historical doc calls it private | Live binding, bucket existence/settings, public access, retention and recovery unverified: R2 management API inaccessible; no object reads/listing/writes |
+| Durable Objects | Source `SERAMET_REALTIME_HUB`, class `SerametRealtimeHub`, migration tag `v1-realtime-hub`, SQLite class | Deployed namespace/migration state and aggregate activity/errors unknown: Worker/DO management API and analytics inaccessible; no DO invocation/storage access |
+| Errors / latency / CPU | Three successful bounded public health samples above | No aggregate request/error rate, p50/p95/p99 duration, CPU or resource-limit evidence; analytics inaccessible. Health samples cannot certify traffic-wide behavior |
+| WAF | These three health requests were allowed through Cloudflare | Zone/account WAF rules, overrides, rate limits, managed rules and aggregate challenge/block/error metrics unknown: authenticated zone/security access unavailable; no attack simulation performed |
 
 Public DNS at 08:40:06 UTC: A records `172.67.163.247`, `104.21.90.254`;
 AAAA records `2606:4700:3036::6815:5afe`, `2606:4700:3033::ac43:a3f7`.

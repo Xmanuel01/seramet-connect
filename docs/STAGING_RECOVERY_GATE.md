@@ -75,7 +75,7 @@ other site; do not rename or mutate existing linked branch rows blindly.
    explicit least-privilege grants and RLS. Staging currently shows 302
    RLS-disabled public tables with anonymous SELECT grants. Follow
    `docs/SUPABASE_DATA_API_EXPOSURE.md` and record the isolated proof.
-9. Approve _only the exact new release commit_: staging GitHub environment
+9. Approve *only the exact new release commit*: staging GitHub environment
    variables `SERAMET_STAGING_APPROVED_SHA=<exact 40-character release SHA>`,
    `SERAMET_STAGING_BACKUP_RESTORE_VERIFIED=true`,
    `SERAMET_STAGING_BACKLOG_REVIEW_APPROVED=true`, and
@@ -84,9 +84,9 @@ other site; do not rename or mutate existing linked branch rows blindly.
    or quarantine. A new commit invalidates the SHA approval. Use GitHub
    environment protection and limit who can change these variables.
 10. Run the staging deployment. The workflow now verifies resources and
-    approvals, reads pending job/import aggregate counts and only then runs
-    migrations or modifies Cloudflare settings. If any check fails, do not
-    bypass the gate: investigate and rerun for that exact SHA.
+   approvals, reads pending job/import aggregate counts and only then runs
+   migrations or modifies Cloudflare settings. If any check fails, do not
+   bypass the gate: investigate and rerun for that exact SHA.
 11. Observe one isolated approved sentinel through Queue/Cron exactly once.
     Validate oldest-job lag, retries, failed jobs and dead letters. The
     `/health/ready` guard rejects work more than 30 minutes overdue; this

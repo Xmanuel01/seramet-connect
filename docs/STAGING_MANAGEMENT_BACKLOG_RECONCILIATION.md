@@ -5,10 +5,9 @@ Do not run this on production, skip an actual isolated-restore rehearsal or
 restart Cloudflare queue consumers until the whole release gate is cleared.
 
 Read-only forensic findings (28 Sep 2026):
-
 - 42 PENDING MANAGEMENT_INTELLIGENCE_RECALCULATION jobs, all zero attempts,
   unleased, same tenant, same generic CONFIGURING bootstrap branch.
-- All 42 payloads specify the _same branch_ and businessDate=null. None
+- All 42 payloads specify the *same branch* and businessDate=null. None
   requests a historical dated reprocessing task. All have unique IDs and
   idempotency keys: the 41 original jobs date from 22–25 Sep and a new,
   same-payload job was scheduled on 28 Sep.
@@ -29,7 +28,6 @@ mark old work SUCCEEDED, or activate the consumer until the full staging
 release gate, scanner, security and queue binding tests pass.
 
 Procedure:
-
 1. Freeze all staging Cron/Queue consumers and prevent new import retries.
 2. Obtain and actually restore a staging backup to an isolated PostgreSQL
    instance; retain restricted evidence and independently verify rollback.
@@ -38,7 +36,7 @@ Procedure:
    rows retained. Do not create new branches until these stale jobs have
    been reconciled (the one-time fingerprint checks the original bootstrap).
 4. On an authorized staging-only secure runner, set
-   SERAMET_ENVIRONMENT=staging and SERAMET_POSTGRES_URL to the _real staging_
+   SERAMET_ENVIRONMENT=staging and SERAMET_POSTGRES_URL to the *real staging*
    database; then execute:
 
        node scripts/reconcile-staging-management-backlog.mjs --plan
@@ -49,7 +47,7 @@ Procedure:
    row, additional new job, different business date, completed work or a
    new branch makes the plan refuse execution.
 
-5. Only after a separate operator accepts the _exact output_ and has
+5. Only after a separate operator accepts the *exact output* and has
    documented independent isolated-restore evidence, execute the script
    with --apply and staging-only write access. Set the following protected
    environment values, never CI log output or public comments:
@@ -65,7 +63,7 @@ Procedure:
    A single SERIALIZABLE transaction locks the affected rows, recalculates
    the plan fingerprint, changes 41 jobs to DEAD_LETTER, appends 41 audit
    events and verifies exact postconditions. Any mismatch rolls everything
-   back. The newest pending job is _not_ executed by the script.
+   back. The newest pending job is *not* executed by the script.
 
 6. Independently requery the database: expect precisely 41 incident jobs
    administratively terminal, one original job still PENDING at zero

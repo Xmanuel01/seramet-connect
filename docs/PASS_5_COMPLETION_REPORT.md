@@ -4,50 +4,50 @@ Validated 30 August 2026 against the merged active Seramet checkout.
 
 ## 1. Acceptance criteria
 
-|   # | Result | Evidence                                                                                                     |
-| --: | :----: | ------------------------------------------------------------------------------------------------------------ |
-|   1 |  PASS  | Production transaction and configuration state uses the authoritative server repository.                     |
-|   2 |  PASS  | `D1AuthoritativeTransactionRepository` is wired through the server API.                                      |
-|   3 |  PASS  | Six ordered migrations and schema-version validation exist.                                                  |
-|   4 |  PASS  | Server identity scopes every repository call; composite tenant foreign keys are tested.                      |
-|   5 |  PASS  | Provider, document, settlement, outbox, inventory and migration uniqueness is database enforced.             |
-|   6 |  PASS  | Concurrent payment confirmation produces one immutable transaction effect.                                   |
-|   7 |  PASS  | Refund-capacity and correlation constraints prevent double refund.                                           |
-|   8 |  PASS  | Settlement transition and posted-state guards prevent double posting.                                        |
-|   9 |  PASS  | Inventory and goods-receipt mutation references are idempotent.                                              |
-|  10 |  PASS  | Development-header auth requires explicit development, explicit opt-in and localhost; production rejects it. |
-|  11 |  PASS  | HS256 bearer JWT signature, issuer, audience, expiry and identity claims are validated.                      |
-|  12 |  PASS  | Sensitive APIs enforce server-side permission codes.                                                         |
-|  13 |  PASS  | Revoked, expired and credential-version-invalidated sessions are rejected.                                   |
-|  14 |  PASS  | Devices have PENDING/ACTIVE/REVOKED server state and revocation checks.                                      |
-|  15 |  PASS  | IndexedDB offline commands carry actor/device/sequence/idempotency and typed sync status.                    |
-|  16 |  PASS  | Offline cash commands replay once after reconnect.                                                           |
-|  17 |  PASS  | Digital confirmation is rejected by offline policy.                                                          |
-|  18 |  PASS  | Document sequences use atomic tenant/branch/type/period upsert-returning.                                    |
-|  19 |  PASS  | Production worker jobs, outbox state, leases, retries and dead letters are durable.                          |
-|  20 |  PASS  | Lease ownership plus provider idempotency prevents duplicate sends.                                          |
-|  21 |  PASS  | Scheduled-order release runs in the server scheduler, not a browser.                                         |
-|  22 |  PASS  | Liveness, readiness and authorized operational health endpoints exist.                                       |
-|  23 |  PASS  | Production readiness rejects missing DB/queue/identity/secrets/HTTPS and unsafe flags.                       |
-|  24 |  PASS  | SecretStore is server-only; browser access tokens are memory-only.                                           |
-|  25 |  PASS  | Audit events are server-side, append-only and immutable.                                                     |
-|  26 |  PASS  | Posted journal entries/lines are database immutable and must balance.                                        |
-|  27 |  PASS  | Closed business dates reject unauthorized financial mutation; reopen requires permission/reason/audit.       |
-|  28 |  PASS  | Business date is calculated server-side from branch timezone and cutoff.                                     |
-|  29 |  PASS  | Bounded cursor queries and server aggregate services cover high-volume operational reads.                    |
-|  30 |  PASS  | Snapshot migration is explicit, previewed, mapped, checksummed, reconciled and idempotent.                   |
-|  31 |  PASS  | Staging is a first-class production-like environment with sandbox-provider policy.                           |
-|  32 |  PASS  | Production startup rejects test adapters, demo secrets and sandbox-as-live configuration.                    |
-|  33 |  PASS  | POS exposes online/offline/reconnecting/sync-issue states without changing the approved UI.                  |
-|  34 |  PASS  | Pass 1-4 tests and browser workflows remain operational.                                                     |
-|  35 |  PASS  | Existing invoice, receipt, KOT and print layouts were not redesigned.                                        |
-|  36 |  PASS  | Hardcode audit found no new restaurant/branch/provider display-name business logic.                          |
-|  37 |  PASS  | Database integration suite: 19/19 passed.                                                                    |
-|  38 |  PASS  | Concurrency selection: 4/4 passed.                                                                           |
-|  39 |  PASS  | Offline/reconnect selection: 2/2 passed.                                                                     |
-|  40 |  PASS  | TypeScript, lint, production build and full 153-test suite passed.                                           |
-|  41 |  PASS  | Original P0 authentication finding is CLOSED.                                                                |
-|  42 |  PASS  | Original P0 persistence finding is CLOSED.                                                                   |
+| # | Result | Evidence |
+|---:|:---:|---|
+| 1 | PASS | Production transaction and configuration state uses the authoritative server repository. |
+| 2 | PASS | `D1AuthoritativeTransactionRepository` is wired through the server API. |
+| 3 | PASS | Six ordered migrations and schema-version validation exist. |
+| 4 | PASS | Server identity scopes every repository call; composite tenant foreign keys are tested. |
+| 5 | PASS | Provider, document, settlement, outbox, inventory and migration uniqueness is database enforced. |
+| 6 | PASS | Concurrent payment confirmation produces one immutable transaction effect. |
+| 7 | PASS | Refund-capacity and correlation constraints prevent double refund. |
+| 8 | PASS | Settlement transition and posted-state guards prevent double posting. |
+| 9 | PASS | Inventory and goods-receipt mutation references are idempotent. |
+| 10 | PASS | Development-header auth requires explicit development, explicit opt-in and localhost; production rejects it. |
+| 11 | PASS | HS256 bearer JWT signature, issuer, audience, expiry and identity claims are validated. |
+| 12 | PASS | Sensitive APIs enforce server-side permission codes. |
+| 13 | PASS | Revoked, expired and credential-version-invalidated sessions are rejected. |
+| 14 | PASS | Devices have PENDING/ACTIVE/REVOKED server state and revocation checks. |
+| 15 | PASS | IndexedDB offline commands carry actor/device/sequence/idempotency and typed sync status. |
+| 16 | PASS | Offline cash commands replay once after reconnect. |
+| 17 | PASS | Digital confirmation is rejected by offline policy. |
+| 18 | PASS | Document sequences use atomic tenant/branch/type/period upsert-returning. |
+| 19 | PASS | Production worker jobs, outbox state, leases, retries and dead letters are durable. |
+| 20 | PASS | Lease ownership plus provider idempotency prevents duplicate sends. |
+| 21 | PASS | Scheduled-order release runs in the server scheduler, not a browser. |
+| 22 | PASS | Liveness, readiness and authorized operational health endpoints exist. |
+| 23 | PASS | Production readiness rejects missing DB/queue/identity/secrets/HTTPS and unsafe flags. |
+| 24 | PASS | SecretStore is server-only; browser access tokens are memory-only. |
+| 25 | PASS | Audit events are server-side, append-only and immutable. |
+| 26 | PASS | Posted journal entries/lines are database immutable and must balance. |
+| 27 | PASS | Closed business dates reject unauthorized financial mutation; reopen requires permission/reason/audit. |
+| 28 | PASS | Business date is calculated server-side from branch timezone and cutoff. |
+| 29 | PASS | Bounded cursor queries and server aggregate services cover high-volume operational reads. |
+| 30 | PASS | Snapshot migration is explicit, previewed, mapped, checksummed, reconciled and idempotent. |
+| 31 | PASS | Staging is a first-class production-like environment with sandbox-provider policy. |
+| 32 | PASS | Production startup rejects test adapters, demo secrets and sandbox-as-live configuration. |
+| 33 | PASS | POS exposes online/offline/reconnecting/sync-issue states without changing the approved UI. |
+| 34 | PASS | Pass 1-4 tests and browser workflows remain operational. |
+| 35 | PASS | Existing invoice, receipt, KOT and print layouts were not redesigned. |
+| 36 | PASS | Hardcode audit found no new restaurant/branch/provider display-name business logic. |
+| 37 | PASS | Database integration suite: 19/19 passed. |
+| 38 | PASS | Concurrency selection: 4/4 passed. |
+| 39 | PASS | Offline/reconnect selection: 2/2 passed. |
+| 40 | PASS | TypeScript, lint, production build and full 153-test suite passed. |
+| 41 | PASS | Original P0 authentication finding is CLOSED. |
+| 42 | PASS | Original P0 persistence finding is CLOSED. |
 
 ## 2-8. Validation results
 
@@ -143,18 +143,18 @@ The database test migrated an explicit legacy fixture containing one mapped orde
 
 Measured with the Node SQLite D1-compatible test adapter; these are engineering baselines, not production marketing claims:
 
-| Operation                 |     Time |
-| ------------------------- | -------: |
-| Create 50 POS orders      |  3.05 ms |
-| Load active orders        |  2.11 ms |
-| Cash payment              |  0.46 ms |
-| Payment confirmation      |  0.18 ms |
-| KDS update                |  0.09 ms |
-| Inventory lookup          |  0.62 ms |
-| Marketplace webhook burst |  7.33 ms |
-| Payment callback burst    |  6.77 ms |
-| 200 availability updates  | 23.14 ms |
-| EOD aggregate query       |  1.42 ms |
+| Operation | Time |
+|---|---:|
+| Create 50 POS orders | 3.05 ms |
+| Load active orders | 2.11 ms |
+| Cash payment | 0.46 ms |
+| Payment confirmation | 0.18 ms |
+| KDS update | 0.09 ms |
+| Inventory lookup | 0.62 ms |
+| Marketplace webhook burst | 7.33 ms |
+| Payment callback burst | 6.77 ms |
+| 200 availability updates | 23.14 ms |
+| EOD aggregate query | 1.42 ms |
 
 ## 24. Security review
 

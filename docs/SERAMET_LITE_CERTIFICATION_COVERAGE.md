@@ -6,14 +6,14 @@ deployed-staging acceptance or a production release authorization.
 
 ## Six non-overlapping certification gates
 
-| Gate             | Evidence                                                                                                                                                                                                              | How it runs                                                          |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `contract`       | Pinned actionlint, Lovable/source-policy checks, route/API evidence inventory, unexpected skipped/todo/focused tests, seven-load-suite inventory                                                                      | Every comprehensive run; also a cheap automatic PR workflow          |
-| `application`    | Typecheck, ESLint, `npm audit --omit=dev --audit-level=high`, the entire **non-load** Vitest suite once, recovery/policy script tests, deployable build and bundle audit, Cloudflare Worker queue/cron contract check | Once per manual certification                                        |
-| `browser`        | Three existing local-fixture Playwright specifications for auth/settings, menu import and two-terminal POS, with a JSON result and failure traces                                                                     | Once per manual certification                                        |
-| `postgres`       | Disposable PostgreSQL 17 with three **separate** databases: POS; Finance; menu/import/CRM/schema-27 RLS and guarded lockdown. All eight specific verifiers execute once                                               | Once per manual certification, never against a deployed DB           |
-| `load`           | All seven distinct `src/**/*-load.test.ts` suites (single load-only Vitest invocation)                                                                                                                                | **Off** unless `include_load=true`                                   |
-| `staging-health` | HTTPS operational and ready health endpoints only, no writes                                                                                                                                                          | **Off** unless `check_staging_health=true`; only on protected `main` |
+| Gate | Evidence | How it runs |
+| --- | --- | --- |
+| `contract` | Pinned actionlint, Lovable/source-policy checks, route/API evidence inventory, unexpected skipped/todo/focused tests, seven-load-suite inventory | Every comprehensive run; also a cheap automatic PR workflow |
+| `application` | Typecheck, ESLint, `npm audit --omit=dev --audit-level=high`, the entire **non-load** Vitest suite once, recovery/policy script tests, deployable build and bundle audit, Cloudflare Worker queue/cron contract check | Once per manual certification |
+| `browser` | Three existing local-fixture Playwright specifications for auth/settings, menu import and two-terminal POS, with a JSON result and failure traces | Once per manual certification |
+| `postgres` | Disposable PostgreSQL 17 with three **separate** databases: POS; Finance; menu/import/CRM/schema-27 RLS and guarded lockdown. All eight specific verifiers execute once | Once per manual certification, never against a deployed DB |
+| `load` | All seven distinct `src/**/*-load.test.ts` suites (single load-only Vitest invocation) | **Off** unless `include_load=true` |
+| `staging-health` | HTTPS operational and ready health endpoints only, no writes | **Off** unless `check_staging_health=true`; only on protected `main` |
 
 The standard Vitest config explicitly excludes `*-load.test.ts`.
 `vitest.load.config.ts` includes only those seven suites, and existing
@@ -71,17 +71,17 @@ GitHub's compressed artifact ZIP. No secrets should enter these reports.
 
 ## Coverage limits
 
-| Category                                                              | Evidence available                                                    | Remaining independent acceptance                                                        |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Restaurant onboarding, staff PIN, branches, setup                     | Vitest + local Playwright                                             | Real Supabase owner verification and deployed device/branch login                       |
-| Manual menu and branch activation                                     | Vitest + disposable PostgreSQL catalogue + local browser              | Deployed POS menu visibility, real permissions                                          |
-| CSV menu import, scanner, queued batching and publication             | Local browser (simulated scanner), one PostgreSQL import verifier     | Genuine scanner CLEAN evidence on exact object and live Cloudflare queue                |
-| Order hold/dispatch, kitchen obligations, invoice, cash, receipt, EOD | Two-terminal local Playwright + authoritative POS PostgreSQL verifier | Protected deployed shift end-to-end, actual KDS and receipt printers                    |
-| M-Pesa, marketplace, notification and payment-provider callbacks      | Existing isolated domain tests                                        | Real vendor sandbox integration, settlement, error/replay handling                      |
-| Finance, CRM, journal reporting and tenant isolation                  | Finance and CRM PostgreSQL verifiers; domain suite                    | Accounting sign-off, real UI totals, production-role isolation                          |
-| Inventory, stock, requisitions, food costing, cookbook, prep, waste   | Domain suite                                                          | Physical stock and restaurant staff acceptance                                          |
-| Cloudflare Worker, Hyperdrive, queue/cron                             | Build, source/bundle and event-hook checks                            | Real runtime bindings/delivery under staging secrets                                    |
-| Database migration 27 and four new internal RLS flags                 | Full disposable PostgreSQL migration and explicit RLS/ledger check    | Staging migration under separate authorization; existing public-schema exposure remains |
+| Category | Evidence available | Remaining independent acceptance |
+| --- | --- | --- |
+| Restaurant onboarding, staff PIN, branches, setup | Vitest + local Playwright | Real Supabase owner verification and deployed device/branch login |
+| Manual menu and branch activation | Vitest + disposable PostgreSQL catalogue + local browser | Deployed POS menu visibility, real permissions |
+| CSV menu import, scanner, queued batching and publication | Local browser (simulated scanner), one PostgreSQL import verifier | Genuine scanner CLEAN evidence on exact object and live Cloudflare queue |
+| Order hold/dispatch, kitchen obligations, invoice, cash, receipt, EOD | Two-terminal local Playwright + authoritative POS PostgreSQL verifier | Protected deployed shift end-to-end, actual KDS and receipt printers |
+| M-Pesa, marketplace, notification and payment-provider callbacks | Existing isolated domain tests | Real vendor sandbox integration, settlement, error/replay handling |
+| Finance, CRM, journal reporting and tenant isolation | Finance and CRM PostgreSQL verifiers; domain suite | Accounting sign-off, real UI totals, production-role isolation |
+| Inventory, stock, requisitions, food costing, cookbook, prep, waste | Domain suite | Physical stock and restaurant staff acceptance |
+| Cloudflare Worker, Hyperdrive, queue/cron | Build, source/bundle and event-hook checks | Real runtime bindings/delivery under staging secrets |
+| Database migration 27 and four new internal RLS flags | Full disposable PostgreSQL migration and explicit RLS/ledger check | Staging migration under separate authorization; existing public-schema exposure remains |
 
 The isolated security verifier can run the guarded lockdown on **disposable CI
 PostgreSQL only**. It does NOT clear staging's public-schema exposure or authorize

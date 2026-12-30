@@ -36,12 +36,13 @@ branch with `branches.switch`; payment and drawer actions always target the acti
 
 ## Recovery
 
-| Message/state                     | Operator response                                                                |
-| --------------------------------- | -------------------------------------------------------------------------------- |
-| Payment session invalid           | Refresh and reopen the exact invoice.                                            |
-| Order changed on another terminal | Review refreshed lines/status, then retry the intended action.                   |
-| Offline                           | Cash-only operations follow branch policy; digital confirmation is unavailable.  |
-| Provider pending                  | Keep invoice open; wait for verified callback/status.                            |
-| Provider failed/timed out         | Retain the failure, verify provider state and retry through the configured flow. |
-| Print failed                      | Retry the existing print job/receipt; do not collect payment again.              |
-| Sent item must be reduced         | Use authorized cancellation with reason; do not edit the sent snapshot.          |
+| Message/state | Operator response |
+| --- | --- |
+| Payment session invalid | Refresh and reopen the exact invoice. |
+| Order changed on another terminal | Review refreshed lines/status, then retry the intended action. |
+| Offline | Cash-only operations follow branch policy; digital confirmation is unavailable. |
+| Provider pending | Keep invoice open; wait for verified callback/status. |
+| Provider failed/timed out | Retain the failure, verify provider state and retry through the configured flow. |
+| Print failed | Retry the existing print job/receipt; do not collect payment again. |
+| Sent item must be reduced | Use authorized cancellation with reason; do not edit the sent snapshot. |
+

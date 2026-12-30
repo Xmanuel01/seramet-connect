@@ -56,7 +56,6 @@ Still not release-certified. All work remains on `codex/marketplace-operations`.
 No production changes, migrations, live orders, activation or printing changes.
 
 New implementation:
-
 - Permission-gated accept/reject with persistent mutually exclusive decisions and provider read-back recovery.
 - Manual orders enter accounting and kitchen only after provider confirmation; scheduled release uses durable order metadata.
 - Persistent versioned availability overrides, bulk controls, per-connection results and optional restoration timers.
@@ -65,7 +64,6 @@ New implementation:
 - Manual acceptance fallback; existing explicitly configured automatic policies remain unchanged.
 
 Verification:
-
 - 137 targeted tests passed across integrations, provider contracts, progress, payments, daily closing and scheduler.
 - Four embedded PostgreSQL worker tests passed, including mapping compare-and-swap and concurrent outbox deduplication.
 - TypeScript and full ESLint passed (25 existing warnings, zero errors).

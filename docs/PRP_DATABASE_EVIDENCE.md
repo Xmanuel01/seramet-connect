@@ -7,17 +7,17 @@ read-only transactions. No live records, credentials or SQL literals are include
 
 ## Observations
 
-| Check                          | Actual result                                                                                                                |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| Project identity               | ACTIVE_HEALTHY, eu-west-1, PostgreSQL 17.11.0.003                                                                            |
-| SQL version / migration ledger | PostgreSQL 17.11; 39 distinct ledger versions; maximum 39                                                                    |
-| Working-set index              | Present, valid and ready                                                                                                     |
-| Public tables without RLS      | 0                                                                                                                            |
-| 08:38:26 sample                | 23 connections / configured maximum 60; 1 active; 0 lock waits; 0 idle-in-transaction; 0 recorded deadlocks                  |
-| 08:44:54 sample                | 22 connections; 0 lock waits; 0 idle-in-transaction; 0 invalid/not-ready public indexes                                      |
-| Database statistics            | 140,875,443 bytes; 4,490,540 commits; 1,167 rollbacks; 55,525,376 temporary bytes; 99.98% block cache hits; stats_reset NULL |
-| Managed health advisor         | No findings returned                                                                                                         |
-| Application backup_records     | 0 records; **not evidence of absent managed backups**                                                                        |
+| Check | Actual result |
+| --- | --- |
+| Project identity | ACTIVE_HEALTHY, eu-west-1, PostgreSQL 17.11.0.003 |
+| SQL version / migration ledger | PostgreSQL 17.11; 39 distinct ledger versions; maximum 39 |
+| Working-set index | Present, valid and ready |
+| Public tables without RLS | 0 |
+| 08:38:26 sample | 23 connections / configured maximum 60; 1 active; 0 lock waits; 0 idle-in-transaction; 0 recorded deadlocks |
+| 08:44:54 sample | 22 connections; 0 lock waits; 0 idle-in-transaction; 0 invalid/not-ready public indexes |
+| Database statistics | 140,875,443 bytes; 4,490,540 commits; 1,167 rollbacks; 55,525,376 temporary bytes; 99.98% block cache hits; stats_reset NULL |
+| Managed health advisor | No findings returned |
+| Application backup_records | 0 records; **not evidence of absent managed backups** |
 
 These are bounded snapshots. Counter history/reset interval, workload composition,
 CPU, disk saturation, connection peaks and application latency percentiles are

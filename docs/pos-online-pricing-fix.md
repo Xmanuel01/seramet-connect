@@ -15,7 +15,6 @@ use online pricing. Successful menu edits invalidate the in-tab POS cache, inclu
 isolation from older in-flight requests.
 
 Verified locally:
-
 - 42 focused tests across POS workflow, menu rendering/pricing, cache and channel settings.
 - One database-backed authenticated API test for online-price projection and branch isolation.
 - TypeScript, targeted ESLint and production build.

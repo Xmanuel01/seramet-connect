@@ -108,3 +108,4 @@
 - [ ] Complete tablet/mobile/desktop checks on production-like staging.
 - [ ] Obtain restaurant operations, finance, privacy and security signoff.
 - [ ] Run a controlled branch pilot before enabling all branches.
+

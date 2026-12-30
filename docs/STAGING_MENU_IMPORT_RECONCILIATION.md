@@ -12,11 +12,11 @@ bootstrap branch, and three unexecuted 343-row menu imports. Their three
 SETUP_IMPORT_COMMIT jobs are PENDING with zero attempts or leases. There are
 no matching menu-code writes from these previews in the authoritative menu.
 
-| Masked import | Version   | Finding                                                                                                                                 | Proposed treatment                                     |
-| ------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| 0dbfc75ce14a  | V1 CREATE | Older file: V1 and V3 differ in menuSection and templateVersion for all 343 rows and categoryCode in 337; other normalized values match | Supersede, retain rows and audit                       |
-| c6b5a444b49a  | V3 CREATE | Earlier V3; identical normalized rows to later V3                                                                                       | Preserve as canonical **reference only**, not runnable |
-| bdd509d51269  | V3 SKIP   | Same file checksum, target, mappings and all 343 normalized rows as earlier V3                                                          | Exact duplicate; retain rows and audit                 |
+| Masked import | Version | Finding | Proposed treatment |
+| --- | --- | --- | --- |
+| 0dbfc75ce14a | V1 CREATE | Older file: V1 and V3 differ in menuSection and templateVersion for all 343 rows and categoryCode in 337; other normalized values match | Supersede, retain rows and audit |
+| c6b5a444b49a | V3 CREATE | Earlier V3; identical normalized rows to later V3 | Preserve as canonical **reference only**, not runnable |
+| bdd509d51269 | V3 SKIP | Same file checksum, target, mappings and all 343 normalized rows as earlier V3 | Exact duplicate; retain rows and audit |
 
 All three previews are explicitly UNSCANNED_STAGING. The V3 report metadata
 differs only in cleanScan details; neither proves a real malware scan.
@@ -45,7 +45,7 @@ management-recalculation jobs are untouched** and must be reviewed separately.
    a backup, and setting an attestation without proof is prohibited.
 3. Use a secure runner with SERAMET_ENVIRONMENT=staging and a staging-only
    SERAMET_POSTGRES_URL. Run:
-   node scripts/reconcile-staging-menu-imports.mjs --plan
+       node scripts/reconcile-staging-menu-imports.mjs --plan
    This is a read-only REPEATABLE READ database transaction. Its output exposes
    only masked references, row/job counts and an exact SHA-256 snapshot hash.
 4. Compare the dry-run with the findings above. The reviewed script checks
@@ -73,7 +73,6 @@ management-recalculation jobs are untouched** and must be reviewed separately.
    immutable audit events. Any mismatch or failed postcondition rolls back.
    No preview rows, menu masters, existing branch settings or unrelated
    management jobs are changed.
-
 6. Independently inspect the live database again after an authorized apply.
    Expect: zero COMMITTING imports among the original three, zero PENDING
    SETUP_IMPORT_COMMIT jobs among their associated jobs, 1,029 retained
