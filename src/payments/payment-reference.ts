@@ -15,11 +15,17 @@ const WHOLE_CODE_LENGTH = 6;
 const SHORT_CODE_MS = 24 * 60 * 60 * 1_000;
 
 /**
- * Whether a code already used by an earlier payment can pay again. Never for a whole code. The
- * last few characters come round again by chance, so they are only refused within a day.
+ * Whether a code used by an earlier payment is still refused. Always for a whole code, and for
+ * any other method's reference. The last few characters of an M-Pesa code come round again by
+ * chance, so they are only refused within a day.
  */
-export function codeStillTaken(code: string, usedAt: string, paidAt: string) {
-  if (normalizedCode(code).length >= WHOLE_CODE_LENGTH) return true;
+export function codeStillTaken(
+  method: Pick<PaymentMethodDefinition, "code" | "displayName" | "category">,
+  code: string,
+  usedAt: string,
+  paidAt: string,
+) {
+  if (!isMpesaMethod(method) || normalizedCode(code).length >= WHOLE_CODE_LENGTH) return true;
   return Math.abs(Date.parse(paidAt) - Date.parse(usedAt)) < SHORT_CODE_MS;
 }
 

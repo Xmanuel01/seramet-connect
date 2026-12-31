@@ -547,7 +547,7 @@ export class PaymentOrchestrator {
     const method = this.method(input.tenantId, input.paymentMethodId);
     // The same M-Pesa code or bank reference can't pay twice.
     this.assertUniqueReference(operations, method.providerConnectionId, reference, {
-      paymentMethodId: method.id,
+      method,
       paidAt: input.occurredAt,
     });
     return this.recordConfirmedCollection(state, {
@@ -1786,7 +1786,7 @@ export class PaymentOrchestrator {
     const method = this.method(input.tenantId, input.paymentMethodId);
     if (!input.customerReference?.trim()) throw new Error("Payment reference is required");
     this.assertUniqueReference(operations, method.providerConnectionId, input.customerReference, {
-      paymentMethodId: method.id,
+      method,
       paidAt: input.occurredAt,
     });
     this.validateAllocations(
@@ -2181,7 +2181,7 @@ export class PaymentOrchestrator {
     providerConnectionId: string | undefined,
     reference: string,
     /** Without a connection, a typed code is compared with others paid by the same method. */
-    typed?: { paymentMethodId: string; paidAt: string | undefined },
+    typed?: { method: PaymentMethodDefinition; paidAt: string | undefined },
   ) {
     if (!providerConnectionId) {
       const code = normalizedCode(reference);
@@ -2191,10 +2191,10 @@ export class PaymentOrchestrator {
         (transaction) =>
           !transaction.providerConnectionId &&
           transaction.direction === "COLLECTION" &&
-          transaction.paymentMethodId === typed.paymentMethodId &&
+          transaction.paymentMethodId === typed.method.id &&
           !["FAILED", "REVERSED", "NOT_FOUND"].includes(transaction.status) &&
           normalizedCode(transaction.customerReference) === code &&
-          codeStillTaken(code, transaction.occurredAt, paidAt),
+          codeStillTaken(typed.method, code, transaction.occurredAt, paidAt),
       );
       if (used)
         throw new PaymentReferenceError(
