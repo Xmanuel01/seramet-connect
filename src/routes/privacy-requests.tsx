@@ -1,12 +1,14 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
-import { CrmEmpty, CrmError, CrmLoading, readableStatus, shortDate } from "@/crm/crm-ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Panel, Status } from "@/components/app/ui";
+import { CrmError, CrmLoading, readableStatus, shortDate } from "@/crm/crm-ui";
 import type { CustomerSummary } from "@/crm/types";
 import { useCrmApi, useCrmQuery } from "@/crm/use-crm";
 import { useAppContext } from "@/lib/app-context";
+import { matchesSearch } from "@/lib/matches-search";
 import {
   Dialog,
   DialogContent,
@@ -31,6 +33,16 @@ type PrivacyRow = {
   completed_at?: string;
 };
 
+const requestLabels: Record<string, string> = {
+  ACCESS: "See their details",
+  EXPORT: "Get a copy of their details",
+  CORRECTION: "Correct their details",
+  ANONYMIZATION: "Remove their details",
+  DELETION_WHERE_PERMITTED: "Delete what the law allows",
+  MARKETING_OPTOUT: "Stop marketing messages",
+};
+const requestLabel = (type: string) => requestLabels[type] ?? readableStatus(type);
+
 function PrivacyRequests() {
   const { branchLabel } = useAppContext();
   const { command, scopedPath } = useCrmApi();
@@ -45,6 +57,10 @@ function PrivacyRequests() {
   const [notice, setNotice] = useState("");
   const [form, setForm] = useState({ customerId: "", requestType: "ACCESS", requestReference: "" });
   const rows = requests.data?.requests ?? [];
+  const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState("");
+  const openCount = rows.filter((row) => !["COMPLETED", "REJECTED"].includes(row.status)).length;
+  const statusOf = (row: PrivacyRow) => <Status>{readableStatus(row.status)}</Status>;
 
   const create = async () => {
     if (!form.customerId || !form.requestReference.trim()) return;
@@ -79,7 +95,9 @@ function PrivacyRequests() {
       setNotice("Customer details removed. Sales records are kept.");
       await requests.refresh();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Anonymization could not be completed");
+      setNotice(
+        error instanceof Error ? error.message : "Their details weren't removed. Try again.",
+      );
     } finally {
       setBusy("");
     }
@@ -108,80 +126,88 @@ function PrivacyRequests() {
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Metric label="Requests" value={rows.length} />
-            <Metric
-              label="Open"
-              value={rows.filter((row) => !["COMPLETED", "REJECTED"].includes(row.status)).length}
+          <div className="grid gap-3">
+            <TotalsStrip
+              items={[
+                { label: "Not finished", value: openCount, warn: openCount > 0 },
+                { label: "Finished", value: rows.length - openCount },
+              ]}
             />
-            <Metric
-              label="Exports"
-              value={rows.filter((row) => ["ACCESS", "EXPORT"].includes(row.request_type)).length}
+            <RecordSearch
+              label="privacy requests"
+              placeholder="Customer or reference"
+              value={search}
+              onChange={setSearch}
             />
-            <Metric
-              label="Completed"
-              value={rows.filter((row) => row.status === "COMPLETED").length}
+            <RecordList
+              label="Privacy requests"
+              one="request"
+              nameLabel="Customer"
+              rows={rows.filter((row) =>
+                matchesSearch(search, [row.display_name, row.request_reference]),
+              )}
+              name={(row) => row.display_name}
+              openId={openId}
+              onOpen={setOpenId}
+              columns={[
+                {
+                  label: "Wants",
+                  cell: (row) => requestLabel(row.request_type),
+                  className: "font-medium",
+                },
+                {
+                  label: "Asked",
+                  cell: (row) => shortDate(row.requested_at),
+                  className: "text-muted-foreground",
+                },
+                { label: "Status", cell: statusOf },
+              ]}
+              phone={(row) => ({
+                title: row.display_name,
+                sub: `${requestLabel(row.request_type)} · ${shortDate(row.requested_at)}`,
+                amount: "",
+                status: statusOf(row),
+              })}
+              heading={(row) => ({
+                title: row.display_name,
+                description: `${requestLabel(row.request_type)} · ${shortDate(row.requested_at)}`,
+              })}
+              details={(row) => (
+                <div className="space-y-3 text-[13px]">
+                  {statusOf(row)}
+                  <RecordFacts
+                    facts={[
+                      ["Reference", row.request_reference],
+                      ["Finished", row.completed_at ? shortDate(row.completed_at) : undefined],
+                    ]}
+                  />
+                </div>
+              )}
+              actions={(row) =>
+                ["ANONYMIZATION", "DELETION_WHERE_PERMITTED"].includes(row.request_type) &&
+                row.status !== "COMPLETED" ? (
+                  <Btn
+                    variant="danger"
+                    disabled={busy === row.id}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Remove ${row.display_name}'s details for good? This can't be undone. Sales records are kept.`,
+                        )
+                      )
+                        void anonymize(row.id);
+                    }}
+                  >
+                    {busy === row.id ? "Removing..." : "Remove their details"}
+                  </Btn>
+                ) : null
+              }
+              emptyText={
+                rows.length ? "No requests match this search." : "No privacy requests yet."
+              }
+              notice={notice}
             />
           </div>
-          <Panel className="mt-4">
-            <PanelHead title="Privacy request register" />
-            {!rows.length ? (
-              <CrmEmpty title="No privacy requests" body="No privacy requests yet." />
-            ) : (
-              <div className="overflow-x-auto">
-                <ResponsiveTable className="w-full">
-                  <thead>
-                    <tr>
-                      <TH>Requested</TH>
-                      <TH>Customer</TH>
-                      <TH>Request</TH>
-                      <TH>Reference</TH>
-                      <TH>Status</TH>
-                      <TH>Completed</TH>
-                      <TH>Action</TH>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => (
-                      <tr key={row.id}>
-                        <TD>{shortDate(row.requested_at)}</TD>
-                        <TD>
-                          <div className="font-semibold">{row.display_name}</div>
-                          <div className="num text-[11px] text-muted-foreground">
-                            {row.customer_id}
-                          </div>
-                        </TD>
-                        <TD>{readableStatus(row.request_type)}</TD>
-                        <TD>{row.request_reference}</TD>
-                        <TD>
-                          <Status>{readableStatus(row.status)}</Status>
-                        </TD>
-                        <TD>{shortDate(row.completed_at)}</TD>
-                        <TD>
-                          {["ANONYMIZATION", "DELETION_WHERE_PERMITTED"].includes(
-                            row.request_type,
-                          ) && row.status !== "COMPLETED" ? (
-                            <Btn
-                              variant="danger"
-                              className="h-7 px-2 text-[11px]"
-                              disabled={busy === row.id}
-                              onClick={() => void anonymize(row.id)}
-                            >
-                              {busy === row.id ? "Processing..." : "Anonymize"}
-                            </Btn>
-                          ) : (
-                            <span className="text-[11px] text-muted-foreground">
-                              Worker/review flow
-                            </span>
-                          )}
-                        </TD>
-                      </tr>
-                    ))}
-                  </tbody>
-                </ResponsiveTable>
-              </div>
-            )}
-          </Panel>
         </>
       )}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
@@ -214,7 +240,7 @@ function PrivacyRequests() {
                 "ANONYMIZATION",
                 "DELETION_WHERE_PERMITTED",
                 "MARKETING_OPTOUT",
-              ].map((value) => ({ value, label: readableStatus(value) }))}
+              ].map((value) => ({ value, label: requestLabel(value) }))}
             />
             <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
               Verification reference

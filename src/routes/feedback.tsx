@@ -1,12 +1,14 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
-import { CrmEmpty, CrmError, CrmLoading, readableStatus, shortDate } from "@/crm/crm-ui";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Panel, Status } from "@/components/app/ui";
+import { CrmError, CrmLoading, readableStatus, shortDate } from "@/crm/crm-ui";
 import type { CustomerSummary } from "@/crm/types";
 import { useCrmApi, useCrmQuery } from "@/crm/use-crm";
 import { useAppContext } from "@/lib/app-context";
+import { matchesSearch } from "@/lib/matches-search";
 import {
   Dialog,
   DialogContent,
@@ -35,6 +37,12 @@ type FeedbackRow = {
 };
 type CategoryRow = { id: string; code: string; name: string; active: number };
 
+const feedbackViews = [
+  { key: "all", label: "All" },
+  { key: "open", label: "Not dealt with" },
+] as const;
+type FeedbackView = (typeof feedbackViews)[number]["key"];
+
 function Feedback() {
   const { branchId, branchLabel } = useAppContext();
   const { command, scopedPath } = useCrmApi();
@@ -58,6 +66,15 @@ function Feedback() {
     comment: "",
   });
   const rows = feedback.data?.feedback ?? [];
+  const [search, setSearch] = useState("");
+  const [view, setView] = useState<FeedbackView>("all");
+  const [openId, setOpenId] = useState("");
+  const nameOf = (row: FeedbackRow) => row.display_name ?? "No name";
+  const statusOf = (row: FeedbackRow) => <Status>{readableStatus(row.status)}</Status>;
+  const openRows = rows.filter((row) => !["RESOLVED", "DISMISSED"].includes(row.status));
+  const visible = (view === "open" ? openRows : rows).filter((row) =>
+    matchesSearch(search, [row.display_name, row.order_id, row.comment, row.category]),
+  );
   const npsRows = rows.filter((row) => row.survey_type === "NPS");
   const nps = npsRows.length
     ? Math.round(
@@ -87,7 +104,7 @@ function Feedback() {
       });
       setCreateOpen(false);
       setForm({ customerId: "", categoryId: "", surveyType: "GENERAL", rating: "5", comment: "" });
-      setNotice("Feedback recorded for service follow-up. It is not employee misconduct evidence.");
+      setNotice("Feedback saved.");
       await feedback.refresh();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Feedback could not be recorded");
@@ -105,7 +122,7 @@ function Feedback() {
       });
       await feedback.refresh();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Feedback status could not be updated");
+      setNotice(error instanceof Error ? error.message : "That wasn't saved. Try again.");
     } finally {
       setBusy("");
     }
@@ -134,101 +151,112 @@ function Feedback() {
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Metric label="Responses" value={rows.length} />
-            <Metric
-              label="Open"
-              value={rows.filter((row) => !["RESOLVED", "DISMISSED"].includes(row.status)).length}
+          <div className="grid gap-3">
+            <TotalsStrip
+              items={[
+                { label: "Not dealt with", value: openRows.length, warn: openRows.length > 0 },
+                { label: "Would recommend us (NPS)", value: nps ?? "—" },
+                { label: "Satisfaction", value: csat === null ? "—" : `${csat.toFixed(1)}/10` },
+              ]}
             />
-            <Metric label="NPS" value={nps ?? "Insufficient data"} />
-            <Metric
-              label="CSAT"
-              value={csat === null ? "Insufficient data" : csat.toFixed(1)}
-              suffix={csat === null ? "" : "/10"}
+            <RecordSearch
+              label="feedback"
+              placeholder="Customer, order or comment"
+              value={search}
+              onChange={setSearch}
+            />
+            <ViewChips
+              label="Which feedback"
+              views={feedbackViews}
+              value={view}
+              onChange={(next) => {
+                setView(next);
+                setOpenId("");
+              }}
+            />
+            <RecordList
+              label="Feedback"
+              one="comment"
+              nameLabel="Customer"
+              rows={visible}
+              name={nameOf}
+              openId={openId}
+              onOpen={setOpenId}
+              columns={[
+                {
+                  label: "Said",
+                  cell: (row) => (
+                    <span className="line-clamp-2">{row.comment || "No comment"}</span>
+                  ),
+                },
+                { label: "About", cell: (row) => row.category, className: "text-muted-foreground" },
+                {
+                  label: "Date",
+                  cell: (row) => shortDate(row.submitted_at),
+                  className: "whitespace-nowrap text-muted-foreground",
+                },
+                { label: "Status", cell: statusOf },
+                { label: "Rating", cell: (row) => `${row.rating}/10`, right: true },
+              ]}
+              phone={(row) => ({
+                title: row.comment || nameOf(row),
+                sub: `${nameOf(row)} · ${row.category} · ${shortDate(row.submitted_at)}`,
+                amount: `${row.rating}/10`,
+                status: statusOf(row),
+              })}
+              heading={(row) => ({
+                title: `${nameOf(row)}, ${row.rating}/10`,
+                description: `${row.category} · ${shortDate(row.submitted_at)}`,
+              })}
+              details={(row) => (
+                <div className="space-y-3 text-[13px]">
+                  {statusOf(row)}
+                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {row.comment || "No comment"}
+                  </p>
+                  <RecordFacts
+                    facts={[
+                      ["Order", row.order_id],
+                      ["Survey", readableStatus(row.survey_type)],
+                    ]}
+                  />
+                </div>
+              )}
+              actions={(row) =>
+                ["RESOLVED", "DISMISSED"].includes(row.status) ? null : (
+                  <div className="grid gap-2">
+                    <Btn
+                      variant="primary"
+                      disabled={busy === row.id}
+                      onClick={() => void transition(row.id, "RESOLVED")}
+                    >
+                      Mark as dealt with
+                    </Btn>
+                    <div className="grid grid-cols-2 gap-2">
+                      {row.status === "OPEN" && (
+                        <Btn
+                          disabled={busy === row.id}
+                          onClick={() => void transition(row.id, "IN_REVIEW")}
+                        >
+                          Look into it
+                        </Btn>
+                      )}
+                      {["OPEN", "IN_REVIEW"].includes(row.status) && (
+                        <Btn
+                          disabled={busy === row.id}
+                          onClick={() => void transition(row.id, "FOLLOW_UP")}
+                        >
+                          Follow up
+                        </Btn>
+                      )}
+                    </div>
+                  </div>
+                )
+              }
+              emptyText={rows.length ? "No feedback matches this view." : "No feedback yet."}
+              notice={notice}
             />
           </div>
-          <Panel className="mt-4">
-            <PanelHead title="Feedback queue" />
-            {!rows.length ? (
-              <CrmEmpty
-                title="No feedback"
-                body="Responses and operator-recorded service feedback appear here."
-              />
-            ) : (
-              <div className="overflow-x-auto">
-                <ResponsiveTable className="w-full">
-                  <thead>
-                    <tr>
-                      <TH>Submitted</TH>
-                      <TH>Customer / order</TH>
-                      <TH>Category</TH>
-                      <TH>Survey</TH>
-                      <TH className="text-right">Rating</TH>
-                      <TH>Comment</TH>
-                      <TH>Status</TH>
-                      <TH>Action</TH>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => (
-                      <tr key={row.id}>
-                        <TD>{shortDate(row.submitted_at)}</TD>
-                        <TD>
-                          <div className="font-semibold">{row.display_name ?? "Anonymous"}</div>
-                          <div className="num text-[11px] text-muted-foreground">
-                            {row.order_id ?? "No linked order"}
-                          </div>
-                        </TD>
-                        <TD>{row.category}</TD>
-                        <TD>{readableStatus(row.survey_type)}</TD>
-                        <TD className="num text-right font-semibold">{row.rating}/10</TD>
-                        <TD className="max-w-[260px]">
-                          <span className="line-clamp-2 text-[12px] text-muted-foreground">
-                            {row.comment || "No comment"}
-                          </span>
-                        </TD>
-                        <TD>
-                          <Status>{readableStatus(row.status)}</Status>
-                        </TD>
-                        <TD>
-                          <div className="flex gap-1">
-                            {row.status === "OPEN" && (
-                              <Btn
-                                className="h-7 px-2 text-[11px]"
-                                disabled={busy === row.id}
-                                onClick={() => void transition(row.id, "IN_REVIEW")}
-                              >
-                                Review
-                              </Btn>
-                            )}
-                            {["OPEN", "IN_REVIEW"].includes(row.status) && (
-                              <Btn
-                                className="h-7 px-2 text-[11px]"
-                                disabled={busy === row.id}
-                                onClick={() => void transition(row.id, "FOLLOW_UP")}
-                              >
-                                Follow up
-                              </Btn>
-                            )}
-                            {!["RESOLVED", "DISMISSED"].includes(row.status) && (
-                              <Btn
-                                variant="primary"
-                                className="h-7 px-2 text-[11px]"
-                                disabled={busy === row.id}
-                                onClick={() => void transition(row.id, "RESOLVED")}
-                              >
-                                Resolve
-                              </Btn>
-                            )}
-                          </div>
-                        </TD>
-                      </tr>
-                    ))}
-                  </tbody>
-                </ResponsiveTable>
-              </div>
-            )}
-          </Panel>
         </>
       )}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

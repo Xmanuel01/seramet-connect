@@ -2,12 +2,21 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PackageMinus, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { DataTable } from "@/components/app/Tabs";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { RecordFacts, RecordLines, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 import { formatMoney, toMajor } from "@/lib/currency";
+import { matchesSearch } from "@/lib/matches-search";
 import { cn } from "@/lib/utils";
 import { permissions } from "@/platform/permissions";
 
@@ -156,7 +165,9 @@ function StoreIssues() {
       setIssues(list.issues);
     } catch (error) {
       if (active.current === scope)
-        setNotice(error instanceof Error ? error.message : "Store issues unavailable");
+        setNotice(
+          error instanceof Error ? error.message : "Store issues didn't load. Press Refresh.",
+        );
     } finally {
       if (active.current === scope) setLoading(false);
     }
@@ -169,6 +180,7 @@ function StoreIssues() {
     setNotice("");
     setForm(null);
     setDecision(null);
+    setOpenId("");
     void load();
     return () => {
       active.current = "";
@@ -190,7 +202,7 @@ function StoreIssues() {
       await load();
       return true;
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Store issue action failed");
+      setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
       return false;
     } finally {
       setBusy(false);
@@ -222,9 +234,25 @@ function StoreIssues() {
   const historyRows = issues.filter((row) => !openStatuses.has(row.status));
   const rows = tab === "open" ? openRows : historyRows;
   const count = (status: string) => issues.filter((row) => row.status === status).length;
-  const issuedValue = issues
-    .filter((row) => ["ISSUED", "PENDING_REVIEW", "REVIEWED"].includes(row.status))
-    .reduce((sum, row) => sum + Number(row.total_cost_minor ?? 0), 0);
+  const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState("");
+  const itemsOf = (row: Issue) => {
+    const [first, ...rest] = row.lines;
+    return first
+      ? `${first.item_name}${rest.length ? ` and ${rest.length} more` : ""}`
+      : "No items";
+  };
+  const statusOf = (row: Issue) => <Status>{statusLabel[row.status] ?? row.status}</Status>;
+  const costOf = (row: Issue) =>
+    row.total_cost_minor ? formatMoney(toMajor(row.total_cost_minor)) : "—";
+  const visible = rows.filter((row) =>
+    matchesSearch(search, [
+      row.issue_number,
+      row.reason,
+      row.department_name,
+      ...row.lines.map((line) => line.item_name),
+    ]),
+  );
   const ready = !!workspace && !loading;
 
   return (
@@ -257,20 +285,17 @@ function StoreIssues() {
       )}
       {notice && <Notice>{notice}</Notice>}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric
-          label="Awaiting approval"
-          value={count("REQUESTED")}
-          invert={count("REQUESTED") > 0}
-        />
-        <Metric label="Ready to issue" value={count("APPROVED")} invert={count("APPROVED") > 0} />
-        <Metric
-          label="Taken, to review"
-          value={count("PENDING_REVIEW")}
-          invert={count("PENDING_REVIEW") > 0}
-        />
-        <Metric label="Issued value (loaded)" value={toMajor(issuedValue)} money />
-      </div>
+      <TotalsStrip
+        items={[
+          { label: "To approve", value: count("REQUESTED"), warn: count("REQUESTED") > 0 },
+          { label: "To hand over", value: count("APPROVED"), warn: count("APPROVED") > 0 },
+          {
+            label: "Taken, to review",
+            value: count("PENDING_REVIEW"),
+            warn: count("PENDING_REVIEW") > 0,
+          },
+        ]}
+      />
 
       {form && workspace && (
         <IssueForm
@@ -291,23 +316,33 @@ function StoreIssues() {
         />
       )}
 
-      {decision && (
-        <DecisionForm
-          decision={decision}
-          busy={busy}
-          onCancel={() => setDecision(null)}
-          onSubmit={async (body) => {
-            const ok = await post(
-              `/api/seramet/inventory/store-issues/${encodeURIComponent(decision.issue.id)}/${decision.action}`,
-              body,
-              decision.action === "issue"
-                ? "Items issued. Stock and the expense account have been updated."
-                : "Request approved. Issue the items when they are handed over.",
-            );
-            if (ok) setDecision(null);
-          }}
-        />
-      )}
+      <Dialog open={Boolean(decision)} onOpenChange={(open) => !open && setDecision(null)}>
+        <DialogContent className="max-h-[90dvh] max-w-xl overflow-y-auto">
+          {decision && (
+            <DecisionForm
+              decision={decision}
+              busy={busy}
+              onCancel={() => setDecision(null)}
+              onSubmit={async (body) => {
+                const ok = await post(
+                  `/api/seramet/inventory/store-issues/${encodeURIComponent(decision.issue.id)}/${decision.action}`,
+                  body,
+                  decision.action === "issue"
+                    ? "Items issued. Stock and the expense account have been updated."
+                    : "Request approved. Issue the items when they are handed over.",
+                );
+                if (ok) setDecision(null);
+              }}
+            />
+          )}
+          {/* The page's own message is behind this pop-up. */}
+          {decision && !busy && notice && (
+            <p role="alert" className="text-[13px] text-danger">
+              {notice}
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <div
         role="tablist"
@@ -324,7 +359,10 @@ function StoreIssues() {
             key={id}
             role="tab"
             aria-selected={tab === id}
-            onClick={() => setTab(id)}
+            onClick={() => {
+              setTab(id);
+              setOpenId("");
+            }}
             className={cn(
               "-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors",
               tab === id
@@ -337,89 +375,115 @@ function StoreIssues() {
         ))}
       </div>
 
-      <Panel>
-        <PanelHead
-          title={tab === "open" ? "Open store issues" : "Store issue history"}
-          sub={
-            workspace?.canViewAll
-              ? "All store issues for this branch"
-              : "Your requests and the items you recorded"
-          }
+      <div className="grid gap-3">
+        <RecordSearch
+          label="store issues"
+          placeholder="Item, reason or department"
+          value={search}
+          onChange={setSearch}
         />
-        <DataTable
-          cols={[
-            "Issue",
-            "Department",
-            "Store",
-            "Items",
-            { l: "Cost", r: true },
-            "Date",
-            "Status",
-            "Action",
-          ]}
-        >
-          {rows.map((row) => (
-            <tr key={row.id} className="align-top hover:bg-secondary/50">
-              <TD>
-                <div className="num font-semibold">{row.issue_number}</div>
-                <div className="text-[11px] text-muted-foreground">
-                  {row.kind === "DIRECT" ? "Already taken" : "Request"} · {row.reason}
-                </div>
-              </TD>
-              <TD>{row.department_name}</TD>
-              <TD className="text-muted-foreground">{row.warehouse_name ?? "-"}</TD>
-              <TD>
-                <ul className="grid gap-0.5 text-[12px]">
-                  {row.lines.map((line) => (
-                    <li key={line.id}>
-                      {line.item_name}:{" "}
-                      <span className="num">
-                        {formatQuantity(
-                          line.issued_quantity_minor ||
-                            (line.approved_quantity_minor ?? line.requested_quantity_minor),
-                        )}
-                      </span>{" "}
-                      {line.unit_symbol ?? ""}
-                      {line.issued_quantity_minor > 0 &&
-                        line.issued_quantity_minor !== line.requested_quantity_minor && (
-                          <span className="text-muted-foreground">
-                            {" "}
-                            (asked {formatQuantity(line.requested_quantity_minor)})
-                          </span>
-                        )}
-                    </li>
-                  ))}
-                </ul>
-              </TD>
-              <TD className="num text-right font-semibold">
-                {row.total_cost_minor ? formatMoney(toMajor(row.total_cost_minor)) : "-"}
-              </TD>
-              <TD className="num text-muted-foreground">{row.business_date}</TD>
-              <TD>
-                <Status>{statusLabel[row.status] ?? row.status}</Status>
-              </TD>
-              <TD>
-                <RowActions
-                  row={row}
-                  canApprove={!!workspace?.canApprove}
-                  isRequester={row.requested_by === currentUser.id}
-                  canRequest={canRequest}
-                  busy={busy}
-                  onDecision={(action) => setDecision({ issue: row, action })}
-                  onAction={(action, title, success) =>
-                    void simpleAction(row, action, title, success)
-                  }
-                />
-              </TD>
-            </tr>
-          ))}
-        </DataTable>
-        {!rows.length && ready && (
-          <div className="px-4 py-12 text-center text-[12px] text-muted-foreground">
-            {tab === "open" ? "Nothing waiting." : "No store issues yet."}
-          </div>
+        {workspace && !workspace.canViewAll && (
+          <p className="text-xs text-muted-foreground">
+            You see your own requests and the items you recorded.
+          </p>
         )}
-      </Panel>
+        <RecordList
+          label="Store issues"
+          one="issue"
+          rows={visible}
+          name={(row) => row.issue_number}
+          openId={openId}
+          onOpen={setOpenId}
+          columns={[
+            {
+              label: "Items",
+              cell: (row) => (
+                <>
+                  <div className="font-medium">{itemsOf(row)}</div>
+                  <div className="text-[12px] text-muted-foreground">{row.reason}</div>
+                </>
+              ),
+            },
+            {
+              label: "Department",
+              cell: (row) => row.department_name,
+              className: "text-muted-foreground",
+            },
+            {
+              label: "Day",
+              cell: (row) => row.business_date,
+              className: "num whitespace-nowrap text-muted-foreground",
+            },
+            { label: "Status", cell: statusOf },
+            { label: "Cost", cell: costOf, right: true },
+          ]}
+          phone={(row) => ({
+            title: itemsOf(row),
+            sub: `${row.issue_number} · ${row.department_name} · ${row.business_date}`,
+            amount: row.total_cost_minor ? costOf(row) : "",
+            status: statusOf(row),
+          })}
+          heading={(row) => ({
+            title: row.department_name,
+            description: `${row.issue_number} · ${row.kind === "DIRECT" ? "Already taken" : "Request"} · ${row.business_date}`,
+          })}
+          details={(row) => (
+            <div className="space-y-3 text-[13px]">
+              {statusOf(row)}
+              <RecordLines
+                lines={row.lines.map((line) => {
+                  const given =
+                    line.issued_quantity_minor ||
+                    (line.approved_quantity_minor ?? line.requested_quantity_minor);
+                  return {
+                    id: line.id,
+                    name: line.item_name,
+                    quantity: `${formatQuantity(given)} ${line.unit_symbol ?? ""}`.trim(),
+                    note:
+                      given === line.requested_quantity_minor
+                        ? undefined
+                        : `Asked for ${formatQuantity(line.requested_quantity_minor)}`,
+                  };
+                })}
+                {...(row.total_cost_minor ? { total: costOf(row) } : {})}
+              />
+              <RecordFacts
+                facts={[
+                  ["Reason", row.reason],
+                  ["Note", row.notes ?? undefined],
+                  ["Store", row.warehouse_name ?? undefined],
+                  ["Decision", row.decision_reason ?? undefined],
+                ]}
+              />
+            </div>
+          )}
+          actions={(row) => (
+            <RowActions
+              row={row}
+              canApprove={!!workspace?.canApprove}
+              isRequester={row.requested_by === currentUser.id}
+              canRequest={canRequest}
+              busy={busy}
+              onDecision={(action) => {
+                setNotice("");
+                setDecision({ issue: row, action });
+              }}
+              onAction={(action, title, success) => void simpleAction(row, action, title, success)}
+            />
+          )}
+          emptyText={
+            !ready
+              ? "Loading…"
+              : search.trim()
+                ? "Nothing matches this search."
+                : tab === "open"
+                  ? "Nothing waiting."
+                  : "No store issues yet."
+          }
+          notice={notice}
+          sheetHidden={Boolean(decision)}
+        />
+      </div>
     </AppShell>
   );
 }
@@ -443,18 +507,14 @@ function RowActions({
 }) {
   const buttons: ReactNode[] = [];
   const link = (key: string, label: string, onClick: () => void, danger = false) => (
-    <button
+    <Btn
       key={key}
-      type="button"
+      variant={danger ? "danger" : buttons.length ? "default" : "primary"}
       disabled={busy}
       onClick={onClick}
-      className={cn(
-        "text-[12px] font-semibold hover:underline disabled:opacity-50",
-        danger ? "text-danger" : "text-primary",
-      )}
     >
       {label}
-    </button>
+    </Btn>
   );
   if (canApprove && row.status === "REQUESTED")
     buttons.push(link("approve", "Approve", () => onDecision("approve")));
@@ -498,13 +558,7 @@ function RowActions({
         true,
       ),
     );
-  if (!buttons.length)
-    return (
-      <span className="text-[11px] text-muted-foreground">
-        {row.decision_reason || (openStatuses.has(row.status) ? "Waiting" : "Final")}
-      </span>
-    );
-  return <div className="flex flex-wrap gap-2">{buttons}</div>;
+  return buttons.length ? <div className="grid grid-cols-2 gap-2">{buttons}</div> : null;
 }
 
 type DraftLine = { key: string; itemId: string; quantity: string };
@@ -790,16 +844,16 @@ function DecisionForm({
     (action === "approve" ? !!reason.trim() : parsed.some(({ micro }) => micro > 0));
 
   return (
-    <Panel className="my-4">
-      <PanelHead
-        title={`${action === "issue" ? "Issue" : "Approve"} ${issue.issue_number} · ${issue.department_name}`}
-        sub={
-          action === "issue"
-            ? "Enter what is handed over. Stock leaves the store at its average cost now."
-            : "Approve the full request or reduce quantities. Stock moves when you issue."
-        }
-      />
-      <div className="grid gap-2 p-4">
+    <>
+      <DialogHeader>
+        <DialogTitle>{`${action === "issue" ? "Issue" : "Approve"} ${issue.issue_number} · ${issue.department_name}`}</DialogTitle>
+        <DialogDescription>
+          {action === "issue"
+            ? "Enter what is handed over. Stock leaves the store now."
+            : "Approve the full request or reduce quantities. Stock moves when you issue."}
+        </DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-2">
         {parsed.map(({ line, micro }) => (
           <div key={line.id} className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_160px]">
             <div className="text-[13px]">
@@ -832,7 +886,7 @@ function DecisionForm({
           />
         </Field>
       </div>
-      <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
+      <div className="flex justify-end gap-2 border-t border-border pt-3">
         <Btn onClick={onCancel}>Cancel</Btn>
         <Btn
           variant="primary"
@@ -847,7 +901,7 @@ function DecisionForm({
           {action === "issue" ? "Issue items" : "Approve"}
         </Btn>
       </div>
-    </Panel>
+    </>
   );
 }
 

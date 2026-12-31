@@ -1,8 +1,9 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Panel, Status } from "@/components/app/ui";
 import {
   CrmEmpty,
   CrmError,
@@ -14,6 +15,7 @@ import {
 import { useCrmApi, useCrmQuery } from "@/crm/use-crm";
 import { formatMoney } from "@/lib/currency";
 import { useAppContext } from "@/lib/app-context";
+import { matchesSearch } from "@/lib/matches-search";
 import {
   Dialog,
   DialogContent,
@@ -44,6 +46,14 @@ type VoucherRow = {
   redeemed: number;
 };
 
+const stackingLabels: Record<string, string> = {
+  BLOCK: "Can't be combined",
+  ALLOW: "Can be combined",
+  BEST_ONLY: "Best offer only",
+  PRIORITY_ORDER: "In order of priority",
+};
+const stackingLabel = (policy: string) => stackingLabels[policy] ?? readableStatus(policy);
+
 function Vouchers() {
   const { activeTenantId, branchId, branchLabel, isAllBranches, platformState } = useAppContext();
   const currency = platformState.tenants.find(
@@ -69,6 +79,15 @@ function Vouchers() {
     customerSpecific: false,
   });
   const rows = vouchers.data?.vouchers ?? [];
+  const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState("");
+  const statusOf = (voucher: VoucherRow) => <Status>{readableStatus(voucher.status)}</Status>;
+  const worth = (voucher: VoucherRow) =>
+    voucher.discount_type === "FIXED_MINOR"
+      ? formatMoney(minorToMajor(voucher.discount_value))
+      : voucher.discount_type === "PERCENT_BPS"
+        ? `${(voucher.discount_value / 100).toFixed(1)}%`
+        : readableStatus(voucher.discount_type);
   const redeemed = rows.reduce((sum, row) => sum + Number(row.redeemed ?? 0), 0);
 
   const createVoucher = async () => {
@@ -159,77 +178,85 @@ function Vouchers() {
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Metric label="Definitions" value={rows.length} />
-            <Metric label="Active" value={rows.filter((row) => row.status === "ACTIVE").length} />
-            <Metric
-              label="Issued"
-              value={rows.reduce((sum, row) => sum + Number(row.issued ?? 0), 0)}
+          <div className="grid gap-3">
+            <TotalsStrip
+              items={[
+                { label: "In use", value: rows.filter((row) => row.status === "ACTIVE").length },
+                {
+                  label: "Given out",
+                  value: rows.reduce((sum, row) => sum + Number(row.issued ?? 0), 0),
+                },
+                { label: "Used", value: redeemed },
+              ]}
             />
-            <Metric label="Redeemed" value={redeemed} />
+            <RecordSearch
+              label="vouchers"
+              placeholder="Name or code"
+              value={search}
+              onChange={setSearch}
+            />
+            <RecordList
+              label="Vouchers"
+              one="voucher"
+              rows={rows.filter((row) => matchesSearch(search, [row.name, row.code]))}
+              name={(voucher) => voucher.code}
+              openId={openId}
+              onOpen={setOpenId}
+              columns={[
+                { label: "Name", cell: (voucher) => voucher.name, className: "font-medium" },
+                {
+                  label: "Ends",
+                  cell: (voucher) => shortDate(voucher.valid_to),
+                  className: "text-muted-foreground",
+                },
+                {
+                  label: "Used",
+                  cell: (voucher) => `${voucher.redeemed} of ${voucher.issued}`,
+                  className: "num text-muted-foreground",
+                },
+                { label: "Status", cell: statusOf },
+                { label: "Worth", cell: worth, right: true },
+              ]}
+              phone={(voucher) => ({
+                title: voucher.name,
+                sub: `${voucher.code} · ${voucher.redeemed} of ${voucher.issued} used`,
+                amount: worth(voucher),
+                status: statusOf(voucher),
+              })}
+              heading={(voucher) => ({ title: voucher.name, description: voucher.code })}
+              details={(voucher) => (
+                <div className="space-y-3 text-[13px]">
+                  {statusOf(voucher)}
+                  <RecordFacts
+                    facts={[
+                      ["Worth", worth(voucher)],
+                      ["Starts", shortDate(voucher.valid_from)],
+                      ["Ends", shortDate(voucher.valid_to)],
+                      ["Used", `${voucher.redeemed} of ${voucher.issued}`],
+                      ["Most uses in total", String(voucher.usage_cap ?? "No limit")],
+                      ["Most uses per customer", String(voucher.per_customer_cap ?? "No limit")],
+                      ["With other offers", stackingLabel(voucher.stacking_policy)],
+                    ]}
+                  />
+                </div>
+              )}
+              actions={(voucher) =>
+                voucher.status === "ACTIVE" ? (
+                  <Btn
+                    variant="primary"
+                    onClick={() => {
+                      setIssueVoucherId(voucher.id);
+                      setIssueOpen(true);
+                    }}
+                  >
+                    Give one out
+                  </Btn>
+                ) : null
+              }
+              emptyText={rows.length ? "No vouchers match this search." : "No vouchers yet."}
+              sheetHidden={issueOpen}
+            />
           </div>
-          <Panel className="mt-4">
-            <PanelHead title="Voucher register" />
-            {!rows.length ? (
-              <CrmEmpty title="No vouchers" body="Create a voucher to get started." />
-            ) : (
-              <div className="overflow-x-auto">
-                <ResponsiveTable className="w-full">
-                  <thead>
-                    <tr>
-                      <TH>Voucher</TH>
-                      <TH>Value</TH>
-                      <TH>Validity</TH>
-                      <TH>Caps</TH>
-                      <TH>Stacking</TH>
-                      <TH className="text-right">Usage</TH>
-                      <TH>Status</TH>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((voucher) => (
-                      <tr key={voucher.id}>
-                        <TD>
-                          <div className="font-semibold">{voucher.name}</div>
-                          <div className="num text-[11px] text-muted-foreground">
-                            {voucher.code}
-                          </div>
-                        </TD>
-                        <TD>
-                          {voucher.discount_type === "FIXED_MINOR"
-                            ? formatMoney(minorToMajor(voucher.discount_value))
-                            : voucher.discount_type === "PERCENT_BPS"
-                              ? `${(voucher.discount_value / 100).toFixed(1)}%`
-                              : readableStatus(voucher.discount_type)}
-                        </TD>
-                        <TD>
-                          <div>{shortDate(voucher.valid_from)}</div>
-                          <div className="text-[11px] text-muted-foreground">
-                            to {shortDate(voucher.valid_to)}
-                          </div>
-                        </TD>
-                        <TD>
-                          <div className="text-[12px]">
-                            Global {voucher.usage_cap ?? "unlimited"}
-                          </div>
-                          <div className="text-[11px] text-muted-foreground">
-                            Per customer {voucher.per_customer_cap ?? "unlimited"}
-                          </div>
-                        </TD>
-                        <TD>{readableStatus(voucher.stacking_policy)}</TD>
-                        <TD className="num text-right">
-                          {voucher.redeemed}/{voucher.issued}
-                        </TD>
-                        <TD>
-                          <Status>{readableStatus(voucher.status)}</Status>
-                        </TD>
-                      </tr>
-                    ))}
-                  </tbody>
-                </ResponsiveTable>
-              </div>
-            )}
-          </Panel>
         </>
       )}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
@@ -246,7 +273,7 @@ function Vouchers() {
                 onChange={(value) => setForm((current) => ({ ...current, name: value }))}
               />
               <Input
-                label="Public code"
+                label="Code"
                 value={form.code}
                 onChange={(value) =>
                   setForm((current) => ({
@@ -264,7 +291,7 @@ function Vouchers() {
                 options={[
                   { value: "FIXED_MINOR", label: "Fixed amount" },
                   { value: "PERCENT_BPS", label: "Percentage" },
-                  { value: "NON_FINANCIAL", label: "Non-financial" },
+                  { value: "NON_FINANCIAL", label: "Not money off" },
                 ]}
               />
               <Input
@@ -290,14 +317,14 @@ function Vouchers() {
                 }
               />
               <Input
-                label="Global usage cap"
+                label="Most uses in total"
                 value={form.usageCap}
                 onChange={(value) =>
                   setForm((current) => ({ ...current, usageCap: value.replace(/\D/g, "") }))
                 }
               />
               <Input
-                label="Per-customer cap"
+                label="Most per customer"
                 value={form.perCustomerCap}
                 onChange={(value) =>
                   setForm((current) => ({ ...current, perCustomerCap: value.replace(/\D/g, "") }))
@@ -306,12 +333,12 @@ function Vouchers() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Select
-                label="Stacking"
+                label="With other offers"
                 value={form.stackingPolicy}
                 onChange={(value) => setForm((current) => ({ ...current, stackingPolicy: value }))}
                 options={["BLOCK", "ALLOW", "BEST_ONLY", "PRIORITY_ORDER"].map((value) => ({
                   value,
-                  label: readableStatus(value),
+                  label: stackingLabel(value),
                 }))}
               />
               <Input
@@ -347,7 +374,7 @@ function Vouchers() {
             <DialogDescription>The code is shown once.</DialogDescription>
           </DialogHeader>
           <Select
-            label="Voucher definition"
+            label="Voucher"
             value={issueVoucherId}
             onChange={setIssueVoucherId}
             options={[
@@ -364,7 +391,7 @@ function Vouchers() {
               disabled={busy || !issueVoucherId}
               onClick={() => void issueVoucher()}
             >
-              {busy ? "Issuing..." : "Issue secure code"}
+              {busy ? "Issuing..." : "Get the code"}
             </Btn>
           </div>
         </DialogContent>

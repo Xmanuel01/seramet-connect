@@ -1,12 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable } from "@/components/app/Tabs";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordLines, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useInventoryOperations, type TransferRow } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatMoney, toMajor } from "@/lib/currency";
+import { formatDate, formatMoney, toMajor } from "@/lib/currency";
+import { matchesSearch } from "@/lib/matches-search";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export const Route = createFileRoute("/transfers")({
@@ -15,8 +24,7 @@ export const Route = createFileRoute("/transfers")({
       { title: "Stock Transfers - Seramet" },
       {
         name: "description",
-        content:
-          "Controlled stock transfer requests, approvals, dispatches and destination receipts.",
+        content: "Move stock from one store or branch to another.",
       },
     ],
   }),
@@ -44,6 +52,14 @@ type TransferDetail = {
   receipts: Array<Record<string, unknown>>;
 };
 
+const transferViews = [
+  { key: "all", label: "All" },
+  { key: "waiting", label: "Not sent" },
+  { key: "coming", label: "On the way" },
+  { key: "done", label: "Done" },
+] as const;
+type TransferView = (typeof transferViews)[number]["key"];
+
 function Transfers() {
   const { branchLabel } = useAppContext();
   const { persistenceMode } = useTransactionEngine({ records: "open" });
@@ -64,17 +80,36 @@ function Transfers() {
     return [...unique.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
   }, [operations.data]);
 
-  const open = rows.filter((row) => ["REQUESTED", "APPROVED"].includes(row.status)).length;
+  const toSend = rows.filter((row) => row.status === "APPROVED").length;
   const inTransit = rows.filter((row) => row.status === "IN_TRANSIT").length;
   const awaitingApproval = rows.filter((row) => row.status === "REQUESTED").length;
-  const transferredValue = rows
-    .filter((row) => row.status === "RECEIVED")
-    .reduce((sum, row) => sum + Number(row.sent_value_minor ?? 0), 0);
+  const [search, setSearch] = useState("");
+  const [view, setView] = useState<TransferView>("all");
+  const [receiptError, setReceiptError] = useState("");
+  const visible = rows.filter(
+    (row) =>
+      (view === "all" ||
+        (view === "coming" && row.status === "IN_TRANSIT") ||
+        (view === "waiting" && ["REQUESTED", "APPROVED"].includes(row.status)) ||
+        (view === "done" && !["REQUESTED", "APPROVED", "IN_TRANSIT"].includes(row.status))) &&
+      matchesSearch(search, [
+        row.transfer_number,
+        row.source_warehouse_name,
+        row.source_branch_name,
+        row.destination_warehouse_name,
+        row.destination_branch_name,
+      ]),
+  );
+  // The latest copy: the shipment only exists once the stock is sent.
+  const current = rows.find((row) => row.id === selected?.id) ?? selected;
+  // A slow answer for one transfer never shows under another.
+  const shownDetail =
+    detail && selected && String(detail.transfer["id"]) === selected.id ? detail : null;
 
   const loadDetail = async (row: TransferRow) => {
     setSelected(row);
     setShowReceipt(false);
-    setNotice("");
+    setReceiptError("");
     try {
       const response = await fetch(
         `/api/seramet/inventory/transfers/${encodeURIComponent(row.id)}`,
@@ -86,14 +121,12 @@ function Transfers() {
         error?: string;
       };
       if (!response.ok || !body.detail) {
-        throw new Error(
-          body.message ?? body.error ?? `Transfer detail failed (${response.status})`,
-        );
+        throw new Error(body.message ?? body.error ?? "Couldn't load this transfer. Try again.");
       }
       setDetail(body.detail);
     } catch (error) {
       setDetail(null);
-      setNotice(error instanceof Error ? error.message : "Transfer detail could not be loaded");
+      setNotice(error instanceof Error ? error.message : "Couldn't load this transfer. Try again.");
     }
   };
 
@@ -104,7 +137,7 @@ function Transfers() {
           `/api/seramet/inventory/transfers/${encodeURIComponent(row.id)}/dispatch`,
           { idempotencyKey: crypto.randomUUID() },
         );
-        setNotice("Transfer dispatched. Source stock has moved out and is now in transit.");
+        setNotice("Sent. The stock has left the first store.");
       } else {
         const reason = await askReason({
           title: action === "approve" ? "Approve transfer" : "Cancel transfer",
@@ -124,7 +157,7 @@ function Transfers() {
         .find((candidate) => candidate.id === row.id);
       if (refreshed) await loadDetail(refreshed);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Transfer action failed");
+      setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
     }
   };
 
@@ -154,166 +187,187 @@ function Transfers() {
           onSubmit={async (body) => {
             try {
               await operations.command("/api/seramet/inventory/transfers/request", body);
-              setNotice("Transfer request created. No stock has moved yet.");
+              setNotice("Transfer requested. No stock has moved yet.");
               setShowForm(false);
             } catch (error) {
-              setNotice(error instanceof Error ? error.message : "Transfer request failed");
+              setNotice(error instanceof Error ? error.message : "That wasn't saved. Try again.");
             }
           }}
         />
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Open transfers" value={open} />
-        <Metric label="In transit" value={inTransit} invert={inTransit > 0} />
-        <Metric label="Awaiting approval" value={awaitingApproval} invert={awaitingApproval > 0} />
-        <Metric label="Received value" value={toMajor(transferredValue)} money />
-      </div>
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_390px]">
-        <Panel>
-          <PanelHead title="Transfer register" />
-          <DataTable
-            cols={[
-              "Transfer",
-              "From",
-              "To",
-              { l: "Items", r: true },
-              { l: "Sent value", r: true },
-              "Status",
-              "Action",
-            ]}
-          >
-            {rows.map((row) => (
-              <tr
-                key={row.id}
-                className="cursor-pointer hover:bg-secondary/50"
-                onClick={() => void loadDetail(row)}
-              >
-                <TD>
-                  <div className="num font-semibold">{row.transfer_number}</div>
-                  <div className="text-[10px] text-muted-foreground">
-                    {new Date(row.created_at).toLocaleString()}
-                  </div>
-                </TD>
-                <TD>
-                  <div className="font-semibold">{row.source_warehouse_name}</div>
-                  <div className="text-[10px] text-muted-foreground">{row.source_branch_name}</div>
-                </TD>
-                <TD>
-                  <div className="font-semibold">{row.destination_warehouse_name}</div>
-                  <div className="text-[10px] text-muted-foreground">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "To approve", value: awaitingApproval, warn: awaitingApproval > 0 },
+            { label: "To send", value: toSend, warn: toSend > 0 },
+            { label: "On the way", value: inTransit, warn: inTransit > 0 },
+          ]}
+        />
+        <RecordSearch
+          label="transfers"
+          placeholder="Transfer, store or branch"
+          value={search}
+          onChange={setSearch}
+        />
+        <ViewChips
+          label="Which transfers"
+          views={transferViews}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            setSelected(null);
+          }}
+        />
+        <RecordList
+          label="Transfers"
+          one="transfer"
+          rows={visible}
+          name={(row) => row.transfer_number}
+          openId={selected?.id ?? ""}
+          onOpen={(id) => {
+            setNotice("");
+            const row = rows.find((candidate) => candidate.id === id);
+            if (row) void loadDetail(row);
+            else setSelected(null);
+          }}
+          columns={[
+            {
+              label: "From",
+              cell: (row) => (
+                <>
+                  <div className="font-medium">{row.source_warehouse_name}</div>
+                  <div className="text-[12px] text-muted-foreground">{row.source_branch_name}</div>
+                </>
+              ),
+            },
+            {
+              label: "To",
+              cell: (row) => (
+                <>
+                  <div className="font-medium">{row.destination_warehouse_name}</div>
+                  <div className="text-[12px] text-muted-foreground">
                     {row.destination_branch_name}
                   </div>
-                </TD>
-                <TD className="num text-right">{Number(row.line_count ?? 0)}</TD>
-                <TD className="num text-right font-semibold">
-                  {formatMoney(toMajor(Number(row.sent_value_minor ?? 0)))}
-                </TD>
-                <TD>
-                  <Status>{row.status}</Status>
-                </TD>
-                <TD onClick={(event) => event.stopPropagation()}>
-                  <TransferActions
-                    row={row}
-                    onAction={(action) => void lifecycle(row, action)}
-                    onReceive={() => {
-                      void loadDetail(row).then(() => setShowReceipt(true));
-                    }}
-                  />
-                </TD>
-              </tr>
-            ))}
-          </DataTable>
-          {!rows.length && operations.status === "ready" && <Empty>No stock transfers yet.</Empty>}
-        </Panel>
-
-        <Panel>
-          <PanelHead
-            title={selected ? selected.transfer_number : "Transfer details"}
-            sub={
-              selected
-                ? `${selected.source_warehouse_name} → ${selected.destination_warehouse_name}`
-                : "Select a transfer"
-            }
-          />
-          {detail ? (
-            <>
-              <div className="grid grid-cols-2 gap-2 border-b border-border p-4 text-[11px]">
-                <Detail label="Status" value={String(detail.transfer["status"] ?? "-")} />
-                <Detail
-                  label="Shipment"
-                  value={String(detail.transfer["shipment_status"] ?? "Not dispatched")}
-                />
-                <Detail
-                  label="Requested by"
-                  value={String(detail.transfer["requested_by"] ?? "-")}
-                />
-                <Detail label="Approved by" value={String(detail.transfer["approved_by"] ?? "-")} />
-              </div>
-              <DataTable
-                cols={[
-                  "Item",
-                  { l: "Requested", r: true },
-                  { l: "Sent", r: true },
-                  { l: "Received", r: true },
-                  { l: "Exceptions", r: true },
-                ]}
-              >
-                {detail.lines.map((line) => {
-                  const exceptions =
-                    Number(line.damaged_quantity_micro ?? 0) +
-                    Number(line.rejected_quantity_micro ?? 0) +
-                    Number(line.missing_quantity_micro ?? 0);
-                  return (
-                    <tr key={line.id}>
-                      <TD>
-                        <div className="font-semibold">{line.name}</div>
-                        <div className="num text-[10px] text-muted-foreground">
-                          {line.sku ?? line.code}
-                        </div>
-                      </TD>
-                      <TD className="num text-right">{qty(line.requested_quantity_minor)}</TD>
-                      <TD className="num text-right">{qty(line.sent_quantity_minor)}</TD>
-                      <TD className="num text-right">{qty(line.received_quantity_minor)}</TD>
-                      <TD className="num text-right">{qty(exceptions)}</TD>
-                    </tr>
-                  );
-                })}
-              </DataTable>
-              {selected?.status === "IN_TRANSIT" && selected.shipment_id && (
-                <div className="border-t border-border p-3">
-                  <Btn variant="primary" onClick={() => setShowReceipt((value) => !value)}>
-                    {showReceipt ? "Close receipt" : "Receive shipment"}
-                  </Btn>
-                </div>
-              )}
-              {showReceipt && selected?.shipment_id && (
-                <ReceiptForm
-                  shipmentId={selected.shipment_id}
-                  lines={detail.lines}
-                  busy={operations.status === "loading"}
-                  onSubmit={async (body) => {
-                    try {
-                      await operations.command(
-                        `/api/seramet/inventory/transfer-shipments/${encodeURIComponent(selected.shipment_id!)}/receive`,
-                        body,
-                      );
-                      setNotice("Transfer receipt posted. Destination stock updated.");
-                      setShowReceipt(false);
-                      await loadDetail(selected);
-                    } catch (error) {
-                      setNotice(error instanceof Error ? error.message : "Transfer receipt failed");
-                    }
-                  }}
-                />
-              )}
-            </>
-          ) : (
-            <Empty>Select a transfer to inspect its shipment and receipt history.</Empty>
+                </>
+              ),
+            },
+            {
+              label: "Asked",
+              cell: (row) => formatDate(row.created_at),
+              className: "text-muted-foreground",
+            },
+            { label: "Status", cell: (row) => <Status>{row.status}</Status> },
+            {
+              label: "Value",
+              cell: (row) => sentValue(row),
+              right: true,
+            },
+          ]}
+          phone={(row) => ({
+            title: `${row.source_warehouse_name} → ${row.destination_warehouse_name}`,
+            sub: `${row.transfer_number} · ${formatDate(row.created_at)} · ${itemCount(row)}`,
+            amount: sentValue(row),
+            status: <Status>{row.status}</Status>,
+          })}
+          heading={(row) => ({
+            title: `${row.source_warehouse_name} → ${row.destination_warehouse_name}`,
+            description: `${row.transfer_number} · ${formatDate(row.created_at)}`,
+          })}
+          actions={(row) => (
+            <TransferActions
+              row={row}
+              ready={shownDetail !== null}
+              onAction={(action) => void lifecycle(row, action)}
+              onReceive={() => setShowReceipt(true)}
+            />
           )}
-        </Panel>
+          details={(row) => (
+            <div className="space-y-3 text-[13px]">
+              <Status>{row.status}</Status>
+              {shownDetail ? (
+                <>
+                  <RecordLines
+                    lines={shownDetail.lines.map((line) => {
+                      const lost =
+                        Number(line.damaged_quantity_micro ?? 0) +
+                        Number(line.rejected_quantity_micro ?? 0) +
+                        Number(line.missing_quantity_micro ?? 0);
+                      return {
+                        id: line.id,
+                        name: line.name,
+                        quantity:
+                          `${qty(line.requested_quantity_minor)} ${line.unit_symbol ?? ""}`.trim(),
+                        note:
+                          [
+                            Number(line.sent_quantity_minor) > 0
+                              ? `${qty(line.sent_quantity_minor)} sent`
+                              : "",
+                            Number(line.received_quantity_minor) > 0
+                              ? `${qty(line.received_quantity_minor)} received`
+                              : "",
+                            lost > 0 ? `${qty(lost)} damaged, rejected or missing` : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || undefined,
+                      };
+                    })}
+                  />
+                  <RecordFacts
+                    facts={[
+                      ["From", row.source_branch_name],
+                      ["To", row.destination_branch_name],
+                    ]}
+                  />
+                </>
+              ) : (
+                <p className="text-muted-foreground">Loading the items…</p>
+              )}
+            </div>
+          )}
+          emptyText={rows.length ? "No transfers match this view." : "No stock transfers yet."}
+          notice={notice}
+          sheetHidden={showReceipt}
+        />
       </div>
+      <Dialog
+        open={showReceipt && Boolean(current?.shipment_id && shownDetail)}
+        onOpenChange={setShowReceipt}
+      >
+        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Receive {current?.transfer_number}</DialogTitle>
+            <DialogDescription>
+              Enter what arrived, and anything damaged or missing.
+            </DialogDescription>
+          </DialogHeader>
+          {current?.shipment_id && shownDetail && (
+            <ReceiptForm
+              lines={shownDetail.lines}
+              busy={operations.status === "loading"}
+              onSubmit={async (body) => {
+                try {
+                  await operations.command(
+                    `/api/seramet/inventory/transfer-shipments/${encodeURIComponent(current.shipment_id!)}/receive`,
+                    body,
+                  );
+                  await loadDetail(current);
+                  setNotice("Received. The stock is now in the other store.");
+                } catch (error) {
+                  setReceiptError(
+                    error instanceof Error ? error.message : "That wasn't saved. Try again.",
+                  );
+                }
+              }}
+            />
+          )}
+          {receiptError && (
+            <p role="alert" className="text-[13px] text-danger">
+              {receiptError}
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
       {reasonDialog}
     </AppShell>
   );
@@ -321,66 +375,49 @@ function Transfers() {
 
 function TransferActions({
   row,
+  ready,
   onAction,
   onReceive,
 }: {
   row: TransferRow;
+  /** The items are loaded, so a delivery can be checked against them. */
+  ready: boolean;
   onAction: (action: "approve" | "cancel" | "dispatch") => void;
   onReceive: () => void;
 }) {
-  if (row.status === "REQUESTED") {
+  if (row.status === "IN_TRANSIT")
     return (
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() => onAction("approve")}
-          className="text-[12px] font-semibold text-primary hover:underline"
-        >
-          Approve
-        </button>
-        <button
-          type="button"
-          onClick={() => onAction("cancel")}
-          className="text-[12px] font-semibold text-danger hover:underline"
-        >
-          Cancel
-        </button>
-      </div>
-    );
-  }
-  if (row.status === "APPROVED") {
-    return (
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() => onAction("dispatch")}
-          className="text-[12px] font-semibold text-primary hover:underline"
-        >
-          Dispatch
-        </button>
-        <button
-          type="button"
-          onClick={() => onAction("cancel")}
-          className="text-[12px] font-semibold text-danger hover:underline"
-        >
-          Cancel
-        </button>
-      </div>
-    );
-  }
-  if (row.status === "IN_TRANSIT") {
-    return (
-      <button
-        type="button"
-        onClick={onReceive}
-        className="text-[12px] font-semibold text-primary hover:underline"
-      >
+      <Btn variant="primary" disabled={!ready || !row.shipment_id} onClick={onReceive}>
         Receive
-      </button>
+      </Btn>
     );
-  }
-  return <span className="text-[11px] text-muted-foreground">Final</span>;
+  if (!["REQUESTED", "APPROVED"].includes(row.status)) return null;
+  return (
+    <div className="grid gap-2">
+      {row.status === "REQUESTED" ? (
+        <Btn variant="primary" onClick={() => onAction("approve")}>
+          Approve
+        </Btn>
+      ) : (
+        <Btn variant="primary" onClick={() => onAction("dispatch")}>
+          Send
+        </Btn>
+      )}
+      <Btn variant="danger" onClick={() => onAction("cancel")}>
+        Cancel transfer
+      </Btn>
+    </div>
+  );
 }
+
+/** Known only once the stock is sent. */
+const sentValue = (row: TransferRow) =>
+  Number(row.sent_value_minor ?? 0) > 0 ? formatMoney(toMajor(Number(row.sent_value_minor))) : "—";
+
+const itemCount = (row: TransferRow) => {
+  const count = Number(row.line_count ?? 0);
+  return `${count} ${count === 1 ? "item" : "items"}`;
+};
 
 function TransferRequestForm({
   branches,
@@ -427,7 +464,7 @@ function TransferRequestForm({
 
   return (
     <Panel className="mb-4">
-      <PanelHead title="Request stock transfer" sub="Creating the request does not move stock" />
+      <PanelHead title="Request stock transfer" sub="Stock moves only when the transfer is sent." />
       <div className="grid gap-3 p-4 md:grid-cols-4">
         <Field label="Source branch">
           <select
@@ -573,12 +610,10 @@ function TransferRequestForm({
 }
 
 function ReceiptForm({
-  shipmentId,
   lines,
   busy,
   onSubmit,
 }: {
-  shipmentId: string;
   lines: TransferDetail["lines"];
   busy: boolean;
   onSubmit: (body: Record<string, unknown>) => Promise<void>;
@@ -634,8 +669,7 @@ function ReceiptForm({
     });
 
   return (
-    <div className="border-t border-border p-4">
-      <div className="mb-3 text-[12px] font-semibold">Receive shipment {shipmentId}</div>
+    <div>
       <Field label="Receipt reference">
         <input
           className={inputClass}
@@ -649,7 +683,7 @@ function ReceiptForm({
             <div className="mb-2 flex items-center justify-between text-[11px]">
               <span className="font-semibold">{row.name}</span>
               <span className="text-muted-foreground">
-                {qty(row.outstanding)} {row.unit} outstanding
+                {qty(row.outstanding)} {row.unit} still to come
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -683,7 +717,7 @@ function ReceiptForm({
           checked={final}
           onChange={(event) => setFinal(event.target.checked)}
         />
-        Final receipt — every dispatched quantity must be accounted for
+        Everything is accounted for; nothing else is coming
       </label>
       <div className="mt-3 flex justify-end">
         <Btn
@@ -704,7 +738,7 @@ function ReceiptForm({
             })
           }
         >
-          Post receipt
+          Save delivery
         </Btn>
       </div>
     </div>
@@ -734,14 +768,6 @@ function MiniField({
     </label>
   );
 }
-function Detail({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-muted-foreground">{label}</div>
-      <div className="mt-1 font-semibold">{value}</div>
-    </div>
-  );
-}
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
@@ -756,9 +782,6 @@ function Notice({ children }: { children: ReactNode }) {
       {children}
     </div>
   );
-}
-function Empty({ children }: { children: ReactNode }) {
-  return <div className="px-4 py-12 text-center text-[12px] text-muted-foreground">{children}</div>;
 }
 function qty(value: number) {
   return (Number(value ?? 0) / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 3 });
