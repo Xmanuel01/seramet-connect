@@ -85,8 +85,16 @@ export function TotalsStrip({
 }) {
   return (
     <dl
-      className="grid max-w-3xl gap-px overflow-hidden rounded-xl border border-border bg-border shadow-card"
-      style={{ gridTemplateColumns: `repeat(${Math.min(items.length, 3)}, minmax(0, 1fr))` }}
+      className={cn(
+        "grid max-w-3xl gap-px overflow-hidden rounded-xl border border-border bg-border shadow-card",
+        // Four make a square on a phone and one row on a wider screen.
+        items.length === 4 && "grid-cols-2 sm:grid-cols-4",
+      )}
+      style={
+        items.length === 4
+          ? undefined
+          : { gridTemplateColumns: `repeat(${Math.min(items.length, 3)}, minmax(0, 1fr))` }
+      }
     >
       {items.map((item) => (
         <div key={item.label} className="min-w-0 bg-card px-3 py-2.5">
@@ -102,7 +110,7 @@ export function TotalsStrip({
         </div>
       ))}
       {/* Fills out the last row, so it doesn't end in a grey gap. */}
-      {items.length > 3 &&
+      {items.length > 4 &&
         Array.from({ length: (3 - (items.length % 3)) % 3 }, (_, index) => (
           <div key={`rest-${index}`} aria-hidden className="bg-card" />
         ))}

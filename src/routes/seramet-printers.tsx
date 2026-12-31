@@ -42,7 +42,7 @@ import { DevicePrintPreview } from "@/components/app/DevicePrintPreview";
 
 const printerTabs = [
   { key: "printers", label: "Printers" },
-  { key: "receipts", label: "Receipts" },
+  { key: "receipts", label: "Receipts and fonts" },
   { key: "kitchen", label: "Kitchen" },
 ] as const;
 type PrinterTab = (typeof printerTabs)[number]["key"];

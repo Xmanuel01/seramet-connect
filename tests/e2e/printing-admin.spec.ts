@@ -102,8 +102,8 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
     await page.goto("/seramet-printers");
     const section = (name: string) =>
       page.getByRole("group", { name: "Printing" }).getByRole("button", { name, exact: true });
-    await section("Receipts").click();
-    await page.getByText("More: spacing, social accounts and templates", { exact: true }).click();
+    await section("Receipts and fonts").click();
+    await page.getByText("More: social accounts and templates", { exact: true }).click();
     // Exercise the draft without changing the print setup used by the diagnostic below.
     const designer = page
       .locator("details")
@@ -149,7 +149,7 @@ test("authenticated owner configures TCP, submits a signed diagnostic and cannot
     await page.getByLabel("Enable installed bridge").check();
     await page.getByRole("button", { name: "Save local connection", exact: true }).click();
     // Save a branch receipt logo; the test receipt must carry it to the printer.
-    await section("Receipts").click();
+    await section("Receipts and fonts").click();
     await page
       .locator("label", { hasText: /^Choose .* logo$/ })
       .last()

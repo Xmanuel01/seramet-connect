@@ -180,7 +180,7 @@ test("Orders, Delivery, Marketplace, Printers and Users and access work on a pho
     await expect(button("Add printer")).toBeVisible();
     await fits();
     await shot("printers-phone");
-    await button("Receipts").click();
+    await button("Receipts and fonts").click();
     await page.getByLabel("Location", { exact: true }).fill("Typed, not saved");
     await fits();
     await shot("printers-phone-receipts");
@@ -188,7 +188,7 @@ test("Orders, Delivery, Marketplace, Printers and Users and access work on a pho
     await expect(page.getByRole("radio", { name: "Kitchen screens", exact: true })).toBeVisible();
     await fits();
     await shot("printers-phone-kitchen");
-    await button("Receipts").click();
+    await button("Receipts and fonts").click();
     await expect(page.getByLabel("Location", { exact: true })).toHaveValue("Typed, not saved");
   });
 
@@ -588,6 +588,8 @@ test("Invoices and Receipts work like Orders on a phone and a computer", async (
     await page.goto("/invoices");
     await expect(line).toBeVisible();
     expect((await line.boundingBox())!.y).toBeLessThan(700);
+    // Owner, 31 Dec 2026: what apps owe is always in view, not behind a button.
+    await expect(page.locator("dt").filter({ hasText: /^Receivables$/ })).toBeVisible();
     await shot("invoices-phone");
     await line.click();
     const sheet = page.getByRole("dialog", { name: customer });
@@ -600,6 +602,11 @@ test("Invoices and Receipts work like Orders on a phone and a computer", async (
     const aside = page.getByRole("complementary", { name: "Selected invoice" });
     await expect(aside.getByRole("button", { name: "Settle", exact: true })).toBeVisible();
     await shot("invoices-computer");
+    await page.getByRole("button", { name: "Receivables", exact: true }).click();
+    // Nothing here is owed by an app, so this cash invoice is not listed.
+    await expect(page.getByText("No invoices match this view.")).toBeVisible();
+    await page.getByRole("button", { name: "Unpaid", exact: true }).click();
+    await page.getByRole("row").filter({ hasText: customer }).getByText(customer).click();
     await page.setViewportSize(phone);
     await sheet.getByRole("button", { name: "Settle", exact: true }).click();
     const settle = page.getByRole("dialog", { name: "Settle invoice", exact: true });
@@ -612,6 +619,17 @@ test("Invoices and Receipts work like Orders on a phone and a computer", async (
     await expect(line).toHaveCount(0);
     await page.getByRole("button", { name: "Paid", exact: true }).click();
     await expect(line).toBeVisible();
+  });
+
+  await test.step("Printers: the fonts are one tap away, together", async () => {
+    await page.goto("/seramet-printers");
+    await page.getByRole("button", { name: "Receipts and fonts", exact: true }).click();
+    for (const name of ["Font", "Font size", "Line spacing"])
+      await expect(page.getByRole("combobox", { name, exact: true })).toBeVisible();
+    await shot("printer-fonts-phone");
+    await page.setViewportSize(computer);
+    await shot("printer-fonts-computer");
+    await page.setViewportSize(phone);
   });
 
   await test.step("Receipts: the same list, with the receipt's own actions", async () => {

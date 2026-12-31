@@ -103,6 +103,15 @@ test("Period Close names the app orders stopping the day and marks them handed o
     },
     { ...fixture, branchId },
   );
+  // Sold on credit to the app: three orders of 1,000, of which the customer pays 400.
+  await page.goto("/invoices");
+  const receivables = page.locator("dl > div").filter({ has: page.getByText("Receivables") });
+  await expect(receivables).toContainText(/2,600/);
+  await page.getByRole("button", { name: "Receivables", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "Receivable", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: /^\D*600$/ })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("receivables.png") });
+
   await page.goto("/period-close");
   const closing = page.getByRole("region", { name: "Daily closing" });
   const close = closing.getByRole("button", { name: "Close Business Day", exact: true });
