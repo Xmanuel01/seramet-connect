@@ -160,6 +160,13 @@ checksum, and the Ngong till relinks and prints without uninstalling.
 - **Applied:** 2026-12-29 11:22 UTC with the owner's approval, through the Supabase connector (its ledger name `command_record_indexes`), after the code (`79279638`) went live at 11:21 UTC. All five are listed and valid; schema version still 51. Previous code: `b0c1f473`. Open: a sale on the new version.
 - **Acceptance:** all five are listed for `authoritative_records` in `pg_indexes`, and a sale works.
 
+## PRR-477-SCHEMA-52, 2026-12-31, deployment open
+
+- Migration `0052_item_counts.sql` ([#477](https://github.com/Xmanuel01/seramet-connect/issues/477)): four new empty tables, one permission (`kitchen.portions.record`) for roles holding `kitchen.operate` or `inventory.adjust`, and `CURRENT_SCHEMA_VERSION` 52. No existing table or row changes.
+- **Order:** the API answers 503 unless the database version equals the code's version (`assertCurrentSchema`). To keep that to seconds: with the owner's approval, apply everything except the final `schema_migrations` insert first (the old code ignores it), merge, and insert the version-52 row as soon as the new build is the live one. Do it at a quiet time; tills keep unsent orders while the server does not answer.
+- **Rollback:** delete the version-52 row and redeploy the previous Worker version. The new tables can stay; the old code never reads them.
+- **Acceptance:** `/portions` and `/goods` open, a count of a real item goes down with the next real sale, and the ready endpoint reports schema 52. No synthetic sale on production.
+
 ## PRR-402-SCHEMA-51, 2026-12-23, deployment open
 
 - Migration `0051_cash_payout_approve.sql` (data only: one permission row, plus grants for roles holding `reconciliation.approve`) and `CURRENT_SCHEMA_VERSION` 51 ([#402](https://github.com/Xmanuel01/seramet-connect/issues/402)).

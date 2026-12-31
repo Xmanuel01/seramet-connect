@@ -12,6 +12,8 @@ import {
   CalendarDays,
   CalendarX,
   ChefHat,
+  Soup,
+  Wine,
   ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
@@ -175,6 +177,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Kitchen Display", to: "/kitchen", icon: ChefHat },
       { label: "Bar", to: "/bar", icon: Martini },
+      { label: "Portions", to: "/portions", icon: Soup },
       { label: "Prep", to: "/prep", icon: ChefHat, permission: permissions.productionView },
       { label: "Production", to: "/production", icon: ChefHat },
       { label: "Recipes", to: "/recipes", icon: ChefHat, permission: permissions.productionView },
@@ -194,6 +197,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Overview", to: "/inventory", icon: Boxes },
       { label: "Items", to: "/inventory-items", icon: Boxes },
+      { label: "Drinks & Goods", to: "/goods", icon: Wine },
       { label: "Categories", to: "/categories", icon: Tags },
       { label: "Stores", to: "/warehouses", icon: Warehouse },
       { label: "Stock Counts", to: "/stock-count", icon: ClipboardCheck },

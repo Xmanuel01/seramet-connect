@@ -46,6 +46,7 @@ import { Route as FeedbackRouteImport } from './routes/feedback'
 import { Route as FinanceRouteImport } from './routes/finance'
 import { Route as GeneralLedgerRouteImport } from './routes/general-ledger'
 import { Route as GiftCardsRouteImport } from './routes/gift-cards'
+import { Route as GoodsRouteImport } from './routes/goods'
 import { Route as GuestServiceRouteImport } from './routes/guest-service'
 import { Route as HostRouteImport } from './routes/host'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
@@ -72,6 +73,7 @@ import { Route as PendingRouteImport } from './routes/pending'
 import { Route as PeopleRouteImport } from './routes/people'
 import { Route as PerformanceRouteImport } from './routes/performance'
 import { Route as PeriodCloseRouteImport } from './routes/period-close'
+import { Route as PortionsRouteImport } from './routes/portions'
 import { Route as PosRouteImport } from './routes/pos'
 import { Route as PosLoginRouteImport } from './routes/pos-login'
 import { Route as PrepRouteImport } from './routes/prep'
@@ -315,6 +317,11 @@ const GiftCardsRoute = GiftCardsRouteImport.update({
   path: '/gift-cards',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GoodsRoute = GoodsRouteImport.update({
+  id: '/goods',
+  path: '/goods',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const GuestServiceRoute = GuestServiceRouteImport.update({
   id: '/guest-service',
   path: '/guest-service',
@@ -443,6 +450,11 @@ const PerformanceRoute = PerformanceRouteImport.update({
 const PeriodCloseRoute = PeriodCloseRouteImport.update({
   id: '/period-close',
   path: '/period-close',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PortionsRoute = PortionsRouteImport.update({
+  id: '/portions',
+  path: '/portions',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PosRoute = PosRouteImport.update({
@@ -771,6 +783,7 @@ export interface FileRoutesByFullPath {
   '/finance': typeof FinanceRoute
   '/general-ledger': typeof GeneralLedgerRoute
   '/gift-cards': typeof GiftCardsRoute
+  '/goods': typeof GoodsRoute
   '/guest-service': typeof GuestServiceRoute
   '/host': typeof HostRoute
   '/integrations': typeof IntegrationsRoute
@@ -797,6 +810,7 @@ export interface FileRoutesByFullPath {
   '/people': typeof PeopleRoute
   '/performance': typeof PerformanceRoute
   '/period-close': typeof PeriodCloseRoute
+  '/portions': typeof PortionsRoute
   '/pos': typeof PosRoute
   '/pos-login': typeof PosLoginRoute
   '/prep': typeof PrepRoute
@@ -893,6 +907,7 @@ export interface FileRoutesByTo {
   '/finance': typeof FinanceRoute
   '/general-ledger': typeof GeneralLedgerRoute
   '/gift-cards': typeof GiftCardsRoute
+  '/goods': typeof GoodsRoute
   '/guest-service': typeof GuestServiceRoute
   '/host': typeof HostRoute
   '/integrations': typeof IntegrationsRoute
@@ -919,6 +934,7 @@ export interface FileRoutesByTo {
   '/people': typeof PeopleRoute
   '/performance': typeof PerformanceRoute
   '/period-close': typeof PeriodCloseRoute
+  '/portions': typeof PortionsRoute
   '/pos': typeof PosRoute
   '/pos-login': typeof PosLoginRoute
   '/prep': typeof PrepRoute
@@ -1015,6 +1031,7 @@ export interface FileRoutesById {
   '/finance': typeof FinanceRoute
   '/general-ledger': typeof GeneralLedgerRoute
   '/gift-cards': typeof GiftCardsRoute
+  '/goods': typeof GoodsRoute
   '/guest-service': typeof GuestServiceRoute
   '/host': typeof HostRoute
   '/integrations': typeof IntegrationsRoute
@@ -1041,6 +1058,7 @@ export interface FileRoutesById {
   '/people': typeof PeopleRoute
   '/performance': typeof PerformanceRoute
   '/period-close': typeof PeriodCloseRoute
+  '/portions': typeof PortionsRoute
   '/pos': typeof PosRoute
   '/pos-login': typeof PosLoginRoute
   '/prep': typeof PrepRoute
@@ -1139,6 +1157,7 @@ export interface FileRouteTypes {
     | '/finance'
     | '/general-ledger'
     | '/gift-cards'
+    | '/goods'
     | '/guest-service'
     | '/host'
     | '/integrations'
@@ -1165,6 +1184,7 @@ export interface FileRouteTypes {
     | '/people'
     | '/performance'
     | '/period-close'
+    | '/portions'
     | '/pos'
     | '/pos-login'
     | '/prep'
@@ -1261,6 +1281,7 @@ export interface FileRouteTypes {
     | '/finance'
     | '/general-ledger'
     | '/gift-cards'
+    | '/goods'
     | '/guest-service'
     | '/host'
     | '/integrations'
@@ -1287,6 +1308,7 @@ export interface FileRouteTypes {
     | '/people'
     | '/performance'
     | '/period-close'
+    | '/portions'
     | '/pos'
     | '/pos-login'
     | '/prep'
@@ -1382,6 +1404,7 @@ export interface FileRouteTypes {
     | '/finance'
     | '/general-ledger'
     | '/gift-cards'
+    | '/goods'
     | '/guest-service'
     | '/host'
     | '/integrations'
@@ -1408,6 +1431,7 @@ export interface FileRouteTypes {
     | '/people'
     | '/performance'
     | '/period-close'
+    | '/portions'
     | '/pos'
     | '/pos-login'
     | '/prep'
@@ -1505,6 +1529,7 @@ export interface RootRouteChildren {
   FinanceRoute: typeof FinanceRoute
   GeneralLedgerRoute: typeof GeneralLedgerRoute
   GiftCardsRoute: typeof GiftCardsRoute
+  GoodsRoute: typeof GoodsRoute
   GuestServiceRoute: typeof GuestServiceRoute
   HostRoute: typeof HostRoute
   IntegrationsRoute: typeof IntegrationsRoute
@@ -1531,6 +1556,7 @@ export interface RootRouteChildren {
   PeopleRoute: typeof PeopleRoute
   PerformanceRoute: typeof PerformanceRoute
   PeriodCloseRoute: typeof PeriodCloseRoute
+  PortionsRoute: typeof PortionsRoute
   PosRoute: typeof PosRoute
   PosLoginRoute: typeof PosLoginRoute
   PrepRoute: typeof PrepRoute
@@ -1845,6 +1871,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GiftCardsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/goods': {
+      id: '/goods'
+      path: '/goods'
+      fullPath: '/goods'
+      preLoaderRoute: typeof GoodsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/guest-service': {
       id: '/guest-service'
       path: '/guest-service'
@@ -2025,6 +2058,13 @@ declare module '@tanstack/react-router' {
       path: '/period-close'
       fullPath: '/period-close'
       preLoaderRoute: typeof PeriodCloseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/portions': {
+      id: '/portions'
+      path: '/portions'
+      fullPath: '/portions'
+      preLoaderRoute: typeof PortionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pos': {
@@ -2489,6 +2529,7 @@ const rootRouteChildren: RootRouteChildren = {
   FinanceRoute: FinanceRoute,
   GeneralLedgerRoute: GeneralLedgerRoute,
   GiftCardsRoute: GiftCardsRoute,
+  GoodsRoute: GoodsRoute,
   GuestServiceRoute: GuestServiceRoute,
   HostRoute: HostRoute,
   IntegrationsRoute: IntegrationsRoute,
@@ -2515,6 +2556,7 @@ const rootRouteChildren: RootRouteChildren = {
   PeopleRoute: PeopleRoute,
   PerformanceRoute: PerformanceRoute,
   PeriodCloseRoute: PeriodCloseRoute,
+  PortionsRoute: PortionsRoute,
   PosRoute: PosRoute,
   PosLoginRoute: PosLoginRoute,
   PrepRoute: PrepRoute,

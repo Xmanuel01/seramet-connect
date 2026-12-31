@@ -15,7 +15,7 @@ export const printerRoleLabels: Record<PrinterRole, string> = {
   INVOICE: "Invoices",
   KITCHEN: "Kitchen tickets",
   BAR: "Bar tickets",
-  DISPATCH: "Delivery tickets",
+  DISPATCH: "Dispatch tickets",
   REPORT: "Reports",
   FRONT: "Front counter (backup)",
   KDS: "Kitchen screen",
@@ -31,7 +31,7 @@ export const documentTypeLabels: Record<PrintDocumentType, string> = {
   INVOICE: "Invoice",
   FOOD_KOT: "Kitchen ticket",
   BAR_TICKET: "Bar ticket",
-  DISPATCH_TICKET: "Delivery ticket",
+  DISPATCH_TICKET: "Dispatch ticket",
   KDS_TICKET: "Kitchen screen ticket",
   REPORT: "Report",
 };

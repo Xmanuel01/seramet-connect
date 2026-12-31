@@ -141,6 +141,12 @@ export const accessSections: readonly AccessSection[] = [
         use: [p.kitchenOperate],
       },
       {
+        key: "portions",
+        label: "Portions",
+        hint: "Use: enter how many portions are ready",
+        use: [p.kitchenPortionsRecord],
+      },
+      {
         key: "recipes",
         label: "Recipes & cookbook",
         hint: "Use: edit recipes. Manage: publish them",

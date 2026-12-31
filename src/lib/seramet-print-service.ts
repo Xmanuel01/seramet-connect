@@ -114,6 +114,8 @@ export type BranchHardwareProfile = {
   printIdentity: BranchPrintIdentity;
   posTerminals: number;
   kitchenMode: KitchenOperatingMode;
+  /** Dispatch prints the whole order, even where the kitchen works from screens. */
+  dispatchWholeOrder?: boolean;
   capabilities: Record<BranchCapability, boolean>;
   printers: PrinterDevice[];
   stationRoutes: Record<ProductionStation, PrinterRole>;
@@ -594,7 +596,10 @@ export const SerametPrintService = {
           : stationRole === "DISPATCH"
             ? "DISPATCH_TICKET"
             : productionDocumentType(station);
-      const deliveries = productionDeliveriesForMode(profile.kitchenMode);
+      const deliveries: KitchenTicketDelivery[] =
+        stationRole === "DISPATCH" && profile.dispatchWholeOrder
+          ? ["PRODUCTION_PRINT"]
+          : productionDeliveriesForMode(profile.kitchenMode);
 
       deliveries.forEach((delivery) => {
         const documentType = delivery === "KDS_DISPLAY" ? "KDS_TICKET" : printDocumentType;

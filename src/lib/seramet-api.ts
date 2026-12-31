@@ -108,6 +108,7 @@ import { handleInventoryApi } from "@/server/inventory-api";
 import { handleCookbookApi } from "@/server/cookbook-api";
 import { handleKitchenAnalyticsApi } from "@/server/kitchen-analytics-api";
 import { readWorkerVersion } from "@/server/deployment-identity";
+import { handleItemCountsApi } from "@/server/item-counts-api";
 import { handlePrepApi } from "@/server/prep-api";
 import { handleManagementApi } from "@/server/management-api";
 import { handleFinanceApi } from "@/server/finance-api";
@@ -378,6 +379,8 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
     if (cookbookResponse) return cookbookResponse;
     const kitchenAnalyticsResponse = await handleKitchenAnalyticsApi(request, env);
     if (kitchenAnalyticsResponse) return kitchenAnalyticsResponse;
+    const itemCountsResponse = await handleItemCountsApi(request, env);
+    if (itemCountsResponse) return itemCountsResponse;
     const prepResponse = await handlePrepApi(request, env);
     if (prepResponse) return prepResponse;
     const managementResponse = await handleManagementApi(request, env);
@@ -1862,6 +1865,9 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
       requestHash,
       correlationId,
       expectedRevision: body.expectedRevision!,
+      // Selling only: a sold-out item never stops a bill from being paid.
+      refuseSoldOut:
+        checksSales && (posDraftActions.has(body.action) || body.action === "sendToKitchen"),
       // The follow-up of a deployment without the durable queue compares whole states.
       changesOnly: Boolean(repo.authoritative && env.SERAMET_WORK_QUEUE),
       validateTransition: (before, after) => {

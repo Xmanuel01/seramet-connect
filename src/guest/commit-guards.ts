@@ -89,7 +89,9 @@ export async function pricingGuards(
     branchId,
   ]);
   await capture("delivery_zones", "tenant_id=? AND branch_id=?", [tenantId, branchId]);
-  const stations = [...new Set(menu.map((row) => row.station_id).filter(Boolean))];
+  const stations = [
+    ...new Set([...menu, ...branchRows].map((row) => row.station_id).filter(Boolean)),
+  ];
   if (stations.length)
     await capture("stations", `tenant_id=? AND id IN (${stations.map(() => "?").join(",")})`, [
       tenantId,

@@ -1,3 +1,6 @@
+import { ItemCountAlerts } from "@/components/app/ItemCountAlerts";
+import { useItemCounts } from "@/item-counts/use-item-counts";
+import { countPage, countWarning, lowCounts } from "@/item-counts/warnings";
 import { NewVersionNotice } from "@/components/app/NewVersionNotice";
 import { GuestOrderReview } from "@/components/app/GuestOrderReview";
 import { HubSignInDialog } from "@/components/app/HubSignInDialog";
@@ -438,10 +441,12 @@ export function AppShell({
   );
   const delayFeed = useAttendanceDelays();
   const marketplaceFeed = useMarketplaceAttention();
+  const itemWarnings = lowCounts(useItemCounts().counts);
   const unreadCount =
     visibleNotifications.filter((item) => !item.read).length +
     delayFeed.unread +
-    marketplaceFeed.orders.length;
+    marketplaceFeed.orders.length +
+    itemWarnings.length;
   const availableQuickCreate = useMemo(
     () =>
       quickCreateOptions.filter(
@@ -1223,6 +1228,11 @@ export function AppShell({
                     </Link>
                   </DropdownMenuItem>
                 )}
+                {itemWarnings.map((count) => (
+                  <DropdownMenuItem key={count.id} asChild>
+                    <Link to={countPage(count)}>{countWarning(count)}</Link>
+                  </DropdownMenuItem>
+                ))}
                 {visibleNotifications.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -1439,6 +1449,7 @@ export function AppShell({
           onSignOut={signOut}
         />
       </div>
+      <ItemCountAlerts />
     </div>
   );
 }
