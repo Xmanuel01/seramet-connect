@@ -1,4 +1,8 @@
-import { normalizeTransactionState, type TransactionState } from "@/lib/transaction-engine";
+import {
+  nextTransactionRecordId,
+  normalizeTransactionState,
+  type TransactionState,
+} from "@/lib/transaction-engine";
 import { createJournal } from "@/payments/accounting-posting";
 import { currentBusinessDate } from "@/payments/daily-closing";
 import { assertMinorAmount, formatMinor, sumMinor } from "@/payments/money";
@@ -10,8 +14,9 @@ import {
   nextOperationId,
   TIPS_LIABILITY,
 } from "@/payments/overpayments";
+import { codeStillTaken } from "@/payments/payment-reference";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
-import type { JournalLine, Overpayment, TipPayout } from "@/payments/types";
+import type { JournalLine, TipPayout } from "@/payments/types";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import type { PaymentMethodDefinition, PermissionCode } from "@/platform/types";
@@ -23,6 +28,9 @@ import type { PaymentMethodDefinition, PermissionCode } from "@/platform/types";
  * liability). Paying it out clears that debt: it is never an expense and never sales. What is owed
  * is worked out from the tips and pay-outs themselves. A device holding only recent records can
  * therefore see too little owed, never too much, as a pay-out always comes after its tips.
+ *
+ * While a branch hub runs a branch only the hub writes to it, so the same tips cannot be paid in
+ * two places; the online system applies the rules again when the hub sends the pay-out.
  *
  * Whoever may approve till pay-outs pays tips, so there is no second approval.
  */
@@ -60,19 +68,6 @@ export function tipsOwedMinor(state: TransactionState, scope: Scope) {
   const { left, paid } = tipsOf(state, scope);
   return total(left) - total(paid);
 }
-
-/**
- * The newest payment a tip was left on. A pay-out names it: that record belongs to the online
- * system, so a branch hub without a connection refuses, and tips cannot be paid in two places.
- */
-export const newestTipSource = (state: TransactionState, scope: Scope) =>
-  (state.paymentOperations?.overpayments ?? []).find((row) => leftTip(row, scope))?.id;
-
-const leftTip = (row: Overpayment, scope: Scope) =>
-  row.tenantId === scope.tenantId &&
-  row.branchId === scope.branchId &&
-  row.currency === scope.currency &&
-  row.settlements.some((use) => use.type === "TIP" && use.status === "COMPLETED");
 
 /** Active staff of a branch, as set up in Employees. */
 export const tipStaff = (tenantId: string, branchId: string) =>
@@ -143,19 +138,12 @@ export function payOutTips(
   if (amountMinor > owed)
     throw new Error(`Only ${formatMinor(Math.max(0, owed), currency)} of tips is owed`);
 
-  if (
-    !next.paymentOperations!.overpayments!.some(
-      (row) => row.id === input["overpaymentId"] && leftTip(row, { ...actor, currency }),
-    )
-  )
-    throw new Error("Reload the page and try again");
-
   const type = input["type"];
   if (type !== "CASH" && type !== "SENT") throw new Error("Choose cash or sent");
   const stamp = new Date().toISOString();
   const businessDate = currentBusinessDate(actor.tenantId, actor.branchId, new Date(stamp));
   const payout: TipPayout = {
-    id: nextOperationId("TIPOUT", next.paymentOperations!.tipPayouts ?? []),
+    id: nextTransactionRecordId("TIPOUT", next.paymentOperations!.tipPayouts ?? []),
     tenantId: actor.tenantId,
     branchId: actor.branchId,
     currency,
@@ -193,11 +181,12 @@ export function payOutTips(
     const reference = text(input["reference"], 64).toUpperCase();
     const code = normalizedCode(reference);
     if (code.length < 3) throw new Error("Enter the code of the payment you sent");
-    // Whole codes are unique for good; the last few characters can come round again.
     if (
-      code.length >= 6 &&
       (next.paymentOperations!.tipPayouts ?? []).some(
-        (row) => normalizedCode(row.reference) === code,
+        (row) =>
+          row.paymentMethodId === method.id &&
+          normalizedCode(row.reference) === code &&
+          codeStillTaken(method, code, row.createdAt, stamp),
       )
     )
       throw new Error(`Code ${reference} was already used for another tip pay-out`);

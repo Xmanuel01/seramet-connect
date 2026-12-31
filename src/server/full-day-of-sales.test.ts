@@ -1412,30 +1412,27 @@ describe("money paid above the bill", () => {
         type: "TIP",
         customerConsent: true,
       });
-      return left.extra.id;
     };
     const pay = (
       actor: ServerActor,
-      overpaymentId: string,
       lines: Array<[string, number]>,
       how: Record<string, unknown> = { type: "CASH" },
     ) =>
       run(actor, "payOutTips", {
-        overpaymentId,
         lines: lines.map(([employeeId, amountMinor]) => ({ employeeId, amountMinor })),
         ...how,
       });
 
     it("clears what is owed without a cost, in every report", async () => {
       await openDrawer();
-      const id = await tipOf(500, "QHT4K2LMAA");
+      await tipOf(500, "QHT4K2LMAA");
       expect(await owed("2500")).toBe(50_000);
-      let state = await pay(supervisor, id, [
+      let state = await pay(supervisor, [
         [cashier.id, 20_000],
         [chef.id, 10_000],
       ]);
       expect(drawerOf(state).expectedCashMinor).toBe(470_000);
-      state = await pay(supervisor, id, [[chef.id, 15_000]], {
+      state = await pay(supervisor, [[chef.id, 15_000]], {
         type: "SENT",
         paymentMethodId: "mpesa",
         reference: "QHT4K2LMZZ",
@@ -1499,35 +1496,37 @@ describe("money paid above the bill", () => {
 
     it("never pays more than is owed, twice, to a stranger or from an empty drawer", async () => {
       await openDrawer();
-      const id = await tipOf(500, "QHT4K2LMAA");
-      await expect(pay(cashier, id, [[cashier.id, 100]])).rejects.toThrow();
-      await expect(pay(supervisor, id, [[chef.id, 50_001]])).rejects.toThrow(/Only/);
-      await expect(pay(supervisor, id, [["someone-else", 100]])).rejects.toThrow(/active staff/);
-      await expect(pay(supervisor, id, [[chef.id, -100]])).rejects.toThrow();
-      await expect(pay(supervisor, id, [])).rejects.toThrow(/Choose who/);
+      await tipOf(500, "QHT4K2LMAA");
+      await expect(pay(cashier, [[cashier.id, 100]])).rejects.toThrow();
+      await expect(pay(supervisor, [[chef.id, 50_001]])).rejects.toThrow(/Only/);
+      await expect(pay(supervisor, [["someone-else", 100]])).rejects.toThrow(/active staff/);
+      await expect(pay(supervisor, [[chef.id, -100]])).rejects.toThrow();
+      await expect(pay(supervisor, [])).rejects.toThrow(/Choose who/);
       await expect(
-        pay(supervisor, id, [
+        pay(supervisor, [
           [chef.id, 100],
           [chef.id, 100],
         ]),
       ).rejects.toThrow(/once/);
-      await expect(pay(supervisor, "unknown", [[chef.id, 100]])).rejects.toThrow(/Reload/);
       await expect(
-        pay(supervisor, id, [[chef.id, 100]], { type: "CASH", drawerSessionId: "elsewhere" }),
+        pay(supervisor, [[chef.id, 100]], { type: "CASH", drawerSessionId: "elsewhere" }),
       ).rejects.toThrow(/open cash drawer/);
       const stranger = { ...supervisor, branchId: "elsewhere", assignedBranchIds: ["elsewhere"] };
-      await expect(pay(stranger, id, [[chef.id, 100]])).rejects.toThrow();
+      await expect(pay(stranger, [[chef.id, 100]])).rejects.toThrow();
 
       const sent = { type: "SENT", paymentMethodId: "mpesa", reference: "QHT4K2LMZZ" };
-      await pay(supervisor, id, [[chef.id, 30_000]], sent);
-      await expect(pay(supervisor, id, [[chef.id, 100]], sent)).rejects.toThrow(/already used/);
-      await expect(pay(supervisor, id, [[chef.id, 20_001]])).rejects.toThrow(/Only/);
+      await pay(supervisor, [[chef.id, 30_000]], sent);
+      await expect(pay(supervisor, [[chef.id, 100]], sent)).rejects.toThrow(/already used/);
+      // The last characters of a code count too, for a day.
+      const short = { ...sent, reference: "x7z" };
+      await pay(supervisor, [[chef.id, 100]], short);
+      await expect(pay(supervisor, [[chef.id, 100]], short)).rejects.toThrow(/already used/);
+      await expect(pay(supervisor, [[chef.id, 19_901]])).rejects.toThrow(/Only/);
       // The same command sent again pays nothing more.
       const again = {
         actor: supervisor,
         action: "payOutTips",
         payload: {
-          overpaymentId: id,
           type: "CASH",
           lines: [{ employeeId: chef.id, amountMinor: 10_000 }],
         },
@@ -1537,11 +1536,11 @@ describe("money paid above the bill", () => {
       };
       await repo.commitMutation(again);
       expect((await repo.commitMutation(again)).duplicate).toBe(true);
-      expect(await owed("2500")).toBe(10_000);
+      expect(await owed("2500")).toBe(9_900);
       expect(drawerOf(await repo.loadState(tenantId)).expectedCashMinor).toBe(490_000);
       // More tips than the drawer holds.
-      const big = await tipOf(6_000, "QHT4K2LMBB");
-      await expect(pay(supervisor, big, [[chef.id, 500_000]])).rejects.toThrow(/does not hold/);
+      await tipOf(6_000, "QHT4K2LMBB");
+      await expect(pay(supervisor, [[chef.id, 500_000]])).rejects.toThrow(/does not hold/);
     });
   });
 

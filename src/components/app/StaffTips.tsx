@@ -7,13 +7,7 @@ import { formatDate, formatDateTime } from "@/lib/currency";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { reportError } from "@/lib/user-facing-error";
 import { formatMinor, majorFromMinor, parseMajorAmount, sumMinor } from "@/payments/money";
-import {
-  equalSplit,
-  newestTipSource,
-  tipPayoutMethods,
-  tipsOwedMinor,
-  tipStaff,
-} from "@/payments/tip-payouts";
+import { equalSplit, tipPayoutMethods, tipsOwedMinor, tipStaff } from "@/payments/tip-payouts";
 import type { TipPayout } from "@/payments/types";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -243,7 +237,6 @@ function PayTips({
     try {
       await mutate("payOutTips", {
         lines,
-        overpaymentId: newestTipSource(state, { tenantId: activeTenantId, branchId, currency }),
         ...(cash
           ? { type: "CASH", drawerSessionId: drawerId }
           : { type: "SENT", paymentMethodId: how, reference: code }),
