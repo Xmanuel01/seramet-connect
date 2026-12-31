@@ -212,7 +212,7 @@ function Invoices() {
     setPrintPreview(null);
   }, [scope]);
   const currency = getConfigurationRepository().getTenant(activeTenantId).defaultCurrency;
-  const { state, mutate, syncFromBackend } = useTransactionEngine();
+  const { state, loaded, mutate, syncFromBackend } = useTransactionEngine();
   const { printCustomerDocument, bridgeConfig } = useSerametPrintQueue(branchId);
   useEffect(() => {
     setAcceptedCurrencies([]);
@@ -990,6 +990,7 @@ function Invoices() {
     <AppShell title="Invoices">
       <div className="grid gap-3">
         <TotalsStrip
+          loading={!overview.rows && !loaded}
           items={[
             {
               label: periodDate === businessToday ? "Invoiced today" : "Invoiced",
@@ -1011,7 +1012,7 @@ function Invoices() {
               : []),
           ]}
         />
-        {!overview.rows && (
+        {!overview.rows && (loaded || overview.error) && (
           <p className="text-xs text-muted-foreground">
             {overview.error
               ? "Totals couldn't be loaded. These are from this till only."
@@ -1107,6 +1108,7 @@ function Invoices() {
           </div>
         )}
         <RecordList
+          loading={!server.rows && !loaded}
           label="Invoices"
           one="invoice"
           rows={activeRows}

@@ -6,7 +6,10 @@ import { deliverySettings } from "./delivery-charge";
 
 export type DeliveryFulfilment = "OWN_DELIVERY" | "PROVIDER_DELIVERY" | "PICKUP" | "NOT_DELIVERY";
 
-function configuredFulfilment(channel?: OrderChannelDefinition): DeliveryFulfilment | undefined {
+/** Who delivers a channel's orders, as set in Settings; undefined when nobody chose. */
+export function configuredFulfilment(
+  channel?: OrderChannelDefinition,
+): DeliveryFulfilment | undefined {
   if (!channel) return undefined;
   const settings = deliverySettings(channel);
   if (settings)

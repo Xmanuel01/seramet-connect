@@ -168,7 +168,7 @@ function DeliveryWorkspace() {
   } = useAppContext();
   const navigate = useNavigate();
   const engine = useTransactionEngine();
-  const { state, mutate, backendStatus } = engine;
+  const { state, loaded, mutate, backendStatus } = engine;
   const actionLock = useRef(false);
   const [busy, setBusy] = useState(false);
   const { tab: requestedTab } = Route.useSearch();
@@ -954,6 +954,7 @@ function DeliveryWorkspace() {
       {isList && (
         <div className="grid gap-3">
           <TotalsStrip
+            loading={!loaded}
             items={[
               { label: listDates ? "Deliveries" : "Deliveries today", value: listTotals.count },
               { label: "Total with fees", value: minor(listTotals.totalMinor) },
@@ -1079,11 +1080,13 @@ function DeliveryWorkspace() {
               exportName={`deliveries-${stage}`}
               mobileCard={deliveryCard}
               emptyText={
-                stage === "active"
-                  ? "No deliveries under way."
-                  : listDates
-                    ? "No deliveries match."
-                    : "No deliveries here today."
+                !loaded
+                  ? "Loading…"
+                  : stage === "active"
+                    ? "No deliveries under way."
+                    : listDates
+                      ? "No deliveries match."
+                      : "No deliveries here today."
               }
             />
           </Panel>

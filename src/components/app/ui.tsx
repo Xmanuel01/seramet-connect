@@ -156,6 +156,19 @@ export function Status({ children, className }: { children: ReactNode; className
   );
 }
 
+/** Holds a figure's place until it is known, so nobody reads a zero that isn't real. */
+export function FigureLoading() {
+  return (
+    <span className="inline-flex align-middle" data-figure-loading>
+      <span className="sr-only">Loading</span>
+      <span
+        aria-hidden
+        className="h-[0.9em] w-16 max-w-full animate-pulse rounded bg-secondary motion-reduce:animate-none"
+      />
+    </span>
+  );
+}
+
 export function Metric({
   label,
   value,
@@ -165,9 +178,11 @@ export function Metric({
   invert,
   note,
   info,
+  loading = false,
 }: {
   label: string;
   value: number | string;
+  loading?: boolean;
   delta?: number;
   money?: boolean;
   suffix?: string;
@@ -186,10 +201,16 @@ export function Metric({
         {info && <InfoTip label={`About ${label}`}>{info}</InfoTip>}
       </div>
       <div className="seramet-metric-value num mt-1.5 text-[20px] font-bold leading-none">
-        {display}
-        {suffix}
+        {loading ? (
+          <FigureLoading />
+        ) : (
+          <>
+            {display}
+            {suffix}
+          </>
+        )}
       </div>
-      {delta !== undefined && (
+      {delta !== undefined && !loading && (
         <div className="mt-2 flex items-center gap-1 text-[11px] font-medium">
           <span
             className={cn(

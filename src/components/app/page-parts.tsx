@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import { Btn } from "@/components/app/ui";
+import { Btn, FigureLoading } from "@/components/app/ui";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
@@ -80,8 +80,11 @@ export function ViewChips<K extends string>({
 /** A few totals in one compact strip, three to a row. */
 export function TotalsStrip({
   items,
+  loading = false,
 }: {
   items: readonly { label: string; value: string | number; warn?: boolean }[];
+  /** The records behind the figures haven't arrived. */
+  loading?: boolean;
 }) {
   return (
     <dl
@@ -102,10 +105,10 @@ export function TotalsStrip({
           <dd
             className={cn(
               "num mt-0.5 text-[15px] font-bold leading-tight [overflow-wrap:anywhere] sm:text-[18px]",
-              item.warn && "text-warning",
+              item.warn && !loading && "text-warning",
             )}
           >
-            {item.value}
+            {loading ? <FigureLoading /> : item.value}
           </dd>
         </div>
       ))}

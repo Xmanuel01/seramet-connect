@@ -1,3 +1,4 @@
+import { configuredFulfilment } from "@/delivery/delivery-model";
 import { TransactionEngine, type TransactionState } from "@/lib/transaction-engine";
 import { custodyLedger } from "@/payments/custody-ledger";
 import { verifyInvoiceComponents } from "@/payments/invoice-components";
@@ -155,6 +156,11 @@ export function recordManualAppOrder(
   });
   const totalMinor = parseMajorAmount(order.total, context.currency);
   const paidInApp = majorFromMinor(totalMinor - dueMinor, context.currency);
+  // The app takes the order, but the restaurant may send its own rider: Settings decides.
+  const configured = configuredFulfilment(context.channel);
+  const fulfilmentType =
+    configured === "OWN_DELIVERY" || configured === "PICKUP" ? configured : "PROVIDER_DELIVERY";
+  if (fulfilmentType === "OWN_DELIVERY") order.delivery ??= { status: "UNASSIGNED" };
   order.externalSource = {
     connectionId,
     providerId: context.channel.code,
@@ -167,7 +173,7 @@ export function recordManualAppOrder(
     collectionMode:
       dueMinor === 0 ? "PLATFORM_PREPAID" : dueMinor === totalMinor ? "CASH_DUE" : "MIXED",
     ...(dueMinor ? { cashAmountDue: majorFromMinor(dueMinor, context.currency) } : {}),
-    fulfilmentType: "PROVIDER_DELIVERY",
+    fulfilmentType,
     isScheduled: Boolean(input.readyBy),
     ...(context.schedule
       ? {

@@ -53,6 +53,7 @@ const allowed = new Set([
   "tests/e2e/pos-phone-navigation.spec.ts",
   "tests/e2e/pos-delivery-customer.spec.ts",
   "tests/e2e/item-counts.spec.ts",
+  "tests/e2e/loading-figures.spec.ts",
   "tests/e2e/simpler-pages.spec.ts",
   "tests/e2e/employee-extra-permissions.spec.ts",
 ]);
