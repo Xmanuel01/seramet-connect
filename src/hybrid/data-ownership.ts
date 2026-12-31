@@ -300,6 +300,7 @@ export const dataOwnershipMatrix: readonly OwnershipEntry[] = [
       "payments:cashMovements",
       "payments:cashRequests",
       "payments:overpayments",
+      "payments:tipPayouts",
     ],
     ownership: "SHARED_EXPLICIT_OWNER",
     writer: "The device whose drawer it is",

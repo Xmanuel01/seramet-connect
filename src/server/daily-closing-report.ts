@@ -1,4 +1,5 @@
 import { CUSTOMER_CREDIT_TENDER, overpaymentRows } from "@/payments/overpayments";
+import { tipRows } from "@/payments/tip-payouts";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { DayClose } from "@/payments/types";
 import {
@@ -149,6 +150,8 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
       title: "Extra money from customers (not sales)",
       rows: overpaymentRows(report.overpayments),
     });
+  if (report.tips)
+    sections.push({ title: "Tips for staff (not sales)", rows: tipRows(report.tips) });
   if (report.mpesa) {
     const mpesa = report.mpesa;
     const mpesaMoney = (amount: number) => formatMinor(amount, mpesa.currency);
@@ -542,6 +545,7 @@ export async function renderDailyClosingPdf(snapshot: ClosingSnapshot): Promise<
   // One line here too; how it was used is in the saved record and the emailed report.
   if (report.overpayments)
     row("Extra money owed to customers", money(report.overpayments.closingMinor));
+  if (report.tips) row("Tips owed to staff", money(report.tips.closingMinor));
 
   page = pdf.addPage([width, height]);
   header("Cash Reconciliation & Exceptions");

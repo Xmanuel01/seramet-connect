@@ -1661,7 +1661,7 @@ describe("money paid above the bill, taken in the cloud", () => {
     expect((await grant()).status).toBe(201);
     await uploader().runOnce();
     core.transactions.delegator = commandDelegator(core.cloudClient(CLOUD_URL)!);
-    const { supervisorToken } = await signIn();
+    const { token, supervisorToken } = await signIn();
     const key = `command:${randomUUID()}`;
     const tip = () =>
       runner()(
@@ -1678,6 +1678,43 @@ describe("money paid above the bill, taken in the cloud", () => {
     const remote = (await cloudState()).paymentOperations!.overpayments![0]!;
     expect(remote.status).toBe("SETTLED");
     expect(remote.settlements).toHaveLength(1);
+
+    // The hub runs the branch, so it pays the tips from its own drawer, offline too. The online
+    // system then applies the same rules and agrees.
+    expect((await syncer().syncOnce()).kind).toBe("applied");
+    const opened = await runner()(token, "openPaymentDrawer", {
+      input: {
+        tenantId: cloud.tenantId,
+        branchId: cloud.branchId,
+        employeeId: "user-amina",
+        openingFloatMinor: 200_000,
+        currency: "KES",
+        deviceId: cloud.hardwareDeviceId,
+        actor: "user-amina",
+      },
+    });
+    const drawerSessionId = opened.state.paymentOperations!.drawerSessions[0]!.id;
+    const payKey = `command:${randomUUID()}`;
+    const pay = (idempotencyKey: string, amountMinor: number) =>
+      runner()(
+        supervisorToken,
+        "payOutTips",
+        { type: "CASH", drawerSessionId, lines: [{ employeeId: "user-peter", amountMinor }] },
+        idempotencyKey,
+      );
+    cloud.network.offline = true;
+    await pay(payKey, 20_000);
+    expect((await pay(payKey, 20_000)).duplicate).toBe(true);
+    await expect(pay(`command:${randomUUID()}`, 10_001)).rejects.toThrow(/Only/);
+    cloud.network.offline = false;
+    await uploader().runOnce();
+    const [there, here] = [await cloudState(), await localState()].map((state) => ({
+      payouts: state.paymentOperations!.tipPayouts,
+      expected: state.paymentOperations!.drawerSessions.find((row) => row.id === drawerSessionId)!
+        .expectedCashMinor,
+    }));
+    expect(there).toEqual(here);
+    expect(there).toMatchObject({ expected: 180_000, payouts: [{ amountMinor: 20_000 }] });
   }, 120_000);
 });
 
