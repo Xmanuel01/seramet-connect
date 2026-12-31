@@ -113,6 +113,9 @@
     "src/routes/gift-cards.tsx": {
       "directBrowser": "NOT_VERIFIED"
     },
+    "src/routes/goods.tsx": {
+      "directBrowser": "NOT_VERIFIED"
+    },
     "src/routes/guest-service.tsx": {
       "directBrowser": "NOT_VERIFIED"
     },
@@ -219,6 +222,9 @@
       "directBrowser": "NOT_VERIFIED"
     },
     "src/routes/period-close.tsx": {
+      "directBrowser": "NOT_VERIFIED"
+    },
+    "src/routes/portions.tsx": {
       "directBrowser": "NOT_VERIFIED"
     },
     "src/routes/pos-login.tsx": {
@@ -508,6 +514,10 @@
       "servicePostgres": "NOT_VERIFIED"
     },
     "src/server/email/email-api.ts": {
+      "directHttp": "NOT_VERIFIED",
+      "servicePostgres": "NOT_VERIFIED"
+    },
+    "src/server/item-counts-api.ts": {
       "directHttp": "NOT_VERIFIED",
       "servicePostgres": "NOT_VERIFIED"
     }
