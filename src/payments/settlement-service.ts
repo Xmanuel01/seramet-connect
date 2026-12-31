@@ -4,6 +4,7 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { parseMajorAmount } from "@/payments/money";
+import { canOverpay } from "@/payments/overpayments";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import { exactDirectCollection, directPaymentByReceipt } from "@/payments/mpesa-matching";
 import { drawerForCashSale } from "@/payments/cash-drawer-selection";
@@ -20,6 +21,11 @@ export type SettlementInput = {
   paymentMethodId: string;
   amount: number;
   reference?: string;
+  /**
+   * The customer paid more than the bill: record all of it and keep the extra as money owed to
+   * them. Without this an amount above the balance is cut down to it.
+   */
+  keepOverpayment?: boolean;
   cashier: string;
   /** The signed-in cashier's user id, set by the server; their own drawer takes the cash. */
   cashierId?: string;
@@ -154,6 +160,16 @@ export class SettlementService {
       `${compactCode(method.code)}-${invoice.id}-${Date.now()}`;
     const deviceId = input.deviceId ?? `${compactCode(branch.code)}-POS`;
     const allocation = [{ invoiceId: invoice.id, amountMinor }];
+    // Cash gives change instead, and an account charge can't be overpaid.
+    const overpaid =
+      input.keepOverpayment === true &&
+      tenderedMinor > amountMinor &&
+      amountMinor > 0 &&
+      canOverpay(method);
+    const received = {
+      amountMinor: overpaid ? tenderedMinor : amountMinor,
+      ...(overpaid ? { keepOverpayment: true } : {}),
+    };
 
     if (method.category === "CASH") {
       let drawer;
@@ -192,7 +208,7 @@ export class SettlementService {
           : {}),
         customerReference: reference,
         merchantReference: invoice.id,
-        amountMinor,
+        ...received,
         currency,
         allocations: allocation,
         actor: input.cashier,
@@ -214,7 +230,7 @@ export class SettlementService {
           : {}),
         customerReference: reference,
         merchantReference: invoice.id,
-        amountMinor,
+        ...received,
         currency,
         allocations: allocation,
         actor: input.cashier,
@@ -258,7 +274,7 @@ export class SettlementService {
           : {}),
         customerReference: reference,
         merchantReference: invoice.id,
-        amountMinor,
+        ...received,
         currency,
         allocations: allocation,
         actor: input.cashier,

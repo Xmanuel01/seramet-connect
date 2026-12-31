@@ -1,6 +1,7 @@
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
 import type { OrderChannelDefinition, PaymentMethodDefinition } from "@/platform/types";
+import { CUSTOMER_CREDIT_TENDER, overpaymentOwedMinor } from "@/payments/overpayments";
 import { deliveryRows, deliveryTotals } from "@/delivery/delivery-list";
 import {
   tradingHours,
@@ -76,7 +77,8 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
         : m.displayName,
     ]),
   );
-  const label = (key: string) => labels.get(key) ?? key;
+  const label = (key: string) =>
+    key === CUSTOMER_CREDIT_TENDER ? "Customer credit" : (labels.get(key) ?? key);
   const operator = (id: string) => scope.users.get(id) ?? id;
   const amount = (value: number) => parseMajorAmount(value, currency);
   const ops = state.paymentOperations;
@@ -235,6 +237,20 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
         Math.abs(movement.amountMinor),
         movement.type === "PAID_IN" ? "Received" : "Paid out",
       );
+  }
+
+  // Extra money going back to customers leaves the business, but is no sales return.
+  for (const row of ops?.overpayments ?? []) {
+    if (!scoped(row) || row.currency !== currency) continue;
+    for (const use of row.settlements) {
+      if (use.status !== "COMPLETED" || !["CASH", "REFUND"].includes(use.type)) continue;
+      if (!within(use.completedAt!, use.businessDate)) continue;
+      const method =
+        use.type === "REFUND"
+          ? methodKey(row.paymentMethodId)
+          : ([...methods.values()].find((item) => item.category === "CASH")?.id ?? "Cash");
+      flow(use.completedAt!, use.id, method, use.amountMinor, "Paid out");
+    }
   }
 
   const bills = state.bills.filter(scoped);
@@ -472,6 +488,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           : []),
         byMethod("Payments received (money in)", incoming, receivedCounts),
         byMethod("Payments made (money out)", outgoing, outgoingCounts),
+        ...extraMoneyTable(state, { scoped, within, currency }),
         breakdown("Shorts", "User", shorts, byUser(shorts)),
         breakdown("Overages", "User", overages, byUser(overages)),
         {
@@ -579,6 +596,55 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       ],
     },
   };
+}
+
+/** Money paid above bills in these hours, and where it went. Never part of sales. */
+function extraMoneyTable(
+  state: TransactionState,
+  scope: {
+    scoped: (row: { tenantId?: string; branchId?: string }) => boolean;
+    within: (timestamp: string, businessDate?: string) => boolean;
+    currency: string;
+  },
+) {
+  const rows = (state.paymentOperations?.overpayments ?? []).filter(
+    (row) => scope.scoped(row) && row.currency === scope.currency,
+  );
+  const received = rows.filter((row) => scope.within(row.createdAt, row.businessDate));
+  const uses = rows
+    .flatMap((row) => row.settlements)
+    .filter(
+      (use) => use.status === "COMPLETED" && scope.within(use.completedAt!, use.businessDate),
+    );
+  if (!received.length && !uses.length) return [];
+  const used = (type: string) => {
+    const found = uses.filter((use) => use.type === type);
+    return [found.length, money(sumMinor(found.map((use) => use.amountMinor)))] as const;
+  };
+  return [
+    {
+      title: "Extra money from customers (not sales)",
+      columns: ["Movement", "Count", "Amount"],
+      rows: [
+        [
+          "Paid above the bill",
+          received.length,
+          money(sumMinor(received.map((row) => row.amountMinor))),
+        ],
+        ["Returned in cash", ...used("CASH")],
+        ["Sent back", ...used("REFUND")],
+        ["Used on other bills", ...used("INVOICE")],
+        ["Left as tips", ...used("TIP")],
+      ] as ReportCell[][],
+      totals: [
+        [
+          "Still owed to customers now",
+          rows.filter((row) => overpaymentOwedMinor(row) > 0).length,
+          money(sumMinor(rows.map(overpaymentOwedMinor))),
+        ],
+      ] as ReportCell[][],
+    },
+  ];
 }
 
 /** Account credit and stored-value redemptions settle bills without money coming in. */

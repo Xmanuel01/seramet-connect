@@ -1,3 +1,4 @@
+import { CUSTOMER_CREDIT_TENDER, overpaymentRows } from "@/payments/overpayments";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { DayClose } from "@/payments/types";
 import {
@@ -143,6 +144,11 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
         `${formatMinor(m.amountMinor, m.currency)} - ${m.reason}`,
       ]),
   });
+  if (report.overpayments)
+    sections.push({
+      title: "Extra money from customers (not sales)",
+      rows: overpaymentRows(report.overpayments),
+    });
   if (report.mpesa) {
     const mpesa = report.mpesa;
     const mpesaMoney = (amount: number) => formatMinor(amount, mpesa.currency);
@@ -155,6 +161,9 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
           `${mpesaMoney(row.amountMinor)} (${row.count})`,
         ]),
         ["On bills", mpesaMoney(mpesa.onBillsMinor)],
+        ...(mpesa.extraMinor
+          ? [["Paid above bills", mpesaMoney(mpesa.extraMinor)] as [string, string]]
+          : []),
         [
           "Not on a bill yet (all days)",
           `${mpesaMoney(mpesa.stillToMatchMinor)} (${mpesa.stillToMatch.length})`,
@@ -511,7 +520,10 @@ export async function renderDailyClosingPdf(snapshot: ClosingSnapshot): Promise<
   const tenders = snapshot.tenders;
   const paymentRows: Array<[string, string]> = tenders
     .slice(0, tenders.length > 4 ? 3 : 4)
-    .map((t) => [t.method, money(t.amountMinor)]);
+    .map((t) => [
+      t.method === CUSTOMER_CREDIT_TENDER ? "Customer credit" : t.method,
+      money(t.amountMinor),
+    ]);
   if (tenders.length > 4)
     paymentRows.push([
       `Other methods (${tenders.length - 3})`,
@@ -526,6 +538,10 @@ export async function renderDailyClosingPdf(snapshot: ClosingSnapshot): Promise<
       `${formatMinor(report.mpesa.stillToMatchMinor, report.mpesa.currency)} (${report.mpesa.stillToMatch.length})`,
       report.mpesa.stillToMatch.length > 0,
     );
+
+  // One line here too; how it was used is in the saved record and the emailed report.
+  if (report.overpayments)
+    row("Extra money owed to customers", money(report.overpayments.closingMinor));
 
   page = pdf.addPage([width, height]);
   header("Cash Reconciliation & Exceptions");

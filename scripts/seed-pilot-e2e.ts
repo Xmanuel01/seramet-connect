@@ -310,6 +310,36 @@ try {
       }),
     )
     .run();
+  // Codes typed at the till: no provider connection.
+  await db
+    .prepare(
+      "INSERT INTO payment_methods (tenant_id,id,code,category,cash_account_id,settlement_account_id,receivable_account_id,active,payload_json) VALUES (?,?,?,'DIGITAL_WALLET',?,?,?,1,?)",
+    )
+    .bind(
+      tenantId,
+      "e2e-mpesa",
+      "MPESA",
+      cashAccountId,
+      cashAccountId,
+      receivableAccountId,
+      JSON.stringify({
+        id: "e2e-mpesa",
+        tenantId,
+        code: "MPESA",
+        displayName: "M-Pesa",
+        category: "DIGITAL_WALLET",
+        enabled: true,
+        sortOrder: 2,
+        requiresReference: true,
+        requiresCustomer: false,
+        supportsRefund: true,
+        supportsSplit: true,
+        settlementAccountId: cashAccountId,
+        receivableAccountId,
+        metadata: {},
+      }),
+    )
+    .run();
   await db
     .prepare(
       "INSERT INTO order_channels (tenant_id,id,code,channel_type,active,payload_json) VALUES (?,?,?,'DINE_IN',1,?)",

@@ -35,6 +35,12 @@ export function MpesaDaySummaryView({
         <span className="text-muted-foreground">On bills</span>
         <span>{money(summary.onBillsMinor)}</span>
       </div>
+      {Boolean(summary.extraMinor) && (
+        <div className="flex justify-between gap-2 text-[13px]">
+          <span className="text-muted-foreground">Paid above bills</span>
+          <span>{money(summary.extraMinor!)}</span>
+        </div>
+      )}
       <div className="flex justify-between gap-2 text-[13px]">
         <span className="text-muted-foreground">Not on a bill yet (all days)</span>
         <span className={summary.stillToMatch.length ? "font-semibold text-warning" : ""}>

@@ -80,6 +80,7 @@ function filterPaymentOperations(
     drawerSessions: keep(operations.drawerSessions),
     cashMovements: keep(operations.cashMovements),
     cashRequests: keep(operations.cashRequests ?? []),
+    overpayments: keep(operations.overpayments ?? []),
     bankTransactions: keep(operations.bankTransactions),
     settlementBatches,
     settlementLines: operations.settlementLines.filter(

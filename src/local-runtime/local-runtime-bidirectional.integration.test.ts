@@ -5,7 +5,10 @@ import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setConfigurationRepositoryForTests } from "@/platform/repositories/configuration-repository";
+import {
+  getConfigurationRepository,
+  setConfigurationRepositoryForTests,
+} from "@/platform/repositories/configuration-repository";
 import {
   configureTransactionRecordIdNamespace,
   type TransactionState,
@@ -1610,6 +1613,71 @@ describe("one writer per branch", () => {
         "SELECT COUNT(*) AS n FROM local_outbound_commands WHERE action='cancelOrder'",
       )?.n,
     ).toBe(0);
+  }, 120_000);
+});
+
+describe("money paid above the bill, taken in the cloud", () => {
+  it("cannot be spent on an offline till, and is spent once when it reconnects", async () => {
+    configureTransactionRecordIdNamespace(undefined);
+    const commit = async (action: string, payload: unknown) => {
+      const key = randomUUID();
+      return cloud.cloudRepository.commitMutation({
+        actor: cloud.manager,
+        action,
+        payload,
+        idempotencyKey: `cloud-${key}`,
+        requestHash: `cloud-${key}`,
+        correlationId: `cloud-${key}`,
+      });
+    };
+    const lines = basket(sequence(9), "extra");
+    const placed = await commit("upsertAndSendKitchen", {
+      draft: draft("TAKEAWAY", "user-peter", lines),
+    });
+    const billed = await commit("requestBillWithDraft", {
+      orderId: placed.orderId!,
+      draft: draft("TAKEAWAY", "user-peter", lines),
+    });
+    const bill = billed.state.bills.find((row) => row.orderIds.includes(placed.orderId!))!;
+    const method = getConfigurationRepository()
+      .listPaymentMethods(cloud.tenantId, true)
+      .find((row) => ["DIGITAL_WALLET", "CARD", "BANK_TRANSFER"].includes(row.category))!;
+    await commit("settleInvoice", {
+      input: {
+        tenantId: cloud.tenantId,
+        invoiceId: bill.id,
+        paymentMethodId: method.id,
+        amount: bill.total + 300,
+        reference: "QHT4K2LMAA",
+        keepOverpayment: true,
+      },
+    });
+    const id = (await cloudState()).paymentOperations!.overpayments![0]!.id;
+    expect((await syncer().syncOnce()).kind).toBe("applied");
+    expect((await localState()).paymentOperations!.overpayments).toMatchObject([
+      { id, amountMinor: 30_000, status: "OPEN" },
+    ]);
+
+    expect((await grant()).status).toBe(201);
+    await uploader().runOnce();
+    core.transactions.delegator = commandDelegator(core.cloudClient(CLOUD_URL)!);
+    const { supervisorToken } = await signIn();
+    const key = `command:${randomUUID()}`;
+    const tip = () =>
+      runner()(
+        supervisorToken,
+        "settleOverpayment",
+        { overpaymentId: id, type: "TIP", customerConsent: true },
+        key,
+      );
+    cloud.network.offline = true;
+    await expect(tip()).rejects.toMatchObject({ code: "CLOUD_RECORD_NEEDS_CONNECTION" });
+    cloud.network.offline = false;
+    await tip();
+    expect((await tip()).duplicate).toBe(true);
+    const remote = (await cloudState()).paymentOperations!.overpayments![0]!;
+    expect(remote.status).toBe("SETTLED");
+    expect(remote.settlements).toHaveLength(1);
   }, 120_000);
 });
 

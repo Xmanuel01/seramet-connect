@@ -30,6 +30,7 @@ import {
 } from "@/platform/repositories/configuration-repository";
 import type { PaymentMethodDefinition } from "@/platform/types";
 import { normalizedCode } from "@/payments/mpesa-matching";
+import { newOverpayment, OVERPAYMENT_LIABILITY } from "@/payments/overpayments";
 import { codeStillTaken, PaymentReferenceError } from "@/payments/payment-reference";
 
 type AllocationRequest = { invoiceId: string; amountMinor: number };
@@ -62,6 +63,8 @@ type ConfirmCollectionInput = {
   amountMinor: number;
   currency: string;
   allocations: AllocationRequest[];
+  /** Keep what is above the allocations as money owed to the customer. */
+  keepOverpayment?: boolean;
   actor: string;
   deviceId?: string;
   occurredAt?: string;
@@ -903,7 +906,10 @@ export class PaymentOrchestrator {
           !["FAILED", "REJECTED"].includes(refund.status),
       )
       .reduce((total, refund) => total + refund.amountMinor, 0);
-    if (input.amountMinor <= 0 || priorRefunds + input.amountMinor > original.amountMinor) {
+    // Money above the bill is given back from its own record, never as a refund of the sale.
+    const refundableMinor =
+      original.amountMinor - Number(original.metadata["overpaymentMinor"] ?? 0);
+    if (input.amountMinor <= 0 || priorRefunds + input.amountMinor > refundableMinor) {
       this.flag(
         operations,
         original,
@@ -1091,7 +1097,21 @@ export class PaymentOrchestrator {
         candidate.originalTransactionId === original.id && candidate.direction === "REVERSAL",
     );
     if (existing) return next;
+    const overpayment = operations.overpayments?.find(
+      (row) => row.paymentTransactionId === original.id && row.status !== "REVERSED",
+    );
+    if (
+      overpayment?.settlements.some(
+        (use) => !["FAILED", "REJECTED", "CANCELLED"].includes(use.status),
+      )
+    )
+      throw new Error("The extra money on this payment was already used, so it can't be reversed");
     const stamp = new Date().toISOString();
+    if (overpayment) {
+      overpayment.status = "REVERSED";
+      overpayment.reversedOn = this.branchBusinessDate(original.tenantId, original.branchId, stamp);
+      overpayment.updatedAt = stamp;
+    }
     const {
       providerTransactionId: _providerTransactionId,
       customerReference: _customerReference,
@@ -1111,10 +1131,15 @@ export class PaymentOrchestrator {
         metadata: Object.freeze({ reason: input.reason }),
       }),
     );
-    const journal = operations.journals.find(
-      (candidate) => candidate.sourceId === original.id && candidate.status === "POSTED",
+    // Extra money kept later was moved to what is owed by its own entry; both are undone.
+    const journals = operations.journals.filter(
+      (candidate) =>
+        candidate.status === "POSTED" &&
+        !candidate.reversalOfId &&
+        (candidate.sourceId === original.id ||
+          (candidate.sourceType === "OVERPAYMENT_HELD" && candidate.sourceId === overpayment?.id)),
     );
-    if (journal) {
+    for (const journal of journals) {
       operations.journals.unshift(
         reverseJournal(journal, {
           id: nextId("JRN4", operations.journals),
@@ -1963,6 +1988,7 @@ export class PaymentOrchestrator {
     const occurredAt = input.occurredAt ?? new Date().toISOString();
     const operationTransactionId = nextId("PTX", operations.transactions);
     const allocatedMinor = sumMinor(input.allocations.map((item) => item.amountMinor));
+    const overpaidMinor = input.keepOverpayment ? input.amountMinor - allocatedMinor : 0;
     const collectionCreditAccountId =
       typeof input.metadata?.["collectionCreditAccountId"] === "string" &&
       input.metadata["collectionCreditAccountId"].trim()
@@ -1999,7 +2025,9 @@ export class PaymentOrchestrator {
       ...(providerConnectionId ? { providerConnectionId } : {}),
       direction: "COLLECTION",
       amountMinor: input.amountMinor,
-      unallocatedAmountMinor: isReceivableCollection ? 0 : input.amountMinor - allocatedMinor,
+      // Money above the bill is tracked by its overpayment record, never as unmatched money too.
+      unallocatedAmountMinor:
+        isReceivableCollection || overpaidMinor > 0 ? 0 : input.amountMinor - allocatedMinor,
       currency: input.currency.toUpperCase(),
       status: input.status ?? "CONFIRMED",
       ...(input.providerTransactionId
@@ -2016,12 +2044,40 @@ export class PaymentOrchestrator {
       metadata: Object.freeze({
         ...input.metadata,
         ...(lastLegacyPaymentId ? { legacyPaymentId: lastLegacyPaymentId } : {}),
+        ...(overpaidMinor > 0
+          ? { overpaymentId: `OVP-${operationTransactionId}`, overpaymentMinor: overpaidMinor }
+          : {}),
       }),
     });
     operations.transactions.unshift(transaction);
     operations.allocations.unshift(
       ...this.createAllocations(operations, transaction, input.allocations, input.actor),
     );
+    if (overpaidMinor > 0) {
+      const invoiceId = input.allocations[0]?.invoiceId;
+      const customer = next.bills.find((bill) => bill.id === invoiceId)?.customer;
+      (operations.overpayments ??= []).unshift(
+        newOverpayment({
+          transaction,
+          amountMinor: overpaidMinor,
+          ...(invoiceId ? { invoiceId } : {}),
+          ...(customer ? { customer } : {}),
+          businessDate: collectionBusinessDate,
+          actor: input.actor,
+        }),
+      );
+      this.audit(
+        operations,
+        input.tenantId,
+        input.branchId,
+        input.actor,
+        "OVERPAYMENT_RECORDED",
+        "Overpayment",
+        `OVP-${transaction.id}`,
+        `${input.currency} ${overpaidMinor}`,
+        input.deviceId,
+      );
+    }
     operations.collections.unshift(
       Object.freeze({
         id: nextId("PCOL", operations.collections),
@@ -2055,12 +2111,25 @@ export class PaymentOrchestrator {
             paymentMethodId: method.id,
             ...(isCustodyCollection ? { collectionPurpose: "RIDER_CUSTODY" } : {}),
           }),
-          journalLine(collectionCreditAccountId, 0, input.amountMinor, input.currency, {
-            allocations: input.allocations.length,
-            ...(collectionCreditAccountId !== receivableAccount(method)
-              ? { collectionPurpose: String(input.metadata?.["collectionPurpose"] ?? "OTHER") }
-              : {}),
-          }),
+          journalLine(
+            collectionCreditAccountId,
+            0,
+            input.amountMinor - overpaidMinor,
+            input.currency,
+            {
+              allocations: input.allocations.length,
+              ...(collectionCreditAccountId !== receivableAccount(method)
+                ? { collectionPurpose: String(input.metadata?.["collectionPurpose"] ?? "OTHER") }
+                : {}),
+            },
+          ),
+          ...(overpaidMinor > 0
+            ? [
+                journalLine(OVERPAYMENT_LIABILITY, 0, overpaidMinor, input.currency, {
+                  overpaymentId: `OVP-${operationTransactionId}`,
+                }),
+              ]
+            : []),
         ],
       }),
     );

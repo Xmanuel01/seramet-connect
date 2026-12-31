@@ -18,12 +18,15 @@ export function MpesaToMatch({
   branchId,
   canMatch,
   onApply,
+  onKeepRest,
 }: {
   state: TransactionState;
   tenantId: string;
   branchId: string;
   canMatch: boolean;
   onApply: (transactionId: string, invoiceId: string) => void;
+  /** What is left once the bill is paid is owed back to the customer. */
+  onKeepRest: (transactionId: string) => void;
 }) {
   const payments = unmatchedDirectPayments(state, tenantId, branchId);
   if (!payments.length)
@@ -79,6 +82,15 @@ export function MpesaToMatch({
                   : "No bill of this amount"}
             </Status>
           </div>
+          {payment.unallocatedMinor !== payment.amountMinor && (
+            <Btn
+              className="mt-2"
+              disabled={!canMatch}
+              onClick={() => onKeepRest(payment.transactionId)}
+            >
+              The rest is extra money
+            </Btn>
+          )}
           {payment.suggestions.length > 0 && (
             <ul className="mt-3 divide-y divide-border rounded-md border border-border">
               {payment.suggestions.slice(0, 4).map((bill) => (

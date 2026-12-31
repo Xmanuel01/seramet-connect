@@ -28,6 +28,11 @@ import {
 } from "@/payments/day-close-checklist";
 import { marketplaceDaySummary } from "@/payments/marketplace-day-summary";
 import { formatMinor, parseMajorAmount, sumMinor } from "@/payments/money";
+import {
+  CUSTOMER_CREDIT_TENDER,
+  overpaymentDaySummary,
+  overpaymentRows,
+} from "@/payments/overpayments";
 import { mpesaDaySummary } from "@/payments/mpesa-day-summary";
 import type { CashDrawerSession } from "@/payments/types";
 import { permissions } from "@/platform/permissions";
@@ -153,6 +158,9 @@ export function DailyClosingPanel({
   // A closed day shows the figures saved with it.
   const projection = saved ?? projectFinancialLifecycle(state, dayScope);
   const mpesa = saved?.dailyReport ? saved.dailyReport.mpesa : mpesaDaySummary(state, dayScope);
+  const extraMoney = saved?.dailyReport
+    ? saved.dailyReport.overpayments
+    : overpaymentDaySummary(state, dayScope);
   const methods = repository.listPaymentMethods(activeTenantId, false);
   const money = dayMoneyReceived(state, dayScope, projection.tenders, methods);
   const { tasks, unpaidInvoices } = dayCloseChecklist(state, { ...dayScope, mode: policy.mode });
@@ -208,6 +216,7 @@ export function DailyClosingPanel({
     repository.snapshot().users.find((user) => user.id === userId)?.name ??
     "Cashier";
   const methodName = (method: string) =>
+    (method === CUSTOMER_CREDIT_TENDER ? "Customer credit" : undefined) ??
     methods.find((item) => item.id === method || item.code === method)?.displayName ??
     plainStatus(method);
   const amount = (minor: number) => formatMinor(minor, currency);
@@ -550,6 +559,19 @@ export function DailyClosingPanel({
           {canSeeApps && date && (
             <Panel>
               <MarketplaceClosing engine={engine} businessDate={date} payoutsOnly={canSeeReport} />
+            </Panel>
+          )}
+          {extraMoney && (
+            <Panel>
+              <PanelHead title="Extra money from customers" sub="Not part of sales" />
+              <dl className="space-y-1 p-4 text-[13px]">
+                {overpaymentRows(extraMoney).map(([label, value]) => (
+                  <div key={label} className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="num">{value}</dd>
+                  </div>
+                ))}
+              </dl>
             </Panel>
           )}
           {mpesa && (!canSeeReport || mpesa.stillToMatch.length > 0) && (

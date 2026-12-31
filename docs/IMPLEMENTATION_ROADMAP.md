@@ -149,6 +149,23 @@ operations. No new migration; no live movement. Remaining release gates:
 - Open: a till working offline applies a change at its next sync. Branch apps built before this PR may show "Extra permissions" as the person's role name; access is right.
 - Evidence: `identity-device-branch-hardening.test.ts`, `employee-extra-permissions.spec.ts`. Acceptance: the owner gives one real employee an extra permission, and a colleague with the same role does not get it.
 
+## IR-461-OVERPAYMENTS: Money a customer pays above the bill
+
+- 2026-12-31, high, in the implementing PR (not released). Owner request: handle overpayments across Seramet, not only at the till. Source: finding `KI-461-MPESA-OVERPAY`.
+- **How it works:** `src/payments/overpayments.ts`. The whole payment stays one payment transaction. The part above the bill becomes one `payments:overpayments` record, named after that transaction, holding every use of it. A use reserves its amount when it is asked for, so the same money cannot be used twice.
+- **Uses:** cash from an open drawer, another bill of the branch, a tip the customer agreed to, or money sent back by M-Pesa, card or bank and confirmed with its code. It can also be kept under the customer's name and phone. Several uses can share one overpayment. Undecided money simply stays owed.
+- **Ledger:** the collection credits the extra to `2400 Customer overpayments and credits` (liability), never to sales or receivables. Tips move to `2500 Tips owed to staff` (liability). Cash returned is a drawer movement tied to the payment, so it is not an expense. Both accounts are created and mapped the first time they are needed, like `6200`; a business can map its own in Setup Centre (`CUSTOMER_OVERPAYMENTS`, `TIPS_PAYABLE`). No migration.
+- **Choices and approval:** per branch, in Period Close, Branch closing settings. Cash and tips need "Approve till pay-outs", refunds need "Approve refunds"; the limit says up to what amount nobody is asked, and with no limit every one is. The person who asks cannot approve. No new permission.
+- **Where it shows:** Payments, Overpayments (history, balances, approvals); the payment pop-up on Invoices; daily closing record, screen, email and PDF; End of day; M-Pesa totals; statements through the ledger; `buildCustomerStatement` (`creditHeldMinor`); audit events.
+- **Offline:** tills take only cash while offline (existing rule), so extra money can only be recorded online. A branch hub shows it, but refuses to use it without a connection and then sends the decision to the cloud once, so an offline till cannot spend it a second time. Covered in `local-runtime-bidirectional.integration.test.ts`.
+- **Evidence:** "money paid above the bill" in `src/server/full-day-of-sales.test.ts` (real commands, database and ledger; drawer, closing, End of day, profit and loss, balance sheet, cash movement and trial balance agree) and `tests/e2e/simpler-pages.spec.ts`.
+- **Open, not built:**
+  - `IR-461-OVERPAYMENTS-TIP-PAYOUT`: paying staff their tips. `2500` only grows until finance books the payout. Next: a tip payout that debits it. A till pay-out for tips today is wrongly an expense.
+  - `IR-461-OVERPAYMENTS-AUTO-REFUND`: Seramet does not send M-Pesa refunds itself. No live business has M-Pesa connected. Next: use a provider payout once one is connected; status and code tracking already exist.
+  - `IR-461-OVERPAYMENTS-REFUND-CREDIT-BILL`: a bill paid with customer credit cannot be refunded in Refunds, which looks for the original payment method. Next: refund back to the credit.
+  - `IR-461-OVERPAYMENTS-BANK-MATCH`: money sent back is not matched to the bank statement automatically; its code is on the record.
+  - `IR-461-OVERPAYMENTS-CROSS-BRANCH`: credit can be used only at the branch that took it.
+
 ## IR-462-SIMPLER-PAGES: Shorter pages, starting with the five busiest
 
 - 2026-12-30, medium, groups A, B and C, Invoices, Receipts, Pending, Refunds, Online Orders and the other lists of records released. Owner request: find the disorganised and wordy pages, then simplify them. Mock-up approved by the owner on 2026-12-30.

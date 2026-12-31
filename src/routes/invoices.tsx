@@ -1,4 +1,6 @@
 import { isMpesaMethod, mpesaReferenceProblem } from "@/payments/payment-reference";
+import { canOverpay, overpaymentAvailableMinor } from "@/payments/overpayments";
+import { ExtraMoneyActions } from "@/components/app/ExtraMoney";
 import { plainStatus } from "@/lib/plain-status";
 import { useChannelNames } from "@/hooks/use-channel-names";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
@@ -157,6 +159,7 @@ function Invoices() {
   const [settling, setSettling] = useState(false);
   const settlementInFlight = useRef(false);
   const [receiptPrompt, setReceiptPrompt] = useState<BillingRecord | null>(null);
+  const [extraNotice, setExtraNotice] = useState("");
   const [printPreview, setPrintPreview] = useState<PrintPreviewState | null>(null);
   const [emailInvoice, setEmailInvoice] = useState<{ id: string; scope: string } | null>(null);
   const [warning, setWarning] = useState("");
@@ -751,6 +754,10 @@ function Invoices() {
     if (settlementAmount <= 0) return;
     const outstanding = settleInvoice.total - settleInvoice.paid;
     const amount = Math.min(settlementAmount, outstanding);
+    // The customer sent more than the bill: record all of it, and decide about the extra next.
+    const extra = canOverpay(selectedSettlementMethod)
+      ? Math.max(0, settlementAmount - outstanding)
+      : 0;
     const codeProblem =
       selectedSettlementMethod &&
       mpesaReferenceProblem(selectedSettlementMethod, settlementReference);
@@ -833,7 +840,8 @@ function Invoices() {
           tenantId: activeTenantId,
           invoiceId: settleInvoice.id,
           paymentMethodId: settlementMethod,
-          amount: amount + change,
+          amount: amount + change + extra,
+          ...(extra > 0 ? { keepOverpayment: true } : {}),
           reference: settlementReference,
           cashier: currentUser.name,
         },
@@ -846,6 +854,7 @@ function Invoices() {
       return;
     }
     if (disposition === "CONFIRMED") {
+      setExtraNotice("");
       setChangeGiven(change > 0 ? formatMoney(change) : "");
       if (saved.paymentStatus === "PAID") setReceiptPrompt(saved);
       else
@@ -859,6 +868,11 @@ function Invoices() {
     }
     setSettleInvoice(null);
   };
+
+  // The extra money on the payment just taken, if any.
+  const promptExtra = receiptPrompt
+    ? state.paymentOperations?.overpayments?.find((row) => row.invoiceId === receiptPrompt.id)
+    : undefined;
 
   const confirmSettlement = async () => {
     if (!canCollect || !settleInvoice || settlementInFlight.current) return;
@@ -1449,6 +1463,16 @@ function Invoices() {
                     </span>
                   </div>
                 )}
+              {!splitMode &&
+                canOverpay(selectedSettlementMethod) &&
+                settlementAmount > settleInvoice.total - settleInvoice.paid && (
+                  <div className="flex items-center justify-between rounded-md bg-warning-soft px-3 py-2 text-[13px] font-semibold text-warning">
+                    <span>More than the bill by</span>
+                    <span className="num text-[16px]">
+                      {formatMoney(settlementAmount - (settleInvoice.total - settleInvoice.paid))}
+                    </span>
+                  </div>
+                )}
               {selectedSettlementMethod?.category === "CREDIT" && (
                 <div className="rounded-md bg-info-soft px-3 py-2 text-[12px] font-semibold text-info">
                   Added to the customer's account to collect later.
@@ -1492,6 +1516,26 @@ function Invoices() {
               {changeGiven && ` Give ${changeGiven} change.`}
             </DialogDescription>
           </DialogHeader>
+          {promptExtra && overpaymentAvailableMinor(promptExtra) > 0 && !extraNotice && (
+            <section aria-label="Extra money" className="grid gap-2">
+              <p className="text-[13px] font-semibold">
+                The customer paid{" "}
+                {formatMinor(overpaymentAvailableMinor(promptExtra), promptExtra.currency)} extra.
+                It's saved; decide now or later in Payments.
+              </p>
+              <ExtraMoneyActions
+                row={promptExtra}
+                state={state}
+                mutate={mutate}
+                onDone={setExtraNotice}
+              />
+            </section>
+          )}
+          {extraNotice && (
+            <p role="status" className="text-[14px] font-semibold">
+              {extraNotice}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <Btn onClick={() => setReceiptPrompt(null)}>Do not print</Btn>
             <Btn

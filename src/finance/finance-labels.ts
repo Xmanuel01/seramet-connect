@@ -24,6 +24,8 @@ const SOURCE_LABELS: Record<string, string> = {
   INVENTORY_ADJUSTMENT: "Stock adjustment",
   INVENTORY_MOVEMENT: "Stock movement",
   CASH_MOVEMENT: "Cash movement",
+  OVERPAYMENT_HELD: "Extra money kept",
+  OVERPAYMENT_SETTLEMENT: "Extra money used",
   CUSTODY_COLLECTION: "Rider cash collected",
   CUSTODY_REMITTANCE: "Rider cash handed in",
   GIFT_CARD_ISSUE: "Gift card sold",

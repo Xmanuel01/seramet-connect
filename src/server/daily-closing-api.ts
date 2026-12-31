@@ -93,6 +93,7 @@ export async function handleDailyClosingApi(
             ]),
             ["Received", mpesa.count, { minor: mpesa.receivedMinor }],
             ["Applied to bills", "", { minor: mpesa.onBillsMinor }],
+            ...(mpesa.extraMinor ? [["Paid above bills", "", { minor: mpesa.extraMinor }]] : []),
             [
               "Unmatched including carry-over",
               mpesa.stillToMatch.length,

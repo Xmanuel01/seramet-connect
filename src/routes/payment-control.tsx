@@ -34,6 +34,7 @@ import {
 import { canUseUnifiedDailyClose } from "@/finance/period-close-review";
 import { RequestError, reportError } from "@/lib/user-facing-error";
 import { humanize } from "@/finance/finance-labels";
+import { OverpaymentsWorkspace } from "@/components/app/OverpaymentsWorkspace";
 import { RefundsWorkspace } from "@/components/app/RefundsWorkspace";
 import { canAccessPath } from "@/platform/module-access-registry";
 import { parseDeliveryAppPayout } from "@/payments/delivery-app-payout-files";
@@ -50,6 +51,7 @@ type SettlementBankChoice = { settlementId: string; bankId: string };
 
 const tabs = [
   { id: "payments", label: "Payments" },
+  { id: "overpayments", label: "Overpayments" },
   { id: "settlements", label: "Settlements" },
   { id: "cash-drawers", label: "Cash drawers" },
   { id: "bank", label: "Bank & reconciliation" },
@@ -708,7 +710,13 @@ function PaymentControlWorkspace() {
                 </button>
               ))}
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div
+            className={cn(
+              "mt-3 flex-wrap items-center gap-2",
+              // Overpayments has its own search, across every day.
+              tab === "overpayments" ? "hidden" : "flex",
+            )}
+          >
             <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
               <input
@@ -727,7 +735,7 @@ function PaymentControlWorkspace() {
             />
           </div>
         </div>
-        {hasPermission(permissions.paymentsMatch) && (
+        {tab !== "overpayments" && hasPermission(permissions.paymentsMatch) && (
           <p className="px-3 py-2 text-xs text-muted-foreground">
             {currentPeriod
               ? "Automatic matching includes outstanding entries from earlier dates, regardless of search filters."
@@ -810,6 +818,11 @@ function PaymentControlWorkspace() {
                   runMutation("Payment applied to the bill.", "applyUnallocatedPayment", {
                     transactionId,
                     invoiceId,
+                  })
+                }
+                onKeepRest={(transactionId) =>
+                  runMutation("The rest is under Overpayments.", "holdOverpayment", {
+                    transactionId,
                   })
                 }
               />
@@ -902,6 +915,9 @@ function PaymentControlWorkspace() {
           </div>
         )}
 
+        {tab === "overpayments" && (
+          <OverpaymentsWorkspace state={state} mutate={mutateTransaction} />
+        )}
         {tab === "settlements" && (
           <div className="p-4">
             {appChannels.length > 1 && (
@@ -1473,6 +1489,15 @@ function PaymentDetails({
               label="Amount"
               value={formatMinor(transaction.amountMinor, transaction.currency)}
             />
+            {Number(transaction.metadata["overpaymentMinor"] ?? 0) > 0 && (
+              <Detail
+                label="Above the bill"
+                value={formatMinor(
+                  Number(transaction.metadata["overpaymentMinor"]),
+                  transaction.currency,
+                )}
+              />
+            )}
             {transaction.currencyEvidence && (
               <>
                 <Detail

@@ -9,6 +9,14 @@ import { commandTargetIds } from "@/lib/command-rebase";
 import { pendingGuestReview } from "@/guest/pending-review";
 import { commitGuestOrderReview } from "@/guest/order-review";
 import { voidOrder } from "@/lib/void-order";
+import {
+  decideOverpayment,
+  finishOverpaymentRefund,
+  holdUnallocatedAsOverpayment,
+  keepOverpaymentAsCredit,
+  settleOverpayment,
+  type OverpaymentPolicyInput,
+} from "@/payments/overpayments";
 import { directPaymentByReceipt, openBalanceMinor } from "@/payments/mpesa-matching";
 import { channelPayoutAccounts } from "@/payments/payout-accounts";
 import { scheduledOrderTimes } from "@/orders/scheduled-orders";
@@ -415,6 +423,7 @@ export function applyServerMutation(
           recipientUserIds: string[];
           summarySendMinutes?: number;
           cashControls?: CashControlsInput;
+          overpayments?: OverpaymentPolicyInput;
         },
       );
     case "closeCashierShift":
@@ -929,6 +938,14 @@ export function applyServerMutation(
       const cancellation = input["input"] as { reason?: unknown } | undefined;
       const reason = typeof cancellation?.reason === "string" ? cancellation.reason.trim() : "";
       if (!reason) throw new Error("Order cancellation requires a reason");
+      const openBill = state.bills.some(
+        (bill) =>
+          bill.orderIds.includes(orderId) && !["VOID", "SPLIT", "MERGED"].includes(bill.status),
+      );
+      // A billed order takes its bill with it, or the bill could still be paid. The void rules
+      // cover split and shared bills, and refuse once money has been taken.
+      if (openBill && !order.externalSource && !pendingGuestReview(order))
+        return voidOrder(state, { orderId, reason }, actor);
       const cancelled = TransactionEngine.cancelOrder(state, orderId, {
         user: actor.name,
         reason,
@@ -939,6 +956,20 @@ export function applyServerMutation(
       if (pendingGuestReview(order))
         cancelled.bills
           .filter((bill) => bill.orderIds.includes(orderId) && bill.paid === 0)
+          .forEach((bill) => {
+            bill.status = "VOID";
+          });
+      // An app order the customer pays here has an ordinary bill; app money is handled above.
+      else if (order.externalSource)
+        cancelled.bills
+          .filter(
+            (bill) =>
+              bill.orderIds.length === 1 &&
+              bill.orderIds[0] === orderId &&
+              ["OPEN", "PENDING"].includes(bill.status) &&
+              bill.paid === 0 &&
+              !cancelled.marketplaceReceivables.some((row) => row.invoiceId === bill.id),
+          )
           .forEach((bill) => {
             bill.status = "VOID";
           });
@@ -1689,6 +1720,16 @@ export function applyServerMutation(
         matchedBy: "CASHIER_CONFIRMED",
       });
     }
+    case "settleOverpayment":
+      return settleOverpayment(state, actor, input);
+    case "decideOverpayment":
+      return decideOverpayment(state, actor, input);
+    case "finishOverpaymentRefund":
+      return finishOverpaymentRefund(state, actor, input);
+    case "keepOverpaymentAsCredit":
+      return keepOverpaymentAsCredit(state, actor, input);
+    case "holdOverpayment":
+      return holdUnallocatedAsOverpayment(state, actor, input);
     case "resolveReconciliationException":
       return reconciliationEngine.resolveException(
         state,
