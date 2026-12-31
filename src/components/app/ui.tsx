@@ -1,3 +1,4 @@
+import type { Loading } from "@/lib/loading";
 import { buttonClass, type ButtonVariant } from "./button-class";
 import { plainStatus } from "@/lib/plain-status";
 import { Children, isValidElement, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
@@ -157,7 +158,14 @@ export function Status({ children, className }: { children: ReactNode; className
 }
 
 /** Holds a figure's place until it is known, so nobody reads a zero that isn't real. */
-export function FigureLoading() {
+export function FigureLoading({ failed = false }: { failed?: boolean }) {
+  if (failed)
+    return (
+      <span className="text-muted-foreground">
+        <span aria-hidden>–</span>
+        <span className="sr-only">Not available</span>
+      </span>
+    );
   return (
     <span className="inline-flex align-middle" data-figure-loading>
       <span className="sr-only">Loading</span>
@@ -166,6 +174,22 @@ export function FigureLoading() {
         className="h-[0.9em] w-16 max-w-full animate-pulse rounded bg-secondary motion-reduce:animate-none"
       />
     </span>
+  );
+}
+
+/** Stands where a list or dashboard would be, until its records arrive. */
+export function LoadingRecords({ failed = false }: { failed?: boolean }) {
+  if (!failed)
+    return (
+      <p role="status" className="px-4 py-10 text-center text-[13px] text-muted-foreground">
+        Loading…
+      </p>
+    );
+  return (
+    <div role="alert" className="grid justify-items-center gap-3 px-4 py-8 text-center text-[13px]">
+      Couldn't load the records. Check the connection and try again.
+      <Btn onClick={() => window.dispatchEvent(new Event("seramet:refresh"))}>Try again</Btn>
+    </div>
   );
 }
 
@@ -182,7 +206,7 @@ export function Metric({
 }: {
   label: string;
   value: number | string;
-  loading?: boolean;
+  loading?: Loading;
   delta?: number;
   money?: boolean;
   suffix?: string;
@@ -202,7 +226,7 @@ export function Metric({
       </div>
       <div className="seramet-metric-value num mt-1.5 text-[20px] font-bold leading-none">
         {loading ? (
-          <FigureLoading />
+          <FigureLoading failed={loading === "failed"} />
         ) : (
           <>
             {display}

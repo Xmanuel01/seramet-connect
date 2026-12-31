@@ -78,7 +78,7 @@ function PendingInvoices() {
     hasPermission,
     timeZone,
   } = useAppContext();
-  const { state, loaded, mutate, syncFromBackend } = useTransactionEngine();
+  const { state, loading, mutate, syncFromBackend } = useTransactionEngine();
   const { printCustomerDocument } = useSerametPrintQueue(branchId);
   const canCollect = hasPermission(permissions.paymentsCollect);
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
@@ -368,7 +368,7 @@ function PendingInvoices() {
     <AppShell title="Pending">
       <div className="grid gap-3">
         <TotalsStrip
-          loading={!server.rows && !loaded}
+          loading={!server.rows && loading}
           items={[
             { label: "Invoices", value: rows.length },
             { label: "Still to collect", value: formatMoney(value), warn: value > 0 },
@@ -423,7 +423,7 @@ function PendingInvoices() {
           }}
         />
         <RecordList
-          loading={!server.rows && !loaded}
+          loading={!server.rows && loading}
           label="Pending invoices"
           one="invoice"
           rows={visibleRows}

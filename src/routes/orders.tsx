@@ -100,7 +100,7 @@ function Orders() {
   const [cancelReason, setCancelReason] = useState("");
   const [operationNotice, setOperationNotice] = useState("");
   const [operationBusy, setOperationBusy] = useState(false);
-  const { state, loaded, mutate } = useTransactionEngine();
+  const { state, loading, mutate } = useTransactionEngine();
   const { printCustomerDocument } = useSerametPrintQueue(branchId);
   useEffect(() => {
     setFilters(initialOrderFilters(currentBusinessDate));
@@ -409,7 +409,7 @@ function Orders() {
       />
       <div className="grid gap-3">
         <TotalsStrip
-          loading={!loaded}
+          loading={loading}
           items={[
             {
               label: filters.from === currentBusinessDate && oneDay ? "Orders today" : "Orders",
@@ -496,7 +496,7 @@ function Orders() {
           </div>
         )}
         <RecordList
-          loading={!loaded}
+          loading={loading}
           label="Orders"
           one="order"
           rows={rows}

@@ -1,3 +1,4 @@
+import type { Loading } from "@/lib/loading";
 import { useEffect, useState, type ReactNode } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { Btn, FigureLoading } from "@/components/app/ui";
@@ -84,7 +85,7 @@ export function TotalsStrip({
 }: {
   items: readonly { label: string; value: string | number; warn?: boolean }[];
   /** The records behind the figures haven't arrived. */
-  loading?: boolean;
+  loading?: Loading;
 }) {
   return (
     <dl
@@ -108,7 +109,7 @@ export function TotalsStrip({
               item.warn && !loading && "text-warning",
             )}
           >
-            {loading ? <FigureLoading /> : item.value}
+            {loading ? <FigureLoading failed={loading === "failed"} /> : item.value}
           </dd>
         </div>
       ))}

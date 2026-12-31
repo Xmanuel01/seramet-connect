@@ -95,7 +95,7 @@ function PaymentControlCentre() {
 
 function PaymentControlWorkspace() {
   const engine = useTransactionEngine();
-  const { state, loaded, mutate: mutateTransaction, syncFromBackend } = engine;
+  const { state, loading, mutate: mutateTransaction, syncFromBackend } = engine;
   const {
     activeTenantId,
     branchId,
@@ -672,35 +672,35 @@ function PaymentControlWorkspace() {
       }
     >
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Metric loading={!loaded} label="Sales today" value={salesToday} money />
+        <Metric loading={loading} label="Sales today" value={salesToday} money />
         <Metric
-          loading={!loaded}
+          loading={loading}
           label="Collected today"
           value={majorFromMinor(collectedMinor, currency)}
           money
         />
         <Metric
-          loading={!loaded}
+          loading={loading}
           label="Unpaid invoices"
           value={outstandingReceivables}
           money
           invert
         />
         <Metric
-          loading={!loaded}
+          loading={loading}
           label="Unmatched payments"
           value={unmatchedTransactions.length}
           invert
         />
         <Metric
-          loading={!loaded}
+          loading={loading}
           label="Cash difference"
           value={majorFromMinor(cashVarianceMinor, currency)}
           money
           invert
         />
         <Metric
-          loading={!loaded}
+          loading={loading}
           label="Settlements pending"
           value={settlements.filter((item) => !["POSTED", "REVERSED"].includes(item.status)).length}
           invert
@@ -934,7 +934,7 @@ function PaymentControlWorkspace() {
         )}
 
         {tab === "overpayments" && (
-          <OverpaymentsWorkspace state={state} loaded={loaded} mutate={mutateTransaction} />
+          <OverpaymentsWorkspace state={state} loading={loading} mutate={mutateTransaction} />
         )}
         {tab === "settlements" && (
           <div className="p-4">

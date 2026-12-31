@@ -1,3 +1,4 @@
+import type { Loading } from "@/lib/loading";
 import {
   HOLDS_HEADER,
   holdsHeader,
@@ -132,7 +133,7 @@ function followHub(hub: HubClient, scope: HubScope) {
 
 /**
  * The empty state a screen starts with. Its zeros are not figures, and neither are the records
- * saved from the last visit, which know nothing of today. `loaded` is false until the first answer
+ * saved from the last visit, which know nothing of today. `loading` lasts until the first answer
  * for this branch; when that fails, the saved records are the best there is and are shown.
  */
 const placeholders = new WeakSet<TransactionState>();
@@ -1377,7 +1378,7 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
 
   return {
     state,
-    loaded: firstAnswer && !placeholders.has(state),
+    loading: (!firstAnswer || (placeholders.has(state) && "failed")) as Loading,
     revision,
     completePendingPosCommand,
     pendingPosCommand,

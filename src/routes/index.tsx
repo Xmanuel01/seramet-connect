@@ -21,6 +21,7 @@ import { AppShell } from "@/components/app/AppShell";
 import {
   Btn,
   InfoTip,
+  LoadingRecords,
   Metric,
   Panel,
   PanelHead,
@@ -86,7 +87,7 @@ function Home() {
     activeTenantId,
     currency,
   } = useAppContext();
-  const { state, loaded } = useTransactionEngine();
+  const { state, loading } = useTransactionEngine();
   const operations = deriveBranchOperations(state, branch);
   const canViewDashboard = hasPermission(permissions.dashboardView);
   const report = useMemo(
@@ -177,7 +178,7 @@ function Home() {
             onChange={setPeriod}
           />
           <Btn
-            disabled={!loaded || scopedBranches.length === 0}
+            disabled={Boolean(loading) || scopedBranches.length === 0}
             onClick={() =>
               downloadCsv(`branch-performance-${period.toLowerCase()}.csv`, [
                 ["Branch", "Sales", "Orders", "Margin %", "Food cost %", "Status"],
@@ -204,14 +205,12 @@ function Home() {
     >
       <div className="seramet-dashboard-kpis grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
         {scopedKpis.map((k) => (
-          <Metric key={k.label} {...k} loading={!loaded} />
+          <Metric key={k.label} {...k} loading={loading} />
         ))}
       </div>
 
-      {!loaded ? (
-        <p role="status" className="py-12 text-center text-[13px] text-muted-foreground">
-          Loading…
-        </p>
+      {loading ? (
+        <LoadingRecords failed={loading === "failed"} />
       ) : (
         <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="grid gap-4">

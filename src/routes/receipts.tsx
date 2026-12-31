@@ -75,7 +75,7 @@ function Receipts() {
     timeZone,
   );
   const periodDate = chosenDate ?? businessToday;
-  const { state, loaded } = useTransactionEngine();
+  const { state, loading } = useTransactionEngine();
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -328,7 +328,7 @@ function Receipts() {
     <AppShell title="Receipts">
       <div className="grid gap-3">
         <TotalsStrip
-          loading={!server.rows && !loaded}
+          loading={!server.rows && loading}
           items={[
             {
               label: periodDate === businessToday ? "Receipts today" : "Receipts",
@@ -407,7 +407,7 @@ function Receipts() {
           </div>
         )}
         <RecordList
-          loading={!server.rows && !loaded}
+          loading={!server.rows && loading}
           label="Receipts"
           one="receipt"
           rows={rows}
