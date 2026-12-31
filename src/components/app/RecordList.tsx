@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Search } from "lucide-react";
-import { Btn, Panel, TD, TH } from "@/components/app/ui";
+import type { Loading } from "@/lib/loading";
+import { Btn, LoadingRecords, Panel, TD, TH } from "@/components/app/ui";
 import {
   FilterSheet,
   filterFieldClass,
@@ -38,6 +39,7 @@ export function RecordList<T extends { id: string }>({
   selected = [],
   onSelect,
   emptyText,
+  loading = false,
   notice,
   nameLabel,
   sheetHidden = false,
@@ -62,6 +64,8 @@ export function RecordList<T extends { id: string }>({
   selected?: readonly string[];
   onSelect?: (ids: string[]) => void;
   emptyText: string;
+  /** The records haven't arrived, so an empty list doesn't mean there are none. */
+  loading?: Loading;
   notice?: ReactNode;
   /** Heading of the first column when it isn't the record itself, such as the customer. */
   nameLabel?: string;
@@ -77,9 +81,14 @@ export function RecordList<T extends { id: string }>({
     <>
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <Panel className="min-w-0 overflow-hidden">
-          {rows.length === 0 && (
-            <p className="px-4 py-10 text-center text-[13px] text-muted-foreground">{emptyText}</p>
-          )}
+          {rows.length === 0 &&
+            (loading ? (
+              <LoadingRecords failed={loading === "failed"} />
+            ) : (
+              <p className="px-4 py-10 text-center text-[13px] text-muted-foreground">
+                {emptyText}
+              </p>
+            ))}
           <ul aria-label={label} className="divide-y divide-border md:hidden">
             {rows.map((row) => {
               const line = phone(row);

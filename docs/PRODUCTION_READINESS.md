@@ -160,7 +160,9 @@ checksum, and the Ngong till relinks and prints without uninstalling.
 - **Applied:** 2026-12-29 11:22 UTC with the owner's approval, through the Supabase connector (its ledger name `command_record_indexes`), after the code (`79279638`) went live at 11:21 UTC. All five are listed and valid; schema version still 51. Previous code: `b0c1f473`. Open: a sale on the new version.
 - **Acceptance:** all five are listed for `authoritative_records` in `pg_indexes`, and a sale works.
 
-## PRR-477-SCHEMA-52, 2026-12-31, deployment open
+## PRR-477-SCHEMA-52, 2026-12-31, deployed, acceptance open
+
+- **Live since 2026-12-31 16:53 EAT** ([#478](https://github.com/Xmanuel01/seramet-connect/pull/478), owner approved `7733967f`, merged as `8c260490`). Tables and permission applied before the merge; the version-52 row at 13:53:12 UTC, about 19 seconds after the new build started. The operational endpoint reports that build and schema 52 with no issues. Open: the first real count and sale. Previous code: `331ca225`, schema 51.
 
 - Migration `0052_item_counts.sql` ([#477](https://github.com/Xmanuel01/seramet-connect/issues/477)): four new empty tables, one permission (`kitchen.portions.record`) for roles holding `kitchen.operate` or `inventory.adjust`, and `CURRENT_SCHEMA_VERSION` 52. No existing table or row changes.
 - **Order:** the API answers 503 unless the database version equals the code's version (`assertCurrentSchema`). To keep that to seconds: with the owner's approval, apply everything except the final `schema_migrations` insert first (the old code ignores it), merge, and insert the version-52 row as soon as the new build is the live one. Do it at a quiet time; tills keep unsent orders while the server does not answer.

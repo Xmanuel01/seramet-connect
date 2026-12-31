@@ -43,7 +43,7 @@ export function RefundsWorkspace() {
     hasPermission,
     isAllBranches,
   } = useAppContext();
-  const { state, mutate } = useTransactionEngine();
+  const { state, loading, mutate } = useTransactionEngine();
   const configuration = getConfigurationRepository();
   const currency = configuration.getTenant(activeTenantId).defaultCurrency;
   const methodNames = new Map(
@@ -280,6 +280,7 @@ export function RefundsWorkspace() {
   return (
     <div className="grid gap-3">
       <TotalsStrip
+        loading={loading}
         items={[
           { label: "To approve", value: waiting, warn: waiting > 0 },
           { label: "To pay back", value: unpaid, warn: unpaid > 0 },
@@ -335,6 +336,7 @@ export function RefundsWorkspace() {
         </Btn>
       </div>
       <RecordList
+        loading={loading}
         label="Refunds"
         one="refund"
         rows={rows}
