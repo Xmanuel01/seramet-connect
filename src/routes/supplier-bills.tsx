@@ -1,10 +1,11 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { FilePlus2, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { buttonClass } from "@/components/app/button-class";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
 import { canAccessPath } from "@/platform/module-access-registry";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
@@ -12,6 +13,7 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { currentDateKey, formatDate, formatMoney } from "@/lib/currency";
 import { formatMinor, majorFromMinor, parseMajorAmount } from "@/payments/money";
 import { useAppContext } from "@/lib/app-context";
+import { matchesSearch } from "@/lib/matches-search";
 import { reportError } from "@/lib/user-facing-error";
 
 export const Route = createFileRoute("/supplier-bills")({
@@ -20,6 +22,21 @@ export const Route = createFileRoute("/supplier-bills")({
   }),
   component: SupplierBills,
 });
+
+const billViews = [
+  { key: "all", label: "All" },
+  { key: "overdue", label: "Overdue" },
+  { key: "check", label: "To check" },
+  { key: "paid", label: "Paid" },
+] as const;
+type BillView = (typeof billViews)[number]["key"];
+
+const matchWords = (status: string | null | undefined) =>
+  !status || status === "PENDING"
+    ? "Not checked yet"
+    : status === "MATCHED"
+      ? "Matches the delivery"
+      : "Doesn't match the delivery";
 
 function SupplierBills() {
   const { branchId, branchLabel, currency, moduleAccess } = useAppContext();
@@ -34,6 +51,9 @@ function SupplierBills() {
   const receipts = data?.procurement.receipts ?? [];
 
   const [entryOpen, setEntryOpen] = useState(false);
+  const [openId, setOpenId] = useState("");
+  const [search, setSearch] = useState("");
+  const [view, setView] = useState<BillView>("all");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -47,8 +67,6 @@ function SupplierBills() {
   const exceptions = invoices.filter(
     (row) => row.match_status && row.match_status !== "MATCHED",
   ).length;
-  const matched = invoices.filter((row) => row.match_status === "MATCHED").length;
-  const matchedPercent = invoices.length ? Math.round((matched / invoices.length) * 100) : 0;
 
   const invoicedReceiptIds = useMemo(
     () => new Set(invoices.map((row) => row.goods_receipt_id).filter(Boolean)),
@@ -80,6 +98,27 @@ function SupplierBills() {
     }
   };
 
+  const visible = invoices.filter(
+    (row) =>
+      (view === "all" ||
+        (view === "overdue" && isOverdue(row.due_date, row.status, today)) ||
+        (view === "check" && Boolean(row.match_status) && row.match_status !== "MATCHED") ||
+        (view === "paid" && row.status === "PAID")) &&
+      matchesSearch(search, [
+        row.invoice_number,
+        row.supplier_name,
+        row.purchase_order_number,
+        row.receipt_number,
+      ]),
+  );
+  const message = !authoritative
+    ? typeof navigator !== "undefined" && !navigator.onLine
+      ? "Supplier bills can be entered once this device is back online."
+      : persistenceMode === "unknown"
+        ? "Loading…"
+        : "Supplier bills can't be entered on this device. Use Seramet online at your restaurant's address."
+    : notice || control.error;
+
   return (
     <AppShell
       title="Supplier bills"
@@ -104,110 +143,147 @@ function SupplierBills() {
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Recent bills" value={invoices.length} />
-        <Metric
-          label={visibleCurrencies.length > 1 ? "Overdue bills" : "Overdue value"}
-          value={
-            visibleCurrencies.length > 1
-              ? overdueBills.length
-              : formatMinor(overdueMinor, visibleCurrency)
-          }
-          invert={overdueBills.length > 0}
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "Bills", value: invoices.length },
+            {
+              label: "Overdue",
+              value:
+                visibleCurrencies.length > 1
+                  ? overdueBills.length
+                  : formatMinor(overdueMinor, visibleCurrency),
+              warn: overdueBills.length > 0,
+            },
+            { label: "Don't match the delivery", value: exceptions, warn: exceptions > 0 },
+          ]}
         />
-        <Metric label="Match exceptions" value={exceptions} invert={exceptions > 0} />
-        <Metric label="Matched bills" value={matchedPercent} suffix="%" />
-      </div>
-
-      {(!authoritative || notice || control.error) && (
-        <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
-          {!authoritative
-            ? typeof navigator !== "undefined" && !navigator.onLine
-              ? "Supplier bills can be entered once this device is back online."
-              : persistenceMode === "unknown"
-                ? "Loading…"
-                : "Supplier bills can't be entered on this device. Use Seramet online at your restaurant's address."
-            : notice || control.error}
-        </div>
-      )}
-
-      {authoritative && availableReceipts.length === 0 && receipts.length > 0 && (
-        <div className="mt-3 rounded-md border border-border bg-secondary/30 px-3 py-2 text-[12px] text-muted-foreground">
-          Every received delivery already has a bill. Refresh to check for new deliveries.
-        </div>
-      )}
-
-      <Panel className="mt-4">
-        <PanelHead title="Bills" />
-        {!invoices.length ? (
-          <div className="p-8 text-center text-[13px] text-muted-foreground">
-            No supplier bills yet. Receive the delivery first, then enter its bill here.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <ResponsiveTable className="w-full min-w-[1120px]">
-              <thead>
-                <tr>
-                  <TH>Supplier</TH>
-                  <TH>Invoice</TH>
-                  <TH>Purchase order</TH>
-                  <TH>Goods receipt</TH>
-                  <TH>Invoice date</TH>
-                  <TH>Due</TH>
-                  <TH className="text-right">Subtotal</TH>
-                  <TH className="text-right">Tax</TH>
-                  <TH className="text-right">Total</TH>
-                  <TH className="text-right">Variance</TH>
-                  <TH>Match</TH>
-                  <TH>Status</TH>
-                </tr>
-              </thead>
-              <tbody>
-                {invoices.map((row) => (
-                  <tr key={row.id} className="hover:bg-secondary/40">
-                    <TD className="font-semibold">{row.supplier_name}</TD>
-                    <TD className="num">{row.invoice_number}</TD>
-                    <TD className="num text-muted-foreground">
-                      {row.purchase_order_number ?? "—"}
-                    </TD>
-                    <TD className="num text-muted-foreground">{row.receipt_number ?? "—"}</TD>
-                    <TD className="text-muted-foreground">{formatDate(row.invoice_date)}</TD>
-                    <TD
-                      className={
-                        isOverdue(row.due_date, row.status, today)
-                          ? "text-destructive"
-                          : "text-muted-foreground"
-                      }
-                    >
-                      {row.due_date ? formatDate(row.due_date) : "Not set"}
-                    </TD>
-                    <TD className="num text-right">
-                      {formatMinor(Number(row.subtotal_minor), row.currency)}
-                    </TD>
-                    <TD className="num text-right">
-                      {formatMinor(Number(row.tax_minor), row.currency)}
-                    </TD>
-                    <TD className="num text-right font-semibold">
-                      {formatMinor(Number(row.total_minor), row.currency)}
-                    </TD>
-                    <TD className="num text-right">
-                      {row.variance_minor === null
-                        ? "—"
-                        : formatMinor(Number(row.variance_minor), row.currency)}
-                    </TD>
-                    <TD>
-                      <Status>{displayStatus(row.match_status ?? "Pending")}</Status>
-                    </TD>
-                    <TD>
-                      <Status>{displayStatus(row.status)}</Status>
-                    </TD>
-                  </tr>
-                ))}
-              </tbody>
-            </ResponsiveTable>
-          </div>
+        {message && (
+          <p
+            role="status"
+            className="rounded-md border border-border bg-card px-3 py-2 text-[13px]"
+          >
+            {message}
+          </p>
         )}
-      </Panel>
+        {authoritative && availableReceipts.length === 0 && receipts.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            Every received delivery already has a bill.
+          </p>
+        )}
+        <RecordSearch
+          label="supplier bills"
+          placeholder="Bill, supplier or order"
+          value={search}
+          onChange={setSearch}
+        />
+        <ViewChips
+          label="Which bills"
+          views={billViews}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            setOpenId("");
+          }}
+        />
+        <RecordList
+          label="Supplier bills"
+          one="bill"
+          rows={visible}
+          name={(row) => row.invoice_number}
+          openId={openId}
+          onOpen={setOpenId}
+          columns={[
+            { label: "Supplier", cell: (row) => row.supplier_name, className: "font-medium" },
+            {
+              label: "Due",
+              cell: (row) => (
+                <span
+                  className={
+                    isOverdue(row.due_date, row.status, today)
+                      ? "text-destructive"
+                      : "text-muted-foreground"
+                  }
+                >
+                  {row.due_date ? formatDate(row.due_date) : "Not set"}
+                </span>
+              ),
+            },
+            {
+              label: "Status",
+              cell: (row) => (
+                <>
+                  <Status>{displayStatus(row.status)}</Status>
+                  <div className="mt-1 text-[12px] text-muted-foreground">
+                    {matchWords(row.match_status)}
+                  </div>
+                </>
+              ),
+            },
+            {
+              label: "Total",
+              cell: (row) => formatMinor(Number(row.total_minor), row.currency),
+              right: true,
+            },
+          ]}
+          phone={(row) => ({
+            title: row.supplier_name,
+            sub: `${row.invoice_number} · ${
+              row.due_date
+                ? `${isOverdue(row.due_date, row.status, today) ? "Overdue since" : "Due"} ${formatDate(row.due_date)}`
+                : "No due date"
+            }`,
+            amount: formatMinor(Number(row.total_minor), row.currency),
+            status: <Status>{displayStatus(row.status)}</Status>,
+          })}
+          heading={(row) => ({
+            title: row.supplier_name,
+            description: `${row.invoice_number} · ${formatDate(row.invoice_date)}`,
+          })}
+          details={(row) => (
+            <div className="space-y-3 text-[13px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <Status>{displayStatus(row.status)}</Status>
+                <span className="text-muted-foreground">{matchWords(row.match_status)}</span>
+              </div>
+              <div className="border-y border-border py-2">
+                {[
+                  ["Before tax", formatMinor(Number(row.subtotal_minor), row.currency)],
+                  ["Tax", formatMinor(Number(row.tax_minor), row.currency)],
+                ].map(([label, value]) => (
+                  <div key={label} className="flex justify-between gap-3 py-1">
+                    <span>{label}</span>
+                    <span className="num">{value}</span>
+                  </div>
+                ))}
+                <div className="mt-1 flex justify-between gap-3 border-t border-border pt-2 font-bold">
+                  <span>Total</span>
+                  <span className="num">{formatMinor(Number(row.total_minor), row.currency)}</span>
+                </div>
+              </div>
+              <RecordFacts
+                facts={[
+                  [
+                    "Difference",
+                    row.variance_minor
+                      ? formatMinor(Number(row.variance_minor), row.currency)
+                      : undefined,
+                  ],
+                  ["Due", row.due_date ? formatDate(row.due_date) : "Not set"],
+                  ["Purchase order", row.purchase_order_number ?? undefined],
+                  ["Delivery", row.receipt_number ?? undefined],
+                ]}
+              />
+            </div>
+          )}
+          actions={() => null}
+          emptyText={
+            invoices.length
+              ? "No bills match this view."
+              : "No supplier bills yet. Receive the delivery first, then enter its bill here."
+          }
+        />
+      </div>
 
       <EnterSupplierBillDialog
         open={entryOpen}

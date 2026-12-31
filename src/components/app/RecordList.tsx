@@ -39,6 +39,7 @@ export function RecordList<T extends { id: string }>({
   onSelect,
   emptyText,
   notice,
+  nameLabel,
   sheetHidden = false,
 }: {
   /** What the list holds, such as "Orders". */
@@ -62,6 +63,8 @@ export function RecordList<T extends { id: string }>({
   onSelect?: (ids: string[]) => void;
   emptyText: string;
   notice?: ReactNode;
+  /** Heading of the first column when it isn't the record itself, such as the customer. */
+  nameLabel?: string;
   /** While a dialog opened from the sheet is showing. */
   sheetHidden?: boolean;
 }) {
@@ -122,8 +125,8 @@ export function RecordList<T extends { id: string }>({
                           }
                         />
                       </TH>
-                    )}{" "}
-                    <TH>{one[0]!.toUpperCase() + one.slice(1)}</TH>
+                    )}
+                    <TH>{nameLabel ?? one[0]!.toUpperCase() + one.slice(1)}</TH>
                     {columns.map((column) => (
                       <TH key={column.label} className={column.right ? "text-right" : undefined}>
                         {column.label}
@@ -156,7 +159,7 @@ export function RecordList<T extends { id: string }>({
                             className="h-4 w-4 accent-primary"
                           />
                         </TD>
-                      )}{" "}
+                      )}
                       <TD className="num whitespace-nowrap font-semibold">
                         {/* The row's button for the keyboard; a click anywhere does the same. */}
                         <button
@@ -207,7 +210,7 @@ export function RecordList<T extends { id: string }>({
                 </div>
               ) : (
                 <p className="py-6 text-center text-[13px] text-muted-foreground">
-                  Choose {/^[aeiou]/.test(one) ? "an" : "a"} {one} to see its items and actions.
+                  Choose {/^[aeiou]/.test(one) ? "an" : "a"} {one} to see its details.
                 </p>
               )}
             </Panel>
@@ -248,11 +251,11 @@ export function RecordLines({
   lines: readonly {
     id: string;
     name: string;
-    quantity: number;
-    amount: string;
+    quantity: number | string;
+    amount?: string;
     note?: string | undefined;
   }[];
-  total: string;
+  total?: string;
   /** Under the total, such as what is still owed. */
   extra?: readonly { label: string; value: string }[];
 }) {
@@ -270,10 +273,12 @@ export function RecordLines({
         </div>
       ))}
       {lines.length === 0 && <p>No items recorded.</p>}
-      <div className="mt-1 flex justify-between gap-3 border-t border-border pt-2 font-bold">
-        <span>Total</span>
-        <span className="num">{total}</span>
-      </div>
+      {total !== undefined && (
+        <div className="mt-1 flex justify-between gap-3 border-t border-border pt-2 font-bold">
+          <span>Total</span>
+          <span className="num">{total}</span>
+        </div>
+      )}
       {extra.map((row) => (
         <div key={row.label} className="flex justify-between gap-3 pt-1">
           <span>{row.label}</span>
@@ -301,6 +306,33 @@ export function RecordFacts({
           </div>
         ))}
     </dl>
+  );
+}
+
+/** Finds a record by any of the words people know it by. */
+export function RecordSearch({
+  label,
+  placeholder,
+  value,
+  onChange,
+}: {
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring md:h-9">
+      <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+      <input
+        type="search"
+        aria-label={`Search ${label}`}
+        className="w-full min-w-0 bg-transparent text-[13px] outline-none"
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
   );
 }
 
@@ -333,17 +365,7 @@ export function RecordDayFilter({
   return (
     <div className="grid gap-2">
       <div className="flex min-w-0 items-center gap-2">
-        <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring md:h-9">
-          <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-          <input
-            type="search"
-            aria-label={`Search ${label}`}
-            className="w-full min-w-0 bg-transparent text-[13px] outline-none"
-            placeholder={placeholder}
-            value={search}
-            onChange={(event) => onSearch(event.target.value)}
-          />
-        </label>
+        <RecordSearch label={label} placeholder={placeholder} value={search} onChange={onSearch} />
         <FilterSheet active={changed ? 1 : 0} doneLabel={`Show ${label}`} extra={extra}>
           <label className={cn(filterLabelClass, "col-span-2")}>
             Date

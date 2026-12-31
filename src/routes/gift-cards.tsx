@@ -1,8 +1,9 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
 import {
   CrmEmpty,
   CrmError,
@@ -15,6 +16,7 @@ import { useCrmApi, useCrmQuery } from "@/crm/use-crm";
 import { formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
+import { matchesSearch } from "@/lib/matches-search";
 import {
   Dialog,
   DialogContent,
@@ -89,6 +91,10 @@ function GiftCards() {
   }, [accounts, form.liabilityAccountId]);
 
   const rows = cards.data?.giftCards ?? [];
+  const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState("");
+  const statusOf = (card: GiftCardRow) => <Status>{readableStatus(card.status)}</Status>;
+  const left = (card: GiftCardRow) => formatMoney(minorToMajor(card.balance_minor));
   const liabilityMinor = rows.reduce((sum, card) => sum + Number(card.balance_minor ?? 0), 0);
   const issue = async () => {
     const amount = Number(form.amount);
@@ -168,71 +174,82 @@ function GiftCards() {
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Metric label="Cards issued" value={rows.length} />
-            <Metric label="Active" value={rows.filter((row) => row.status === "ACTIVE").length} />
-            <Metric label="Outstanding liability" value={minorToMajor(liabilityMinor)} money />
-            <Metric
-              label="Redeemed/closed"
-              value={
-                rows.filter((row) => ["REDEEMED", "EXPIRED", "CANCELLED"].includes(row.status))
-                  .length
-              }
+          <div className="grid gap-3">
+            <TotalsStrip
+              items={[
+                { label: "In use", value: rows.filter((row) => row.status === "ACTIVE").length },
+                {
+                  label: "Used up or closed",
+                  value: rows.filter((row) =>
+                    ["REDEEMED", "EXPIRED", "CANCELLED"].includes(row.status),
+                  ).length,
+                },
+                { label: "Still to be spent", value: formatMoney(minorToMajor(liabilityMinor)) },
+              ]}
             />
-          </div>
-          <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-            <Panel>
-              <PanelHead title="Gift-card register" />
-              {!rows.length ? (
-                <CrmEmpty
-                  title="No gift cards"
-                  body="Choose the accounts, then issue a gift card."
-                />
-              ) : (
-                <div className="overflow-x-auto">
-                  <ResponsiveTable className="w-full">
-                    <thead>
-                      <tr>
-                        <TH>Card</TH>
-                        <TH>Issued</TH>
-                        <TH className="text-right">Original</TH>
-                        <TH className="text-right">Balance</TH>
-                        <TH>Expiry</TH>
-                        <TH>Status</TH>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((card) => (
-                        <tr key={card.id}>
-                          <TD className="num font-semibold">Ending {card.token_last_four}</TD>
-                          <TD>{shortDate(card.issued_at)}</TD>
-                          <TD className="num text-right">
-                            {formatMoney(minorToMajor(card.original_value_minor))}
-                          </TD>
-                          <TD className="num text-right font-semibold">
-                            {formatMoney(minorToMajor(card.balance_minor))}
-                          </TD>
-                          <TD>{shortDate(card.expires_at)}</TD>
-                          <TD>
-                            <Status>{readableStatus(card.status)}</Status>
-                          </TD>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </ResponsiveTable>
+            <RecordSearch
+              label="gift cards"
+              placeholder="Last four characters"
+              value={search}
+              onChange={setSearch}
+            />
+            <RecordList
+              label="Gift cards"
+              one="card"
+              rows={rows.filter((row) => matchesSearch(search, [row.token_last_four]))}
+              name={(card) => `Ending ${card.token_last_four}`}
+              openId={openId}
+              onOpen={setOpenId}
+              columns={[
+                {
+                  label: "Sold",
+                  cell: (card) => shortDate(card.issued_at),
+                  className: "text-muted-foreground",
+                },
+                {
+                  label: "Ends",
+                  cell: (card) => shortDate(card.expires_at),
+                  className: "text-muted-foreground",
+                },
+                { label: "Status", cell: statusOf },
+                { label: "Left", cell: left, right: true },
+              ]}
+              phone={(card) => ({
+                title: `Ending ${card.token_last_four}`,
+                sub: `Sold ${shortDate(card.issued_at)}`,
+                amount: left(card),
+                status: statusOf(card),
+              })}
+              heading={(card) => ({
+                title: left(card),
+                description: `Card ending ${card.token_last_four}`,
+              })}
+              details={(card) => (
+                <div className="space-y-3 text-[13px]">
+                  {statusOf(card)}
+                  <RecordFacts
+                    facts={[
+                      ["Sold for", formatMoney(minorToMajor(card.original_value_minor))],
+                      ["Left on the card", left(card)],
+                      ["Sold", shortDate(card.issued_at)],
+                      ["Ends", shortDate(card.expires_at)],
+                    ]}
+                  />
                 </div>
               )}
-            </Panel>
+              actions={() => null}
+              emptyText={rows.length ? "No cards match this search." : "No gift cards yet."}
+            />
             <Panel>
-              <PanelHead title="Balance enquiry" />
-              <div className="space-y-3 p-4">
+              <PanelHead title="Check a card's balance" />
+              <div className="grid gap-3 p-4 sm:max-w-md">
                 <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
-                  Gift-card token
+                  Card code
                   <input
                     value={balanceToken}
                     onChange={(event) => setBalanceToken(event.target.value.trim().slice(0, 200))}
                     className="h-10 rounded-md border border-border bg-card px-3 font-mono text-[12px] text-foreground outline-none focus:border-primary"
-                    placeholder="Enter or scan token"
+                    placeholder="Type or scan the code"
                   />
                 </label>
                 <Btn
@@ -245,7 +262,7 @@ function GiftCards() {
                 {balanceResult && (
                   <div className="rounded-md bg-secondary/50 p-4 text-center">
                     <div className="text-[11px] font-bold uppercase text-muted-foreground">
-                      Available balance
+                      Left on the card
                     </div>
                     <div className="num mt-1 text-[24px] font-bold">
                       {formatMoney(minorToMajor(balanceResult.balanceMinor))}
@@ -313,7 +330,7 @@ function GiftCards() {
               <div className="flex justify-end gap-2 border-t border-border pt-3">
                 <Btn onClick={() => setIssueOpen(false)}>Cancel</Btn>
                 <Btn variant="primary" disabled={busy} onClick={() => void issue()}>
-                  {busy ? "Issuing..." : "Issue stored value"}
+                  {busy ? "Issuing..." : "Issue gift card"}
                 </Btn>
               </div>
             </div>
