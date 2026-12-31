@@ -301,7 +301,7 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
     ),
     supportedScopes: branchScopes,
     policyCode: "MODULE_ACCESS.KITCHEN",
-    routes: ["/kitchen", "/bar", "/kitchen-analytics"],
+    routes: ["/kitchen", "/bar", "/portions", "/kitchen-analytics"],
   },
   {
     key: "production",
@@ -370,6 +370,7 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
       "/stock-detail",
       "/stock-count",
       "/stock-losses",
+      "/goods",
       "/adjustments",
       "/wastage",
       "/breakages",

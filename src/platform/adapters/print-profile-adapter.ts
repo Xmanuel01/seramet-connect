@@ -1,3 +1,4 @@
+import { dispatchGetsWholeOrder } from "@/printing/dispatch-ticket";
 import {
   readReceiptContact,
   readReceiptPayment,
@@ -142,6 +143,7 @@ export function getConfiguredBranchHardwareProfile(
     ),
     posTerminals,
     kitchenMode,
+    dispatchWholeOrder: dispatchGetsWholeOrder(metadata),
     capabilities,
     printers,
     stationRoutes: buildStationRoutes(resolved.tenantId, branch.id),
@@ -227,6 +229,7 @@ function buildEnrolledProfile(tenantId: string, branchId: string): BranchHardwar
       locale: tenant.locale,
     },
     kitchenMode: readKitchenMode(branch.metadata["kitchenMode"]),
+    dispatchWholeOrder: dispatchGetsWholeOrder(branch.metadata),
     capabilities: readCapabilities(branch.metadata["capabilities"] ?? {}),
     posTerminals: devices.filter((device) => device.enabled && device.deviceType === "POS_TERMINAL")
       .length,

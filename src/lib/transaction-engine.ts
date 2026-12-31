@@ -1,3 +1,4 @@
+import { wholeOrderDispatchStation } from "@/printing/dispatch-ticket";
 import { riderOnDuty } from "@/delivery/rider-duty";
 import { isDispatchedProductionLine } from "@/kitchen/kds-model";
 import { pendingGuestReview } from "@/guest/pending-review";
@@ -2111,6 +2112,20 @@ export const TransactionEngine = {
       if (!line.productionStation || line.productionStation === "NONE") continue;
       groups.set(line.productionStation, [...(groups.get(line.productionStation) ?? []), line]);
     }
+    const dispatch = (() => {
+      try {
+        return wholeOrderDispatchStation(configurationRepository, tenantId, branchId);
+      } catch {
+        // No branch configuration to read: only the stations' own tickets.
+        return undefined;
+      }
+    })();
+    // Each station still gets only its own items; dispatch gets all of them on one ticket.
+    if (dispatch && lines.length)
+      groups.set(
+        dispatch,
+        lines.map((line) => ({ ...line, productionStation: dispatch })),
+      );
     state.kitchenPrintObligations ??= [];
     // The branch's bypass at the moment of sending decides; a later change
     // never turns these tickets back into print work.

@@ -9,6 +9,7 @@ export const permissions = {
   ordersCancel: "orders.cancel",
   ordersServe: "orders.serve",
   kitchenOperate: "kitchen.operate",
+  kitchenPortionsRecord: "kitchen.portions.record",
   inventoryView: "inventory.view",
   inventoryCount: "inventory.count",
   inventoryCountApprove: "inventory.count.approve",

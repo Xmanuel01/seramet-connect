@@ -202,6 +202,11 @@ export type TransactionMutationCommit = {
   replayContext?: import("@/hybrid/replay-context").ReplayContext;
   /** Trusted in-process asynchronous check of the transition, before anything is written. */
   verifyTransition?: (current: TransactionState, next: TransactionState) => Promise<void>;
+  /**
+   * Refuse items whose count has reached zero (`src/item-counts`). Set for live commands only:
+   * a sale made offline or on a delivery app has already happened and is recorded.
+   */
+  refuseSoldOut?: boolean;
   /** Trusted in-process: the installation writing under its branch authority epoch. */
   hybridWriter?: {
     deviceId: string;

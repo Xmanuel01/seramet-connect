@@ -24,7 +24,7 @@ function fields(detail: unknown) {
 export function changesTransactions(detail: unknown, knownRevision: number) {
   const event = fields(detail);
   if (!event) return true;
-  if (event.topic === "workers") return false;
+  if (event.topic === "workers" || event.topic === "item-counts") return false;
   if (event.topic === "transactions") {
     const revision = event.payload["revision"];
     return !(typeof revision === "number" && revision <= knownRevision);
@@ -36,6 +36,13 @@ export function changesTransactions(detail: unknown, knownRevision: number) {
 export function changesRecords(detail: unknown) {
   const event = fields(detail);
   if (!event) return true;
+  if (event.topic === "item-counts") return false;
   if (event.topic === "workers") return MONEY_JOBS.test(event.eventType);
   return true;
+}
+
+/** Portions and goods change when someone enters a number and with every sale. */
+export function changesItemCounts(detail: unknown) {
+  const event = fields(detail);
+  return !event || event.topic === "item-counts" || event.topic === "transactions";
 }

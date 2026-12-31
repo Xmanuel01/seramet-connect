@@ -74,6 +74,8 @@ import {
   visiblePosMenuItems,
 } from "@/lib/pos-menu-view";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
+import { useItemCounts } from "@/item-counts/use-item-counts";
+import { afterOrder, isRunningLow, sellableOf } from "@/item-counts/types";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import {
@@ -100,6 +102,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+
+/** Stock worked out from recipes keeps its own small limit; counted items have their setting. */
+const lowRecipePortions = (portions: number | undefined) =>
+  portions !== undefined && portions <= 5 ? portions : undefined;
 
 export const Route = createFileRoute("/pos")({
   head: () => ({
@@ -702,6 +708,8 @@ function POS() {
   const canPrintBill =
     activeOrder !== null &&
     ["SENT_TO_KITCHEN", "IN_PROGRESS", "READY", "SERVED"].includes(activeOrder.status);
+  const itemCounts = useItemCounts();
+  const stopAtZero = itemCounts.settings.stopAtZero;
   const branchMenu = useMemo(
     () =>
       operationalMenu.items
@@ -712,16 +720,26 @@ function POS() {
             branchId,
             product.id,
           );
+          const left = sellableOf(itemCounts.counts, product.id);
+          const low = isRunningLow(itemCounts.counts, product.id);
           return {
             ...product,
             ...posMenuPrice(product, selectedChannel, branch, tenant.defaultCurrency),
-            out: product.out === true || !availability.available,
-            availabilityPortions: availability.portions,
+            out: product.out === true || !availability.available || (stopAtZero && left === 0),
+            // Shown on the dish once it is low; its own counted number comes before recipe stock.
+            left:
+              left === undefined
+                ? lowRecipePortions(availability.portions)
+                : low
+                  ? left
+                  : undefined,
           };
         }),
     [
       branch,
       branchId,
+      itemCounts.counts,
+      stopAtZero,
       selectedChannel,
       operationalMenu.items,
       tenant.defaultCurrency,
@@ -921,6 +939,20 @@ function POS() {
       }, {}) ?? {},
     [activeOrder],
   );
+
+  // What each count still has once this order is sent. Dishes from one pot share its number.
+  const countsAfterOrder = useMemo(
+    () =>
+      afterOrder(
+        itemCounts.counts,
+        Object.fromEntries(
+          Object.entries(lines).map(([id, qty]) => [id, qty - (sentQuantities[id] ?? 0)]),
+        ),
+      ),
+    [itemCounts.counts, lines, sentQuantities],
+  );
+  const mayAdd = (product: { id: string; out?: boolean }) =>
+    !product.out && !(stopAtZero && sellableOf(countsAfterOrder, product.id) === 0);
 
   const visible = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLocaleLowerCase();
@@ -2284,7 +2316,7 @@ function POS() {
                           searchQuery.trim().toLocaleLowerCase(),
                       ),
                     );
-                    if (!exact || exact.out) return;
+                    if (!exact || !mayAdd(exact)) return;
                     event.preventDefault();
                     bump(exact.id, 1);
                     setSearchQuery("");
@@ -2573,10 +2605,10 @@ function POS() {
                       aria-disabled={p.out}
                       aria-label={`Add ${p.name} to order`}
                       onClick={() => {
-                        if (!p.out) bump(p.id, 1);
+                        if (mayAdd(p)) bump(p.id, 1);
                       }}
                       onKeyDown={(event) => {
-                        if (p.out || (event.key !== "Enter" && event.key !== " ")) return;
+                        if (!mayAdd(p) || (event.key !== "Enter" && event.key !== " ")) return;
                         event.preventDefault();
                         bump(p.id, 1);
                       }}
@@ -2626,11 +2658,13 @@ function POS() {
                             {formatMoney(p.price)}
                           </span>
                           <span className="shrink-0 text-[10px] text-muted-foreground">
-                            {p.out
-                              ? "86'd"
-                              : p.availabilityPortions !== undefined && p.availabilityPortions <= 5
-                                ? `${p.availabilityPortions} left`
-                                : `${p.prep} min`}
+                            {p.out ? (
+                              <b className="text-danger">Sold out</b>
+                            ) : p.left !== undefined ? (
+                              <b className="text-warning">{p.left} left</b>
+                            ) : (
+                              `${p.prep} min`
+                            )}
                           </span>
                         </div>
                         <div className="mt-2 flex items-center justify-between gap-2">
@@ -2640,7 +2674,7 @@ function POS() {
                           <div className="flex shrink-0 items-center gap-1.5">
                             <button
                               type="button"
-                              disabled={p.out || qty <= (sentQuantities[p.id] ?? 0)}
+                              disabled={qty <= (sentQuantities[p.id] ?? 0)}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 bump(p.id, -1);
@@ -2653,7 +2687,7 @@ function POS() {
                             <span className="num w-4 text-center text-[12px] font-bold">{qty}</span>
                             <button
                               type="button"
-                              disabled={p.out}
+                              disabled={!mayAdd(p)}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 bump(p.id, 1);
@@ -2799,7 +2833,9 @@ function POS() {
                       <span className="num w-5 text-center text-[13px] font-bold">{l.qty}</span>
                       <button
                         onClick={() => bump(l.p.id, 1)}
-                        className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground"
+                        disabled={!mayAdd(l.p)}
+                        aria-label={`Add another ${l.p.name}`}
+                        className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>

@@ -7,6 +7,7 @@ import { AppShell } from "@/components/app/AppShell";
 import { PrinterAdministration } from "@/components/app/PrinterAdministration";
 import { ReceiptLogoPanel } from "@/components/app/ReceiptLogoPanel";
 import type { ReceiptLogoPreview } from "../../printing-core/receipt-logo.mjs";
+import { CategoryStations } from "@/components/app/CategoryStations";
 import { KitchenModeChooser } from "@/components/app/KitchenModeChooser";
 import { ReceiptPaymentDetails } from "@/components/app/ReceiptPaymentDetails";
 import { PageTabs } from "@/components/app/page-parts";
@@ -466,9 +467,13 @@ function SerametPrinters() {
     </Panel>
   );
   const kitchenMode = (
-    <Panel className="mb-4 p-4">
+    <Panel className="mb-4 grid gap-6 p-4">
       <KitchenModeChooser
-        key={`${activeTenantId}:${selectedBranchId}`}
+        key={`mode:${activeTenantId}:${selectedBranchId}`}
+        selectedBranchId={selectedBranchId}
+      />
+      <CategoryStations
+        key={`categories:${activeTenantId}:${selectedBranchId}`}
         selectedBranchId={selectedBranchId}
       />
     </Panel>
