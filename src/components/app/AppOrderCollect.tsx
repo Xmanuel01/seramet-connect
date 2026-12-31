@@ -131,7 +131,7 @@ export function AppOrderCollect({
       const kept = result?.state?.paymentOperations?.overpayments?.[0];
       onDone(
         extra > 0 && kept
-          ? `${formatMoney(value)} received for ${invoiceName}. ${formatMoney(extra)} ${kept.heldAs === "CUSTOMER_CREDIT" ? "is credit for" : "is still owed to"} ${overpaymentName(kept)}. See Payments, Overpayments.`
+          ? `${formatMoney(value)} received for ${invoiceName}. ${formatMoney(extra)} ${kept.heldAs === "CUSTOMER_CREDIT" ? "is credit for" : "is still owed to"} ${overpaymentName(kept)}${kept.customerName && kept.appOrder ? ` (${kept.appOrder.app} ${kept.appOrder.orderNumber})` : ""}. See Payments, Overpayments.`
           : `${formatMoney(value)} received for ${invoiceName}.`,
       );
     } catch (cause) {
@@ -185,7 +185,10 @@ export function AppOrderCollect({
                   <button
                     key={candidate.id}
                     type="button"
-                    onClick={() => setMethodId(candidate.id)}
+                    onClick={() => {
+                      setMethodId(candidate.id);
+                      if (!uncertain) setError("");
+                    }}
                     className={`rounded-md border px-3 py-2 font-semibold ${methodId === candidate.id ? "border-primary bg-accent text-accent-foreground" : "border-border hover:bg-secondary"}`}
                   >
                     {candidate.displayName}
@@ -203,7 +206,10 @@ export function AppOrderCollect({
               <input
                 inputMode="decimal"
                 value={amount}
-                onChange={(event) => setAmount(event.target.value)}
+                onChange={(event) => {
+                  setAmount(event.target.value);
+                  if (!uncertain) setError("");
+                }}
                 className="h-10 rounded-md border border-border bg-card px-3 font-normal"
               />
             </label>

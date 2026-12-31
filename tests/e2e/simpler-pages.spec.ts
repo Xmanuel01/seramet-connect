@@ -1019,14 +1019,20 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
   await collect.getByRole("button", { name: "Record payment", exact: true }).click();
   await expect(collect.getByRole("alert")).toContainText(/Give .*80.* change/);
   await collect.getByRole("button", { name: "M-Pesa", exact: true }).click();
+  await expect(collect.getByRole("alert")).toBeHidden();
   await expect(collect.getByRole("status")).toContainText(/80.* more than Test Eats asked for/);
   await collect.getByLabel("Transaction reference", { exact: true }).fill("QX7");
   await shot("app-collect");
   await collect.getByRole("button", { name: "Record payment", exact: true }).click();
   await expect(collect).toBeHidden();
   await expect(
-    page.getByText(new RegExp(`80.* is credit for ${appCustomer}`)).first(),
+    page
+      .getByText(new RegExp(`80.* is credit for ${appCustomer} .Test Eats ${appNumber}.`))
+      .first(),
   ).toBeVisible();
+  await expect(
+    page.locator("dl > div").filter({ has: page.getByText("Still to collect", { exact: true }) }),
+  ).toContainText(/\D0$/);
   await shot("app-done");
   await page.goto("/payment-control?tab=overpayments");
   await page.getByRole("button", { name: "Customer credit", exact: true }).click();
