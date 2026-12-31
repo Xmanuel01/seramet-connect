@@ -543,7 +543,8 @@ function Orders() {
           <DialogHeader>
             <DialogTitle>Cancel {selectedOrder?.id ?? "order"}</DialogTitle>
             <DialogDescription>
-              Items already sent to the kitchen stay on record, with a cancellation notice.
+              The kitchen is told to stop, and an unpaid bill is closed. If money was taken, refund
+              it first.
             </DialogDescription>
           </DialogHeader>
           <label className="text-[13px] font-semibold" htmlFor="order-cancel-reason">

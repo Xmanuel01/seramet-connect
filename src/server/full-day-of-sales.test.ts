@@ -693,6 +693,72 @@ describe("voids, split bills, merged bills and late-night sales", () => {
     });
   });
 
+  it("cancelling a billed order closes its bill, and is refused once money was taken", async () => {
+    await openDrawer();
+    const cancel = (orderId: string) =>
+      run(supervisor, "cancelOrder", { orderId, input: { reason: "Guest walked out" } });
+    const statusOf = (state: TransactionState, id: string) =>
+      state.bills.find((row) => row.id === id)!.status;
+
+    // One order, one unpaid bill: the bill can no longer be paid.
+    const single = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    await cook(single.id);
+    const singleBill = await bill(single.id);
+    let state = await cancel(single.id);
+    expect(state.orders.find((row) => row.id === single.id)!.status).toBe("CANCELLED");
+    expect(statusOf(state, singleBill.id)).toBe("VOID");
+    await expect(settle(singleBill.id, "cash", singleBill.total)).rejects.toThrow();
+
+    // Two orders on one bill: the other table keeps a bill for its own food.
+    const a = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    const b = await placeOrder("DINE_IN", [line("Chips Masala", 350, 2)]);
+    await cook(a.id);
+    await cook(b.id);
+    const [billA, billB] = [await bill(a.id), await bill(b.id)];
+    state = await run(cashier, "mergeBills", {
+      billIds: [billA.id, billB.id],
+      reason: "One bill",
+    });
+    const merged = state.bills.find((row) => row.sourceBillIds?.includes(billA.id))!;
+    state = await cancel(a.id);
+    expect(statusOf(state, merged.id)).toBe("VOID");
+    const left = state.bills.find((row) => row.replacesBillId === merged.id)!;
+    expect(left).toMatchObject({ status: "OPEN", total: 700 });
+    await settle(left.id, "cash", left.total);
+
+    // A split bill: every unpaid part goes, but not once one guest has paid.
+    const split = async () => {
+      const order = await placeOrder("DINE_IN", [line("Pilau", 800, 3)]);
+      await cook(order.id);
+      const whole = await bill(order.id);
+      const after = await run(cashier, "splitBill", {
+        billId: whole.id,
+        splits: [
+          { label: "Guest 1", amount: 1000 },
+          { label: "Guest 2", amount: whole.total - 1000 },
+        ],
+      });
+      return {
+        order,
+        parts: after.bills.filter((row) => row.splitFromBillId === whole.id),
+      };
+    };
+    const unpaid = await split();
+    state = await cancel(unpaid.order.id);
+    for (const part of unpaid.parts) expect(statusOf(state, part.id)).toBe("VOID");
+    const paid = await split();
+    await settle(paid.parts[0]!.id, "cash", paid.parts[0]!.total);
+    await expect(cancel(paid.order.id)).rejects.toThrow(/refund/);
+    state = await settle(paid.parts[1]!.id, "cash", paid.parts[1]!.total);
+
+    const day = await closeDay();
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: 70_000 + 240_000,
+      settledMinor: 70_000 + 240_000,
+      cashVarianceMinor: 0,
+    });
+  });
+
   it("files sales made after midnight under the trading day until the 4 AM cutoff", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     // 9 PM in Nairobi on 14 December.
