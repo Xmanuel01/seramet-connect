@@ -1,3 +1,4 @@
+import type { Loading } from "@/lib/loading";
 import { useState } from "react";
 import { ExtraMoneyActions } from "@/components/app/ExtraMoney";
 import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
@@ -48,9 +49,11 @@ const stageNames: Record<OverpaymentSettlement["status"], string> = {
 /** Payments, Overpayments: money paid above bills, every use of it, and tips owed to staff. */
 export function OverpaymentsWorkspace({
   state,
+  loading,
   mutate,
 }: {
   state: TransactionState;
+  loading: Loading;
   mutate: (action: string, payload: unknown) => Promise<unknown>;
 }) {
   const { activeTenantId, branchId, isAllBranches, branchRecords, currentUser, hasPermission } =
@@ -248,6 +251,7 @@ export function OverpaymentsWorkspace({
   return (
     <div className="grid gap-3 p-3">
       <TotalsStrip
+        loading={loading}
         items={[
           {
             label: "Owed to customers",
@@ -290,6 +294,7 @@ export function OverpaymentsWorkspace({
         />
       ) : (
         <RecordList
+          loading={loading}
           label="Overpayments"
           one="overpayment"
           nameLabel="Customer"

@@ -7,6 +7,8 @@ import {
   type OrderDraft,
   type TransactionState,
 } from "@/lib/transaction-engine";
+import { withRiderDelivery } from "@/delivery/delivery-charge";
+import { deliveryRows } from "@/delivery/delivery-list";
 import { appOrderBalance } from "@/payments/app-order-balance";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { financialCloseReadiness } from "@/lib/financial-lifecycle";
@@ -139,6 +141,47 @@ describe("a delivery-app order typed into the POS", () => {
     const handed = applyServerMutation(next, "markOrderServed", { orderId: order.id }, cashier());
     expect(handed.orders[0]!.status).toBe("SERVED");
     expect(openOrders(handed)).toEqual([]);
+  });
+
+  it("goes to the restaurant's own rider when the app is set up that way", () => {
+    const platform = createDefaultDemoPlatformState();
+    const glovo = platform.orderChannels.find((row) => row.id === "channel-demo-glovo")!;
+    glovo.metadata = { ...glovo.metadata, deliverySettings: withRiderDelivery(undefined, true) };
+    setConfigurationRepositoryForTests(new ConfigurationRepository(platform));
+    let state = applyServerMutation(
+      createEmptyTransactionState(tenantId),
+      "addRider",
+      { name: "Test Rider", branchId, branch: branchId, shift: "09:30-22:00" },
+      cashier(),
+    );
+    state = applyServerMutation(
+      state,
+      "setRiderDuty",
+      { employeeId: state.employees[0]!.id, onDuty: true },
+      cashier(),
+    );
+    state = send({ externalOrderId: "G-1010" }, state);
+    const orderId = state.orders[0]!.id;
+    expect(state.orders[0]!.externalSource?.fulfilmentType).toBe("OWN_DELIVERY");
+    const channels = platform.orderChannels;
+    const row = () => deliveryRows(state.orders, channels, "KES")[0]!;
+    expect(row()).toMatchObject({ carrier: "OWN_DELIVERY", rider: "Unassigned" });
+    const step = (action: string, payload: object) => {
+      state = applyServerMutation(state, action, { orderId, ...payload }, cashier());
+    };
+    step("assignDeliveryRider", { rider: "Test Rider" });
+    step("markOrderServed", {});
+    for (const status of ["PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"])
+      step("setDeliveryStatus", { status });
+    expect(row()).toMatchObject({ rider: "Test Rider", status: "Delivered" });
+    // Who carries the food changes nothing about who owes the money.
+    expect(appOrderBalance(state, state.bills[0]!.id)).toMatchObject({ appOwes: 950 });
+  });
+
+  it("keeps the app's rider when the app delivers, or when nobody chose", () => {
+    expect(send({ externalOrderId: "G-1011" }).orders[0]!.externalSource?.fulfilmentType).toBe(
+      "PROVIDER_DELIVERY",
+    );
   });
 
   it("is not billed again at the till", () => {

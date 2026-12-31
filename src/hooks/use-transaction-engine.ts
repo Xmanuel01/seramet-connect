@@ -1,3 +1,4 @@
+import type { Loading } from "@/lib/loading";
 import {
   HOLDS_HEADER,
   holdsHeader,
@@ -130,6 +131,18 @@ function followHub(hub: HubClient, scope: HubScope) {
   };
 }
 
+/**
+ * The empty state a screen starts with. Its zeros are not figures, and neither are the records
+ * saved from the last visit, which know nothing of today. `loading` lasts until the first answer
+ * for this branch; when that fails, the saved records are the best there is and are shown.
+ */
+const placeholders = new WeakSet<TransactionState>();
+function placeholderState(tenantId: string) {
+  const state = createEmptyTransactionState(tenantId);
+  placeholders.add(state);
+  return state;
+}
+
 /** The state in a server's answer: whole, or as changes to the copy the request named. */
 type StateAnswer = {
   state?: TransactionState;
@@ -144,11 +157,12 @@ type StateAnswer = {
  */
 export function useTransactionEngine({ records = "all" }: { records?: "open" | "all" } = {}) {
   const { activeTenantId, branch, branchId, role, currentUser, isAllBranches } = useAppContext();
-  const [state, setState] = useState<TransactionState>(() => createEmptyTransactionState(""));
+  const [state, setState] = useState<TransactionState>(() => placeholderState(""));
   const stateRef = useRef(state);
   stateRef.current = state;
   const connection = usePosConnectivity();
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("loading");
+  const [firstAnswer, setFirstAnswer] = useState(false);
   const [persistenceMode, setPersistenceMode] = useState<PersistenceMode>("unknown");
   const [revision, setRevision] = useState(0);
   const revisionRef = useRef(0);
@@ -630,11 +644,13 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
     modeRef.current = "unknown";
     revisionRef.current = 0;
     setRevision(0);
-    setState(createEmptyTransactionState(activeTenantId));
+    setState(placeholderState(activeTenantId));
     setPersistenceMode("unknown");
     setBackendStatus("loading");
+    setFirstAnswer(false);
     const requestScope = scopeKey;
     void syncFromBackend().then((snapshot) => {
+      if (scopeRef.current === requestScope) setFirstAnswer(true);
       if (snapshot && navigator.onLine && scopeRef.current === requestScope) {
         void flushOfflineCommands().catch(() => setBackendStatus("error"));
       }
@@ -1362,6 +1378,7 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
 
   return {
     state,
+    loading: (!firstAnswer || (placeholders.has(state) && "failed")) as Loading,
     revision,
     completePendingPosCommand,
     pendingPosCommand,

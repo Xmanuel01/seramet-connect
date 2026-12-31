@@ -31,7 +31,7 @@ export const Route = createFileRoute("/online-orders")({
 
 function OnlineOrders() {
   const { activeTenantId, branchId, matchesBranch, branchRecords, timeZone } = useAppContext();
-  const { state, syncFromBackend } = useTransactionEngine();
+  const { state, loading, syncFromBackend } = useTransactionEngine();
   const branch = branchRecords.find((record) => record.id === branchId);
   const branchTimeZone = branch?.timezone ?? timeZone;
   const cutoff = branchCutoffMinutes(branch);
@@ -131,6 +131,7 @@ function OnlineOrders() {
           </p>
         )}
         <TotalsStrip
+          loading={loading}
           items={[
             { label: "Online orders", value: rows.length },
             { label: "Not finished", value: pending, warn: pending > 0 },
@@ -147,6 +148,7 @@ function OnlineOrders() {
           today={today}
         />
         <RecordList
+          loading={loading}
           label="Online orders"
           one="order"
           rows={rows}
