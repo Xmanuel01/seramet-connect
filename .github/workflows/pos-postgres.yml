@@ -27,7 +27,8 @@ permissions:
 jobs:
   pos-concurrency:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The whole suite takes 26 to 36 minutes; at 35 it was stopped with six tests left (#479).
+    timeout-minutes: 50
     services:
       postgres:
         image: postgres:16-alpine
