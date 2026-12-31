@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ExtraMoneyActions } from "@/components/app/ExtraMoney";
 import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
 import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { StaffTips } from "@/components/app/StaffTips";
 import { Btn, Status } from "@/components/app/ui";
 import { useAppContext } from "@/lib/app-context";
 import { formatDate, formatDateTime } from "@/lib/currency";
@@ -14,6 +15,7 @@ import {
   overpaymentAvailableMinor,
   overpaymentOwedMinor,
 } from "@/payments/overpayments";
+import { tipsOwedMinor } from "@/payments/tip-payouts";
 import type { Overpayment, OverpaymentSettlement } from "@/payments/types";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -23,6 +25,7 @@ const views = [
   { key: "approval", label: "To approve" },
   { key: "refunds", label: "To send" },
   { key: "credit", label: "Customer credit" },
+  { key: "tips", label: "Staff tips" },
   { key: "all", label: "All" },
 ] as const;
 type View = (typeof views)[number]["key"];
@@ -42,7 +45,7 @@ const stageNames: Record<OverpaymentSettlement["status"], string> = {
   CANCELLED: "Withdrawn",
 };
 
-/** Payments, Overpayments: money paid above bills, what is still owed and every use of it. */
+/** Payments, Overpayments: money paid above bills, every use of it, and tips owed to staff. */
 export function OverpaymentsWorkspace({
   state,
   mutate,
@@ -104,6 +107,13 @@ export function OverpaymentsWorkspace({
       setBusy(false);
     }
   };
+  const tipsOwed = sumMinor(
+    branchRecords
+      .filter((branch) => isAllBranches || branch.id === branchId)
+      .map((branch) =>
+        tipsOwedMinor(state, { tenantId: activeTenantId, branchId: branch.id, currency }),
+      ),
+  );
   const statusOf = (row: Overpayment) => (
     <Status>
       {row.status === "REVERSED"
@@ -253,11 +263,12 @@ export function OverpaymentsWorkspace({
             value: all.filter(toSend).length,
             warn: all.some((row) => toSend(row)),
           },
+          { label: "Tips owed to staff", value: money(tipsOwed) },
         ]}
       />
       <RecordSearch
         label="overpayments"
-        placeholder="Code, bill, customer or phone"
+        placeholder={view === "tips" ? "Staff or code" : "Code, bill, customer or phone"}
         value={search}
         onChange={setSearch}
       />
@@ -270,98 +281,109 @@ export function OverpaymentsWorkspace({
           setOpenId("");
         }}
       />
-      <RecordList
-        label="Overpayments"
-        one="overpayment"
-        nameLabel="Customer"
-        rows={rows}
-        name={nameOf}
-        openId={openId}
-        onOpen={(id) => {
-          setOpenId(id);
-          setNote("");
-          setNotice("");
-        }}
-        columns={[
-          { label: "Bill", cell: (row) => row.invoiceId ?? "—", className: "num" },
-          { label: "Code", cell: (row) => row.reference ?? "—", className: "num" },
-          {
-            label: "Day",
-            cell: (row) => formatDate(row.createdAt),
-            className: "text-muted-foreground",
-          },
-          { label: "Status", cell: statusOf },
-          { label: "Still owed", cell: (row) => money(overpaymentOwedMinor(row)), right: true },
-        ]}
-        phone={(row) => ({
-          title: nameOf(row),
-          sub: [row.invoiceId, row.reference, formatDate(row.createdAt)]
-            .filter(Boolean)
-            .join(" · "),
-          amount: money(overpaymentOwedMinor(row)),
-          status: statusOf(row),
-        })}
-        heading={(row) => ({
-          title: `${money(overpaymentOwedMinor(row))} still owed`,
-          description: `${nameOf(row)} · ${row.invoiceId ?? row.paymentTransactionId}`,
-        })}
-        details={(row) => (
-          <div className="space-y-3 text-[13px]">
-            {statusOf(row)}
-            {row.settlements.length > 0 && (
-              <ul aria-label="How it was used" className="divide-y divide-border border-y">
-                {row.settlements.map((use) => (
-                  <li key={use.id} className="grid gap-1 py-2">
-                    <span className="flex justify-between gap-3 font-semibold">
-                      <span>{use.invoiceId ? `Used on ${use.invoiceId}` : useNames[use.type]}</span>
-                      <span className="num">{money(use.amountMinor)}</span>
-                    </span>
-                    <span className="text-[12px] text-muted-foreground">
-                      {[
-                        stageNames[use.status],
-                        formatDateTime(use.completedAt ?? use.requestedAt),
-                        `asked by ${use.requestedBy}`,
-                        use.decidedBy && use.decidedById !== use.requestedById
-                          ? `${use.status === "REJECTED" ? "refused" : "approved"} by ${use.decidedBy}`
-                          : "",
-                        use.reference ? `code ${use.reference}` : "",
-                        use.failureReason ?? use.decisionReason ?? "",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <RecordFacts
-              facts={[
-                ["Paid above the bill", money(row.amountMinor)],
-                ["Paid by", methods.get(row.paymentMethodId) ?? "Payment"],
-                ["Code", row.reference],
-                ["Payment", row.paymentTransactionId],
-                ["Taken by", row.createdBy],
-                ["Phone", row.customerPhone],
-                [
-                  "All credit for this customer",
-                  row.customerPhone ? money(heldFor(row)) : undefined,
-                ],
-                [
-                  "Branch",
-                  isAllBranches
-                    ? branchRecords.find((branch) => branch.id === row.branchId)?.name
-                    : undefined,
-                ],
-              ]}
-            />
-          </div>
-        )}
-        actions={actionsFor}
-        emptyText={
-          all.length ? "Nothing in this view." : "No customer has paid more than their bill."
-        }
-        notice={notice}
-      />
+      {view === "tips" ? (
+        <StaffTips
+          key={branchId}
+          state={state}
+          mutate={mutate}
+          search={(values) => matchesSearch(search, values)}
+        />
+      ) : (
+        <RecordList
+          label="Overpayments"
+          one="overpayment"
+          nameLabel="Customer"
+          rows={rows}
+          name={nameOf}
+          openId={openId}
+          onOpen={(id) => {
+            setOpenId(id);
+            setNote("");
+            setNotice("");
+          }}
+          columns={[
+            { label: "Bill", cell: (row) => row.invoiceId ?? "—", className: "num" },
+            { label: "Code", cell: (row) => row.reference ?? "—", className: "num" },
+            {
+              label: "Day",
+              cell: (row) => formatDate(row.createdAt),
+              className: "text-muted-foreground",
+            },
+            { label: "Status", cell: statusOf },
+            { label: "Still owed", cell: (row) => money(overpaymentOwedMinor(row)), right: true },
+          ]}
+          phone={(row) => ({
+            title: nameOf(row),
+            sub: [row.invoiceId, row.reference, formatDate(row.createdAt)]
+              .filter(Boolean)
+              .join(" · "),
+            amount: money(overpaymentOwedMinor(row)),
+            status: statusOf(row),
+          })}
+          heading={(row) => ({
+            title: `${money(overpaymentOwedMinor(row))} still owed`,
+            description: `${nameOf(row)} · ${row.invoiceId ?? row.paymentTransactionId}`,
+          })}
+          details={(row) => (
+            <div className="space-y-3 text-[13px]">
+              {statusOf(row)}
+              {row.settlements.length > 0 && (
+                <ul aria-label="How it was used" className="divide-y divide-border border-y">
+                  {row.settlements.map((use) => (
+                    <li key={use.id} className="grid gap-1 py-2">
+                      <span className="flex justify-between gap-3 font-semibold">
+                        <span>
+                          {use.invoiceId ? `Used on ${use.invoiceId}` : useNames[use.type]}
+                        </span>
+                        <span className="num">{money(use.amountMinor)}</span>
+                      </span>
+                      <span className="text-[12px] text-muted-foreground">
+                        {[
+                          stageNames[use.status],
+                          formatDateTime(use.completedAt ?? use.requestedAt),
+                          `asked by ${use.requestedBy}`,
+                          use.decidedBy && use.decidedById !== use.requestedById
+                            ? `${use.status === "REJECTED" ? "refused" : "approved"} by ${use.decidedBy}`
+                            : "",
+                          use.reference ? `code ${use.reference}` : "",
+                          use.failureReason ?? use.decisionReason ?? "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <RecordFacts
+                facts={[
+                  ["Paid above the bill", money(row.amountMinor)],
+                  ["Paid by", methods.get(row.paymentMethodId) ?? "Payment"],
+                  ["Code", row.reference],
+                  ["Payment", row.paymentTransactionId],
+                  ["Taken by", row.createdBy],
+                  ["Phone", row.customerPhone],
+                  [
+                    "All credit for this customer",
+                    row.customerPhone ? money(heldFor(row)) : undefined,
+                  ],
+                  [
+                    "Branch",
+                    isAllBranches
+                      ? branchRecords.find((branch) => branch.id === row.branchId)?.name
+                      : undefined,
+                  ],
+                ]}
+              />
+            </div>
+          )}
+          actions={actionsFor}
+          emptyText={
+            all.length ? "Nothing in this view." : "No customer has paid more than their bill."
+          }
+          notice={notice}
+        />
+      )}
     </div>
   );
 }

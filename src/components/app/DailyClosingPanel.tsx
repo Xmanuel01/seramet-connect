@@ -33,6 +33,7 @@ import {
   overpaymentDaySummary,
   overpaymentRows,
 } from "@/payments/overpayments";
+import { tipDaySummary, tipRows } from "@/payments/tip-payouts";
 import { mpesaDaySummary } from "@/payments/mpesa-day-summary";
 import type { CashDrawerSession } from "@/payments/types";
 import { permissions } from "@/platform/permissions";
@@ -161,6 +162,7 @@ export function DailyClosingPanel({
   const extraMoney = saved?.dailyReport
     ? saved.dailyReport.overpayments
     : overpaymentDaySummary(state, dayScope);
+  const tips = saved?.dailyReport ? saved.dailyReport.tips : tipDaySummary(state, dayScope);
   const methods = repository.listPaymentMethods(activeTenantId, false);
   const money = dayMoneyReceived(state, dayScope, projection.tenders, methods);
   const { tasks, unpaidInvoices } = dayCloseChecklist(state, { ...dayScope, mode: policy.mode });
@@ -566,6 +568,19 @@ export function DailyClosingPanel({
               <PanelHead title="Extra money from customers" sub="Not part of sales" />
               <dl className="space-y-1 p-4 text-[13px]">
                 {overpaymentRows(extraMoney).map(([label, value]) => (
+                  <div key={label} className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="num">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Panel>
+          )}
+          {tips && (
+            <Panel>
+              <PanelHead title="Tips for staff" sub="Not part of sales" />
+              <dl className="space-y-1 p-4 text-[13px]">
+                {tipRows(tips).map(([label, value]) => (
                   <div key={label} className="flex justify-between gap-2">
                     <dt className="text-muted-foreground">{label}</dt>
                     <dd className="num">{value}</dd>

@@ -926,4 +926,51 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
   await page.goto("/period-close?tab=daily");
   await expect(page.getByText("Extra money from customers", { exact: true })).toBeVisible();
   await shot("extra-closing");
+
+  // The customer leaves the rest as a tip; it is shared out from the drawer.
+  await mutate("settleOverpayment", {
+    overpaymentId: saved.id,
+    type: "TIP",
+    customerConsent: true,
+  });
+  await page.goto("/payment-control?tab=overpayments");
+  await page.getByRole("button", { name: "Staff tips", exact: true }).click();
+  await shot("tips-owed");
+  await page.getByRole("button", { name: "Pay tips to staff", exact: true }).click();
+  const tips = page.getByRole("dialog", { name: "Pay tips to staff" });
+  const payButton = tips.getByRole("button", { name: /^Pay / });
+  await expect(payButton).toBeDisabled();
+  await tips.getByLabel("Amount to share", { exact: true }).fill("300");
+  await tips.getByRole("button", { name: "Everyone", exact: true }).click();
+  await expect(payButton).toBeEnabled();
+  const shares = tips.getByLabel(/^Amount for /);
+  expect(await shares.count()).toBeGreaterThan(1);
+  await shot("tips-pay");
+  // Changing one share splits the rest among the others.
+  await shares.first().fill("50");
+  await expect(payButton).toBeEnabled();
+  await shares.first().fill("350");
+  await expect(payButton).toBeDisabled();
+  await shares.first().fill("50");
+  const held = await heldNow();
+  await payButton.click();
+  await expect(tips).toBeHidden();
+  expect(await heldNow()).toBe(held - 30_000);
+  const payout = (await read()).paymentOperations!.tipPayouts![0]!;
+  expect(payout).toMatchObject({ amountMinor: 30_000, type: "CASH" });
+  expect(payout.lines[0]!.amountMinor).toBe(5_000);
+  expect(payout.lines.every((line) => line.amountMinor % 100 === 0)).toBe(true);
+  await shot("tips-paid");
+  await page.getByRole("list", { name: "Tip pay-outs" }).getByRole("button").first().click();
+  await expect(
+    page.getByRole("dialog", { name: /in tips/ }).getByRole("list", { name: "Who got it" }),
+  ).toBeVisible();
+  await shot("tips-detail");
+  await page.setViewportSize(computer);
+  await page.keyboard.press("Escape");
+  await shot("tips-computer");
+  await page.setViewportSize(phone);
+  await page.goto("/period-close?tab=daily");
+  await expect(page.getByText("Tips for staff", { exact: true })).toBeVisible();
+  await shot("tips-closing");
 });

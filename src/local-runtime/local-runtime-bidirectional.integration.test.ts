@@ -1678,6 +1678,31 @@ describe("money paid above the bill, taken in the cloud", () => {
     const remote = (await cloudState()).paymentOperations!.overpayments![0]!;
     expect(remote.status).toBe("SETTLED");
     expect(remote.settlements).toHaveLength(1);
+
+    // Tips are paid out once too, and only while connected.
+    expect((await syncer().syncOnce()).kind).toBe("applied");
+    const payKey = `command:${randomUUID()}`;
+    const pay = () =>
+      runner()(
+        supervisorToken,
+        "payOutTips",
+        {
+          overpaymentId: id,
+          type: "SENT",
+          paymentMethodId: method.id,
+          reference: "QHT4K2LMZZ",
+          lines: [{ employeeId: "user-peter", amountMinor: 30_000 }],
+        },
+        payKey,
+      );
+    cloud.network.offline = true;
+    await expect(pay()).rejects.toMatchObject({ code: "CLOUD_RECORD_NEEDS_CONNECTION" });
+    cloud.network.offline = false;
+    await pay();
+    expect((await pay()).duplicate).toBe(true);
+    expect((await cloudState()).paymentOperations!.tipPayouts).toHaveLength(1);
+    expect((await syncer().syncOnce()).kind).toBe("applied");
+    expect((await localState()).paymentOperations!.tipPayouts).toHaveLength(1);
   }, 120_000);
 });
 

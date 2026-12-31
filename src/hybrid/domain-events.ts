@@ -95,6 +95,7 @@ export const domainEventCatalogue: Readonly<Record<string, CatalogueEntry>> = {
   "payments:cashMovements": { aggregateType: "payments.cash_movement", owner: "Payments" },
   "payments:cashRequests": { aggregateType: "payments.cash_request", owner: "Payments" },
   "payments:overpayments": { aggregateType: "payments.overpayment", owner: "Payments" },
+  "payments:tipPayouts": { aggregateType: "payments.tip_payout", owner: "Payments" },
   "payments:bankTransactions": { aggregateType: "payments.bank_transaction", owner: "Payments" },
   "payments:settlementBatches": {
     aggregateType: "payments.settlement_batch",

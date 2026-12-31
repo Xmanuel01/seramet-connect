@@ -742,6 +742,7 @@ export class PaymentOrchestrator {
       branchId: string;
       drawerSessionId: string;
       paymentTransactionId?: string;
+      tipPayoutId?: string;
       type: CashMovementType;
       amountMinor: number;
       currency: string;
@@ -769,6 +770,7 @@ export class PaymentOrchestrator {
         branchId: input.branchId,
         drawerSessionId: input.drawerSessionId,
         ...(input.paymentTransactionId ? { paymentTransactionId: input.paymentTransactionId } : {}),
+        ...(input.tipPayoutId ? { tipPayoutId: input.tipPayoutId } : {}),
         type: input.type,
         amountMinor: input.amountMinor,
         currency: movementCurrency,

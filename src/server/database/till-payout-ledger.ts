@@ -21,6 +21,8 @@ export type TillPayoutMovement = {
   id: string;
   /** Set when the movement belongs to a payment, e.g. change given on a cash sale. */
   paymentTransactionId?: string;
+  /** Set when the cash was tips handed to staff. */
+  tipPayoutId?: string;
   branchId: string;
   type: string;
   amountMinor: number;
@@ -34,13 +36,19 @@ type Branch = { id: string; timezone: string; business_day_cutoff_minutes: numbe
 
 /**
  * Only cash paid out by staff is an expense. A PAID_OUT tied to a payment (change given in the
- * base currency on a foreign-currency cash sale) is part of that sale, not a payout.
+ * base currency on a foreign-currency cash sale) is part of that sale, not a payout. Tips handed
+ * to staff clear what they were owed, posted with the tip pay-out.
  */
-export function isTillPayout(movement: { type?: unknown; paymentTransactionId?: unknown }) {
+export function isTillPayout(movement: {
+  type?: unknown;
+  paymentTransactionId?: unknown;
+  tipPayoutId?: unknown;
+}) {
   return (
     typeof movement.type === "string" &&
     expenseMovementTypes.has(movement.type) &&
-    !movement.paymentTransactionId
+    !movement.paymentTransactionId &&
+    !movement.tipPayoutId
   );
 }
 

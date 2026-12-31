@@ -226,7 +226,8 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       !scoped(movement) ||
       movement.currency !== currency ||
       !within(movement.timestamp) ||
-      movement.paymentTransactionId
+      movement.paymentTransactionId ||
+      movement.tipPayoutId
     )
       continue;
     if (["PAID_IN", "PAID_OUT", "PETTY_CASH"].includes(movement.type))
@@ -251,6 +252,16 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           : ([...methods.values()].find((item) => item.category === "CASH")?.id ?? "Cash");
       flow(use.completedAt!, use.id, method, use.amountMinor, "Paid out");
     }
+  }
+
+  // Tips handed to staff leave the business too. They were never sales, and are no expense.
+  for (const row of ops?.tipPayouts ?? []) {
+    if (!scoped(row) || row.currency !== currency || !within(row.createdAt, row.businessDate))
+      continue;
+    const method = row.paymentMethodId
+      ? methodKey(row.paymentMethodId)
+      : ([...methods.values()].find((item) => item.category === "CASH")?.id ?? "Cash");
+    flow(row.createdAt, row.id, method, row.amountMinor, "Paid out");
   }
 
   const bills = state.bills.filter(scoped);
@@ -489,6 +500,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
         byMethod("Payments received (money in)", incoming, receivedCounts),
         byMethod("Payments made (money out)", outgoing, outgoingCounts),
         ...extraMoneyTable(state, { scoped, within, currency }),
+        ...tipsPaidTable(state, { scoped, within, currency }),
         breakdown("Shorts", "User", shorts, byUser(shorts)),
         breakdown("Overages", "User", overages, byUser(overages)),
         {
@@ -642,6 +654,45 @@ function extraMoneyTable(
           rows.filter((row) => overpaymentOwedMinor(row) > 0).length,
           money(sumMinor(rows.map(overpaymentOwedMinor))),
         ],
+      ] as ReportCell[][],
+    },
+  ];
+}
+
+/** Tips handed to each member of staff in these hours. */
+function tipsPaidTable(
+  state: TransactionState,
+  scope: {
+    scoped: (row: { tenantId?: string; branchId?: string }) => boolean;
+    within: (timestamp: string, businessDate?: string) => boolean;
+    currency: string;
+  },
+) {
+  const lines = (state.paymentOperations?.tipPayouts ?? [])
+    .filter(
+      (row) =>
+        scope.scoped(row) &&
+        row.currency === scope.currency &&
+        scope.within(row.createdAt, row.businessDate),
+    )
+    .flatMap((row) => row.lines);
+  if (!lines.length) return [];
+  const people = new Map<string, { name: string; count: number; minor: number }>();
+  for (const line of lines) {
+    const known = people.get(line.employeeId) ?? { name: line.employeeName, count: 0, minor: 0 };
+    known.count += 1;
+    known.minor += line.amountMinor;
+    people.set(line.employeeId, known);
+  }
+  return [
+    {
+      title: "Tips paid to staff (not sales or expenses)",
+      columns: ["Staff", "Count", "Amount"],
+      rows: [...people.values()]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((row) => [row.name, row.count, money(row.minor)]) as ReportCell[][],
+      totals: [
+        ["Total", lines.length, money(sumMinor(lines.map((line) => line.amountMinor)))],
       ] as ReportCell[][],
     },
   ];

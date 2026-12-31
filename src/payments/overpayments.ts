@@ -606,12 +606,29 @@ function targetBill(
   return bill;
 }
 
-function cashDrawer(state: TransactionState, actor: Actor, currency: string, amountMinor: number) {
-  const drawer = drawerForCashSale(state, {
-    tenantId: actor.tenantId,
-    branchId: actor.branchId,
-    cashierId: actor.id,
-  });
+/** The open drawer cash comes from: the one named, or the one this person's sales go to. */
+export function cashDrawer(
+  state: TransactionState,
+  actor: Actor,
+  currency: string,
+  amountMinor: number,
+  drawerSessionId?: unknown,
+) {
+  const drawer =
+    drawerSessionId === undefined
+      ? drawerForCashSale(state, {
+          tenantId: actor.tenantId,
+          branchId: actor.branchId,
+          cashierId: actor.id,
+        })
+      : state.paymentOperations!.drawerSessions.find(
+          (row) =>
+            row.id === drawerSessionId &&
+            row.tenantId === actor.tenantId &&
+            row.branchId === actor.branchId &&
+            row.status === "OPEN",
+        );
+  if (!drawer) throw new Error("Choose an open cash drawer");
   // Cash already promised from this drawer is spoken for.
   const promised = sumMinor(
     (state.paymentOperations?.overpayments ?? []).flatMap((row) =>
@@ -630,7 +647,7 @@ function assertDrawerHolds(
   amountMinor: number,
 ) {
   if (amountMinor > (drawer.currencyBalances[currency]?.expectedCashMinor ?? 0))
-    throw new Error("The cash drawer does not hold enough to return this");
+    throw new Error("The cash drawer does not hold enough for this");
 }
 
 /** Requests that keep a drawer from being counted. */
@@ -737,14 +754,14 @@ function receivable(method: PaymentMethodDefinition) {
   return method.receivableAccountId;
 }
 
-function collection(method: PaymentMethodDefinition) {
+export function collection(method: PaymentMethodDefinition) {
   const account = method.clearingAccountId ?? method.settlementAccountId;
   if (!account)
     throw new Error(`${method.displayName} has no collection account. Set one in Setup Centre.`);
   return account;
 }
 
-function cashAccount(tenantId: string) {
+export function cashAccount(tenantId: string) {
   const cash = getConfigurationRepository()
     .listPaymentMethods(tenantId, true)
     .find((row) => row.category === "CASH");
@@ -822,7 +839,7 @@ function record(
 }
 
 /** Numbered like the payment records written by the orchestrator. */
-function nextOperationId(prefix: string, rows: readonly { id: string }[]) {
+export function nextOperationId(prefix: string, rows: readonly { id: string }[]) {
   const highest = rows.reduce((max, row) => {
     const value = Number(/(\d+)$/.exec(row.id)?.[1] ?? 0);
     return Number.isFinite(value) ? Math.max(max, value) : max;

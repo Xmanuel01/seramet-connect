@@ -54,6 +54,7 @@ export const localCommandPolicies: Readonly<Record<string, LocalCommandPolicy>> 
   // Money paid above the bill, for payments the branch already holds. Refunds need the provider.
   settleOverpayment: { workflow: "payment", sensitive: true },
   decideOverpayment: { workflow: "payment", sensitive: true },
+  payOutTips: { workflow: "payment", sensitive: true },
   // Cash drawer.
   openPaymentDrawer: { workflow: "drawer" },
   recordDrawerCashMovement: { workflow: "drawer", sensitive: true },

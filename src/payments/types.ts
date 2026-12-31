@@ -240,6 +240,8 @@ export type CashMovement = Readonly<{
   branchId: string;
   drawerSessionId: string;
   paymentTransactionId?: string;
+  /** Set when the cash was tips handed to staff, which the business already owed them. */
+  tipPayoutId?: string;
   type: CashMovementType;
   amountMinor: MinorAmount;
   currency: string;
@@ -551,7 +553,8 @@ export type FinancialJournal = {
     | "DELIVERY_FEE_SETTLEMENT"
     | "PROVIDER_DISBURSEMENT"
     | "OVERPAYMENT_HELD"
-    | "OVERPAYMENT_SETTLEMENT";
+    | "OVERPAYMENT_SETTLEMENT"
+    | "TIP_PAYOUT";
   sourceId: string;
   businessDate: string;
   description: string;
@@ -707,6 +710,27 @@ export type OverpaymentSettlement = {
   failureReason?: string;
 };
 
+/** Tips handed over to staff (see `payments/tip-payouts.ts`). Written once, never changed. */
+export type TipPayout = {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  currency: string;
+  amountMinor: MinorAmount;
+  lines: Array<{ employeeId: string; employeeName: string; amountMinor: MinorAmount }>;
+  type: "CASH" | "SENT";
+  /** Cash: the drawer it came from. */
+  drawerSessionId?: string;
+  cashMovementId?: string;
+  /** Sent: how, and its code. */
+  paymentMethodId?: string;
+  reference?: string;
+  businessDate: string;
+  paidById: string;
+  paidBy: string;
+  createdAt: string;
+};
+
 export type Overpayment = {
   id: string;
   tenantId: string;
@@ -742,6 +766,8 @@ export type PaymentOperationsState = {
   cashRequests?: CashPayoutRequest[];
   /** Optional in older stored states; normalized to an empty list. */
   overpayments?: Overpayment[];
+  /** Optional in older stored states; normalized to an empty list. */
+  tipPayouts?: TipPayout[];
   bankTransactions: BankTransaction[];
   settlementBatches: SettlementBatch[];
   settlementLines: SettlementLine[];

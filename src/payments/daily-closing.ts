@@ -5,6 +5,7 @@ import {
   type OverpaymentPolicy,
   type OverpaymentPolicyInput,
 } from "@/payments/overpayments";
+import { tipDaySummary, type TipDaySummary } from "@/payments/tip-payouts";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { mpesaDaySummary, type MpesaDaySummary } from "@/payments/mpesa-day-summary";
 import { deliveryDaySummary, type DeliveryDaySummary } from "@/delivery/delivery-day-summary";
@@ -194,6 +195,8 @@ export type DailyClosingReport = {
   mpesa?: MpesaDaySummary;
   /** Money customers paid above their bills. Absent when there is none. */
   overpayments?: OverpaymentDaySummary;
+  /** Tips left for staff and paid to them. Absent when there is none. */
+  tips?: TipDaySummary;
   marketplace?: MarketplaceDayRow[];
   delivery?: DeliveryDaySummary;
   /** Every delivery ordered this day. Absent on days closed before it was recorded. */
@@ -779,12 +782,14 @@ export function closeBusinessDay(
     throw new DailyClosingError("Payment evidence requires resolution");
   // M-Pesa money not yet on a bill does not stop the close, but a supervisor must say why it is
   // being carried over; it stays listed until matched.
-  const overpayments = overpaymentDaySummary(next, {
+  const extraScope = {
     tenantId: actor.tenantId,
     branchId: actor.branchId,
     businessDate: input.businessDate,
     currency: accounting.tenant.defaultCurrency,
-  });
+  };
+  const overpayments = overpaymentDaySummary(next, extraScope);
+  const tips = tipDaySummary(next, extraScope);
   const mpesa = mpesaDaySummary(next, {
     tenantId: actor.tenantId,
     branchId: actor.branchId,
@@ -924,6 +929,7 @@ export function closeBusinessDay(
         .map((b) => b.id),
       ...(mpesa ? { mpesa } : {}),
       ...(overpayments ? { overpayments } : {}),
+      ...(tips ? { tips } : {}),
       ...(mpesa?.stillToMatch.length && carryOverReason
         ? { mpesaCarryOverReason: carryOverReason }
         : {}),
@@ -983,12 +989,14 @@ export function summarizeBusinessDay(
       ["OPEN", "PARTIAL", "PENDING"].includes(b.status) &&
       !["PAID", "PROVIDER_RECEIVABLE"].includes(b.paymentStatus),
   );
-  const overpayments = overpaymentDaySummary(next, {
+  const extraScope = {
     tenantId: input.tenantId,
     branchId: input.branchId,
     businessDate: input.businessDate,
     currency: accounting.tenant.defaultCurrency,
-  });
+  };
+  const overpayments = overpaymentDaySummary(next, extraScope);
+  const tips = tipDaySummary(next, extraScope);
   const mpesa = mpesaDaySummary(next, {
     tenantId: input.tenantId,
     branchId: input.branchId,
@@ -1095,6 +1103,7 @@ export function summarizeBusinessDay(
         .map((b) => b.id),
       ...(mpesa ? { mpesa } : {}),
       ...(overpayments ? { overpayments } : {}),
+      ...(tips ? { tips } : {}),
     },
   };
 }

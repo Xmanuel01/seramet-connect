@@ -196,7 +196,7 @@ beforeEach(async () => {
     "WEST",
     "Westlands",
   );
-  for (const user of [cashier, chef, supervisor])
+  for (const user of [cashier, chef, supervisor]) {
     await exec(
       "INSERT INTO users (tenant_id,id,name,active,payload_json,created_at,updated_at) VALUES (?,?,?,1,'{}',?,?)",
       tenantId,
@@ -205,6 +205,13 @@ beforeEach(async () => {
       stamp,
       stamp,
     );
+    await exec(
+      "INSERT INTO user_branches (tenant_id,user_id,branch_id) VALUES (?,?,?)",
+      tenantId,
+      user.id,
+      branchId,
+    );
+  }
   // A small chart of accounts, mapped and approved the way Setup Centre leaves it.
   for (const [key, id, type] of [
     ["CUSTOMER_RECEIVABLE", "receivable", "ASSET"],
@@ -1395,6 +1402,147 @@ describe("money paid above the bill", () => {
     const next = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
     const nextBill = await bill(next.id);
     await expect(settle(nextBill.id, "mpesa", 800, "QHT4K2LMAA")).rejects.toThrow(/already paid/);
+  });
+
+  describe("tips paid to staff", () => {
+    const tipOf = async (extra: number, reference: string) => {
+      const left = await overpay("mpesa", extra, reference);
+      await run(supervisor, "settleOverpayment", {
+        overpaymentId: left.extra.id,
+        type: "TIP",
+        customerConsent: true,
+      });
+      return left.extra.id;
+    };
+    const pay = (
+      actor: ServerActor,
+      overpaymentId: string,
+      lines: Array<[string, number]>,
+      how: Record<string, unknown> = { type: "CASH" },
+    ) =>
+      run(actor, "payOutTips", {
+        overpaymentId,
+        lines: lines.map(([employeeId, amountMinor]) => ({ employeeId, amountMinor })),
+        ...how,
+      });
+
+    it("clears what is owed without a cost, in every report", async () => {
+      await openDrawer();
+      const id = await tipOf(500, "QHT4K2LMAA");
+      expect(await owed("2500")).toBe(50_000);
+      let state = await pay(supervisor, id, [
+        [cashier.id, 20_000],
+        [chef.id, 10_000],
+      ]);
+      expect(drawerOf(state).expectedCashMinor).toBe(470_000);
+      state = await pay(supervisor, id, [[chef.id, 15_000]], {
+        type: "SENT",
+        paymentMethodId: "mpesa",
+        reference: "QHT4K2LMZZ",
+      });
+      expect(state.paymentOperations!.tipPayouts!.map((row) => row.lines)).toEqual([
+        [{ employeeId: chef.id, employeeName: chef.name, amountMinor: 15_000 }],
+        [
+          { employeeId: cashier.id, employeeName: cashier.name, amountMinor: 20_000 },
+          { employeeId: chef.id, employeeName: chef.name, amountMinor: 10_000 },
+        ],
+      ]);
+      // An ordinary pay-out is still a cost.
+      state = await run(supervisor, "recordDrawerCashMovement", {
+        drawerSessionId: drawerOf(state).id,
+        type: "PAID_OUT",
+        amountMinor: 7_000,
+        reason: "Charcoal",
+      });
+
+      const report = await statement();
+      const byCode = new Map(report.lines.map((row) => [row.code, row.closingSignedMinor]));
+      expect(report.incomeStatement.incomeMinor).toBe(120_000);
+      expect(report.incomeStatement.expenseMinor).toBe(7_000);
+      expect(-byCode.get("2500")!).toBe(5_000);
+      expect(byCode.get("clearing")).toBe(170_000 - 15_000);
+      expect(report.cashMovement!.periodMinor).toBe(-37_000);
+      expect(report.balanceSheet.differenceMinor).toBe(0);
+      expect(report.trial.balanced).toBe(true);
+
+      const rowsOf = (title: string) =>
+        Object.fromEntries(summary(state, title).rows.map((row) => [String(row[0]), row[2]]));
+      expect(rowsOf("Payments made (money out)")).toMatchObject({
+        Cash: { minor: 30_000 },
+        "M-Pesa": { minor: 15_000 },
+        "Drawer cash movement": { minor: 7_000 },
+      });
+      expect(rowsOf("Tips paid to staff (not sales or expenses)")).toEqual({
+        [cashier.name]: { minor: 20_000 },
+        [chef.name]: { minor: 25_000 },
+      });
+
+      state = await run(supervisor, "closeBusinessDay", {
+        businessDate,
+        drawerCounts: [
+          { drawerSessionId: drawerOf(state).id, countedByCurrency: { KES: 463_000 } },
+        ],
+        confirmed: true,
+      });
+      const day = state.paymentOperations!.dayCloses.find(
+        (row) => row.businessDate === businessDate,
+      )!;
+      expect(day.snapshot!.cashVarianceMinor).toBe(0);
+      expect(day.snapshot!.dailyReport!.tips).toEqual({
+        currency: "KES",
+        openingMinor: 0,
+        leftMinor: 50_000,
+        paidMinor: 45_000,
+        closingMinor: 5_000,
+      });
+    });
+
+    it("never pays more than is owed, twice, to a stranger or from an empty drawer", async () => {
+      await openDrawer();
+      const id = await tipOf(500, "QHT4K2LMAA");
+      await expect(pay(cashier, id, [[cashier.id, 100]])).rejects.toThrow();
+      await expect(pay(supervisor, id, [[chef.id, 50_001]])).rejects.toThrow(/Only/);
+      await expect(pay(supervisor, id, [["someone-else", 100]])).rejects.toThrow(/active staff/);
+      await expect(pay(supervisor, id, [[chef.id, -100]])).rejects.toThrow();
+      await expect(pay(supervisor, id, [])).rejects.toThrow(/Choose who/);
+      await expect(
+        pay(supervisor, id, [
+          [chef.id, 100],
+          [chef.id, 100],
+        ]),
+      ).rejects.toThrow(/once/);
+      await expect(pay(supervisor, "unknown", [[chef.id, 100]])).rejects.toThrow(/Reload/);
+      await expect(
+        pay(supervisor, id, [[chef.id, 100]], { type: "CASH", drawerSessionId: "elsewhere" }),
+      ).rejects.toThrow(/open cash drawer/);
+      const stranger = { ...supervisor, branchId: "elsewhere", assignedBranchIds: ["elsewhere"] };
+      await expect(pay(stranger, id, [[chef.id, 100]])).rejects.toThrow();
+
+      const sent = { type: "SENT", paymentMethodId: "mpesa", reference: "QHT4K2LMZZ" };
+      await pay(supervisor, id, [[chef.id, 30_000]], sent);
+      await expect(pay(supervisor, id, [[chef.id, 100]], sent)).rejects.toThrow(/already used/);
+      await expect(pay(supervisor, id, [[chef.id, 20_001]])).rejects.toThrow(/Only/);
+      // The same command sent again pays nothing more.
+      const again = {
+        actor: supervisor,
+        action: "payOutTips",
+        payload: {
+          overpaymentId: id,
+          type: "CASH",
+          lines: [{ employeeId: chef.id, amountMinor: 10_000 }],
+        },
+        idempotencyKey: "tips-once",
+        requestHash: "tips-once",
+        correlationId: "tips-once",
+      };
+      await repo.commitMutation(again);
+      expect((await repo.commitMutation(again)).duplicate).toBe(true);
+      expect(await owed("2500")).toBe(10_000);
+      expect(drawerOf(await repo.loadState(tenantId)).expectedCashMinor).toBe(490_000);
+      // More tips than the drawer holds.
+      const big = await tipOf(6_000, "QHT4K2LMBB");
+      await expect(pay(supervisor, big, [[chef.id, 500_000]])).rejects.toThrow(/does not hold/);
+    });
   });
 
   it("refunds a sale only up to its bill, and reverses a payment only while its extra is unused", async () => {

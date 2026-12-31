@@ -17,6 +17,7 @@ import {
   settleOverpayment,
   type OverpaymentPolicyInput,
 } from "@/payments/overpayments";
+import { payOutTips } from "@/payments/tip-payouts";
 import { directPaymentByReceipt, openBalanceMinor } from "@/payments/mpesa-matching";
 import { channelPayoutAccounts } from "@/payments/payout-accounts";
 import { scheduledOrderTimes } from "@/orders/scheduled-orders";
@@ -1730,6 +1731,8 @@ export function applyServerMutation(
       return keepOverpaymentAsCredit(state, actor, input);
     case "holdOverpayment":
       return holdUnallocatedAsOverpayment(state, actor, input);
+    case "payOutTips":
+      return payOutTips(state, actor, input);
     case "resolveReconciliationException":
       return reconciliationEngine.resolveException(
         state,

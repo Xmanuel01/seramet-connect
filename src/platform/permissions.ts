@@ -285,6 +285,7 @@ export const mutationPermission: Record<string, PermissionCode> = {
   finishOverpaymentRefund: permissions.paymentsRefundApprove,
   keepOverpaymentAsCredit: permissions.paymentsCollect,
   holdOverpayment: permissions.paymentsMatch,
+  payOutTips: permissions.cashPayoutApprove,
   upsertReconciliationRule: permissions.reconciliationManage,
   setReconciliationRuleActive: permissions.reconciliationManage,
   recordRiderCollection: permissions.paymentsCollect,

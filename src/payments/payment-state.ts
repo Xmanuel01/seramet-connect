@@ -19,6 +19,7 @@ export function emptyPaymentOperationsState(): PaymentOperationsState {
     cashMovements: [],
     cashRequests: [],
     overpayments: [],
+    tipPayouts: [],
     bankTransactions: [],
     settlementBatches: [],
     settlementLines: [],

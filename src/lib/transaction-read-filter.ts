@@ -81,6 +81,7 @@ function filterPaymentOperations(
     cashMovements: keep(operations.cashMovements),
     cashRequests: keep(operations.cashRequests ?? []),
     overpayments: keep(operations.overpayments ?? []),
+    tipPayouts: keep(operations.tipPayouts ?? []),
     bankTransactions: keep(operations.bankTransactions),
     settlementBatches,
     settlementLines: operations.settlementLines.filter(
