@@ -1489,6 +1489,15 @@ function PaymentDetails({
               label="Amount"
               value={formatMinor(transaction.amountMinor, transaction.currency)}
             />
+            {Number(transaction.metadata["overpaymentMinor"] ?? 0) > 0 && (
+              <Detail
+                label="Above the bill"
+                value={formatMinor(
+                  Number(transaction.metadata["overpaymentMinor"]),
+                  transaction.currency,
+                )}
+              />
+            )}
             {transaction.currencyEvidence && (
               <>
                 <Detail

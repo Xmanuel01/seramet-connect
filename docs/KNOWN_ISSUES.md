@@ -934,7 +934,7 @@ matched an independent ledger exactly. "Live" means a read-only query of product
 | KI-461-CANCEL-OPEN-BILL | Medium | `cancelOrder` on a billed order leaves the bill OPEN, and it can be paid. | Void the unpaid bill in the same command. **Fix candidate, 2026-12-31, not released:** cancelling a billed order now follows the void rules (`src/lib/void-order.ts`): the unpaid bill is voided, a shared bill is reissued for the other orders, and it is refused once money was taken or the day is closed. A read-only check found no such open bill in production. |
 | KI-461-PUBLIC-PROFILE | Medium | No code outside a seed script inserts `public_branch_profiles`, so QR and guest booking return 404. Live has 0 profiles. | Setup screen, or hide the pages. |
 | KI-461-RECEIVABLES-200 | Medium | `ReceivablesPage` (`src/finance/FinancialReports.tsx`) totals only the first 200 rows. | Server-side total. |
-| KI-461-MPESA-OVERPAY | Medium | `settle` caps the amount at the balance and does not record or warn about the rest. | Warn and record the excess. |
+| KI-461-MPESA-OVERPAY | Medium | `settle` caps the amount at the balance and does not record or warn about the rest. | Warn and record the excess. **Fix candidate, 2026-12-31, not released:** see `IR-461-OVERPAYMENTS` in the roadmap. |
 | KI-461-ZERO-WHILE-LOADING | Medium | Home, Invoices, Pending and Payments show 0 before data arrives. | Loading state. |
 | KI-461-APP-NUMBER-SYMBOLS | Low | `#ABC 12` is accepted after `ABC12`. | Normalise before comparing. |
 | KI-461-APP-MONEY-LABELS | Low | App receivables are paid on Reports, unpaid on Payments and not outstanding on Invoices. | One label. |

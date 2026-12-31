@@ -906,7 +906,10 @@ export class PaymentOrchestrator {
           !["FAILED", "REJECTED"].includes(refund.status),
       )
       .reduce((total, refund) => total + refund.amountMinor, 0);
-    if (input.amountMinor <= 0 || priorRefunds + input.amountMinor > original.amountMinor) {
+    // Money above the bill is given back from its own record, never as a refund of the sale.
+    const refundableMinor =
+      original.amountMinor - Number(original.metadata["overpaymentMinor"] ?? 0);
+    if (input.amountMinor <= 0 || priorRefunds + input.amountMinor > refundableMinor) {
       this.flag(
         operations,
         original,

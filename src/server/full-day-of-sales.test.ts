@@ -14,6 +14,7 @@ import { businessDateForTimestamp } from "@/lib/business-date";
 import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { tradingHours } from "@/finance/end-of-day";
 import { FinancialLedgerService } from "@/finance/financial-ledger-service";
+import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import { overpaymentDaySummary } from "@/payments/overpayments";
 import { endOfDay } from "./end-of-day";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -1387,6 +1388,32 @@ describe("money paid above the bill", () => {
     const next = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
     const nextBill = await bill(next.id);
     await expect(settle(nextBill.id, "mpesa", 800, "QHT4K2LMAA")).rejects.toThrow(/already paid/);
+  });
+
+  it("refunds a sale only up to its bill, and reverses a payment only while its extra is unused", async () => {
+    await openDrawer();
+    const { extra, state } = await overpay("mpesa", 300, "QHT4K2LMAA");
+    const refund = (amountMinor: number) =>
+      paymentOrchestrator.requestRefund(state, {
+        tenantId,
+        transactionId: extra.paymentTransactionId,
+        amountMinor,
+        currency: "KES",
+        reason: "Cold food",
+        requestedBy: cashier.name,
+      });
+    expect(() => refund(120_001)).toThrow(/exceeds/);
+    expect(() => refund(120_000)).not.toThrow();
+    const reverse = (from: TransactionState) =>
+      paymentOrchestrator.reverseTransaction(from, {
+        tenantId,
+        transactionId: extra.paymentTransactionId,
+        actor: supervisor.name,
+        reason: "Never arrived",
+      });
+    expect(extraOf(reverse(state), extra.id).status).toBe("REVERSED");
+    const used = await use(supervisor, extra.id, { type: "CASH", amountMinor: 100 });
+    expect(() => reverse(used)).toThrow(/already used/);
   });
 
   it("follows the business's own choices and limit", async () => {
