@@ -119,6 +119,7 @@ export type CustomerCreateInput = {
   billingContact?: string;
   taxIdentifier?: string;
   location?: string;
+  deliveryAmountMinor?: number;
   invoiceTermsDays?: number;
   accountReference?: string;
   createdSource: string;

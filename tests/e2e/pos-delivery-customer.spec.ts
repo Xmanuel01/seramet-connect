@@ -87,7 +87,7 @@ test("a delivery customer is saved with their order and fills in the next one", 
   await page.setViewportSize({ width: 390, height: 844 });
   await name.click();
   await name.pressSequentially(customer.slice(0, 9).toLowerCase());
-  await expect(saved).toContainText("Kipro Centre, Westlands");
+  await expect(saved).toContainText("Kipro Centre, Westlands · 4B · Delivery");
   await page.screenshot({ path: testInfo.outputPath("suggestions.png") });
   // Reached with the keyboard too: the list stays open while focus is in it.
   const suggestion = saved.getByRole("button", { name: new RegExp(customer) });
@@ -104,4 +104,36 @@ test("a delivery customer is saved with their order and fills in the next one", 
   const search = await page.getByPlaceholder("Search dishes or scan barcode").boundingBox();
   expect(search!.width).toBeGreaterThan(80);
   await page.screenshot({ path: testInfo.outputPath("filled.png") });
+
+  // Owner request, 31 Dec 2026: customer details give the delivery amount, not just the location.
+  const added = `Wanjiru ${suffix}`;
+  await page.getByRole("button", { name: /^(Change|Find) customer$/ }).click();
+  await page.getByLabel("Find an existing customer").fill(added);
+  await page.getByLabel("Find an existing customer").press("Enter");
+  await page.getByRole("button", { name: "Add as new customer" }).click();
+  await page.getByLabel("New customer location").fill("Kilimani");
+  await page.getByLabel("New customer delivery amount").fill("250");
+  await page.screenshot({ path: testInfo.outputPath("new-customer.png") });
+  await page.getByRole("button", { name: "Add and use" }).click();
+  // Goes on this order, not only the next one.
+  await expect(name).toHaveValue(added);
+  await expect(address).toHaveValue("Kilimani");
+  await expect(amount).toHaveValue("250");
+  await page.getByRole("button", { name: /^(Change|Find) customer$/ }).click();
+  await page.getByLabel("Find an existing customer").fill(added);
+  await page.getByLabel("Find an existing customer").press("Enter");
+  await expect(page.getByRole("button", { name: new RegExp(added) }).last()).toContainText(
+    /Kilimani · Delivery .*250/,
+  );
+  await page.screenshot({ path: testInfo.outputPath("customer-search.png") });
+
+  await page.goto("/customers");
+  await page.getByRole("button", { name: new RegExp(added) }).click();
+  await expect(page.getByText("Location: Kilimani")).toBeVisible();
+  await expect(page.getByText(/^Delivery amount: .*250/)).toBeVisible();
+  await page.getByText("Location: Kilimani").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("customer-profile.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "Add customer" }).click();
+  await page.screenshot({ path: testInfo.outputPath("customers-desktop.png") });
 });

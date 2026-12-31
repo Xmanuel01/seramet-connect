@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { customerCreatePayload, customerSearchPath } from "@/crm/customer-360-model";
 import { identityFromSummary, type PosCustomerIdentity } from "@/crm/pos-customer-link";
 import type { CustomerSummary } from "@/crm/types";
+import { customerContactLine } from "@/crm/customer-contact-line";
 import { useCrmApi } from "@/crm/use-crm";
 import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
@@ -27,7 +28,7 @@ export function PosCustomerPicker({
   onSelect: (value: PosCustomerIdentity | null) => void;
   compact?: boolean;
 }) {
-  const { activeTenantId, branchId, hasPermission } = useAppContext();
+  const { activeTenantId, branchId, currency, hasPermission } = useAppContext();
   const { request, command } = useCrmApi();
   const canSearch = hasPermission(permissions.crmCustomerView);
   const canCreate = hasPermission(permissions.crmCustomerManage);
@@ -37,6 +38,7 @@ export function PosCustomerPicker({
   const [newPhone, setNewPhone] = useState("");
   const [newPin, setNewPin] = useState("");
   const [newLocation, setNewLocation] = useState("");
+  const [newDeliveryAmount, setNewDeliveryAmount] = useState("");
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -118,6 +120,9 @@ export function PosCustomerPicker({
     const looksLikePhone = /^[+0-9\s-]{6,}$/.test(term);
     setNewName(looksLikePhone ? "" : term);
     setNewPhone(looksLikePhone ? term.replace(/[^+0-9]/g, "") : "");
+    setNewPin("");
+    setNewLocation("");
+    setNewDeliveryAmount("");
     setMessage("");
     setAdding(true);
   };
@@ -138,9 +143,25 @@ export function PosCustomerPicker({
         isAllBranches: false,
         taxPin: newPin,
         location: newLocation,
+        deliveryAmount: newDeliveryAmount,
+        currency,
       });
       const result = await command<CreateResponse>("/api/seramet/crm/customers", payload);
-      choose(result.customer);
+      // What was typed here goes on this order too, not only on the next one.
+      choose({
+        ...result.customer,
+        ...(payload.phone ? { phone: payload.phone } : {}),
+        ...(payload.location || payload.deliveryAmountMinor !== undefined
+          ? {
+              delivery: {
+                ...(payload.location ? { address: payload.location } : {}),
+                ...(payload.deliveryAmountMinor !== undefined
+                  ? { deliveryAmountMinor: payload.deliveryAmountMinor }
+                  : {}),
+              },
+            }
+          : {}),
+      });
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "Couldn't add the customer. Try again.");
     } finally {
@@ -267,23 +288,24 @@ export function PosCustomerPicker({
           )}
           {visibleResults.length > 0 && (
             <ul className="mt-2 max-h-44 space-y-1 overflow-y-auto">
-              {visibleResults.map((customer) => (
-                <li key={customer.id}>
-                  <button
-                    type="button"
-                    className="w-full rounded-md border border-border px-3 py-2 text-left hover:bg-secondary"
-                    onClick={() => choose(customer)}
-                  >
-                    <span className="font-semibold">{customer.displayName}</span>
-                    <span className="ml-2 text-muted-foreground">{customer.customerCode}</span>
-                    {(customer.phone || customer.delivery?.address) && (
-                      <span className="block break-words text-muted-foreground">
-                        {[customer.phone, customer.delivery?.address].filter(Boolean).join(" · ")}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              ))}
+              {visibleResults.map((customer) => {
+                const details = customerContactLine(customer, currency);
+                return (
+                  <li key={customer.id}>
+                    <button
+                      type="button"
+                      className="w-full rounded-md border border-border px-3 py-2 text-left hover:bg-secondary"
+                      onClick={() => choose(customer)}
+                    >
+                      <span className="font-semibold">{customer.displayName}</span>
+                      <span className="ml-2 text-muted-foreground">{customer.customerCode}</span>
+                      {details && (
+                        <span className="block break-words text-muted-foreground">{details}</span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           {canCreate && !adding && (
@@ -331,6 +353,15 @@ export function PosCustomerPicker({
                 value={newLocation}
                 onChange={(event) => setNewLocation(event.target.value)}
                 placeholder="Location (optional)"
+                className="h-9 rounded-md border border-border bg-background px-2"
+              />
+              <input
+                aria-label="New customer delivery amount"
+                inputMode="decimal"
+                maxLength={12}
+                value={newDeliveryAmount}
+                onChange={(event) => setNewDeliveryAmount(event.target.value)}
+                placeholder={`Delivery amount in ${currency} (optional)`}
                 className="h-9 rounded-md border border-border bg-background px-2"
               />
               {message && (

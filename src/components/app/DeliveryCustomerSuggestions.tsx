@@ -3,8 +3,7 @@ import { customerSearchPath } from "@/crm/customer-360-model";
 import { identityFromSummary, type PosCustomerIdentity } from "@/crm/pos-customer-link";
 import type { CustomerSummary } from "@/crm/types";
 import { useCrmApi } from "@/crm/use-crm";
-import { formatMoney } from "@/lib/currency";
-import { majorFromMinor } from "@/payments/money";
+import { customerContactLine } from "@/crm/customer-contact-line";
 
 /** Saved customers matching what is being typed into the delivery form; one tap fills it in. */
 export function DeliveryCustomerSuggestions({
@@ -49,15 +48,7 @@ export function DeliveryCustomerSuggestions({
       className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-xl"
     >
       {found.customers.map((customer) => {
-        const amount = customer.delivery?.deliveryAmountMinor;
-        const details = [
-          customer.phone,
-          customer.delivery?.address,
-          customer.delivery?.doorNumber,
-          amount === undefined
-            ? undefined
-            : `Delivery ${formatMoney(majorFromMinor(amount, currency), currency)}`,
-        ].filter(Boolean);
+        const details = customerContactLine(customer, currency);
         return (
           <li key={customer.id}>
             <button
@@ -69,7 +60,7 @@ export function DeliveryCustomerSuggestions({
             >
               <span className="block font-semibold">{customer.displayName}</span>
               <span className="block break-words text-muted-foreground">
-                {details.join(" · ") || customer.customerCode}
+                {details || customer.customerCode}
               </span>
             </button>
           </li>

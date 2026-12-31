@@ -52,6 +52,26 @@ describe("delivery customers kept for the next order", () => {
     crm = new CrmService(db, actor(), phonePolicy);
   });
 
+  it("keeps the delivery amount given when a customer is added, and shows it on their profile", async () => {
+    const created = await crm.createCustomer({
+      displayName: "Wanjiru",
+      location: "Kilimani",
+      deliveryAmountMinor: 25_000,
+      createdSource: "SERAMET_CRM_UI",
+    });
+    const delivery = { address: "Kilimani", deliveryAmountMinor: 25_000 };
+    const found = await crm.searchCustomers({ query: "Wanjiru", branchId });
+    expect(found.customers[0]).toMatchObject({ delivery });
+    expect((await crm.customerProfile(created.id)).delivery).toEqual(delivery);
+    // Staff who may not see contact details do not see where a customer lives either.
+    const hidden = new CrmService(
+      db,
+      actor(allPermissionCodes.filter((code) => code !== permissions.crmCustomerContactView)),
+      phonePolicy,
+    );
+    expect((await hidden.customerProfile(created.id)).delivery).toBeUndefined();
+  });
+
   it("adds a new delivery customer by phone and finds them with their details", async () => {
     const saved = await crm.saveDeliveryDetails({
       displayName: "Amina Otieno",
