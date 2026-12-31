@@ -1131,10 +1131,15 @@ export class PaymentOrchestrator {
         metadata: Object.freeze({ reason: input.reason }),
       }),
     );
-    const journal = operations.journals.find(
-      (candidate) => candidate.sourceId === original.id && candidate.status === "POSTED",
+    // Extra money kept later was moved to what is owed by its own entry; both are undone.
+    const journals = operations.journals.filter(
+      (candidate) =>
+        candidate.status === "POSTED" &&
+        !candidate.reversalOfId &&
+        (candidate.sourceId === original.id ||
+          (candidate.sourceType === "OVERPAYMENT_HELD" && candidate.sourceId === overpayment?.id)),
     );
-    if (journal) {
+    for (const journal of journals) {
       operations.journals.unshift(
         reverseJournal(journal, {
           id: nextId("JRN4", operations.journals),

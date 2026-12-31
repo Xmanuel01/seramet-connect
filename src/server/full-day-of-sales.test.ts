@@ -15,7 +15,7 @@ import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { tradingHours } from "@/finance/end-of-day";
 import { FinancialLedgerService } from "@/finance/financial-ledger-service";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
-import { overpaymentDaySummary } from "@/payments/overpayments";
+import { holdUnallocatedAsOverpayment, overpaymentDaySummary } from "@/payments/overpayments";
 import { endOfDay } from "./end-of-day";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
@@ -1136,6 +1136,13 @@ describe("splitting a bill by item, evenly and by amount", () => {
   });
 });
 
+const isReversalOfCollection = (
+  state: TransactionState,
+  row: NonNullable<TransactionState["paymentOperations"]>["journals"][number],
+) =>
+  state.paymentOperations!.journals.find((item) => item.id === row.reversalOfId)?.sourceType ===
+  "PAYMENT_COLLECTION";
+
 describe("money paid above the bill", () => {
   /** Settles with more than the bill, keeping the extra, as the till sends it. */
   const overpay = async (method: string, extra: number, reference: string, price = 1200) => {
@@ -1412,6 +1419,29 @@ describe("money paid above the bill", () => {
         reason: "Never arrived",
       });
     expect(extraOf(reverse(state), extra.id).status).toBe("REVERSED");
+    // Money that reached the till on its own, put on a bill, with the rest kept afterwards.
+    const direct = structuredClone(state);
+    const operations = direct.paymentOperations!;
+    operations.overpayments = [];
+    operations.transactions = operations.transactions.map((row) => ({
+      ...row,
+      status: "CONFIRMED" as const,
+      unallocatedAmountMinor: 30_000,
+      metadata: {},
+    }));
+    const held = holdUnallocatedAsOverpayment(direct, supervisor, {
+      transactionId: extra.paymentTransactionId,
+    });
+    const balance = (from: TransactionState) =>
+      from
+        .paymentOperations!.journals.filter(
+          (row) => row.sourceType !== "PAYMENT_COLLECTION" && !isReversalOfCollection(from, row),
+        )
+        .flatMap((row) => row.lines)
+        .filter((row) => row.accountId === "CUSTOMER_OVERPAYMENTS")
+        .reduce((sum, row) => sum + row.creditMinor - row.debitMinor, 0);
+    expect(balance(held)).toBe(30_000);
+    expect(balance(reverse(held))).toBe(0);
     const used = await use(supervisor, extra.id, { type: "CASH", amountMinor: 100 });
     expect(() => reverse(used)).toThrow(/already used/);
   });
