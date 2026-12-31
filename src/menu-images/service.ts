@@ -324,8 +324,8 @@ export class MenuImageService {
           ? existing.query
           : query?.trim() || buildPhotoQuery(culinaryItem(item), dictionary);
       const selectedProvider = retryFailed && existing ? existing.provider : provider;
-      // Space out new work instead of making every item race for the same provider lease.
-      const delaySeconds = accepted.length * 2;
+      // The free providers allow about five searches a minute, and other work shares this queue.
+      const delaySeconds = accepted.length * 10;
       const scheduled = after(delaySeconds * 1000);
       await this.db.batch([
         this.db

@@ -1,3 +1,4 @@
+import { customerContactLine } from "./customer-contact-line";
 import { describe, expect, it } from "vitest";
 import { customerCreatePayload, customerSearchPath } from "./customer-360-model";
 
@@ -66,5 +67,34 @@ describe("Customer 360 request model", () => {
       createdSource: "SERAMET_CRM_UI",
     });
     expect(JSON.stringify(payload)).not.toMatch(/consent/i);
+  });
+
+  it("turns the typed delivery amount into money, and refuses anything else", () => {
+    const create = (deliveryAmount: string) =>
+      customerCreatePayload({
+        displayName: "Ana",
+        phone: "",
+        email: "",
+        accountType: "INDIVIDUAL",
+        companyName: "",
+        branchId: "branch-a",
+        isAllBranches: false,
+        deliveryAmount,
+        currency: "KES",
+      });
+    expect(create("250").deliveryAmountMinor).toBe(25_000);
+    expect(create("0").deliveryAmountMinor).toBe(0);
+    expect(create(" ")).not.toHaveProperty("deliveryAmountMinor");
+    expect(() => create("two hundred")).toThrow("as a number");
+    expect(() => create("-5")).toThrow("as a number");
+  });
+
+  it("shows the delivery amount beside the location", () => {
+    const line = customerContactLine(
+      { phone: "0712", delivery: { address: "Kilimani", deliveryAmountMinor: 25_000 } },
+      "KES",
+    );
+    expect(line).toMatch(/^0712 · Kilimani · Delivery .*250/);
+    expect(customerContactLine({}, "KES")).toBe("");
   });
 });
