@@ -35,6 +35,7 @@ type CustomerForm = {
   email: string;
   taxPin: string;
   location: string;
+  deliveryAmount: string;
 };
 type ListState = {
   path: string;
@@ -56,6 +57,7 @@ const emptyForm: CustomerForm = {
   email: "",
   taxPin: "",
   location: "",
+  deliveryAmount: "",
 };
 
 function errorMessage(cause: unknown) {
@@ -180,7 +182,7 @@ function Customers() {
     setCreating(true);
     setCreateError("");
     try {
-      const payload = customerCreatePayload({ ...form, branchId, isAllBranches });
+      const payload = customerCreatePayload({ ...form, currency, branchId, isAllBranches });
       const result = await command<CreateResponse>("/api/seramet/crm/customers", payload);
       setShowCreate(false);
       setForm(emptyForm);
@@ -314,6 +316,18 @@ function Customers() {
                       setForm((value) => ({ ...value, location: event.target.value }))
                     }
                     placeholder="Area, building"
+                    className="h-10 rounded-md border border-border bg-background px-3 text-[13px]"
+                  />
+                </label>
+                <label className="grid gap-1 text-[12px] font-medium">
+                  Delivery amount, {currency} (optional)
+                  <input
+                    inputMode="decimal"
+                    maxLength={12}
+                    value={form.deliveryAmount}
+                    onChange={(event) =>
+                      setForm((value) => ({ ...value, deliveryAmount: event.target.value }))
+                    }
                     className="h-10 rounded-md border border-border bg-background px-3 text-[13px]"
                   />
                 </label>
@@ -463,6 +477,17 @@ function Customers() {
                     {customer.companyName && <p>{customer.companyName}</p>}
                     {customer.phone && <p>Phone: {customer.phone}</p>}
                     {customer.email && <p>Email: {customer.email}</p>}
+                    {customer.delivery?.address && (
+                      <p className="break-words">
+                        Location:{" "}
+                        {[customer.delivery.address, customer.delivery.doorNumber]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </p>
+                    )}
+                    {customer.delivery?.deliveryAmountMinor !== undefined && (
+                      <p>Delivery amount: {money(customer.delivery.deliveryAmountMinor)}</p>
+                    )}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div className="rounded-lg bg-secondary/60 p-3">

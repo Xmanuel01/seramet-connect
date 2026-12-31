@@ -50,6 +50,8 @@ export const customerCreateSchema = z
     taxIdentifier: z.string().trim().max(80).optional(),
     // Where the customer is (area, building); kept with the customer for delivery and contact.
     location: z.string().trim().max(200).optional(),
+    // What delivery to that location costs; fills in their next delivery order.
+    deliveryAmountMinor: z.number().int().nonnegative().safe().optional(),
     invoiceTermsDays: z.number().int().min(0).max(3650).optional(),
     accountReference: z.string().trim().max(80).optional(),
     createdSource: z.string().trim().min(1).max(80),

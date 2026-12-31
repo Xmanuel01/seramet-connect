@@ -133,7 +133,17 @@ export class CrmService extends CrmServiceBase {
           input.accountReference?.trim() ?? null,
           input.createdSource,
           this.actor.id,
-          JSON.stringify(input.location?.trim() ? { location: input.location.trim() } : {}),
+          JSON.stringify({
+            ...(input.location?.trim() ? { location: input.location.trim() } : {}),
+            ...(input.deliveryAmountMinor !== undefined
+              ? {
+                  delivery: {
+                    ...(input.location?.trim() ? { address: input.location.trim() } : {}),
+                    deliveryAmountMinor: input.deliveryAmountMinor,
+                  },
+                }
+              : {}),
+          }),
           stamp,
           stamp,
         ),
@@ -555,7 +565,8 @@ export class CrmService extends CrmServiceBase {
     const customer = await this.db
       .prepare(
         `SELECT id,customer_code,account_type,display_name,first_name,last_name,phone_display,
-                email_display,preferred_language,preferred_branch_id,company_name,status,last_activity_at
+                email_display,preferred_language,preferred_branch_id,company_name,status,last_activity_at,
+                payload_json
          FROM customers WHERE tenant_id=? AND id=?`,
       )
       .bind(this.actor.tenantId, canonicalId)

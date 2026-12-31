@@ -651,7 +651,14 @@ function DeliveryWorkspace() {
       render: (row) => (
         <div>
           <div>{row.customer}</div>
-          <div className="text-xs text-muted-foreground">{row.orderRecord.delivery?.address}</div>
+          <div className="text-xs text-muted-foreground">
+            {[
+              row.orderRecord.delivery?.address?.trim(),
+              row.feeMinor > 0 ? `Fee ${minor(row.feeMinor)}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
         </div>
       ),
     },
