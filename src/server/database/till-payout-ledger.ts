@@ -1,5 +1,6 @@
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { businessDateForTimestamp } from "@/lib/business-date";
+import { OVERPAYMENT_LIABILITY, TIPS_LIABILITY } from "@/payments/overpayments";
 import { ServerOperationError } from "@/server/errors";
 
 /**
@@ -293,6 +294,56 @@ export async function standardAccountStatements(
       ),
   );
   return { accountId, statements };
+}
+
+/** Liabilities a journal names by key: money owed to customers, and tips owed to staff. */
+const STANDARD_LIABILITIES: Record<string, { code: string; name: string; purpose: string }> = {
+  [OVERPAYMENT_LIABILITY]: {
+    code: "2400",
+    name: "Customer overpayments and credits",
+    purpose: "customer overpayments",
+  },
+  [TIPS_LIABILITY]: { code: "2500", name: "Tips owed to staff", purpose: "staff tips" },
+};
+
+export const isStandardLiability = (key: string) => Object.hasOwn(STANDARD_LIABILITIES, key);
+
+/** The account mapped for one of these, creating the standard one the first time. */
+export async function standardLiabilityAccount(
+  db: D1Database,
+  input: {
+    tenantId: string;
+    key: string;
+    branchId: string;
+    currency: string;
+    actorId: string;
+    stamp: string;
+  },
+) {
+  const spec = STANDARD_LIABILITIES[input.key]!;
+  const mappings = await db
+    .prepare(
+      `SELECT m.mapping_key,m.scope_key,m.account_id,a.account_type,a.currency,a.active,a.branch_id
+       FROM setup_account_mappings m
+       JOIN accounts a ON a.tenant_id=m.tenant_id AND a.id=m.account_id
+       WHERE m.tenant_id=? AND m.status='CONFIGURED' AND m.finance_signoff_status='APPROVED'
+         AND m.mapping_key=?`,
+    )
+    .bind(input.tenantId, input.key)
+    .all<MappedAccount>();
+  const accountId = resolveMapping(mappings.results ?? [], {
+    key: input.key,
+    branchId: input.branchId,
+    currency: input.currency,
+    types: ["LIABILITY"],
+  });
+  if (accountId) return { accountId, statements: [] as D1PreparedStatement[] };
+  return standardAccountStatements(db, input, {
+    ...spec,
+    accountType: "LIABILITY",
+    mappingKey: input.key,
+    mappingId: `account-map-tenant-${input.key.toLowerCase().replaceAll("_", "-")}`,
+  });
 }
 
 /**

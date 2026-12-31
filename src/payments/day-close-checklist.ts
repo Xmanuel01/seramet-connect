@@ -1,3 +1,4 @@
+import { overpaymentsWaitingOnDrawer } from "@/payments/overpayments";
 import { awaitingRiderHandover } from "@/lib/app-order-handover";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import type { TransactionState } from "@/lib/transaction-engine";
@@ -130,6 +131,10 @@ export function dayCloseChecklist(state: TransactionState, scope: Scope): DayClo
       openToday.some((drawer) => drawer.id === request.drawerSessionId)
     )
       add("payouts", { id: request.id, detail: request.reason });
+  // Cash a customer is waiting for. Other extra money may stay owed after the day closes.
+  for (const drawer of openToday)
+    for (const use of overpaymentsWaitingOnDrawer(operations, drawer.id))
+      add("payouts", { id: use.id, detail: "Extra money to return in cash" });
   for (const movement of operations?.cashMovements ?? [])
     if (
       drawers.some((drawer) => drawer.id === movement.drawerSessionId) &&

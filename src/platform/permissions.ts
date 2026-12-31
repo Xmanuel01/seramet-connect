@@ -279,6 +279,12 @@ export const mutationPermission: Record<string, PermissionCode> = {
   automaticPaymentMatching: permissions.paymentsMatch,
   manualPaymentMatch: permissions.paymentsMatch,
   applyUnallocatedPayment: permissions.paymentsMatch,
+  // Approving also needs the refund or pay-out approval permission (`payments/overpayments.ts`).
+  settleOverpayment: permissions.paymentsCollect,
+  decideOverpayment: permissions.paymentsCollect,
+  finishOverpaymentRefund: permissions.paymentsRefundApprove,
+  keepOverpaymentAsCredit: permissions.paymentsCollect,
+  holdOverpayment: permissions.paymentsMatch,
   upsertReconciliationRule: permissions.reconciliationManage,
   setReconciliationRuleActive: permissions.reconciliationManage,
   recordRiderCollection: permissions.paymentsCollect,

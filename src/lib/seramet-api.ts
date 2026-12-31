@@ -2400,6 +2400,7 @@ function mergePaymentOperations(
     ),
     cashMovements: merge(current.cashMovements, next.cashMovements),
     cashRequests: merge(current.cashRequests ?? [], next.cashRequests ?? []),
+    overpayments: merge(current.overpayments ?? [], next.overpayments ?? []),
     bankTransactions: merge(current.bankTransactions, next.bankTransactions),
     settlementBatches,
     settlementLines: [

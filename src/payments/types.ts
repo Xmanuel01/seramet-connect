@@ -549,7 +549,9 @@ export type FinancialJournal = {
     | "CUSTODY_COLLECTION"
     | "CUSTODY_REMITTANCE"
     | "DELIVERY_FEE_SETTLEMENT"
-    | "PROVIDER_DISBURSEMENT";
+    | "PROVIDER_DISBURSEMENT"
+    | "OVERPAYMENT_HELD"
+    | "OVERPAYMENT_SETTLEMENT";
   sourceId: string;
   businessDate: string;
   description: string;
@@ -673,6 +675,60 @@ export type FraudFlag = {
   reviewedBy?: string;
 };
 
+export type OverpaymentSettlementType = "CASH" | "INVOICE" | "TIP" | "REFUND";
+
+/** One use of money a customer paid above the bill (see `payments/overpayments.ts`). */
+export type OverpaymentSettlement = {
+  id: string;
+  type: OverpaymentSettlementType;
+  amountMinor: MinorAmount;
+  /** AWAITING_APPROVAL and PENDING reserve the amount; the last three give it back. */
+  status: "AWAITING_APPROVAL" | "PENDING" | "COMPLETED" | "FAILED" | "REJECTED" | "CANCELLED";
+  reason?: string;
+  customerConsent?: true;
+  invoiceId?: string;
+  paymentTransactionId?: string;
+  drawerSessionId?: string;
+  cashMovementId?: string;
+  /** Where a refund goes, and the code that proves it was sent. */
+  sendTo?: string;
+  reference?: string;
+  requestedById: string;
+  requestedBy: string;
+  requestedAt: string;
+  decidedById?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  decisionReason?: string;
+  completedAt?: string;
+  completedBy?: string;
+  /** The business day the money moved. */
+  businessDate?: string;
+  failureReason?: string;
+};
+
+export type Overpayment = {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  paymentTransactionId: string;
+  paymentMethodId: string;
+  invoiceId?: string;
+  reference?: string;
+  customerName?: string;
+  customerPhone?: string;
+  currency: string;
+  amountMinor: MinorAmount;
+  status: "OPEN" | "SETTLED" | "REVERSED";
+  heldAs: "UNRESOLVED" | "CUSTOMER_CREDIT";
+  businessDate: string;
+  reversedOn?: string;
+  settlements: OverpaymentSettlement[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type PaymentOperationsState = {
   schemaVersion: 1;
   accounts: PaymentAccount[];
@@ -684,6 +740,8 @@ export type PaymentOperationsState = {
   cashMovements: CashMovement[];
   /** Optional in older stored states; normalized to an empty list. */
   cashRequests?: CashPayoutRequest[];
+  /** Optional in older stored states; normalized to an empty list. */
+  overpayments?: Overpayment[];
   bankTransactions: BankTransaction[];
   settlementBatches: SettlementBatch[];
   settlementLines: SettlementLine[];

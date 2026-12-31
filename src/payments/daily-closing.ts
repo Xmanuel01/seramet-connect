@@ -1,3 +1,10 @@
+import {
+  overpaymentDaySummary,
+  overpaymentsWaitingOnDrawer,
+  type OverpaymentDaySummary,
+  type OverpaymentPolicy,
+  type OverpaymentPolicyInput,
+} from "@/payments/overpayments";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { mpesaDaySummary, type MpesaDaySummary } from "@/payments/mpesa-day-summary";
 import { deliveryDaySummary, type DeliveryDaySummary } from "@/delivery/delivery-day-summary";
@@ -62,6 +69,8 @@ export type ClosingPolicy = {
   summarySendMinutes?: number;
   /** How cash is handled at the branch's tills. Read through `cashControls()`. */
   cashControls?: Partial<CashControls>;
+  /** What cashiers may do with money paid above the bill (`payments/overpayments.ts`). */
+  overpayments?: Partial<OverpaymentPolicy>;
   updatedBy: string;
   updatedAt: string;
 };
@@ -134,6 +143,31 @@ function mergeCashControls(
   return next;
 }
 
+const overpaymentChoices = ["cash", "invoice", "credit", "tip", "refund"] as const;
+
+function mergeOverpaymentPolicy(
+  prior: Partial<OverpaymentPolicy> | undefined,
+  input: OverpaymentPolicyInput | undefined,
+): Partial<OverpaymentPolicy> | undefined {
+  if (!input) return prior;
+  const next: Partial<OverpaymentPolicy> = { ...(prior ?? {}) };
+  for (const key of overpaymentChoices) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean")
+      throw new DailyClosingError("Each extra-money choice must be on or off", 400);
+    next[key] = value;
+  }
+  if (input.approvalLimitMinor === null) delete next.approvalLimitMinor;
+  else if (input.approvalLimitMinor !== undefined) {
+    assertMinorAmount(input.approvalLimitMinor, "Approval limit");
+    if (input.approvalLimitMinor < 0)
+      throw new DailyClosingError("The approval limit cannot be negative", 400);
+    next.approvalLimitMinor = input.approvalLimitMinor;
+  }
+  return next;
+}
+
 export type DrawerCount = {
   drawerSessionId: string;
   countedByCurrency: Record<string, number>;
@@ -158,6 +192,8 @@ export type DailyClosingReport = {
   invoices: TransactionState["bills"];
   voidedInvoiceIds: string[];
   mpesa?: MpesaDaySummary;
+  /** Money customers paid above their bills. Absent when there is none. */
+  overpayments?: OverpaymentDaySummary;
   marketplace?: MarketplaceDayRow[];
   delivery?: DeliveryDaySummary;
   /** Every delivery ordered this day. Absent on days closed before it was recorded. */
@@ -260,6 +296,7 @@ export function configureClosing(
     recipientUserIds: string[];
     summarySendMinutes?: number;
     cashControls?: CashControlsInput;
+    overpayments?: OverpaymentPolicyInput;
   },
 ) {
   if (state.tenantId !== actor.tenantId)
@@ -301,6 +338,7 @@ export function configureClosing(
   }
   // Settings that don't send a send time or cash controls keep the ones already chosen.
   const controls = mergeCashControls(prior.cashControls, input.cashControls);
+  const extra = mergeOverpaymentPolicy(prior.overpayments, input.overpayments);
   const sendMinutes = input.summarySendMinutes ?? prior.summarySendMinutes;
   if (sendMinutes !== undefined) {
     const cutoff = context(actor.tenantId, input.branchId).businessDayCutoffMinutes;
@@ -318,6 +356,7 @@ export function configureClosing(
       recipientUserIds: ids,
       ...(sendMinutes !== undefined ? { summarySendMinutes: sendMinutes } : {}),
       ...(controls ? { cashControls: controls } : {}),
+      ...(extra ? { overpayments: extra } : {}),
       updatedBy: actor.id,
       updatedAt: new Date().toISOString(),
     },
@@ -377,6 +416,10 @@ function finalizeDrawer(
   if (waiting)
     throw new DailyClosingError(
       `${waiting} pay-out request${waiting === 1 ? " is" : "s are"} waiting for approval on this drawer. Approve or reject ${waiting === 1 ? "it" : "them"} first.`,
+    );
+  if (overpaymentsWaitingOnDrawer(state.paymentOperations, drawer.id).length)
+    throw new DailyClosingError(
+      "Extra money to be returned from this drawer is waiting for approval. Approve or reject it in Payments first.",
     );
   const currencies = Object.keys(drawer.currencyBalances).sort();
   if (currencies.join() !== Object.keys(count.countedByCurrency).sort().join())
@@ -736,6 +779,12 @@ export function closeBusinessDay(
     throw new DailyClosingError("Payment evidence requires resolution");
   // M-Pesa money not yet on a bill does not stop the close, but a supervisor must say why it is
   // being carried over; it stays listed until matched.
+  const overpayments = overpaymentDaySummary(next, {
+    tenantId: actor.tenantId,
+    branchId: actor.branchId,
+    businessDate: input.businessDate,
+    currency: accounting.tenant.defaultCurrency,
+  });
   const mpesa = mpesaDaySummary(next, {
     tenantId: actor.tenantId,
     branchId: actor.branchId,
@@ -874,6 +923,7 @@ export function closeBusinessDay(
         )
         .map((b) => b.id),
       ...(mpesa ? { mpesa } : {}),
+      ...(overpayments ? { overpayments } : {}),
       ...(mpesa?.stillToMatch.length && carryOverReason
         ? { mpesaCarryOverReason: carryOverReason }
         : {}),
@@ -933,6 +983,12 @@ export function summarizeBusinessDay(
       ["OPEN", "PARTIAL", "PENDING"].includes(b.status) &&
       !["PAID", "PROVIDER_RECEIVABLE"].includes(b.paymentStatus),
   );
+  const overpayments = overpaymentDaySummary(next, {
+    tenantId: input.tenantId,
+    branchId: input.branchId,
+    businessDate: input.businessDate,
+    currency: accounting.tenant.defaultCurrency,
+  });
   const mpesa = mpesaDaySummary(next, {
     tenantId: input.tenantId,
     branchId: input.branchId,
@@ -1038,6 +1094,7 @@ export function summarizeBusinessDay(
         )
         .map((b) => b.id),
       ...(mpesa ? { mpesa } : {}),
+      ...(overpayments ? { overpayments } : {}),
     },
   };
 }

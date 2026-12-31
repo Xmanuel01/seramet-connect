@@ -13,6 +13,8 @@ import { D1AuthoritativeTransactionRepository } from "@/server/database/authorit
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { tradingHours } from "@/finance/end-of-day";
+import { FinancialLedgerService } from "@/finance/financial-ledger-service";
+import { overpaymentDaySummary } from "@/payments/overpayments";
 import { endOfDay } from "./end-of-day";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
@@ -1130,5 +1132,344 @@ describe("splitting a bill by item, evenly and by amount", () => {
     ).toEqual(["Chips Masala", "Pilau"]);
     for (const part of byItem) state = await settle(part.id, "cash", part.total);
     expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PAID");
+  });
+});
+
+describe("money paid above the bill", () => {
+  /** Settles with more than the bill, keeping the extra, as the till sends it. */
+  const overpay = async (method: string, extra: number, reference: string, price = 1200) => {
+    const order = await placeOrder("DINE_IN", [line("Pilau", price, 1)]);
+    await cook(order.id);
+    const invoice = await bill(order.id);
+    const state = await run(cashier, "settleInvoice", {
+      input: {
+        tenantId,
+        invoiceId: invoice.id,
+        paymentMethodId: method,
+        amount: invoice.total + extra,
+        reference,
+        keepOverpayment: true,
+        cashier: "typed",
+      },
+    });
+    return { invoice, state, extra: state.paymentOperations!.overpayments![0]! };
+  };
+  const openDrawer = () =>
+    run(cashier, "openPaymentDrawer", {
+      input: {
+        tenantId,
+        branchId,
+        employeeId: cashier.id,
+        openingFloatMinor: 500_000,
+        currency: "KES",
+      },
+    });
+  const use = (actor: ServerActor, overpaymentId: string, input: Record<string, unknown>) =>
+    run(actor, "settleOverpayment", { overpaymentId, ...input });
+  const extraOf = (state: TransactionState, id: string) =>
+    state.paymentOperations!.overpayments!.find((row) => row.id === id)!;
+  const statement = () =>
+    new FinancialLedgerService(db, supervisor).statement({
+      from: businessDate,
+      to: businessDate,
+    } as Parameters<FinancialLedgerService["statement"]>[0]);
+  const owed = async (code: string) => {
+    const row = (await statement()).lines.find((item) => item.code === code);
+    return row ? 0 - row.closingSignedMinor : 0;
+  };
+
+  it("keeps every report in agreement, whatever is done with the extra", async () => {
+    await openDrawer();
+    const cashBack = await overpay("mpesa", 300, "QHT4K2LMAA");
+    expect(cashBack.invoice.total).toBe(1200);
+    // The bill is paid with exactly its total; the payment keeps the full amount received.
+    expect(cashBack.state.bills.find((row) => row.id === cashBack.invoice.id)).toMatchObject({
+      paid: 1200,
+      status: "PAID",
+    });
+    expect(cashBack.state.paymentOperations!.transactions[0]).toMatchObject({
+      amountMinor: 150_000,
+      unallocatedAmountMinor: 0,
+    });
+    expect(cashBack.extra).toMatchObject({ amountMinor: 30_000, status: "OPEN" });
+    expect(await owed("2400")).toBe(30_000);
+
+    const other = await overpay("mpesa", 500, "QHT4K2LMBB");
+    const tip = await overpay("card", 200, "AUTH-1");
+    const sentBack = await overpay("mpesa", 400, "QHT4K2LMCC");
+    const kept = await overpay("mpesa", 250, "QHT4K2LMDD");
+
+    // Cash back, by someone who may approve it: from the drawer, not an expense.
+    let state = await use(supervisor, cashBack.extra.id, { type: "CASH" });
+    expect(extraOf(state, cashBack.extra.id).status).toBe("SETTLED");
+    expect(drawerOf(state).expectedCashMinor).toBe(500_000 - 30_000);
+
+    // Part pays another bill, the rest goes back in cash.
+    const second = await placeOrder("DINE_IN", [line("Soda", 350, 1, "BAR")]);
+    await cook(second.id);
+    const secondBill = await bill(second.id);
+    state = await use(cashier, other.extra.id, {
+      type: "INVOICE",
+      invoiceId: secondBill.id,
+      amountMinor: 35_000,
+    });
+    expect(state.bills.find((row) => row.id === secondBill.id)!.paymentStatus).toBe("PAID");
+    expect(extraOf(state, other.extra.id).status).toBe("OPEN");
+    state = await use(supervisor, other.extra.id, { type: "CASH" });
+    expect(extraOf(state, other.extra.id).status).toBe("SETTLED");
+
+    await use(supervisor, tip.extra.id, { type: "TIP", customerConsent: true });
+
+    // A refund that fails gives the money back to be used; the next one succeeds.
+    state = await use(supervisor, sentBack.extra.id, { type: "REFUND", phone: "0712345678" });
+    const first = extraOf(state, sentBack.extra.id).settlements[0]!;
+    expect(first.status).toBe("PENDING");
+    expect(await owed("2400")).toBe(25_000 + 40_000);
+    await run(supervisor, "finishOverpaymentRefund", {
+      overpaymentId: sentBack.extra.id,
+      settlementId: first.id,
+      outcome: "FAILED",
+      reason: "Wrong number",
+    });
+    state = await use(supervisor, sentBack.extra.id, { type: "REFUND", phone: "0712345679" });
+    state = await run(supervisor, "finishOverpaymentRefund", {
+      overpaymentId: sentBack.extra.id,
+      settlementId: extraOf(state, sentBack.extra.id).settlements[1]!.id,
+      outcome: "SENT",
+      reference: "QHT4K2LMZZ",
+    });
+    expect(extraOf(state, sentBack.extra.id).settlements.map((row) => row.status)).toEqual([
+      "FAILED",
+      "COMPLETED",
+    ]);
+
+    await run(cashier, "keepOverpaymentAsCredit", {
+      overpaymentId: kept.extra.id,
+      customerName: "Achieng",
+      customerPhone: "0722000000",
+    });
+
+    // Sales are the food sold, nothing more: five meals and a soda.
+    const sales = 5 * 120_000 + 35_000;
+    const report = await statement();
+    const byCode = new Map(report.lines.map((row) => [row.code, row.closingSignedMinor]));
+    expect(report.incomeStatement.incomeMinor).toBe(sales);
+    // Cash given back is not a cost.
+    expect(report.incomeStatement.expenseMinor).toBe(0);
+    expect(-byCode.get("2400")!).toBe(25_000);
+    expect(-byCode.get("2500")!).toBe(20_000);
+    expect(report.lines.find((row) => row.code === "2400")).toMatchObject({
+      type: "LIABILITY",
+      name: "Customer overpayments and credits",
+    });
+    expect(byCode.get("receivable")).toBe(0);
+    // Cash flow: 300 and 150 left the drawer.
+    expect(report.cashMovement!.periodMinor).toBe(-45_000);
+    // All money taken by M-Pesa and card, less what was sent back.
+    expect(byCode.get("clearing")).toBe(5 * 120_000 + 30_000 + 50_000 + 20_000 + 25_000);
+    expect(report.balanceSheet.differenceMinor).toBe(0);
+    expect(report.trial.balanced).toBe(true);
+
+    state = await repo.loadState(tenantId);
+    expect(summary(state, "Sales per payment method").totals?.[0]).toEqual([
+      "Total sales",
+      6,
+      { minor: sales },
+    ]);
+    const rowsOf = (title: string) =>
+      Object.fromEntries(summary(state, title).rows.map((row) => [String(row[0]), row[2]]));
+    expect(rowsOf("Payments received (money in)")).toMatchObject({
+      "M-Pesa": { minor: 4 * 120_000 + 30_000 + 50_000 + 40_000 + 25_000 },
+      Card: { minor: 140_000 },
+    });
+    expect(rowsOf("Payments made (money out)")).toMatchObject({
+      Cash: { minor: 45_000 },
+      "M-Pesa": { minor: 40_000 },
+    });
+    expect(rowsOf("Extra money from customers (not sales)")).toEqual({
+      "Paid above the bill": { minor: 165_000 },
+      "Returned in cash": { minor: 45_000 },
+      "Sent back": { minor: 40_000 },
+      "Used on other bills": { minor: 35_000 },
+      "Left as tips": { minor: 20_000 },
+    });
+
+    // The drawer balances at close without anyone explaining a shortage.
+    expect(drawerOf(state).expectedCashMinor).toBe(455_000);
+    state = await run(supervisor, "closeBusinessDay", {
+      businessDate,
+      drawerCounts: [{ drawerSessionId: drawerOf(state).id, countedByCurrency: { KES: 455_000 } }],
+      confirmed: true,
+    });
+    const day = state.paymentOperations!.dayCloses.find(
+      (row) => row.businessDate === businessDate,
+    )!;
+    expect(day.snapshot).toMatchObject({
+      invoicedMinor: sales,
+      settledMinor: sales,
+      collectedMinor: sales,
+      cashVarianceMinor: 0,
+    });
+    expect(day.snapshot!.dailyReport!.overpayments).toEqual({
+      currency: "KES",
+      openingMinor: 0,
+      receivedMinor: 165_000,
+      receivedCount: 5,
+      cashReturnedMinor: 45_000,
+      usedOnBillsMinor: 35_000,
+      tipsMinor: 20_000,
+      refundedMinor: 40_000,
+      reversedMinor: 0,
+      closingMinor: 25_000,
+      waitingApprovalCount: 0,
+      refundsPendingMinor: 0,
+    });
+    expect(day.snapshot!.dailyReport!.mpesa).toMatchObject({
+      receivedMinor: 4 * 120_000 + 145_000,
+      onBillsMinor: 4 * 120_000,
+      extraMinor: 145_000,
+    });
+  });
+
+  it("can never use the same money twice", async () => {
+    await openDrawer();
+    const { extra } = await overpay("mpesa", 300, "QHT4K2LMAA");
+    await expect(use(supervisor, extra.id, { type: "CASH", amountMinor: 30_001 })).rejects.toThrow(
+      /Only/,
+    );
+    // A waiting request already holds the money.
+    let state = await use(cashier, extra.id, { type: "CASH", amountMinor: 20_000 });
+    const waiting = extraOf(state, extra.id).settlements[0]!;
+    expect(waiting.status).toBe("AWAITING_APPROVAL");
+    expect(drawerOf(state).expectedCashMinor).toBe(500_000);
+    await expect(
+      use(supervisor, extra.id, { type: "TIP", customerConsent: true, amountMinor: 20_000 }),
+    ).rejects.toThrow(/Only/);
+    // The drawer can't be counted while cash is promised from it.
+    await expect(
+      run(supervisor, "closeBusinessDay", {
+        businessDate,
+        drawerCounts: [
+          { drawerSessionId: drawerOf(state).id, countedByCurrency: { KES: 500_000 } },
+        ],
+        confirmed: true,
+      }),
+    ).rejects.toThrow();
+    // Not by the person who asked, and only once.
+    const decide = (actor: ServerActor, decision: string) =>
+      run(actor, "decideOverpayment", {
+        overpaymentId: extra.id,
+        settlementId: waiting.id,
+        decision,
+        reason: "Checked",
+      });
+    await expect(decide(cashier, "APPROVE")).rejects.toThrow(/can't approve/);
+    state = await decide(supervisor, "APPROVE");
+    expect(drawerOf(state).expectedCashMinor).toBe(480_000);
+    await expect(decide(supervisor, "APPROVE")).rejects.toThrow(/already been decided/);
+    // The same command sent again changes nothing.
+    const again = {
+      actor: supervisor,
+      action: "settleOverpayment",
+      payload: { overpaymentId: extra.id, type: "CASH" },
+      idempotencyKey: "same-key",
+      requestHash: "same-hash",
+      correlationId: "same",
+    };
+    await repo.commitMutation(again);
+    const repeated = await repo.commitMutation(again);
+    expect(repeated.duplicate).toBe(true);
+    state = await repo.loadState(tenantId);
+    expect(drawerOf(state).expectedCashMinor).toBe(470_000);
+    expect(await owed("2400")).toBe(0);
+    await expect(use(supervisor, extra.id, { type: "CASH" })).rejects.toThrow();
+    // The code that paid it can't pay another bill either.
+    const next = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    const nextBill = await bill(next.id);
+    await expect(settle(nextBill.id, "mpesa", 800, "QHT4K2LMAA")).rejects.toThrow(/already paid/);
+  });
+
+  it("follows the business's own choices and limit", async () => {
+    await openDrawer();
+    const configure = (overpayments: Record<string, unknown>) =>
+      run(supervisor, "configureDailyClosing", {
+        branchId,
+        mode: "SUPERVISOR_DAILY_CLOSE",
+        materialVarianceMinor: 50_000,
+        recipientUserIds: [],
+        overpayments,
+      });
+    await configure({ tip: false, approvalLimitMinor: 20_000 });
+    const { extra } = await overpay("mpesa", 500, "QHT4K2LMAA");
+    await expect(use(supervisor, extra.id, { type: "TIP", customerConsent: true })).rejects.toThrow(
+      /switched off/,
+    );
+    // Within the limit the cashier needs nobody; above it, someone.
+    let state = await use(cashier, extra.id, { type: "CASH", amountMinor: 20_000 });
+    expect(extraOf(state, extra.id).settlements[0]!.status).toBe("COMPLETED");
+    state = await use(cashier, extra.id, { type: "CASH", amountMinor: 30_000 });
+    expect(extraOf(state, extra.id).settlements[1]!.status).toBe("AWAITING_APPROVAL");
+    state = await run(supervisor, "decideOverpayment", {
+      overpaymentId: extra.id,
+      settlementId: extraOf(state, extra.id).settlements[1]!.id,
+      decision: "REJECT",
+      reason: "Pay by M-Pesa instead",
+    });
+    await configure({ tip: true });
+    // A tip always needs the customer's word.
+    await expect(use(cashier, extra.id, { type: "TIP" })).rejects.toThrow(/agreed/);
+    // Another branch or business can't touch it.
+    const stranger = { ...supervisor, branchId: "elsewhere", assignedBranchIds: ["elsewhere"] };
+    await expect(use(stranger, extra.id, { type: "CASH" })).rejects.toThrow();
+    expect(await owed("2400")).toBe(30_000);
+  });
+
+  it("cuts the amount to the bill when the till did not ask to keep the extra", async () => {
+    await openDrawer();
+    const order = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    await cook(order.id);
+    const invoice = await bill(order.id);
+    const state = await settle(invoice.id, "mpesa", 900, "QHT4K2LMAA");
+    expect(state.paymentOperations!.transactions[0]!.amountMinor).toBe(80_000);
+    expect(state.paymentOperations!.overpayments ?? []).toEqual([]);
+  });
+
+  it("carries credit to the next day without counting it as new money", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-14T12:00:00.000Z"));
+    businessDate = "2026-12-14";
+    await openDrawer();
+    const { extra } = await overpay("mpesa", 1000, "QHT4K2LMAA");
+    vi.setSystemTime(new Date("2026-12-15T12:00:00.000Z"));
+    businessDate = "2026-12-15";
+    const order = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    await cook(order.id);
+    const invoice = await bill(order.id);
+    const state = await use(cashier, extra.id, {
+      type: "INVOICE",
+      invoiceId: invoice.id,
+      amountMinor: 80_000,
+    });
+    expect(summary(state, "Payments received (money in)").totals).toEqual([
+      ["Total", 0, { minor: 0 }],
+    ]);
+    expect(summary(state, "Sales per payment method").rows).toContainEqual([
+      "Customer credit",
+      1,
+      { minor: 80_000 },
+    ]);
+    const scope = { tenantId, branchId, currency: "KES" };
+    expect(overpaymentDaySummary(state, { ...scope, businessDate: "2026-12-14" })).toMatchObject({
+      openingMinor: 0,
+      receivedMinor: 100_000,
+      closingMinor: 100_000,
+    });
+    expect(overpaymentDaySummary(state, { ...scope, businessDate: "2026-12-15" })).toMatchObject({
+      openingMinor: 100_000,
+      receivedMinor: 0,
+      usedOnBillsMinor: 80_000,
+      closingMinor: 20_000,
+    });
+    expect(await owed("2400")).toBe(20_000);
   });
 });

@@ -9,6 +9,14 @@ import { commandTargetIds } from "@/lib/command-rebase";
 import { pendingGuestReview } from "@/guest/pending-review";
 import { commitGuestOrderReview } from "@/guest/order-review";
 import { voidOrder } from "@/lib/void-order";
+import {
+  decideOverpayment,
+  finishOverpaymentRefund,
+  holdUnallocatedAsOverpayment,
+  keepOverpaymentAsCredit,
+  settleOverpayment,
+  type OverpaymentPolicyInput,
+} from "@/payments/overpayments";
 import { directPaymentByReceipt, openBalanceMinor } from "@/payments/mpesa-matching";
 import { channelPayoutAccounts } from "@/payments/payout-accounts";
 import { scheduledOrderTimes } from "@/orders/scheduled-orders";
@@ -415,6 +423,7 @@ export function applyServerMutation(
           recipientUserIds: string[];
           summarySendMinutes?: number;
           cashControls?: CashControlsInput;
+          overpayments?: OverpaymentPolicyInput;
         },
       );
     case "closeCashierShift":
@@ -1711,6 +1720,16 @@ export function applyServerMutation(
         matchedBy: "CASHIER_CONFIRMED",
       });
     }
+    case "settleOverpayment":
+      return settleOverpayment(state, actor, input);
+    case "decideOverpayment":
+      return decideOverpayment(state, actor, input);
+    case "finishOverpaymentRefund":
+      return finishOverpaymentRefund(state, actor, input);
+    case "keepOverpaymentAsCredit":
+      return keepOverpaymentAsCredit(state, actor, input);
+    case "holdOverpayment":
+      return holdUnallocatedAsOverpayment(state, actor, input);
     case "resolveReconciliationException":
       return reconciliationEngine.resolveException(
         state,

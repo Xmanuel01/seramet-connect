@@ -22,7 +22,9 @@ import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
 import { ServerOperationError } from "@/server/errors";
 import {
   drawerVarianceJournalStatements,
+  isStandardLiability,
   isTillPayout,
+  standardLiabilityAccount,
   tillPayoutJournalStatements,
 } from "@/server/database/till-payout-ledger";
 import { invoiceLineRows } from "@/server/database/invoice-lines";
@@ -97,6 +99,7 @@ export const paymentCollections = [
   "drawerSessions",
   "cashMovements",
   "cashRequests",
+  "overpayments",
   "bankTransactions",
   "settlementBatches",
   "settlementLines",
@@ -180,6 +183,7 @@ const TERMINAL_STATUSES: Record<string, readonly string[]> = {
   "payments:dayCloses": ["CLOSED"],
   "payments:fraudFlags": ["RESOLVED"],
   "payments:cashRequests": ["APPROVED", "REJECTED", "CANCELLED"],
+  "payments:overpayments": ["SETTLED", "REVERSED"],
 };
 
 /** Covers the current and the previous business day in any time zone. */
@@ -2158,6 +2162,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         }
       }
     }
+    const standardLiabilities = new Map<string, string>();
     for (const entity of changed.filter((item) => item.entityType === "payments:journals")) {
       const payload = parseObject(entity.payloadJson);
       const sourceType = stringValue(payload["sourceType"]) ?? "PAYMENT_RECONCILIATION";
@@ -2170,6 +2175,21 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         continue;
       }
       const lines = Array.isArray(payload["lines"]) ? payload["lines"].filter(isRecord) : [];
+      const named = lines
+        .map((line) => stringValue(line["accountId"]))
+        .filter((id) => id && isStandardLiability(id) && !standardLiabilities.has(id)) as string[];
+      for (const key of new Set(named)) {
+        const found = await standardLiabilityAccount(this.db, {
+          tenantId,
+          key,
+          branchId: stringValue(payload["branchId"]) ?? "",
+          currency: tenant.default_currency,
+          actorId: input.actor.id,
+          stamp,
+        });
+        standardLiabilities.set(key, found.accountId);
+        statements.push(...found.statements);
+      }
       const sourceId = stringValue(payload["sourceId"]) ?? entity.entityId;
       const desiredStatus = stringValue(payload["status"]) ?? "DRAFT";
       const isNew = !currentByKey.has(`${entity.entityType}:${entity.entityId}`);
@@ -2214,7 +2234,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
               tenantId,
               entity.entityId,
               index + 1,
-              stringValue(line["accountId"]),
+              standardLiabilities.get(stringValue(line["accountId"]) ?? "") ??
+                stringValue(line["accountId"]),
               debit,
               credit,
               stringValue(line["currency"]) ?? tenant.default_currency,
@@ -5438,6 +5459,10 @@ const financiallyLockedActions = new Set([
   "recordDrawerCashMovement",
   "decideDrawerPayout",
   "applyUnallocatedPayment",
+  "settleOverpayment",
+  "decideOverpayment",
+  "finishOverpaymentRefund",
+  "holdOverpayment",
   "collectCashPayment",
   "holdOrder",
   "createOrder",

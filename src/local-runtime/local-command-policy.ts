@@ -51,6 +51,9 @@ export const localCommandPolicies: Readonly<Record<string, LocalCommandPolicy>> 
   // Payments: cash only (see tender rule).
   settleInvoice: { workflow: "payment", tender: "settleInvoice" },
   applyConfiguredPayment: { workflow: "payment", tender: "applyConfiguredPayment" },
+  // Money paid above the bill, for payments the branch already holds. Refunds need the provider.
+  settleOverpayment: { workflow: "payment", sensitive: true },
+  decideOverpayment: { workflow: "payment", sensitive: true },
   // Cash drawer.
   openPaymentDrawer: { workflow: "drawer" },
   recordDrawerCashMovement: { workflow: "drawer", sensitive: true },
@@ -86,6 +89,7 @@ export const referenceFields: ReadonlyArray<{ path: string[]; entityType: string
   { path: ["breakageId"], entityType: "state:breakageRecords" },
   { path: ["drawerSessionId"], entityType: "payments:drawerSessions" },
   { path: ["requestId"], entityType: "payments:cashRequests" },
+  { path: ["overpaymentId"], entityType: "payments:overpayments" },
   { path: ["input", "invoiceId"], entityType: "state:bills" },
   { path: ["input", "orderId"], entityType: "state:orders" },
   { path: ["input", "receiptId"], entityType: "state:receipts" },

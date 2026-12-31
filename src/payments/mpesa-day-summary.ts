@@ -13,6 +13,8 @@ export type MpesaDaySummary = {
   count: number;
   channels: Array<{ channel: MpesaChannel; count: number; amountMinor: number }>;
   onBillsMinor: number;
+  /** Part of the money received that was above the bill, and is owed back to customers. */
+  extraMinor?: number;
   pendingPrompts?: Array<{
     intentId: string;
     invoiceId?: string;
@@ -190,14 +192,20 @@ export function mpesaDaySummary(
   if (!received.length && !stillToMatch.length && !failedPrompts.length && !pendingPrompts.length)
     return undefined;
   const receivedMinor = sumMinor(received.map((payment) => payment.amountMinor));
+  const extraOf = (payment: PaymentTransaction) =>
+    Number(payment.metadata["overpaymentMinor"] ?? 0);
+  const extraMinor = sumMinor(received.map(extraOf));
   return {
     currency: scope.currency,
     receivedMinor,
     count: received.length,
     channels,
     onBillsMinor: sumMinor(
-      received.map((payment) => payment.amountMinor - payment.unallocatedAmountMinor),
+      received.map(
+        (payment) => payment.amountMinor - payment.unallocatedAmountMinor - extraOf(payment),
+      ),
     ),
+    ...(extraMinor > 0 ? { extraMinor } : {}),
     stillToMatch,
     stillToMatchMinor: sumMinor(stillToMatch.map((payment) => payment.unallocatedMinor)),
     failedPrompts,
