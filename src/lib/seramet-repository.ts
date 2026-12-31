@@ -9,7 +9,9 @@ import { commandTargetIds } from "@/lib/command-rebase";
 import { pendingGuestReview } from "@/guest/pending-review";
 import { commitGuestOrderReview } from "@/guest/order-review";
 import { voidOrder } from "@/lib/void-order";
+import { appOverpayment } from "@/payments/app-order-balance";
 import {
+  canOverpay,
   decideOverpayment,
   finishOverpaymentRefund,
   holdUnallocatedAsOverpayment,
@@ -1459,7 +1461,13 @@ export function applyServerMutation(
       );
       const unclassifiedAppliedMinor = Math.min(remaining, suspenseRemaining);
       remaining -= unclassifiedAppliedMinor;
-      if (remaining !== 0) {
+      // The customer sent more than the app asked for. It is theirs, never part of the sale. Cash
+      // above it is change, so it is refused here.
+      const extraMinor =
+        requested["keepOverpayment"] === true && canOverpay(method) && merchantAppliedMinor > 0
+          ? remaining
+          : 0;
+      if (remaining !== extraMinor) {
         throw new Error("Collection exceeds the remaining classified cash-due obligation");
       }
 
@@ -1483,7 +1491,12 @@ export function applyServerMutation(
           branchId: obligation.branchId,
           paymentMethodId: method.id,
           merchantReference: obligation.externalOrderId ?? obligation.orderId,
-          amountMinor: merchantAppliedMinor,
+          amountMinor: merchantAppliedMinor + extraMinor,
+          ...(extraMinor > 0
+            ? {
+                appOverpayment: appOverpayment(state, actor.tenantId, obligation, extraMinor),
+              }
+            : {}),
           currency: obligation.currency,
           custodyAccountId: destinationAccountId,
           collectionCreditAccountId: receivable.receivableAccount,
@@ -1500,7 +1513,7 @@ export function applyServerMutation(
       return custodyLedger.recordDirectCompanyCollection(next, {
         tenantId: actor.tenantId,
         obligationId,
-        amountMinor,
+        amountMinor: amountMinor - extraMinor,
         merchantAppliedMinor,
         marketplaceFeeAppliedMinor,
         unclassifiedAppliedMinor,

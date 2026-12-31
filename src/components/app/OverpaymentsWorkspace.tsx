@@ -13,6 +13,7 @@ import { formatMinor, sumMinor } from "@/payments/money";
 import {
   overpaymentApproverPermission,
   overpaymentAvailableMinor,
+  overpaymentName,
   overpaymentOwedMinor,
 } from "@/payments/overpayments";
 import { tipsOwedMinor } from "@/payments/tip-payouts";
@@ -87,6 +88,8 @@ export function OverpaymentsWorkspace({
         row.reference,
         row.invoiceId,
         row.customerName,
+        row.appOrder?.app,
+        row.appOrder?.orderNumber,
         row.customerPhone,
         row.paymentTransactionId,
         ...row.settlements.flatMap((use) => [use.reference, use.invoiceId]),
@@ -129,7 +132,7 @@ export function OverpaymentsWorkspace({
                 : "Not decided"}
     </Status>
   );
-  const nameOf = (row: Overpayment) => row.customerName || "Walk-in";
+  const nameOf = overpaymentName;
   /** Everything held for the same person, by phone. */
   const heldFor = (row: Overpayment) =>
     sumMinor(
@@ -314,7 +317,13 @@ export function OverpaymentsWorkspace({
           ]}
           phone={(row) => ({
             title: nameOf(row),
-            sub: [row.invoiceId, row.reference, formatDate(row.createdAt)]
+            sub: [
+              row.customerName && row.appOrder
+                ? `${row.appOrder.app} ${row.appOrder.orderNumber}`
+                : row.invoiceId,
+              row.reference,
+              formatDate(row.createdAt),
+            ]
               .filter(Boolean)
               .join(" · "),
             amount: money(overpaymentOwedMinor(row)),
@@ -358,6 +367,10 @@ export function OverpaymentsWorkspace({
               <RecordFacts
                 facts={[
                   ["Paid above the bill", money(row.amountMinor)],
+                  [
+                    "Delivery app order",
+                    row.appOrder ? `${row.appOrder.app} ${row.appOrder.orderNumber}` : undefined,
+                  ],
                   ["Paid by", methods.get(row.paymentMethodId) ?? "Payment"],
                   ["Code", row.reference],
                   ["Payment", row.paymentTransactionId],

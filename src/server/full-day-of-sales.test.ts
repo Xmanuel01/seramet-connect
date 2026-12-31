@@ -15,7 +15,12 @@ import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { tradingHours } from "@/finance/end-of-day";
 import { FinancialLedgerService } from "@/finance/financial-ledger-service";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
-import { holdUnallocatedAsOverpayment, overpaymentDaySummary } from "@/payments/overpayments";
+import {
+  holdUnallocatedAsOverpayment,
+  overpaymentDaySummary,
+  overpaymentName,
+} from "@/payments/overpayments";
+import { dayMoneyReceived } from "@/payments/day-close-checklist";
 import { endOfDay } from "./end-of-day";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
@@ -266,6 +271,31 @@ beforeEach(async () => {
         supportsRefund: true,
         supportsSplit: true,
         metadata: {},
+      }),
+    );
+  // Two delivery apps, one by a name no code can know.
+  for (const [code, displayName] of [
+    ["APP_ONE", "Uber Eats"],
+    ["APP_TWO", "Chapa Chakula"],
+  ])
+    await exec(
+      "INSERT INTO order_channels (tenant_id,id,code,channel_type,active,payload_json) VALUES (?,?,?,'MARKETPLACE',1,?)",
+      tenantId,
+      `channel-${code}`,
+      code,
+      JSON.stringify({
+        id: `channel-${code}`,
+        tenantId,
+        code,
+        displayName,
+        channelType: "MARKETPLACE",
+        enabled: true,
+        requiresCustomer: false,
+        requiresTable: false,
+        requiresAddress: false,
+        isExternallyPaid: true,
+        sortOrder: 60,
+        metadata: { payoutAccounts: { marketplaceReceivableAccountId: "receivable" } },
       }),
     );
   await hydrateSeededTenantsForTests(db, {});
@@ -1402,6 +1432,146 @@ describe("money paid above the bill", () => {
     const next = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
     const nextBill = await bill(next.id);
     await expect(settle(nextBill.id, "mpesa", 800, "QHT4K2LMAA")).rejects.toThrow(/already paid/);
+  });
+
+  describe("on a delivery-app order", () => {
+    /** Food of 1,000 the app asks the customer 1,120 for, on delivery. */
+    const appOrder = async (channel: string, number: string, customer: string) => {
+      const before = (await repo.loadState(tenantId)).orders.map((row) => row.id);
+      let state = await run(cashier, "upsertAndSendKitchen", {
+        draft: draft(channel, [line("Pilau", 1000, 1)], customer),
+        appOrder: { externalOrderId: number, dueOnDeliveryMinor: 112_000 },
+      });
+      const order = state.orders.find((row) => !before.includes(row.id))!;
+      await cook(order.id);
+      state = await repo.loadState(tenantId);
+      return state.paymentOperations!.custodyObligations.find((row) => row.orderId === order.id)!;
+    };
+    const collect = (
+      obligationId: string,
+      paymentMethodId: string,
+      amountMinor: number,
+      reference: string,
+      keepOverpayment = true,
+    ) =>
+      run(cashier, "recordDirectCompanyCollection", {
+        input: {
+          obligationId,
+          paymentMethodId,
+          amountMinor,
+          ...(reference ? { reference } : {}),
+          ...(keepOverpayment ? { keepOverpayment } : {}),
+        },
+      });
+
+    it("counts the app's own extra as sales and what is sent above it as named credit", async () => {
+      await openDrawer();
+      const uber = await appOrder("APP_ONE", "4F2A1", "Achieng");
+      const other = await appOrder("APP_TWO", "CC-77", "Chapa Chakula");
+      await collect(uber.id, "mpesa", 120_000, "QHT4K2LMAA");
+      let state = await collect(other.id, "mpesa", 115_000, "QHT4K2LMBB");
+      expect(
+        state.paymentOperations!.overpayments!.map((row) => ({
+          appOrder: row.appOrder,
+          customerName: row.customerName,
+          amountMinor: row.amountMinor,
+          heldAs: row.heldAs,
+          reference: row.reference,
+          name: overpaymentName(row),
+        })),
+      ).toEqual([
+        {
+          appOrder: { app: "Chapa Chakula", orderNumber: "CC-77" },
+          customerName: undefined,
+          amountMinor: 3_000,
+          heldAs: "CUSTOMER_CREDIT",
+          reference: "QHT4K2LMBB",
+          name: "Chapa Chakula order CC-77",
+        },
+        {
+          appOrder: { app: "Uber Eats", orderNumber: "4F2A1" },
+          customerName: "Achieng",
+          amountMinor: 8_000,
+          heldAs: "CUSTOMER_CREDIT",
+          reference: "QHT4K2LMAA",
+          name: "Achieng",
+        },
+      ]);
+      expect(state.paymentOperations!.custodyObligations.map((row) => row.collectedMinor)).toEqual([
+        112_000, 112_000,
+      ]);
+
+      const report = await statement();
+      const byCode = new Map(report.lines.map((row) => [row.code, row.closingSignedMinor]));
+      expect(report.incomeStatement.incomeMinor).toBe(224_000);
+      expect(-byCode.get("2400")!).toBe(11_000);
+      expect(byCode.get("clearing")).toBe(235_000);
+      expect(byCode.get("receivable")).toBe(0);
+      expect(report.balanceSheet.differenceMinor).toBe(0);
+      expect(report.trial.balanced).toBe(true);
+      expect(summary(state, "Sales per payment method").totals?.[0]).toEqual([
+        "Total sales",
+        2,
+        { minor: 224_000 },
+      ]);
+      const rowsOf = (title: string) =>
+        Object.fromEntries(summary(state, title).rows.map((row) => [String(row[0]), row[2]]));
+      expect(rowsOf("Sales per payment method")).toMatchObject({ "M-Pesa": { minor: 224_000 } });
+      expect(rowsOf("Payments received (money in)")).toMatchObject({
+        "M-Pesa": { minor: 235_000 },
+      });
+      expect(rowsOf("Extra money from customers (not sales)")).toMatchObject({
+        "Paid above the bill": { minor: 11_000 },
+      });
+      expect(
+        dayMoneyReceived(
+          state,
+          {
+            tenantId,
+            branchId,
+            businessDate,
+            timeZone: "Africa/Nairobi",
+            businessDayCutoffMinutes: 240,
+            currency: "KES",
+          },
+          [],
+          getConfigurationRepository().listPaymentMethods(tenantId, false),
+        ).rows,
+      ).toEqual([expect.objectContaining({ appOrdersMinor: 224_000 })]);
+
+      // The credit then works like any other: a tip, or another bill.
+      const [, credit] = state.paymentOperations!.overpayments!;
+      const next = await placeOrder("DINE_IN", [line("Soda", 80, 1, "BAR")]);
+      await cook(next.id);
+      const nextBill = await bill(next.id);
+      state = await use(cashier, credit!.id, { type: "INVOICE", invoiceId: nextBill.id });
+      expect(state.bills.find((row) => row.id === nextBill.id)!.paymentStatus).toBe("PAID");
+      expect(await owed("2400")).toBe(3_000);
+    });
+
+    it("refuses cash above the amount, and leaves it undecided when credit is off", async () => {
+      await openDrawer();
+      const order = await appOrder("APP_ONE", "4F2A2", "Achieng");
+      // Cash above it is change.
+      await expect(collect(order.id, "cash", 120_000, "")).rejects.toThrow(/exceeds/);
+      // Never by accident.
+      await expect(collect(order.id, "mpesa", 120_000, "QHT4K2LMAA", false)).rejects.toThrow(
+        /exceeds/,
+      );
+      await run(supervisor, "configureDailyClosing", {
+        branchId,
+        mode: "SUPERVISOR_DAILY_CLOSE",
+        materialVarianceMinor: 50_000,
+        recipientUserIds: [],
+        overpayments: { credit: false },
+      });
+      const state = await collect(order.id, "mpesa", 120_000, "QHT4K2LMAA");
+      expect(state.paymentOperations!.overpayments).toMatchObject([
+        { heldAs: "UNRESOLVED", amountMinor: 8_000, appOrder: { orderNumber: "4F2A2" } },
+      ]);
+      // Paid in full: nothing more can be collected.
+      await expect(collect(order.id, "mpesa", 1_000, "QHT4K2LMBB")).rejects.toThrow();
+    });
   });
 
   describe("tips paid to staff", () => {

@@ -21,6 +21,7 @@ import type {
   PaymentCurrencyEvidence,
   PaymentOperationsState,
   PaymentTransaction,
+  Overpayment,
   PaymentTransactionStatus,
 } from "@/payments/types";
 import {
@@ -51,6 +52,14 @@ type CreateIntentInput = {
   metadata?: Record<string, unknown>;
 };
 
+type AppOverpayment = {
+  amountMinor: number;
+  invoiceId?: string;
+  customer?: string;
+  appOrder: NonNullable<Overpayment["appOrder"]>;
+  asCredit: boolean;
+};
+
 type ConfirmCollectionInput = {
   tenantId: string;
   branchId: string;
@@ -65,6 +74,8 @@ type ConfirmCollectionInput = {
   allocations: AllocationRequest[];
   /** Keep what is above the allocations as money owed to the customer. */
   keepOverpayment?: boolean;
+  /** Money above what a delivery app asked for, which has no bill allocation to compare with. */
+  appOverpayment?: AppOverpayment;
   actor: string;
   deviceId?: string;
   occurredAt?: string;
@@ -295,6 +306,8 @@ export class PaymentOrchestrator {
       custodyAccountId: string;
       collectionCreditAccountId: string;
       collectionPurpose?: "RIDER_CUSTODY" | "DIRECT_COMPANY_COLLECTION";
+      /** Part of `amountMinor` above what the app asked for. */
+      appOverpayment?: AppOverpayment;
       actor: string;
       reference?: string;
       deviceId?: string;
@@ -319,6 +332,7 @@ export class PaymentOrchestrator {
       ...(input.reference ? { customerReference: input.reference.trim() } : {}),
       ...(input.deviceId ? { deviceId: input.deviceId } : {}),
       ...(input.occurredAt ? { occurredAt: input.occurredAt } : {}),
+      ...(input.appOverpayment ? { appOverpayment: input.appOverpayment } : {}),
       status: "MANUALLY_CONFIRMED",
       metadata: {
         collectionDebitAccountId: input.custodyAccountId,
@@ -1990,7 +2004,9 @@ export class PaymentOrchestrator {
     const occurredAt = input.occurredAt ?? new Date().toISOString();
     const operationTransactionId = nextId("PTX", operations.transactions);
     const allocatedMinor = sumMinor(input.allocations.map((item) => item.amountMinor));
-    const overpaidMinor = input.keepOverpayment ? input.amountMinor - allocatedMinor : 0;
+    const overpaidMinor =
+      input.appOverpayment?.amountMinor ??
+      (input.keepOverpayment ? input.amountMinor - allocatedMinor : 0);
     const collectionCreditAccountId =
       typeof input.metadata?.["collectionCreditAccountId"] === "string" &&
       input.metadata["collectionCreditAccountId"].trim()
@@ -2056,14 +2072,19 @@ export class PaymentOrchestrator {
       ...this.createAllocations(operations, transaction, input.allocations, input.actor),
     );
     if (overpaidMinor > 0) {
-      const invoiceId = input.allocations[0]?.invoiceId;
-      const customer = next.bills.find((bill) => bill.id === invoiceId)?.customer;
+      const invoiceId = input.allocations[0]?.invoiceId ?? input.appOverpayment?.invoiceId;
+      const customer = input.appOverpayment
+        ? input.appOverpayment.customer
+        : next.bills.find((bill) => bill.id === invoiceId)?.customer;
       (operations.overpayments ??= []).unshift(
         newOverpayment({
           transaction,
           amountMinor: overpaidMinor,
           ...(invoiceId ? { invoiceId } : {}),
           ...(customer ? { customer } : {}),
+          ...(input.appOverpayment
+            ? { appOrder: input.appOverpayment.appOrder, asCredit: input.appOverpayment.asCredit }
+            : {}),
           businessDate: collectionBusinessDate,
           actor: input.actor,
         }),

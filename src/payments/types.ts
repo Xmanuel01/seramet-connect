@@ -738,6 +738,8 @@ export type Overpayment = {
   paymentTransactionId: string;
   paymentMethodId: string;
   invoiceId?: string;
+  /** The delivery app's order it was paid on: the app's name as set up, and its order number. */
+  appOrder?: { app: string; orderNumber: string };
   reference?: string;
   customerName?: string;
   customerPhone?: string;

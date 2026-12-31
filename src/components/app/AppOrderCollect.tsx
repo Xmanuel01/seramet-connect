@@ -10,7 +10,8 @@ import {
 import { formatMoney } from "@/lib/currency";
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import type { AppOrderBalance } from "@/payments/app-order-balance";
-import { parseMajorAmount } from "@/payments/money";
+import { majorFromMinor, parseMajorAmount } from "@/payments/money";
+import { canOverpay, overpaymentName } from "@/payments/overpayments";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
 /**
@@ -20,6 +21,7 @@ import { getConfigurationRepository } from "@/platform/repositories/configuratio
 export function AppOrderCollect({
   invoice,
   invoiceName,
+  appName,
   balance,
   tenantId,
   canCollect,
@@ -30,6 +32,8 @@ export function AppOrderCollect({
 }: {
   invoice: BillingRecord;
   invoiceName: string;
+  /** The delivery app, by the name the business set up. */
+  appName: string;
   balance: AppOrderBalance;
   tenantId: string;
   canCollect: boolean;
@@ -60,6 +64,15 @@ export function AppOrderCollect({
     );
   const method = methods.find((candidate) => candidate.id === methodId);
   const cash = method?.category === "CASH";
+  /** Sent above what the app asked for; kept as the customer's credit. */
+  const extra =
+    canOverpay(method) && Number(amount) > balance.toCollect
+      ? majorFromMinor(
+          parseMajorAmount(Number(amount), balance.currency) -
+            parseMajorAmount(balance.toCollect, balance.currency),
+          balance.currency,
+        )
+      : 0;
 
   const start = () => {
     if (!canCollect || inFlight.current) return;
@@ -79,8 +92,12 @@ export function AppOrderCollect({
     const value = Number(amount);
     if (!method) return setError("Choose how the money was paid.");
     if (!Number.isFinite(value) || value <= 0) return setError("Enter the amount received.");
-    if (value > balance.toCollect)
-      return setError(`Only ${formatMoney(balance.toCollect)} is left to collect.`);
+    if (value > balance.toCollect && !extra)
+      return setError(
+        cash
+          ? `Give ${formatMoney(value - balance.toCollect)} change and enter ${formatMoney(balance.toCollect)}.`
+          : `Only ${formatMoney(balance.toCollect)} is left to collect.`,
+      );
     if (!cash && !reference.trim()) return setError("Enter the transaction reference.");
     inFlight.current = true;
     setSaving(true);
@@ -92,6 +109,7 @@ export function AppOrderCollect({
           obligationId: balance.obligationId,
           amountMinor,
           paymentMethodId: method.id,
+          ...(extra > 0 ? { keepOverpayment: true } : {}),
           ...(reference.trim() ? { reference: reference.trim() } : {}),
         },
       });
@@ -102,14 +120,20 @@ export function AppOrderCollect({
       if (
         result?.offline ||
         !obligation ||
-        obligation.collectedMinor < previouslyCollected + amountMinor
+        obligation.collectedMinor <
+          previouslyCollected + amountMinor - parseMajorAmount(extra, balance.currency)
       ) {
         onUncertain();
         setError("Payment confirmation unavailable. Verify the collection before trying again.");
         return;
       }
       setOpen(false);
-      onDone(`${formatMoney(value)} received for ${invoiceName}.`);
+      const kept = result?.state?.paymentOperations?.overpayments?.[0];
+      onDone(
+        extra > 0 && kept
+          ? `${formatMoney(value)} received for ${invoiceName}. ${formatMoney(extra)} ${kept.heldAs === "CUSTOMER_CREDIT" ? "is credit for" : "is still owed to"} ${overpaymentName(kept)}. See Payments, Overpayments.`
+          : `${formatMoney(value)} received for ${invoiceName}.`,
+      );
     } catch (cause) {
       const status = (cause as { httpStatus?: number } | null)?.httpStatus;
       if (status === undefined || status >= 500 || status === 408 || status === 409) {
@@ -192,6 +216,12 @@ export function AppOrderCollect({
                   className="h-10 rounded-md border border-border bg-card px-3 font-normal"
                 />
               </label>
+            )}
+            {extra > 0 && (
+              <p role="status" className="rounded-lg bg-accent p-3 text-accent-foreground">
+                {formatMoney(extra)} more than {appName} asked for. It is kept for the customer and
+                is not a sale.
+              </p>
             )}
             {error && (
               <p role="alert" className="font-semibold text-destructive">
