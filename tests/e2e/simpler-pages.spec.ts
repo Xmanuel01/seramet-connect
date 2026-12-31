@@ -743,3 +743,169 @@ test("Kitchen analytics, Loyalty, Prep, Production and the Windows app are short
     await both("production");
   });
 });
+
+// Owner request, 31 Dec 2026: money paid above the bill is recorded, decided and reported.
+test("extra M-Pesa money is kept, given back and shown in Overpayments", async ({
+  page,
+  request,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const headers = {
+    authorization: `Bearer ${fixture.managerAccessToken}`,
+    "x-seramet-tenant-id": fixture.tenantId,
+    "x-seramet-user-id": fixture.userId,
+    "x-seramet-branch-id": fixture.firstBranchId,
+  };
+  const api = async (path: string, data?: unknown) => {
+    const response = await request.fetch(`/api/seramet/${path}`, {
+      headers,
+      method: data ? "POST" : "GET",
+      ...(data ? { data } : {}),
+    });
+    expect(response.ok(), `${path}: ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const read = async () => (await api("transactions")).state as TransactionState;
+  const mutate = async (action: string, payload: unknown) =>
+    (
+      await api("transactions/mutate", {
+        action,
+        payload,
+        expectedRevision: (await api("transactions")).revision,
+        idempotencyKey: randomUUID(),
+      })
+    ).state as TransactionState;
+  const customer = `Otieno ${randomUUID().slice(0, 6)}`;
+  const ordered = await mutate("upsertAndSendKitchen", {
+    draft: {
+      tenantId: fixture.tenantId,
+      branchId: fixture.firstBranchId,
+      branch: fixture.firstBranchId,
+      customer,
+      channel: "DINE_IN",
+      cashier: fixture.userId,
+      lines: [
+        {
+          id: `line-${customer}`,
+          productId: fixture.menuItemId,
+          name: "Pilot meal",
+          category: "MAIN MEALS",
+          quantity: 1,
+          unitPrice: 1000,
+          productionStation: "MAIN",
+        },
+      ],
+    },
+  });
+  const order = ordered.orders.find((row) => row.customer === customer)!;
+  const billed = await mutate("prepareInvoiceForPayment", { orderId: order.id });
+  if (!billed.paymentOperations?.drawerSessions?.some((row) => row.status === "OPEN"))
+    await mutate("openPaymentDrawer", {
+      input: {
+        tenantId: fixture.tenantId,
+        branchId: fixture.firstBranchId,
+        employeeId: fixture.userId,
+        openingFloatMinor: 100_000,
+        currency: "KES",
+      },
+    });
+  else
+    await mutate("recordDrawerCashMovement", {
+      drawerSessionId: billed.paymentOperations.drawerSessions.find((row) => row.status === "OPEN")!
+        .id,
+      type: "PAID_IN",
+      amountMinor: 100_000,
+      reason: "Change for the till",
+    });
+  const heldNow = async () =>
+    (await read()).paymentOperations!.drawerSessions.find((row) => row.status === "OPEN")!
+      .expectedCashMinor;
+  const before = await heldNow();
+
+  await page.route("**/api/seramet/**", (route) =>
+    route.continue({ headers: { ...route.request().headers(), ...headers } }),
+  );
+  await page.goto("/login?account=1");
+  await page.evaluate((f) => {
+    sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+    localStorage.setItem("seramet.session.tenant-id", f.tenantId);
+    localStorage.setItem("seramet.session.user-id", f.userId);
+    localStorage.setItem(
+      "seramet.session.branch-scope.v2",
+      JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
+    );
+  }, fixture);
+  const phone = { width: 390, height: 844 };
+  const computer = { width: 1280, height: 900 };
+  const shot = async (name: string) => {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: "disabled" });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  };
+
+  await page.setViewportSize(phone);
+  await page.goto("/invoices");
+  await page.getByRole("button", { name: new RegExp(customer) }).click();
+  await page
+    .getByRole("dialog", { name: customer })
+    .getByRole("button", { name: "Settle", exact: true })
+    .click();
+  const settle = page.getByRole("dialog", { name: "Settle invoice", exact: true });
+  await settle.getByRole("button", { name: "M-Pesa", exact: true }).click();
+  await settle.getByLabel("Amount", { exact: true }).fill("1500");
+  const code = randomUUID().slice(0, 8).toUpperCase();
+  await settle.getByPlaceholder("Last 3 characters of the code").fill(code);
+  await expect(settle.getByText("More than the bill by")).toBeVisible();
+  await shot("extra-settle");
+  await settle.getByRole("button", { name: "Settle invoice", exact: true }).click();
+
+  // The choice comes straight after the payment: part back in cash now.
+  const done = page.getByRole("dialog", { name: "Settlement recorded" });
+  await expect(done.getByText(/500.* extra/)).toBeVisible();
+  await done.getByRole("button", { name: "Give it back in cash", exact: true }).click();
+  await done.getByLabel("Amount", { exact: true }).fill("200");
+  await shot("extra-choice");
+  await done.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(done.getByRole("status")).toContainText("Give the customer");
+  await done.getByRole("button", { name: "Do not print", exact: true }).click();
+  expect(await heldNow()).toBe(before - 20_000);
+
+  // The rest is still owed, in Payments. Keep it for the customer.
+  await page.goto("/payment-control?tab=overpayments");
+  const row = page.getByRole("button", { name: new RegExp(customer) });
+  await expect(row).toContainText("300");
+  await row.click();
+  const sheet = page.getByRole("dialog", { name: /still owed/ });
+  await expect(sheet).toContainText("Returned in cash");
+  await expect(sheet).toContainText(code);
+  await shot("extra-detail");
+  await sheet.getByRole("button", { name: "Keep it for next time", exact: true }).click();
+  await sheet.getByLabel("Phone", { exact: true }).fill("0712345678");
+  await sheet.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(sheet).toContainText("Customer credit");
+  await page.keyboard.press("Escape");
+  await shot("extra-phone");
+  await page.setViewportSize(computer);
+  await page.getByRole("row").filter({ hasText: customer }).click();
+  await shot("extra-computer");
+  const state = await read();
+  const saved = state.paymentOperations!.overpayments!.find((item) => item.reference === code)!;
+  expect(saved).toMatchObject({
+    amountMinor: 50_000,
+    heldAs: "CUSTOMER_CREDIT",
+    customerPhone: "0712345678",
+    status: "OPEN",
+  });
+  expect(state.bills.find((item) => item.id === saved.invoiceId)).toMatchObject({
+    status: "PAID",
+    paid: 1000,
+  });
+
+  // The day's closing page shows it, apart from sales.
+  await page.setViewportSize(phone);
+  await page.goto("/period-close?tab=daily");
+  await expect(page.getByText("Extra money from customers", { exact: true })).toBeVisible();
+  await shot("extra-closing");
+});

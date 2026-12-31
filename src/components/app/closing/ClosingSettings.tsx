@@ -4,8 +4,17 @@ import type { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { cashControls, type ClosingMode, type ClosingPolicy } from "@/payments/daily-closing";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
+import { readOverpaymentPolicy } from "@/payments/overpayments";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
+
+const extraChoices = [
+  ["cash", "Give it back in cash"],
+  ["invoice", "Use it on another bill"],
+  ["credit", "Keep it for the customer"],
+  ["tip", "Save it as a tip"],
+  ["refund", "Send it back by M-Pesa, card or bank"],
+] as const;
 
 /** How this branch closes its day, handles till cash and who gets the closing report. */
 export function ClosingSettings({
@@ -32,9 +41,12 @@ export function ClosingSettings({
   const [recipients, setRecipients] = useState<string[]>(policy.recipientUserIds);
   // Branch cash handling. Blank amount: not set (no float check; every pay-out approved).
   const savedCash = cashControls(policy);
+  const savedExtra = readOverpaymentPolicy(policy.overpayments);
   const minorText = (minor: number | undefined) =>
     minor === undefined ? "" : String(majorFromMinor(minor, currency));
   const [standardFloat, setStandardFloat] = useState(minorText(savedCash.standardFloatMinor));
+  const [extra, setExtra] = useState(savedExtra);
+  const [extraLimit, setExtraLimit] = useState(minorText(savedExtra.approvalLimitMinor));
   const [approvalLimit, setApprovalLimit] = useState(minorText(savedCash.payoutApprovalLimitMinor));
   const [blindCount, setBlindCount] = useState(savedCash.blindCount);
   const [settingsDirty, setSettingsDirty] = useState(false);
@@ -49,6 +61,8 @@ export function ClosingSettings({
       setStandardFloat(minorText(savedCash.standardFloatMinor));
       setApprovalLimit(minorText(savedCash.payoutApprovalLimitMinor));
       setBlindCount(savedCash.blindCount);
+      setExtra(savedExtra);
+      setExtraLimit(minorText(savedExtra.approvalLimitMinor));
     }
     setSettingsDirty(true);
   }
@@ -147,6 +161,41 @@ export function ClosingSettings({
             Blind count: cashiers count without seeing the expected cash
           </label>
         </fieldset>
+        <fieldset className="grid gap-3 rounded-md border p-3">
+          <legend className="px-1 text-sm font-semibold">When a customer pays too much</legend>
+          {extraChoices.map(([key, label]) => (
+            <label key={key} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={(settingsDirty ? extra : savedExtra)[key]}
+                onChange={(e) => {
+                  beginSettingsEdit();
+                  setExtra((current) => ({ ...current, [key]: e.target.checked }));
+                }}
+              />
+              {label}
+            </label>
+          ))}
+          <label className="grid gap-1 text-sm">
+            Cash, tips and refunds without approval, up to ({currency})
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={settingsDirty ? extraLimit : minorText(savedExtra.approvalLimitMinor)}
+              onChange={(e) => {
+                beginSettingsEdit();
+                setExtraLimit(e.target.value);
+              }}
+              className="rounded-md border p-2"
+              placeholder="Not set: each one is approved"
+            />
+            <span className="text-xs text-muted-foreground">
+              Above this, cash and tips need Approve till pay-outs, and refunds need Approve refunds
+              (set in Roles).
+            </span>
+          </label>
+        </fieldset>
         <fieldset>
           <legend className="text-sm">Management report recipients</legend>
           {eligible.map((user) => (
@@ -190,6 +239,16 @@ export function ClosingSettings({
                     ? parseMajorAmount(approvalLimit.trim(), currency)
                     : null,
                   blindCount,
+                },
+                overpayments: {
+                  cash: extra.cash,
+                  invoice: extra.invoice,
+                  credit: extra.credit,
+                  tip: extra.tip,
+                  refund: extra.refund,
+                  approvalLimitMinor: extraLimit.trim()
+                    ? parseMajorAmount(extraLimit.trim(), currency)
+                    : null,
                 },
               });
               onNotice("Closing settings saved.");

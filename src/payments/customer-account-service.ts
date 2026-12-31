@@ -1,3 +1,4 @@
+import { overpaymentOwedMinor } from "@/payments/overpayments";
 import { assertSameCurrency, sumMinor } from "@/payments/money";
 import type { PaymentOperationsState } from "@/payments/types";
 
@@ -9,6 +10,11 @@ export type CustomerStatement = {
   openingBalanceMinor: number;
   entries: PaymentOperationsState["customerAccountEntries"];
   closingBalanceMinor: number;
+  /**
+   * Money the customer paid above earlier bills and has not used. Owed to them, so it is shown
+   * beside the balance of the account and never netted into it.
+   */
+  creditHeldMinor: number;
 };
 
 export function buildCustomerStatement(
@@ -18,6 +24,8 @@ export function buildCustomerStatement(
     customerAccountId: string;
     periodStart: string;
     periodEnd: string;
+    /** The phone their credit is held under, when there is one. */
+    customerPhone?: string;
   },
 ): CustomerStatement {
   const account = operations.customerAccounts.find(
@@ -65,5 +73,17 @@ export function buildCustomerStatement(
     openingBalanceMinor,
     entries,
     closingBalanceMinor,
+    creditHeldMinor: sumMinor(
+      (operations.overpayments ?? [])
+        .filter(
+          (row) =>
+            row.tenantId === input.tenantId &&
+            row.heldAs === "CUSTOMER_CREDIT" &&
+            row.currency === account.currency &&
+            Boolean(input.customerPhone) &&
+            row.customerPhone === input.customerPhone,
+        )
+        .map(overpaymentOwedMinor),
+    ),
   };
 }

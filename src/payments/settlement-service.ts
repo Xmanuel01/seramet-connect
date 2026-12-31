@@ -4,6 +4,7 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { parseMajorAmount } from "@/payments/money";
+import { canOverpay } from "@/payments/overpayments";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import { exactDirectCollection, directPaymentByReceipt } from "@/payments/mpesa-matching";
 import { drawerForCashSale } from "@/payments/cash-drawer-selection";
@@ -164,7 +165,7 @@ export class SettlementService {
       input.keepOverpayment === true &&
       tenderedMinor > amountMinor &&
       amountMinor > 0 &&
-      ["DIGITAL_WALLET", "CARD", "BANK_TRANSFER"].includes(method.category);
+      canOverpay(method);
     const received = {
       amountMinor: overpaid ? tenderedMinor : amountMinor,
       ...(overpaid ? { keepOverpayment: true } : {}),

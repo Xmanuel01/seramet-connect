@@ -45,6 +45,15 @@ export const TIPS_LIABILITY = "TIPS_PAYABLE";
 /** The tender shown on a bill paid from money the customer already had with the business. */
 export const CUSTOMER_CREDIT_TENDER = "CUSTOMER_CREDIT";
 
+/** Ways of paying where the amount sent can be above the bill. Cash gives change instead. */
+export const canOverpay = (
+  method: Pick<PaymentMethodDefinition, "category" | "metadata"> | undefined,
+) =>
+  Boolean(method) &&
+  ["DIGITAL_WALLET", "CARD", "BANK_TRANSFER"].includes(method!.category) &&
+  // A prompt or QR asks the customer for an exact amount.
+  !method!.metadata["providerOperation"];
+
 export type OverpaymentPolicy = {
   cash: boolean;
   invoice: boolean;
@@ -66,7 +75,11 @@ export function overpaymentPolicy(
   tenantId: string,
   branchId: string,
 ): OverpaymentPolicy {
-  const set = closingPolicy(state, tenantId, branchId).overpayments ?? {};
+  return readOverpaymentPolicy(closingPolicy(state, tenantId, branchId).overpayments);
+}
+
+/** The saved choices, with everything on until someone switches it off. */
+export function readOverpaymentPolicy(set: Partial<OverpaymentPolicy> = {}): OverpaymentPolicy {
   return {
     cash: set.cash ?? true,
     invoice: set.invoice ?? true,
@@ -815,4 +828,27 @@ function nextOperationId(prefix: string, rows: readonly { id: string }[]) {
     return Number.isFinite(value) ? Math.max(max, value) : max;
   }, 0);
   return `${prefix}-${String(highest + 1).padStart(6, "0")}`;
+}
+
+/** The day's movement in words, for the closing record, its screen and its email. */
+export function overpaymentRows(day: OverpaymentDaySummary): Array<[string, string]> {
+  const money = (minor: number) => formatMinor(minor, day.currency);
+  const used: Array<[string, number]> = [
+    ["Returned in cash", day.cashReturnedMinor],
+    ["Used on bills", day.usedOnBillsMinor],
+    ["Left as tips", day.tipsMinor],
+    ["Sent back", day.refundedMinor],
+    ["Payment reversed", day.reversedMinor],
+  ];
+  return [
+    ["Owed at the start of the day", money(day.openingMinor)],
+    [`Paid above bills (${day.receivedCount})`, money(day.receivedMinor)],
+    ...used
+      .filter(([, minor]) => minor > 0)
+      .map(([label, minor]): [string, string] => [label, `-${money(minor)}`]),
+    ["Still owed to customers", money(day.closingMinor)],
+    ...(day.refundsPendingMinor > 0
+      ? [["Of that, waiting to be sent back", money(day.refundsPendingMinor)] as [string, string]]
+      : []),
+  ];
 }

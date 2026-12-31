@@ -34,6 +34,7 @@ import {
 import { canUseUnifiedDailyClose } from "@/finance/period-close-review";
 import { RequestError, reportError } from "@/lib/user-facing-error";
 import { humanize } from "@/finance/finance-labels";
+import { OverpaymentsWorkspace } from "@/components/app/OverpaymentsWorkspace";
 import { RefundsWorkspace } from "@/components/app/RefundsWorkspace";
 import { canAccessPath } from "@/platform/module-access-registry";
 import { parseDeliveryAppPayout } from "@/payments/delivery-app-payout-files";
@@ -50,6 +51,7 @@ type SettlementBankChoice = { settlementId: string; bankId: string };
 
 const tabs = [
   { id: "payments", label: "Payments" },
+  { id: "overpayments", label: "Overpayments" },
   { id: "settlements", label: "Settlements" },
   { id: "cash-drawers", label: "Cash drawers" },
   { id: "bank", label: "Bank & reconciliation" },
@@ -812,6 +814,11 @@ function PaymentControlWorkspace() {
                     invoiceId,
                   })
                 }
+                onKeepRest={(transactionId) =>
+                  runMutation("The rest is under Overpayments.", "holdOverpayment", {
+                    transactionId,
+                  })
+                }
               />
             </>
           ))}
@@ -902,6 +909,9 @@ function PaymentControlWorkspace() {
           </div>
         )}
 
+        {tab === "overpayments" && (
+          <OverpaymentsWorkspace state={state} query={query} mutate={mutateTransaction} />
+        )}
         {tab === "settlements" && (
           <div className="p-4">
             {appChannels.length > 1 && (
