@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ExtraMoneyActions } from "@/components/app/ExtraMoney";
 import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
-import { RecordFacts, RecordLines, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
 import { Btn, Status } from "@/components/app/ui";
 import { useAppContext } from "@/lib/app-context";
 import { formatDate, formatDateTime } from "@/lib/currency";
@@ -45,11 +45,9 @@ const stageNames: Record<OverpaymentSettlement["status"], string> = {
 /** Payments, Overpayments: money paid above bills, what is still owed and every use of it. */
 export function OverpaymentsWorkspace({
   state,
-  query,
   mutate,
 }: {
   state: TransactionState;
-  query: string;
   mutate: (action: string, payload: unknown) => Promise<unknown>;
 }) {
   const { activeTenantId, branchId, isAllBranches, branchRecords, currentUser, hasPermission } =
@@ -82,7 +80,7 @@ export function OverpaymentsWorkspace({
   const rows = all.filter(
     (row) =>
       inView(row) &&
-      matchesSearch(search || query, [
+      matchesSearch(search, [
         row.reference,
         row.invoiceId,
         row.customerName,
@@ -311,25 +309,30 @@ export function OverpaymentsWorkspace({
           <div className="space-y-3 text-[13px]">
             {statusOf(row)}
             {row.settlements.length > 0 && (
-              <RecordLines
-                lines={row.settlements.map((use) => ({
-                  id: use.id,
-                  name: use.invoiceId ? `Used on ${use.invoiceId}` : useNames[use.type],
-                  quantity: stageNames[use.status],
-                  amount: money(use.amountMinor),
-                  note: [
-                    formatDateTime(use.completedAt ?? use.requestedAt),
-                    `asked by ${use.requestedBy}`,
-                    use.decidedBy && use.decidedById !== use.requestedById
-                      ? `${use.status === "REJECTED" ? "refused" : "approved"} by ${use.decidedBy}`
-                      : "",
-                    use.reference ? `code ${use.reference}` : "",
-                    use.failureReason ?? use.decisionReason ?? "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
-                }))}
-              />
+              <ul aria-label="How it was used" className="divide-y divide-border border-y">
+                {row.settlements.map((use) => (
+                  <li key={use.id} className="grid gap-1 py-2">
+                    <span className="flex justify-between gap-3 font-semibold">
+                      <span>{use.invoiceId ? `Used on ${use.invoiceId}` : useNames[use.type]}</span>
+                      <span className="num">{money(use.amountMinor)}</span>
+                    </span>
+                    <span className="text-[12px] text-muted-foreground">
+                      {[
+                        stageNames[use.status],
+                        formatDateTime(use.completedAt ?? use.requestedAt),
+                        `asked by ${use.requestedBy}`,
+                        use.decidedBy && use.decidedById !== use.requestedById
+                          ? `${use.status === "REJECTED" ? "refused" : "approved"} by ${use.decidedBy}`
+                          : "",
+                        use.reference ? `code ${use.reference}` : "",
+                        use.failureReason ?? use.decisionReason ?? "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
             <RecordFacts
               facts={[

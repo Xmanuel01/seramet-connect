@@ -710,7 +710,13 @@ function PaymentControlWorkspace() {
                 </button>
               ))}
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div
+            className={cn(
+              "mt-3 flex-wrap items-center gap-2",
+              // Overpayments has its own search, across every day.
+              tab === "overpayments" ? "hidden" : "flex",
+            )}
+          >
             <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
               <input
@@ -729,7 +735,7 @@ function PaymentControlWorkspace() {
             />
           </div>
         </div>
-        {hasPermission(permissions.paymentsMatch) && (
+        {tab !== "overpayments" && hasPermission(permissions.paymentsMatch) && (
           <p className="px-3 py-2 text-xs text-muted-foreground">
             {currentPeriod
               ? "Automatic matching includes outstanding entries from earlier dates, regardless of search filters."
@@ -910,7 +916,7 @@ function PaymentControlWorkspace() {
         )}
 
         {tab === "overpayments" && (
-          <OverpaymentsWorkspace state={state} query={query} mutate={mutateTransaction} />
+          <OverpaymentsWorkspace state={state} mutate={mutateTransaction} />
         )}
         {tab === "settlements" && (
           <div className="p-4">
