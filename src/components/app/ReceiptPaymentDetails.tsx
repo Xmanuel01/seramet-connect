@@ -133,8 +133,13 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
-      <fieldset disabled={!mayManage || busy} className="grid min-w-0 grid-cols-2 gap-3">
-        <legend className="mb-2 text-[14px] font-semibold">Receipts, invoices and tickets</legend>
+      <fieldset
+        disabled={!mayManage || busy}
+        className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3"
+      >
+        <legend className="mb-2 text-[14px] font-semibold">
+          Fonts for receipts, invoices and tickets
+        </legend>
         <label className="grid min-w-0 gap-1 text-xs font-semibold">
           Font
           <select
@@ -164,6 +169,27 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
             <option value="large">Large</option>
           </select>
         </label>
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">
+          Line spacing
+          <select
+            className={inputClass}
+            value={typography.spacing}
+            onChange={(e) => {
+              setTypography({
+                ...typography,
+                spacing: Number(e.target.value) as PrintTypography["spacing"],
+              });
+              setNotice("");
+            }}
+          >
+            <option value="1">Single</option>
+            <option value="1.5">1.5 lines</option>
+            <option value="2">Double</option>
+          </select>
+        </label>
+        <p className="col-span-2 text-xs font-normal text-muted-foreground sm:col-span-3">
+          Fonts and sizes show only on printers set to image mode. Larger text uses more paper.
+        </p>
       </fieldset>
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="grid min-w-0 gap-1 text-xs font-semibold">
@@ -263,29 +289,9 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
       </div>
       <details className="rounded-lg border border-border">
         <summary className="cursor-pointer px-3 py-3 text-[13px] font-semibold">
-          More: spacing, social accounts and templates
+          More: social accounts and templates
         </summary>
         <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border p-3">
-          <fieldset disabled={!mayManage || busy} className="min-w-0">
-            <label className="grid min-w-0 gap-1 text-xs font-semibold">
-              Line spacing
-              <select
-                className={inputClass}
-                value={typography.spacing}
-                onChange={(e) => {
-                  setTypography({
-                    ...typography,
-                    spacing: Number(e.target.value) as PrintTypography["spacing"],
-                  });
-                  setNotice("");
-                }}
-              >
-                <option value="1">Single</option>
-                <option value="1.5">1.5 lines</option>
-                <option value="2">Double</option>
-              </select>
-            </label>
-          </fieldset>
           <label className="grid min-w-0 gap-1 text-xs font-semibold sm:col-span-2">
             Social accounts (up to 3, one per line)
             <textarea
@@ -310,9 +316,6 @@ export function ReceiptPaymentDetails({ selectedBranchId }: { selectedBranchId: 
               setNotice("");
             }}
           />
-          <p className="text-xs text-muted-foreground">
-            Fonts and sizes show only on printers set to image mode. Larger text uses more paper.
-          </p>
         </div>
       </details>
       <div className="flex flex-wrap items-center gap-3">

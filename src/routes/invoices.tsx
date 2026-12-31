@@ -77,7 +77,7 @@ import {
 const invoiceViews = [
   { key: "Unpaid", label: "Unpaid" },
   { key: "Paid", label: "Paid" },
-  { key: "Receivables", label: "Owed by apps" },
+  { key: "Receivables", label: "Receivables" },
   { key: "Pending", label: "Pending" },
   { key: "All", label: "All" },
 ] as const;
@@ -1000,10 +1000,11 @@ function Invoices() {
               value: formatMoney(figures.outstanding),
               warn: figures.outstanding > 0,
             },
+            // Sold on credit to delivery apps: the owner reads this beside Paid every day.
+            { label: "Receivables", value: formatMoney(figures.receivables) },
             { label: "Paid", value: formatMoney(figures.paid) },
             ...(allTotals
               ? [
-                  { label: "Owed by apps", value: formatMoney(figures.receivables) },
                   { label: "Overdue", value: formatMoney(figures.overdue) },
                   { label: "Not fully paid", value: figures.openCount },
                 ]
@@ -1136,6 +1137,16 @@ function Invoices() {
               cell: (invoice) => moneyOrUnknown(rowOutstanding(invoice)),
               right: true,
             },
+            ...(statusFilter === "Receivables"
+              ? [
+                  {
+                    label: "Receivable",
+                    cell: (invoice: BillingRecord) =>
+                      moneyOrUnknown(rowBalance(invoice)?.receivable),
+                    right: true,
+                  },
+                ]
+              : []),
             { label: "Total", cell: (invoice) => formatMoney(invoice.total), right: true },
           ]}
           trailing={showSettleColumn ? (invoice) => payAction(invoice) : undefined}

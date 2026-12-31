@@ -423,7 +423,7 @@ function Orders() {
             ...(allTotals
               ? [
                   { label: "Paid invoices", value: formatMoney(financials.paidInvoiceSales) },
-                  { label: "Owed by apps", value: formatMoney(financials.providerReceivables) },
+                  { label: "Receivables", value: formatMoney(financials.providerReceivables) },
                   { label: "Refunded", value: formatMoney(financials.completedRefunds) },
                   { label: "Cancelled orders", value: cancelled },
                 ]
