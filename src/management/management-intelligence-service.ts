@@ -731,8 +731,11 @@ export class ManagementIntelligenceService {
     ] = await Promise.all([
       this.db
         .prepare(
+          // A split, merged or voided bill is replaced by the bills made from it (or by none), so
+          // counting it too would add the same sale twice.
           `SELECT id,total_minor,status,payload_json FROM invoices
-           WHERE tenant_id=? AND branch_id=? AND business_date=?`,
+           WHERE tenant_id=? AND branch_id=? AND business_date=?
+             AND status NOT IN ('VOID','MERGED','SPLIT','DRAFT_BILL')`,
         )
         .bind(this.actor.tenantId, branch.id, businessDate)
         .all<JsonRow>(),

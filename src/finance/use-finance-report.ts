@@ -139,6 +139,7 @@ const NON_FINANCIAL_COMMANDS = new Set([
   "reviewKitchenPrintObligation",
   "setDeliveryStatus",
   "setProductionStationStatus",
+  "setRiderDuty",
   "settleKitchenPrintObligation",
   "upsertOrderDraft",
 ]);

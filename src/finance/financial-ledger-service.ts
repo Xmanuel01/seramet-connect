@@ -526,7 +526,8 @@ export class FinancialLedgerService {
         [
           "SELECT id,branch_id,invoice_number,status,business_date,currency,total_minor,paid_minor",
           "FROM invoices WHERE tenant_id=? AND business_date<=? AND paid_minor<total_minor",
-          "AND status NOT IN ('DRAFT','CANCELLED','VOID','VOIDED')",
+          // A split or merged bill is owed through the bills made from it.
+          "AND status NOT IN ('DRAFT','DRAFT_BILL','CANCELLED','VOID','VOIDED','MERGED','SPLIT')",
           "AND branch_id IN (",
           scope.branchIds.map(() => "?").join(","),
           ")",

@@ -92,6 +92,8 @@ import {
 } from "@/server/environment";
 import { ServerOperationError, publicError } from "@/server/errors";
 import { OrderChannelValidationError } from "@/orders/order-channel-service";
+import { PaymentReferenceError } from "@/payments/payment-reference";
+import { checkLiveSale, readSaleMenu } from "@/server/live-sale-guard";
 import { handleOperationsApi } from "@/server/operations-api";
 import { handleOfflineSyncApi } from "@/server/offline-sync-api";
 import { handleHybridDeploymentApi } from "@/server/hybrid-deployment-api";
@@ -1205,7 +1207,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
   } catch (error) {
     if (error instanceof SerametHttpError)
       return json({ ok: false, message: error.message }, error.status);
-    if (error instanceof OrderChannelValidationError)
+    if (error instanceof OrderChannelValidationError || error instanceof PaymentReferenceError)
       return json({ ok: false, code: "VALIDATION_FAILED", message: error.message }, 400);
     if (error instanceof PlatformConfigurationError)
       return json(
@@ -1730,9 +1732,20 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     await consumeRateLimit(env, `${actor.tenantId}:${actor.id}`, sensitiveRateLimits.refund);
   }
   // Without the durable queue, follow-up work compares the whole state before and after.
-  const current = await (repo.loadStateForCommand && env.SERAMET_WORK_QUEUE
-    ? repo.loadStateForCommand(actor.tenantId, body.action, body.payload)
-    : repo.loadState(actor.tenantId));
+  const checksSales = Boolean(repo.authoritative && env.SERAMET_DB);
+  const [current, saleMenu] = await Promise.all([
+    repo.loadStateForCommand && env.SERAMET_WORK_QUEUE
+      ? repo.loadStateForCommand(actor.tenantId, body.action, body.payload)
+      : repo.loadState(actor.tenantId),
+    checksSales
+      ? readSaleMenu(env.SERAMET_DB!, {
+          tenantId: actor.tenantId,
+          branchId: actor.branchId,
+          action: body.action,
+          payload: body.payload,
+        })
+      : undefined,
+  ]);
   const validatePosBranch = (state: TransactionState) => {
     if (!posDraftActions.has(body.action!)) return;
     const payload = body.payload as
@@ -1821,12 +1834,30 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   }
   const requestHash = await hashJson({ action: body.action, payload: body.payload });
   const correlationId = request.headers.get("x-correlation-id") ?? crypto.randomUUID();
+  // The hash above is of what the till sent, so sending the same command again still matches.
+  let payload = body.payload;
+  if (checksSales)
+    try {
+      payload = checkLiveSale(
+        current,
+        {
+          tenantId: actor.tenantId,
+          branchId: actor.branchId,
+          action: body.action,
+          payload: body.payload,
+        },
+        saleMenu,
+      );
+    } catch (error) {
+      // A command already saved is answered with its saved result, whatever the menu says now.
+      if (!(await repo.getIdempotency(actor.tenantId, body.idempotencyKey))) throw error;
+    }
   let result: TransactionMutationResult;
   try {
     result = await repo.commitMutation({
       actor,
       action: body.action,
-      payload: body.payload,
+      payload,
       idempotencyKey: body.idempotencyKey,
       requestHash,
       correlationId,

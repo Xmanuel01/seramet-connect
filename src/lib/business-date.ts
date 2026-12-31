@@ -1,5 +1,32 @@
 export type BusinessDatePeriod = "Today" | "Yesterday" | "Week" | "Month";
 
+// Making a formatter is slow and holds memory outside the JavaScript heap: one per order made the
+// Home screen run a browser tab out of memory on a day of 1,200 orders. One per zone is enough.
+const localPartsFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function localPartsFormatter(timeZone: string) {
+  let formatter = localPartsFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    localPartsFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+/** The hour of the day (0 to 23) at a place. */
+export function localHour(timestamp: Date | string, timeZone: string) {
+  const parts = localPartsFormatter(timeZone).formatToParts(new Date(timestamp));
+  return Number(parts.find((part) => part.type === "hour")?.value);
+}
+
 export function businessDateForTimestamp(
   timestamp: Date | string,
   timeZone: string,
@@ -11,15 +38,7 @@ export function businessDateForTimestamp(
     throw new Error("Business-day cutoff must be between 0 and 1439 minutes");
   }
 
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(occurredAt);
+  const parts = localPartsFormatter(timeZone).formatToParts(occurredAt);
   const value = (type: Intl.DateTimeFormatPartTypes) =>
     Number(parts.find((part) => part.type === type)?.value);
   const localDate = new Date(Date.UTC(value("year"), value("month") - 1, value("day")));

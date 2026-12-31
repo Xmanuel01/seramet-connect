@@ -244,6 +244,7 @@ export const mutationPermission: Record<string, PermissionCode> = {
   clockOutEmployee: permissions.attendanceUse,
   setEmployeeNetPay: permissions.payrollManage,
   addRider: permissions.ridersManage,
+  setRiderDuty: permissions.deliveryDispatch,
   assignDeliveryRider: permissions.deliveryDispatch,
   setDeliveryStatus: permissions.deliveryDispatch,
   releaseHeldOrder: permissions.ordersUpdate,

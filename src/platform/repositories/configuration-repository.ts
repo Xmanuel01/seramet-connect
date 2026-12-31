@@ -170,6 +170,15 @@ export class ConfigurationRepository {
     this.commit();
   }
 
+  /** The branch's active dining tables. */
+  listTables(tenantId: TenantId, branchId: BranchId) {
+    return clone(
+      this.state.tables.filter(
+        (table) => table.tenantId === tenantId && table.branchId === branchId && table.active,
+      ),
+    );
+  }
+
   listPaymentMethods(tenantId: TenantId, enabledOnly = true) {
     return clone(
       this.state.paymentMethods

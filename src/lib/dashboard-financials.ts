@@ -2,6 +2,7 @@ import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import {
   businessDateForTimestamp,
   businessDatePeriod,
+  localHour,
   shiftBusinessDate,
 } from "@/lib/business-date";
 import { projectFinancialLifecycle } from "@/lib/financial-lifecycle";
@@ -31,16 +32,6 @@ function branchContext(branch: Branch, fallbackTimeZone: string) {
 
 function branchMatches(value: string | undefined, branch: Branch) {
   return value === branch.id || value === branch.name;
-}
-
-function localHour(timestamp: string, timeZone: string) {
-  return Number(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone,
-      hour: "2-digit",
-      hourCycle: "h23",
-    }).format(new Date(timestamp)),
-  );
 }
 
 export function buildDashboardFinancials(input: DashboardFinancialsInput) {
@@ -193,19 +184,21 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
     };
   });
 
-  const orderedByHour = Array.from({ length: 24 }, (_, hour) => ({
-    h: `${String(hour).padStart(2, "0")}:00`,
-    v: majorFromMinor(
-      sumMinor(
-        branchReports.flatMap((report) =>
-          report.orders
-            .filter((order) => localHour(order.createdAt, report.context.timeZone) === hour)
-            .map((order) => parseMajorAmount(order.total, input.currency)),
-        ),
-      ),
-      input.currency,
-    ),
-  })).filter((row) => row.v > 0);
+  const hourTotals = Array.from({ length: 24 }, () => 0);
+  for (const report of branchReports)
+    for (const order of report.orders) {
+      const hour = localHour(order.createdAt, report.context.timeZone);
+      hourTotals[hour] = sumMinor([
+        hourTotals[hour]!,
+        parseMajorAmount(order.total, input.currency),
+      ]);
+    }
+  const orderedByHour = hourTotals
+    .map((minor, hour) => ({
+      h: `${String(hour).padStart(2, "0")}:00`,
+      v: majorFromMinor(minor, input.currency),
+    }))
+    .filter((row) => row.v > 0);
   const channels = [
     ...new Set(branchReports.flatMap((report) => report.orders.map((order) => order.channel))),
   ].map((channel) => ({

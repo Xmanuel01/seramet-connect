@@ -1,3 +1,4 @@
+import { riderOnDuty } from "@/delivery/rider-duty";
 import { isDispatchedProductionLine } from "@/kitchen/kds-model";
 import { pendingGuestReview } from "@/guest/pending-review";
 import { DEVELOPMENT_TENANT_FALLBACK } from "@/platform/pilot-defaults";
@@ -1863,6 +1864,58 @@ export const TransactionEngine = {
       record: employee.id,
       before: "Not on roster",
       after: `${employee.name}; ${employee.shift}`,
+    });
+    return next;
+  },
+
+  /** Marks a roster rider on or off duty for today (see `rider-duty.ts`). */
+  setRiderDuty(state: TransactionState, riderId: string, onDuty: boolean, user: string) {
+    const rider = state.employees.find((item) => item.id === riderId);
+    if (!rider?.active || rider.role !== "Rider")
+      throw new Error("Choose an active rider from this branch");
+    const scope = resolveScope(
+      rider.branchId ?? rider.branch,
+      state.tenantId ?? DEVELOPMENT_TENANT_FALLBACK,
+    );
+    const timeZone = scopeTimeZone(scope.tenantId, scope.branchId);
+    const date = dateInTimeZone(timeZone);
+    if (riderOnDuty(state, riderId, date) === onDuty) return state;
+    const next = clone(normalizeTransactionState(state));
+    const current = timeInTimeZone(timeZone);
+    let record = next.attendanceRecords.find(
+      (row) => row.employeeId === riderId && row.date === date,
+    );
+    if (!record) {
+      record = {
+        id: `ATT-${date}-${rider.id}`,
+        ...scope,
+        employeeId: rider.id,
+        employeeName: rider.name,
+        date,
+        status: "PRESENT",
+        minutesLate: 0,
+        overtimeMinutes: 0,
+        source: "MANUAL",
+        updatedAt: now(),
+      };
+      next.attendanceRecords.unshift(record);
+    }
+    if (onDuty) {
+      record.clockIn ??= current;
+      delete record.clockOut;
+      record.status = "PRESENT";
+    } else record.clockOut = current;
+    record.source = "MANUAL";
+    record.updatedAt = now();
+    audit(next, {
+      actor: user,
+      role: "Dispatch",
+      branch: rider.branch,
+      module: "Delivery",
+      action: onDuty ? "Marked rider on duty" : "Marked rider off duty",
+      record: rider.id,
+      before: onDuty ? "Off duty" : "On duty",
+      after: `${rider.name}; ${current}`,
     });
     return next;
   },

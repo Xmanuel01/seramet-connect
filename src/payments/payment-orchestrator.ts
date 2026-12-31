@@ -29,6 +29,8 @@ import {
   type ConfigurationRepository,
 } from "@/platform/repositories/configuration-repository";
 import type { PaymentMethodDefinition } from "@/platform/types";
+import { normalizedCode } from "@/payments/mpesa-matching";
+import { PaymentReferenceError } from "@/payments/payment-reference";
 
 type AllocationRequest = { invoiceId: string; amountMinor: number };
 
@@ -544,7 +546,7 @@ export class PaymentOrchestrator {
     const operations = requiredOperations(normalizeTransactionState(state));
     const method = this.method(input.tenantId, input.paymentMethodId);
     // The same M-Pesa code or bank reference can't pay twice.
-    this.assertUniqueReference(operations, method.providerConnectionId, reference);
+    this.assertUniqueReference(operations, method.providerConnectionId, reference, method.id);
     return this.recordConfirmedCollection(state, {
       ...input,
       customerReference: reference,
@@ -1780,7 +1782,12 @@ export class PaymentOrchestrator {
     const operations = requiredOperations(next);
     const method = this.method(input.tenantId, input.paymentMethodId);
     if (!input.customerReference?.trim()) throw new Error("Payment reference is required");
-    this.assertUniqueReference(operations, method.providerConnectionId, input.customerReference);
+    this.assertUniqueReference(
+      operations,
+      method.providerConnectionId,
+      input.customerReference,
+      method.id,
+    );
     this.validateAllocations(
       next,
       input.tenantId,
@@ -2172,8 +2179,27 @@ export class PaymentOrchestrator {
     operations: PaymentOperationsState,
     providerConnectionId: string | undefined,
     reference: string,
+    /** Without a connection, a typed code is compared with others paid by the same method. */
+    paymentMethodId?: string,
   ) {
-    if (!providerConnectionId) return;
+    if (!providerConnectionId) {
+      const code = normalizedCode(reference);
+      if (!paymentMethodId || !code) return;
+      const used = operations.transactions.find(
+        (transaction) =>
+          !transaction.providerConnectionId &&
+          transaction.direction === "COLLECTION" &&
+          transaction.paymentMethodId === paymentMethodId &&
+          !["FAILED", "REVERSED", "NOT_FOUND"].includes(transaction.status) &&
+          normalizedCode(transaction.customerReference) === code,
+      );
+      if (used)
+        throw new PaymentReferenceError(
+          `Code ${reference.trim()} already paid ${used.merchantReference}. ` +
+            "If one payment covers several bills, merge the bills first.",
+        );
+      return;
+    }
     const duplicate = operations.transactions.find(
       (transaction) =>
         transaction.providerConnectionId === providerConnectionId &&

@@ -155,6 +155,28 @@ describe.sequential("sending a till only what changed", () => {
       role: "Account Owner",
       authLevel: "FULL",
     };
+    await db
+      .prepare(
+        "INSERT INTO order_channels (tenant_id,id,code,channel_type,active,payload_json) VALUES (?,'channel-changes-takeaway','TAKEAWAY','TAKEAWAY',1,?)",
+      )
+      .bind(
+        tenantId,
+        JSON.stringify({
+          id: "channel-changes-takeaway",
+          tenantId,
+          code: "TAKEAWAY",
+          displayName: "Takeaway",
+          channelType: "TAKEAWAY",
+          enabled: true,
+          requiresCustomer: false,
+          requiresTable: false,
+          requiresAddress: false,
+          isExternallyPaid: false,
+          sortOrder: 10,
+          metadata: {},
+        }),
+      )
+      .run();
     await hydrateSeededTenantsForTests(db, {});
   });
   afterEach(() => {

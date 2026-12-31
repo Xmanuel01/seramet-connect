@@ -155,6 +155,31 @@ beforeEach(async () => {
       code,
       code,
     );
+  for (const [id, name, priceMinor] of [
+    ["menu-bhajia", "Bhajia small", 20_000],
+    ["menu-rice-a", "Coconut Rice", 35_000],
+    ["menu-rice-b", "Coconut Rice", 35_000],
+  ] as const) {
+    await exec(
+      "INSERT INTO menu_catalog_items (tenant_id,id,code,sku,name,category_code,description,selling_price_minor,currency,service_charge_applicable,station_id,sellable,active,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,'ACCOMPANIMENTS','',?,'KES',0,'station-kitchen',1,1,'{}',?,?)",
+      tenantId,
+      id,
+      id,
+      id,
+      name,
+      priceMinor,
+      stamp,
+      stamp,
+    );
+    await exec(
+      "INSERT INTO menu_item_branch_settings (tenant_id,branch_id,menu_item_id,selling_price_minor,available,channel_availability_json,station_id,updated_at) VALUES (?,?,?,?,1,'{}','station-kitchen',?)",
+      tenantId,
+      branchId,
+      id,
+      priceMinor,
+      stamp,
+    );
+  }
   for (const [index, [id, code, displayName, requiresTable]] of [
     ["channel-dine-in", "DINE_IN", "Dine-in", true],
     ["channel-takeaway", "TAKEAWAY", "Takeaway", false],

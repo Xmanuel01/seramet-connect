@@ -1138,8 +1138,9 @@ for (const engine of engines) {
         ).toHaveLength(1);
         vi.setSystemTime(at("10:00", "2027-01-20"));
         await sell("LATER00009");
-        await sell("bank-123");
         expect(reruns).toEqual([]);
+        // The same code, written another way, cannot pay a second bill.
+        await expect(sell("bank-123")).rejects.toThrow(/already paid/);
 
         // A finished bill cannot be paid again, a closed day's order cannot change, and an app
         // order number from a closed day is still recognised.

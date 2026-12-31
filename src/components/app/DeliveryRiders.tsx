@@ -27,24 +27,21 @@ type Rider = {
   completedToday: number;
   deliveryFees: string;
   status: string;
+  duty: string;
 };
 
 const columns: EnterpriseColumn<Rider>[] = [
   { key: "name", label: "Rider", sortable: true },
   { key: "branch", label: "Branch", sortable: true },
   { key: "shift", label: "Shift", sortable: true },
-  { key: "clockedIn", label: "Clocked in" },
+  { key: "clockedIn", label: "On duty since" },
   { key: "activeTasks", label: "Active", align: "right", sortable: true },
   { key: "completedToday", label: "Completed", align: "right", sortable: true },
   { key: "deliveryFees", label: "Today's invoiced rider fees", align: "right" },
   { key: "status", label: "Status", render: (row) => <Status>{row.status}</Status> },
 ];
 
-const eligibility = [
-  "Assigned to the branch",
-  "Clocked in / not marked absent",
-  "Not on leave or off day",
-];
+const eligibility = ["Assigned to the branch", "Marked as on duty today"];
 
 const strategies = ["Manual dispatcher assignment"];
 
@@ -133,17 +130,10 @@ export function DeliveryRiders({
           ? activeTasks > 0
             ? "In progress"
             : "Available"
-          : "Not clocked in";
-      if (attendance?.clockOut) status = "Clocked out";
+          : "Off duty";
       if (attendance?.status === "ABSENT") status = "Absent";
       if (attendance?.status === "ON_LEAVE") status = "On leave";
       if (attendance?.status === "OFF") status = "Off shift";
-      if (
-        !attendance?.clockIn &&
-        attendance &&
-        !["ABSENT", "ON_LEAVE", "OFF"].includes(attendance.status)
-      )
-        status = "Not clocked in";
       return {
         id: employee.id,
         name: employee.name,
@@ -154,11 +144,52 @@ export function DeliveryRiders({
         completedToday,
         deliveryFees,
         status,
+        duty: ["Available", "In progress"].includes(status) ? "On duty" : "Off duty",
       };
     });
   }, [matchesBranch, state, branchId, branchRecords, channels, timeZone, activeTenantId, currency]);
 
   const available = scopedRows.filter((row) => row.status === "Available");
+  const canSetDuty = !isAllBranches && hasPermission(permissions.deliveryDispatch);
+  const setDuty = async (row: Rider, onDuty: boolean) => {
+    if (!canSetDuty || busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    setNotice("");
+    const requestedScope = scope;
+    try {
+      await mutate("setRiderDuty", { employeeId: row.id, onDuty });
+      if (scopeRef.current === requestedScope)
+        setNotice(`${row.name} is ${onDuty ? "on duty and can take deliveries" : "off duty"}.`);
+    } catch (cause) {
+      if (scopeRef.current === requestedScope)
+        setNotice(cause instanceof Error ? cause.message : "That wasn't saved. Try again.");
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  };
+  const rosterColumns: EnterpriseColumn<Rider>[] = canSetDuty
+    ? [
+        ...columns,
+        {
+          key: "duty",
+          label: "Duty",
+          render: (row) => {
+            const onDuty = row.duty === "On duty";
+            return (
+              <Btn
+                disabled={saving}
+                aria-label={`Mark ${row.name} as ${onDuty ? "off" : "on"} duty`}
+                onClick={() => void setDuty(row, !onDuty)}
+              >
+                {onDuty ? "End duty" : "Start duty"}
+              </Btn>
+            );
+          },
+        },
+      ]
+    : columns;
 
   const addRider = async () => {
     if (!canAdd || busy.current || riderDialogScope !== scope) return;
@@ -200,7 +231,9 @@ export function DeliveryRiders({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-semibold">Riders</h2>
-          <p className="text-sm text-muted-foreground">Attendance, workload and delivery fees</p>
+          <p className="text-sm text-muted-foreground">
+            Who is on duty, their trips and delivery fees
+          </p>
         </div>
         <Btn
           variant="primary"
@@ -297,7 +330,7 @@ export function DeliveryRiders({
         <PanelHead title="Rider roster" />
         <EnterpriseTable
           rows={scopedRows}
-          columns={columns}
+          columns={rosterColumns}
           filters={[`Branch: ${branch}`]}
           exportName="delivery-riders"
           renderExpanded={(row) => (
