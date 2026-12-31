@@ -291,19 +291,19 @@ export function PosCustomerPicker({
               {visibleResults.map((customer) => {
                 const details = customerContactLine(customer, currency);
                 return (
-                <li key={customer.id}>
-                  <button
-                    type="button"
-                    className="w-full rounded-md border border-border px-3 py-2 text-left hover:bg-secondary"
-                    onClick={() => choose(customer)}
-                  >
-                    <span className="font-semibold">{customer.displayName}</span>
-                    <span className="ml-2 text-muted-foreground">{customer.customerCode}</span>
-                    {details && (
-                      <span className="block break-words text-muted-foreground">{details}</span>
-                    )}
-                  </button>
-                </li>
+                  <li key={customer.id}>
+                    <button
+                      type="button"
+                      className="w-full rounded-md border border-border px-3 py-2 text-left hover:bg-secondary"
+                      onClick={() => choose(customer)}
+                    >
+                      <span className="font-semibold">{customer.displayName}</span>
+                      <span className="ml-2 text-muted-foreground">{customer.customerCode}</span>
+                      {details && (
+                        <span className="block break-words text-muted-foreground">{details}</span>
+                      )}
+                    </button>
+                  </li>
                 );
               })}
             </ul>
