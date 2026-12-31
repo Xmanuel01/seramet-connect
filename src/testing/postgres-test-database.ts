@@ -9,8 +9,11 @@ import {
 } from "@/server/database/postgres-migration-compiler";
 import { migrationFiles } from "@/server/database/sqlite-test-adapter";
 
-let template: Promise<PGlite> | undefined;
-async function migratedPostgres() {
+/**
+ * Test-only: the compiled PostgreSQL schema behind the production adapter. The embedded database
+ * has one connection, so a checked-out client holds it until release, as a pool of one would.
+ */
+export async function createPostgresTestDatabase() {
   const postgres = new PGlite();
   await postgres.exec(postgresCompatibilityPrelude);
   for (const file of migrationFiles)
@@ -19,17 +22,6 @@ async function migratedPostgres() {
         readFileSync(resolve(process.cwd(), "migrations", file), "utf8"),
       ).sql,
     );
-  return postgres;
-}
-
-/**
- * Test-only: the compiled PostgreSQL schema behind the production adapter. The embedded database
- * has one connection, so a checked-out client holds it until release, as a pool of one would.
- */
-export async function createPostgresTestDatabase() {
-  // Applying every migration takes seconds, so a test file does it once and copies the result.
-  template ??= migratedPostgres();
-  const postgres = (await (await template).clone()) as PGlite;
   const run = async (sql: string, values?: unknown[]) => {
     const result = await postgres.query(sql, values);
     return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length };
