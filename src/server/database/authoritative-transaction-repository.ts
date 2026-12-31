@@ -29,6 +29,7 @@ import {
 } from "@/server/database/till-payout-ledger";
 import { invoiceLineRows } from "@/server/database/invoice-lines";
 import type { RealtimeEvent } from "@/server/realtime";
+import { saleCountStatements } from "@/item-counts/sale-counts";
 import { notifyRealtimeHub, type RealtimeHubNamespace } from "@/server/realtime-hub";
 import { authoritativeBusinessDate } from "@/server/business-date";
 import { QUANTITY_SCALE, quantityCostMinor } from "@/inventory/quantity";
@@ -865,7 +866,17 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       followup,
       followupJobIds,
       ...(input.deviceId ? { deviceId: input.deviceId } : {}),
-      ...(input.additionalStatements ? { additionalStatements: input.additionalStatements } : {}),
+      additionalStatements: async (db, commit) => [
+        ...(await saleCountStatements(db, {
+          before: current,
+          after: next,
+          actor: input.actor,
+          idempotencyKey: input.idempotencyKey,
+          stamp: commit.stamp,
+          enforce: input.refuseSoldOut === true,
+        })),
+        ...((await input.additionalStatements?.(db, commit)) ?? []),
+      ],
       writer: input.hybridWriter
         ? { kind: "hybrid-holder", ...input.hybridWriter }
         : { kind: "interactive" },

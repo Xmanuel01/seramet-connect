@@ -1,3 +1,5 @@
+import { DISPATCH_WHOLE_ORDER } from "@/printing/dispatch-ticket";
+import { publishRealtimeEvent } from "@/server/realtime";
 import { templateSchema } from "@/printing/template-rows";
 import { z } from "zod";
 import {
@@ -510,6 +512,14 @@ export async function authorizeDelivery(
   return deliverySchema.parse({ ...job, deliveryAttempt: metadata.attempt });
 }
 
+const categoryStationSchema = z
+  .object({
+    branchId: z.string().min(1),
+    category: z.string().trim().min(1).max(120),
+    stationId: z.string().min(1).nullable(),
+  })
+  .strict();
+
 export async function handlePrintingApi(
   request: Request,
   env: SerametEnv,
@@ -967,6 +977,7 @@ export async function handlePrintingApi(
       .object({
         branchId: z.string().min(1).optional(),
         barScreen: z.boolean().optional(),
+        dispatchWholeOrder: z.boolean().optional(),
         kitchenMode: z.enum([
           "KDS_ONLY",
           "PRINTER_ONLY",
@@ -979,7 +990,8 @@ export async function handlePrintingApi(
     if (!parsedMode.success)
       throw new SerametHttpError(400, "Choose how orders reach the kitchen.");
     const input = parsedMode.data;
-    if (input.barScreen !== undefined) requirePermission(actor, permissions.settingsHardwareManage);
+    if (input.barScreen !== undefined || input.dispatchWholeOrder !== undefined)
+      requirePermission(actor, permissions.settingsHardwareManage);
     const branchId = input.branchId ?? actor.branchId;
     if (
       branchId !== actor.branchId &&
@@ -1004,6 +1016,35 @@ export async function handlePrintingApi(
         .first();
       if (!station) throw new SerametHttpError(400, "Add an active bar or coffee station first.");
     }
+    // Turning it on adds the Dispatch station when the branch has none, so that its printer can
+    // be chosen on the Printers tab. An existing one keeps its name.
+    const dispatchStation = input.dispatchWholeOrder
+      ? await db
+          .prepare(
+            "SELECT id,active FROM stations WHERE tenant_id=? AND branch_id=? AND station_type='DISPATCH' ORDER BY active DESC LIMIT 1",
+          )
+          .bind(actor.tenantId, branchId)
+          .first<{ id: string; active: number }>()
+      : undefined;
+    const stationStatements =
+      input.dispatchWholeOrder && Number(dispatchStation?.active ?? 0) !== 1
+        ? [
+            dispatchStation
+              ? db
+                  .prepare("UPDATE stations SET active=1 WHERE tenant_id=? AND id=?")
+                  .bind(actor.tenantId, dispatchStation.id)
+              : db
+                  .prepare(
+                    `INSERT INTO stations (tenant_id,id,branch_id,code,name,station_type,active,payload_json)
+                     VALUES (?,?,?,'DISPATCH','Dispatch','DISPATCH',1,'{}')`,
+                  )
+                  .bind(actor.tenantId, `station-${branchId}-dispatch`, branchId),
+          ]
+        : [];
+    const dispatchSetting =
+      input.dispatchWholeOrder === undefined
+        ? {}
+        : { [DISPATCH_WHOLE_ORDER]: input.dispatchWholeOrder };
     const capabilities = branchPayload.metadata?.["capabilities"];
     const barSetting =
       input.barScreen === undefined
@@ -1015,10 +1056,16 @@ export async function handlePrintingApi(
             },
           };
     await db.batch([
+      ...stationStatements,
       db.prepare("UPDATE branches SET payload_json=? WHERE tenant_id=? AND id=?").bind(
         JSON.stringify({
           ...branchPayload,
-          metadata: { ...branchPayload.metadata, kitchenMode: input.kitchenMode, ...barSetting },
+          metadata: {
+            ...branchPayload.metadata,
+            kitchenMode: input.kitchenMode,
+            ...barSetting,
+            ...dispatchSetting,
+          },
         }),
         actor.tenantId,
         branchId,
@@ -1029,11 +1076,119 @@ export async function handlePrintingApi(
         `KITCHEN-MODE:${crypto.randomUUID()}`,
         "KITCHEN_MODE_SET",
         `Branch ${branchId}: ${input.kitchenMode}` +
-          (input.barScreen === undefined ? "" : `; bar screen: ${input.barScreen}`),
+          (input.barScreen === undefined ? "" : `; bar screen: ${input.barScreen}`) +
+          (input.dispatchWholeOrder === undefined
+            ? ""
+            : `; whole order at dispatch: ${input.dispatchWholeOrder}`),
       ),
     ]);
     await invalidateAuthoritativeConfiguration(db, actor.tenantId);
     return respond({ branchId, kitchenMode: input.kitchenMode });
+  }
+  if (url.pathname === "/api/seramet/printing/category-stations") {
+    // Where the dishes of each menu category are made, which decides whose ticket they print on.
+    const chosen =
+      request.method === "PUT" ? categoryStationSchema.safeParse(await parse(request)) : undefined;
+    if (chosen && !chosen.success)
+      throw new SerametHttpError(400, "Choose a category and where it is made.");
+    const branchId = chosen?.data?.branchId ?? url.searchParams.get("branchId") ?? actor.branchId;
+    if (
+      branchId !== actor.branchId &&
+      actor.branchScope.type !== "ALL" &&
+      !actor.assignedBranchIds.includes(branchId)
+    )
+      throw new SerametHttpError(403, "Printer action is not authorized");
+    requirePermission(actor, permissions.settingsHardwareManage);
+    if (chosen?.data) {
+      requireFullAuthentication(actor);
+      const { category, stationId } = chosen.data;
+      if (
+        stationId !== null &&
+        !(await db
+          .prepare(
+            "SELECT id FROM stations WHERE tenant_id=? AND branch_id=? AND id=? AND active=1",
+          )
+          .bind(actor.tenantId, branchId, stationId)
+          .first())
+      )
+        throw new SerametHttpError(400, "That station is no longer in use. Refresh the page.");
+      const stamp = new Date().toISOString();
+      const inCategory = `(SELECT id FROM menu_catalog_items
+        WHERE tenant_id=? AND category_code=? AND active=1)`;
+      await db.batch([
+        // An item without a station of its own at the branch uses its general one. To choose "no
+        // ticket" here, other branches first keep that general station as their own.
+        ...(stationId === null
+          ? [
+              db
+                .prepare(
+                  `UPDATE menu_item_branch_settings SET updated_at=?,station_id=
+                     (SELECT s.id FROM menu_catalog_items m
+                      JOIN stations s ON s.tenant_id=m.tenant_id AND s.id=m.station_id AND s.active=1
+                      WHERE m.tenant_id=menu_item_branch_settings.tenant_id
+                        AND m.id=menu_item_branch_settings.menu_item_id
+                        AND s.branch_id=menu_item_branch_settings.branch_id)
+                   WHERE tenant_id=? AND branch_id<>? AND station_id IS NULL
+                     AND menu_item_id IN ${inCategory}`,
+                )
+                .bind(stamp, actor.tenantId, branchId, actor.tenantId, category),
+              db
+                .prepare(
+                  `UPDATE menu_catalog_items SET station_id=NULL,updated_at=?
+                   WHERE tenant_id=? AND category_code=? AND active=1 AND station_id IS NOT NULL`,
+                )
+                .bind(stamp, actor.tenantId, category),
+            ]
+          : []),
+        db
+          .prepare(
+            `UPDATE menu_item_branch_settings SET station_id=?,updated_at=?
+             WHERE tenant_id=? AND branch_id=? AND menu_item_id IN ${inCategory}`,
+          )
+          .bind(stationId, stamp, actor.tenantId, branchId, actor.tenantId, category),
+        auditStatement(
+          db,
+          actor,
+          `CATEGORY-STATION:${crypto.randomUUID()}`,
+          "CATEGORY_STATION_SET",
+          `Branch ${branchId}: ${category} made at ${stationId ?? "no station"}`,
+        ),
+      ]);
+      // Open tills reload their menu, so the next order already goes to the right place.
+      await publishRealtimeEvent(
+        db,
+        {
+          tenantId: actor.tenantId,
+          branchId,
+          topic: "menu",
+          entityType: "MENU_CATEGORY",
+          entityId: category,
+          eventType: "MENU_STATIONS_CHANGED",
+          correlationId: crypto.randomUUID(),
+        },
+        env.SERAMET_REALTIME_HUB,
+      ).catch(() => undefined);
+    } else if (request.method !== "GET") throw new SerametHttpError(405, "Not supported");
+    const rows = await db
+      .prepare(
+        `SELECT m.category_code AS category,COALESCE(b.station_id,m.station_id) AS station_id,
+                COUNT(*) AS items
+         FROM menu_catalog_items m
+         JOIN menu_item_branch_settings b ON b.tenant_id=m.tenant_id AND b.menu_item_id=m.id
+           AND b.branch_id=?
+         WHERE m.tenant_id=? AND m.active=1 AND m.sellable=1
+         GROUP BY m.category_code,COALESCE(b.station_id,m.station_id) ORDER BY m.category_code`,
+      )
+      .bind(branchId, actor.tenantId)
+      .all<{ category: string; station_id: string | null; items: number }>();
+    return respond({
+      branchId,
+      categories: (rows.results ?? []).map((row) => ({
+        category: row.category,
+        stationId: row.station_id,
+        items: Number(row.items),
+      })),
+    });
   }
   if (url.pathname === "/api/seramet/printing/dispatch-bypass") {
     // Lets the active branch send orders to the kitchen without a printer or

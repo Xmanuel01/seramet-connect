@@ -33,6 +33,7 @@ the command if they differ.
 | **procurement** (Inventory and procurement)          | CLOUD_AUTHORITATIVE   | Cloud                                                                                    | CLOUD_TO_LOCAL | CLOUD_VERSION_WINS           | READ_ONLY  | no            |
 | **workforce** (Workforce)                            | CLOUD_AUTHORITATIVE   | Cloud                                                                                    | CLOUD_TO_LOCAL | CLOUD_VERSION_WINS           | READ_ONLY  | no            |
 | **products-and-menu** (Menu)                         | CLOUD_AUTHORITATIVE   | Cloud menu managers                                                                      | CLOUD_TO_LOCAL | CLOUD_VERSION_WINS           | READ_ONLY  | no            |
+| **portions-and-goods-counts** (Inventory)            | CLOUD_ONLY            | Kitchen and stock staff; sales take from it when the cloud records them                  | NONE           | NONE                         | NONE       | no            |
 | **pricing-taxes-discounts** (Finance and accounting) | CLOUD_AUTHORITATIVE   | Cloud finance                                                                            | CLOUD_TO_LOCAL | CLOUD_VERSION_WINS           | READ_ONLY  | no            |
 | **staff-permissions** (Security)                     | CLOUD_AUTHORITATIVE   | Cloud administrators                                                                     | CLOUD_TO_LOCAL | CLOUD_PERMISSION_WITH_EXPIRY | READ_ONLY  | no            |
 | **branch-settings** (Setup)                          | CLOUD_AUTHORITATIVE   | Cloud administrators                                                                     | CLOUD_TO_LOCAL | CLOUD_VERSION_WINS           | READ_ONLY  | no            |
@@ -239,6 +240,15 @@ the command if they differ.
 - **Retention:** Current; history in audit
 - **Deletion:** Deactivate (tombstone by active=0)
 - **Security:** Tenant scoped
+
+### portions-and-goods-counts
+
+- **Storage:** `item_counts`, `item_count_items`, `item_count_movements`, `item_count_settings`
+- **Readers:** Branch staff
+- **Versioning:** Record version; movements are append-only
+- **Retention:** Operational stock records
+- **Deletion:** Deactivate
+- **Security:** Tenant and branch scoped
 
 ### pricing-taxes-discounts
 

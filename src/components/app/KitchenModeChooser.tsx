@@ -1,3 +1,5 @@
+import { dispatchGetsWholeOrder, wholeOrderDispatchStation } from "@/printing/dispatch-ticket";
+import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { useRef, useState } from "react";
 import { useAppContext } from "@/lib/app-context";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
@@ -41,6 +43,14 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
   );
   const barScreen = barDraft ?? currentBar;
   const changeBar = (hasBar || currentBar) && barScreen !== currentBar;
+  const currentDispatch = dispatchGetsWholeOrder(selectedBranch?.metadata);
+  const [dispatchDraft, setDispatchDraft] = useState<boolean>();
+  const dispatchWholeOrder = dispatchDraft ?? currentDispatch;
+  const changeDispatch = dispatchWholeOrder !== currentDispatch;
+  const dispatchHasPrinter = selectedBranch
+    ? wholeOrderDispatchStation(getConfigurationRepository(), activeTenantId, selectedBranchId) !==
+      undefined
+    : false;
   const [draft, setDraft] = useState<KitchenOperatingMode | "">("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -52,9 +62,10 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
   );
   const mayManage = authorizedBranch && hasPermission(permissions.settingsHardwareManage);
   const selected = draft || current || "";
+  const unchanged = selected === current && !changeBar && !changeDispatch;
 
   const save = async () => {
-    if (!mayManage || !selected || (selected === current && !changeBar) || lock.current) return;
+    if (!mayManage || !selected || unchanged || lock.current) return;
     lock.current = true;
     setBusy(true);
     setNotice("");
@@ -73,6 +84,7 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
           branchId: selectedBranchId,
           kitchenMode: selected,
           ...(changeBar ? { barScreen } : {}),
+          ...(changeDispatch ? { dispatchWholeOrder } : {}),
         }),
         signal: AbortSignal.timeout(15000),
       });
@@ -89,6 +101,7 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
       );
       setDraft("");
       setBarDraft(undefined);
+      setDispatchDraft(undefined);
       setNotice("Saved.");
     } catch (error) {
       setNotice(
@@ -145,10 +158,34 @@ export function KitchenModeChooser({ selectedBranchId }: { selectedBranchId: str
           The bar has its own screen
         </label>
       )}
+      <label className="flex min-h-11 items-center gap-3 rounded-lg border border-border px-3 py-2 text-[13px] font-medium">
+        <input
+          type="checkbox"
+          checked={dispatchWholeOrder}
+          disabled={!mayManage || busy}
+          onChange={(event) => {
+            setDispatchDraft(event.target.checked);
+            setNotice("");
+          }}
+          className="h-4 w-4 shrink-0 accent-primary"
+        />
+        <span>
+          Dispatch prints the whole order
+          <span className="block text-[12px] font-normal text-muted-foreground">
+            Other printers get only the items made at their station.
+          </span>
+        </span>
+      </label>
+      {currentDispatch && !changeDispatch && !dispatchHasPrinter && (
+        <p role="status" className="text-[13px] font-medium text-warning">
+          No printer is set for Dispatch yet. Open the printer on the Printers tab and tick
+          Dispatch.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <Btn
           variant="primary"
-          disabled={!mayManage || busy || !selected || (selected === current && !changeBar)}
+          disabled={!mayManage || busy || !selected || unchanged}
           onClick={() => void save()}
         >
           {busy ? "Saving..." : "Save kitchen setup"}
