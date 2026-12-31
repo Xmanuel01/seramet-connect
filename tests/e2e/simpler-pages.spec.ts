@@ -1008,12 +1008,29 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
     appOrder: { externalOrderId: appNumber, dueOnDeliveryMinor: 112_000 },
   });
   await page.goto("/invoices");
+  const stillToCollect = async () =>
+    Number(
+      (
+        await page
+          .locator("dl > div")
+          .filter({ has: page.getByText("Still to collect", { exact: true }) })
+          .innerText()
+      ).replace(/\D/g, ""),
+    );
+  await page.getByRole("button", { name: new RegExp(appCustomer) }).waitFor();
+  await expect.poll(stillToCollect).toBeGreaterThanOrEqual(1120);
+  const toCollectBefore = await stillToCollect();
   await page.getByRole("button", { name: new RegExp(appCustomer) }).click();
   await page
     .getByRole("dialog", { name: appCustomer })
     .getByRole("button", { name: "Collect", exact: true })
     .click();
   const collect = page.getByRole("dialog", { name: "Collect payment", exact: true });
+  // A slip of the finger is refused in words, not a broken page.
+  await collect.getByRole("button", { name: "M-Pesa", exact: true }).click();
+  await collect.getByLabel("Amount received", { exact: true }).fill("1200.001");
+  await collect.getByRole("button", { name: "Record payment", exact: true }).click();
+  await expect(collect.getByRole("alert")).toContainText("Enter the amount received");
   await collect.getByLabel("Amount received", { exact: true }).fill("1200");
   await collect.getByRole("button", { name: "Cash", exact: true }).click();
   await collect.getByRole("button", { name: "Record payment", exact: true }).click();
@@ -1030,9 +1047,7 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
       .getByText(new RegExp(`80.* is credit for ${appCustomer} .Test Eats ${appNumber}.`))
       .first(),
   ).toBeVisible();
-  await expect(
-    page.locator("dl > div").filter({ has: page.getByText("Still to collect", { exact: true }) }),
-  ).toContainText(/\D0$/);
+  await expect.poll(stillToCollect).toBe(toCollectBefore - 1120);
   await shot("app-done");
   await page.goto("/payment-control?tab=overpayments");
   await page.getByRole("button", { name: "Customer credit", exact: true }).click();

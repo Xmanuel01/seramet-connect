@@ -14,6 +14,15 @@ import { majorFromMinor, parseMajorAmount } from "@/payments/money";
 import { canOverpay, overpaymentName } from "@/payments/overpayments";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 
+/** What is typed so far, or nothing while it is not an amount of money (12., 1200.001). */
+function minorOf(typed: string, currency: string) {
+  try {
+    return typed.trim() ? parseMajorAmount(typed.trim(), currency) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Clears the pay-on-delivery part of a delivery-app invoice with whatever was actually paid.
  * The part the app owes is left alone; it clears when the app's payout is matched.
@@ -65,11 +74,11 @@ export function AppOrderCollect({
   const method = methods.find((candidate) => candidate.id === methodId);
   const cash = method?.category === "CASH";
   /** Sent above what the app asked for; kept as the customer's credit. */
+  const typedMinor = minorOf(amount, balance.currency);
   const extra =
-    canOverpay(method) && Number(amount) > balance.toCollect
+    canOverpay(method) && typedMinor !== undefined
       ? majorFromMinor(
-          parseMajorAmount(Number(amount), balance.currency) -
-            parseMajorAmount(balance.toCollect, balance.currency),
+          Math.max(0, typedMinor - parseMajorAmount(balance.toCollect, balance.currency)),
           balance.currency,
         )
       : 0;
@@ -91,7 +100,7 @@ export function AppOrderCollect({
     if (!canCollect || inFlight.current || uncertain || !balance.obligationId) return;
     const value = Number(amount);
     if (!method) return setError("Choose how the money was paid.");
-    if (!Number.isFinite(value) || value <= 0) return setError("Enter the amount received.");
+    if (typedMinor === undefined || typedMinor <= 0) return setError("Enter the amount received.");
     if (value > balance.toCollect && !extra)
       return setError(
         cash
