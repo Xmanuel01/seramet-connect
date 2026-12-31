@@ -23,6 +23,7 @@ import {
   findTenantsNeedingRecalculation,
   findTenantsWithSweepWork,
   probedSweepJobTypes,
+  PHOTO_SEARCHES_PER_MINUTE,
   scheduleDurableWork,
   type SerametWorkerMessage,
 } from "@/server/workers";
@@ -211,6 +212,29 @@ describe("frequent sweeps write a job only when there is work", () => {
       .run();
     await scheduleDurableWork(env, at);
     expect(sent).toEqual([expect.objectContaining({ tenantId: busy, jobId: "retrying" })]);
+  });
+
+  it("keeps hundreds of waiting photo searches from holding up other work", async () => {
+    const insert = (id: string, type: string, scheduled: string, status = "RETRY_PENDING") =>
+      db
+        .prepare(
+          `INSERT INTO worker_jobs
+            (tenant_id,id,job_type,payload_json,idempotency_key,correlation_id,status,attempt_count,
+             max_attempts,lease_expires_at,scheduled_at,created_at,updated_at)
+           VALUES (?,?,?,'{}',?,'c',?,1,8,?,?,?,?)`,
+        )
+        .bind(busy, id, type, id, status, minutesFrom(-1), scheduled, scheduled, scheduled)
+        .run();
+    for (let index = 0; index < 600; index += 1)
+      await insert(`photo-${index}`, "MENU_IMAGE_SEARCH", minutesFrom(-600 + index / 10));
+    await insert("photo-interrupted", "MENU_IMAGE_SEARCH", minutesFrom(-900), "RUNNING");
+    await insert("finance", "MANAGEMENT_INTELLIGENCE_RECALCULATION", minutesFrom(-1), "PENDING");
+
+    await scheduleDurableWork(env, at);
+
+    const ids = sent.map((message) => (message.kind === "worker-job" ? message.jobId : ""));
+    expect(ids).toEqual(["finance", "photo-interrupted", "photo-0", "photo-1", "photo-2"]);
+    expect(ids).toHaveLength(1 + PHOTO_SEARCHES_PER_MINUTE);
   });
 
   it("checks each sweep's own condition", async () => {

@@ -636,6 +636,9 @@ export async function findTenantsNeedingRecalculation(
   return work;
 }
 
+/** Each takes about four seconds, so four leave most of every minute for other work. */
+export const PHOTO_SEARCHES_PER_MINUTE = 4;
+
 export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
   if (!env.SERAMET_DB || !env.SERAMET_WORK_QUEUE) {
     throw new Error("Scheduled work requires authoritative database and durable queue");
@@ -783,13 +786,28 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
       }
     }
   }
+  // Photo searches wait on their providers and wake in the hundreds. They share the queue with
+  // finance, emails and scheduled orders, so only a few go in each minute, after the rest.
+  const due = `(status IN ('PENDING','RETRY_PENDING') AND scheduled_at<=?)
+        OR (job_type IN ('DAILY_CLOSING_EMAIL','DAILY_SUMMARY_EMAIL','CUSTOMER_DOCUMENT_EMAIL','TRANSACTION_DOMAIN_FOLLOWUP','MANAGEMENT_INTELLIGENCE_RECALCULATION','MENU_IMAGE_SEARCH') AND status IN ('CLAIMED','RUNNING') AND lease_expires_at<?)`;
   const pending = await env.SERAMET_DB.prepare(
-    `SELECT tenant_id,id,correlation_id FROM worker_jobs
-     WHERE (status IN ('PENDING','RETRY_PENDING') AND scheduled_at<=?)
-        OR (job_type IN ('DAILY_CLOSING_EMAIL','DAILY_SUMMARY_EMAIL','CUSTOMER_DOCUMENT_EMAIL','TRANSACTION_DOMAIN_FOLLOWUP','MANAGEMENT_INTELLIGENCE_RECALCULATION','MENU_IMAGE_SEARCH') AND status IN ('CLAIMED','RUNNING') AND lease_expires_at<?)
-     ORDER BY scheduled_at LIMIT 500`,
+    `SELECT tenant_id,id,correlation_id FROM (
+       SELECT 0 AS photo,scheduled_at,tenant_id,id,correlation_id FROM (
+         SELECT * FROM worker_jobs WHERE job_type<>'MENU_IMAGE_SEARCH' AND (${due})
+         ORDER BY scheduled_at LIMIT 500) AS other_work
+       UNION ALL
+       SELECT 1 AS photo,scheduled_at,tenant_id,id,correlation_id FROM (
+         SELECT * FROM worker_jobs WHERE job_type='MENU_IMAGE_SEARCH' AND (${due})
+         ORDER BY scheduled_at LIMIT ?) AS photo_work
+     ) AS due_work ORDER BY photo,scheduled_at`,
   )
-    .bind(at.toISOString(), at.toISOString())
+    .bind(
+      at.toISOString(),
+      at.toISOString(),
+      at.toISOString(),
+      at.toISOString(),
+      PHOTO_SEARCHES_PER_MINUTE,
+    )
     .all<{ tenant_id: string; id: string; correlation_id: string }>();
   const known = new Set(
     messages.map(
@@ -813,7 +831,7 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
   }
   if (messages.length) {
     if (env.SERAMET_WORK_QUEUE.sendBatch) {
-      // A quota reset can release hundreds of photo jobs at once.
+      // An outage can leave hundreds of jobs waiting.
       for (let offset = 0; offset < messages.length; offset += 100)
         await env.SERAMET_WORK_QUEUE.sendBatch(messages.slice(offset, offset + 100));
     } else for (const message of messages) await env.SERAMET_WORK_QUEUE.send(message.body, message);

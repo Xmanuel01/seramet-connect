@@ -1,3 +1,4 @@
+import { parseMajorAmount } from "@/payments/money";
 import type { CustomerCreateInput } from "./types";
 
 export function customerSearchPath(input: {
@@ -28,6 +29,9 @@ export function customerCreatePayload(input: {
   /** KRA PIN (or another tax number); optional. */
   taxPin?: string;
   location?: string;
+  /** As typed, in the restaurant's currency. */
+  deliveryAmount?: string;
+  currency?: string;
 }): CustomerCreateInput {
   const displayName = input.displayName.trim();
   const companyName = input.companyName.trim();
@@ -40,6 +44,7 @@ export function customerCreatePayload(input: {
   if (!input.isAllBranches && !input.branchId) {
     throw new Error("Select a branch before creating the customer");
   }
+  const deliveryAmountMinor = deliveryAmountOf(input.deliveryAmount, input.currency);
   return {
     displayName,
     accountType: input.accountType,
@@ -47,8 +52,21 @@ export function customerCreatePayload(input: {
     ...(input.email.trim() ? { email: input.email.trim() } : {}),
     ...(input.taxPin?.trim() ? { taxIdentifier: input.taxPin.trim().toUpperCase() } : {}),
     ...(input.location?.trim() ? { location: input.location.trim() } : {}),
+    ...(deliveryAmountMinor !== undefined ? { deliveryAmountMinor } : {}),
     ...(input.accountType === "CORPORATE" ? { companyName } : {}),
     ...(!input.isAllBranches ? { preferredBranchId: input.branchId } : {}),
     createdSource: "SERAMET_CRM_UI",
   };
+}
+
+function deliveryAmountOf(typed: string | undefined, currency: string | undefined) {
+  if (!typed?.trim()) return undefined;
+  if (!currency) throw new Error("Delivery amount needs a currency");
+  try {
+    const minor = parseMajorAmount(typed.trim(), currency);
+    if (minor >= 0) return minor;
+  } catch {
+    // Reported below in the cashier's words.
+  }
+  throw new Error("Enter the delivery amount as a number, such as 250");
 }
