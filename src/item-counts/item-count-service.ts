@@ -351,7 +351,8 @@ export class ItemCountService {
     const { tenantId } = this.actor;
     const level = (warn: string) =>
       `CASE WHEN quantity<=0 THEN 'OUT' WHEN quantity<${warn} THEN 'LOW' ELSE 'OK' END`;
-    const warn = "COALESCE(low_below,CASE WHEN kind='FOOD' THEN ? ELSE ? END)";
+    const warn =
+      "COALESCE(low_below,CASE WHEN kind='FOOD' THEN CAST(? AS INTEGER) ELSE CAST(? AS INTEGER) END)";
     await this.db.batch([
       this.db
         .prepare(

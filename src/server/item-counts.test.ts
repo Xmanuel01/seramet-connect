@@ -2,15 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
 import type { ServerActor, SerametEnv } from "@/lib/seramet-auth";
 import type { TransactionLine, TransactionState } from "@/lib/transaction-engine";
-import { sellableOf, type ItemCount, type ItemCountMovement } from "@/item-counts/types";
+import {
+  sellableOf,
+  type CountableItem,
+  type ItemCount,
+  type ItemCountMovement,
+} from "@/item-counts/types";
 import { soldChanges } from "@/item-counts/sale-counts";
 import { createTransactionRepository } from "@/server/database/create-transaction-repository";
 import { setConfigurationRepositoryForTests } from "@/platform/repositories/configuration-repository";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
-import {
-  createMigratedTestDatabase,
-  type SqliteD1TestDatabase,
-} from "@/server/database/sqlite-test-adapter";
+import type { D1Database } from "@/server/database/d1";
+import { createPostgresTestDatabase } from "@/testing/postgres-test-database";
+import { createMigratedTestDatabase } from "@/server/database/sqlite-test-adapter";
 import { RestaurantRegistrationService } from "@/server/registration-service";
 
 let signedIn: ServerActor;
@@ -20,7 +24,13 @@ vi.mock("@/lib/seramet-auth", async (original) => ({
 }));
 import { handleSerametApiRequest } from "@/lib/seramet-api";
 
-let db: SqliteD1TestDatabase;
+let db: D1Database;
+
+async function openDatabase(engine: string) {
+  if (engine === "PostgreSQL") return createPostgresTestDatabase();
+  const sqlite = createMigratedTestDatabase();
+  return { db: sqlite as D1Database, close: () => sqlite.close() };
+}
 let tenantId = "";
 let branchId = "";
 let owner: ServerActor;
@@ -93,9 +103,13 @@ const sell = (lines: TransactionLine[], key?: string) =>
 const orders = async () =>
   (await api<{ state: TransactionState }>(`transactions?branchId=${branchId}`)).body.state.orders;
 
-describe.sequential("portions and goods", () => {
+// Production runs on PostgreSQL, so every rule is checked there too.
+describe.sequential.each(["SQLite", "PostgreSQL"])("portions and goods on %s", (engine) => {
+  let close: () => unknown;
+  // A new PostgreSQL applies every migration, which takes a few seconds.
+  vi.setConfig({ hookTimeout: 60_000, testTimeout: 60_000 });
   beforeEach(async () => {
-    db = createMigratedTestDatabase();
+    ({ db, close } = await openDatabase(engine));
     const now = Math.floor(Date.now() / 1000);
     const provisioned = await new RestaurantRegistrationService(db).register(
       {
@@ -182,9 +196,9 @@ describe.sequential("portions and goods", () => {
     }
     await hydrateSeededTenantsForTests(db, {});
   });
-  afterEach(() => {
+  afterEach(async () => {
     setConfigurationRepositoryForTests();
-    db.close();
+    await close();
   });
 
   const beans = (quantity: number, extra: Record<string, unknown> = {}) =>
@@ -295,6 +309,22 @@ describe.sequential("portions and goods", () => {
     expect((await api("item-counts/settings", settings)).status).toBe(200);
     expect((await sell([line("beans-plain", 2)])).status).toBe(200);
     expect(await countNamed("Maharagwe")).toMatchObject({ quantity: -1, warnBelow: 3 });
+  });
+
+  it("lists the menu to choose from, and sells without a limit once counting stops", async () => {
+    const menu = await api<{ items: CountableItem[] }>(`item-counts/menu?branchId=${branchId}`);
+    expect(menu.body.items).toHaveLength(6);
+    expect(menu.body.items).toContainEqual({
+      id: "soda",
+      name: "soda",
+      category: "MAIN",
+      fromKitchen: true,
+    });
+    await beans(1);
+    const { id } = await countNamed("Maharagwe");
+    expect((await api("item-counts/remove", { branchId, id })).status).toBe(200);
+    expect(await counts()).toEqual([]);
+    expect((await sell([line("beans-plain", 3)])).status).toBe(200);
   });
 
   it("counts a bottle and its shots from the same stock", async () => {
