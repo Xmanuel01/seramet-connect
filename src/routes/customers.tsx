@@ -5,6 +5,7 @@ import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
 import { CrmEmpty, CrmError, CrmLoading, readableStatus, shortDate } from "@/crm/crm-ui";
 import { customerCreatePayload, customerSearchPath } from "@/crm/customer-360-model";
 import { useCrmApi } from "@/crm/use-crm";
+import { customerContactLine } from "@/crm/customer-contact-line";
 import type { CustomerProfile, CustomerSummary } from "@/crm/types";
 import { useAppContext } from "@/lib/app-context";
 import { formatMinor } from "@/payments/money";
@@ -404,7 +405,9 @@ function Customers() {
                         </div>
                         <div className="mt-1 text-[11px] text-muted-foreground">
                           {row.customerCode} · {readableStatus(row.accountType)}
-                          {row.phone ? " · " + row.phone : ""}
+                          {customerContactLine(row, currency)
+                            ? " · " + customerContactLine(row, currency)
+                            : ""}
                         </div>
                         <div className="mt-2 flex flex-wrap gap-3 text-[12px]">
                           <span>Orders: {row.orderCount.toLocaleString()}</span>

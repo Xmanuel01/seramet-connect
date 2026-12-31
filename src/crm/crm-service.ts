@@ -36,6 +36,7 @@ type CustomerRow = {
   company_name: string | null;
   status: CustomerSummary["status"];
   last_activity_at: string | null;
+  payload_json: string | null;
 };
 
 type MetricRow = {
@@ -840,6 +841,7 @@ export class CrmService extends CrmServiceBase {
       status: customer.status,
       ...(phone ? { phone } : {}),
       ...(email ? { email } : {}),
+      ...deliveryDetailsOf(customer.payload_json, canViewContacts),
       ...(customer.preferred_branch_id ? { preferredBranchId: customer.preferred_branch_id } : {}),
       ...(customer.last_activity_at ? { lastActivityAt: customer.last_activity_at } : {}),
       ...(customer.first_name ? { firstName: customer.first_name } : {}),
