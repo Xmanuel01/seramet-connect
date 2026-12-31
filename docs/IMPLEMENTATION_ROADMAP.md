@@ -151,7 +151,7 @@ operations. No new migration; no live movement. Remaining release gates:
 
 ## IR-461-OVERPAYMENTS: Money a customer pays above the bill
 
-- 2026-12-31, high, in the implementing PR (not released). Owner request: handle overpayments across Seramet, not only at the till. Source: finding `KI-461-MPESA-OVERPAY`.
+- 2026-12-31, high, live since 12:49 EAT (PR #474, owner approved `cdf55595`, merged as `ad59bdb2`). Owner request: handle overpayments across Seramet, not only at the till. Source: finding `KI-461-MPESA-OVERPAY`.
 - **How it works:** `src/payments/overpayments.ts`. The whole payment stays one payment transaction. The part above the bill becomes one `payments:overpayments` record, named after that transaction, holding every use of it. A use reserves its amount when it is asked for, so the same money cannot be used twice.
 - **Uses:** cash from an open drawer, another bill of the branch, a tip the customer agreed to, or money sent back by M-Pesa, card or bank and confirmed with its code. It can also be kept under the customer's name and phone. Several uses can share one overpayment. Undecided money simply stays owed.
 - **Ledger:** the collection credits the extra to `2400 Customer overpayments and credits` (liability), never to sales or receivables. Tips move to `2500 Tips owed to staff` (liability). Cash returned is a drawer movement tied to the payment, so it is not an expense. Both accounts are created and mapped the first time they are needed, like `6200`; a business can map its own in Setup Centre (`CUSTOMER_OVERPAYMENTS`, `TIPS_PAYABLE`). No migration.
