@@ -8,7 +8,7 @@ import {
   type ItemCount,
   type ItemCountMovement,
 } from "@/item-counts/types";
-import { soldChanges } from "@/item-counts/sale-counts";
+import { saleCountStatements, soldChanges } from "@/item-counts/sale-counts";
 import { createTransactionRepository } from "@/server/database/create-transaction-repository";
 import { setConfigurationRepositoryForTests } from "@/platform/repositories/configuration-repository";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
@@ -408,19 +408,63 @@ describe.sequential.each(["SQLite", "PostgreSQL"])("portions and goods on %s", (
     expect((await countNamed("Maharagwe")).quantity).toBe(0);
   });
 
-  it("moves nothing when lines only move between orders", () => {
-    const order = (id: string, quantity: number) =>
-      ({
+  const fakeState = (sold: Record<string, number>) =>
+    ({
+      orders: Object.entries(sold).map(([id, quantity]) => ({
         id,
         branchId,
         status: "SERVED",
-        lines: [{ ...line("soda", quantity), sentAt: "x" }],
-      }) as never;
-    const state = (...rows: never[]) => ({ orders: rows }) as unknown as TransactionState;
-    const changes = soldChanges(
-      state(order("A", 3), order("B", 1)),
-      state(order("A", 1), order("B", 3)),
+        lines: quantity ? [{ ...line("bottle", quantity), sentAt: "x" }] : [],
+      })),
+    }) as unknown as TransactionState;
+  const commit = async (
+    before: Record<string, number>,
+    after: Record<string, number>,
+    enforce = true,
+  ) =>
+    saleCountStatements(db, {
+      before: fakeState(before),
+      after: fakeState(after),
+      actor: owner,
+      idempotencyKey: crypto.randomUUID(),
+      stamp: new Date().toISOString(),
+      enforce,
+    });
+  const gin = async (quantity: number, unitsPerSale: number, extra = {}) =>
+    save({
+      kind: "GOODS",
+      name: "Gin",
+      quantity,
+      items: [{ menuItemId: "bottle", unitsPerSale }],
+      ...extra,
+    });
+
+  it("refuses the last portion when the kitchen lowers the number during the sale", async () => {
+    await gin(1, 1);
+    const { id } = await countNamed("Gin");
+    const statements = await commit({ A: 0 }, { A: 1 });
+    await record({ countId: id, mode: "REMOVE", quantity: 1, note: "Dropped" });
+    await expect(db.batch(statements)).rejects.toThrow();
+    expect((await countNamed("Gin")).quantity).toBe(0);
+    // A sale already made elsewhere is still recorded.
+    await db.batch(await commit({ A: 0 }, { A: 1 }, false));
+    expect((await countNamed("Gin")).quantity).toBe(-1);
+  });
+
+  it("gives back what the sale took, even after the count was changed", async () => {
+    await gin(100, 25);
+    await db.batch(await commit({ A: 0 }, { A: 2 }));
+    const { id, version } = await countNamed("Gin");
+    expect((await gin(0, 1, { id, expectedVersion: version, quantity: undefined })).status).toBe(
+      200,
     );
-    expect(changes.reduce((sum, change) => sum + change.quantity, 0)).toBe(0);
+    await db.batch(await commit({ A: 2 }, { A: 1 }));
+    expect((await countNamed("Gin")).quantity).toBe(75);
+    // Items moved to another order keep what they took, and it comes back from there.
+    await db.batch(await commit({ A: 1, B: 0 }, { A: 0, B: 1 }));
+    expect((await countNamed("Gin")).quantity).toBe(75);
+    await db.batch(await commit({ B: 1 }, { B: 0 }));
+    expect((await countNamed("Gin")).quantity).toBe(100);
+    expect(soldChanges(fakeState({ A: 1 }), fakeState({ A: 1 }))).toEqual([]);
   });
 });

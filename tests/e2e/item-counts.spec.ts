@@ -27,7 +27,8 @@ test("portions are counted, sold down, warned about and stopped at zero", async 
     return response.json();
   };
   const suffix = randomUUID().slice(0, 6).toUpperCase();
-  const pot = `Maharagwe ${suffix}`;
+  // After "Pilot meal" in the menu, which other tests expect to be the first item.
+  const pot = `Wali maharagwe ${suffix}`;
   const plate = `${pot} plate`;
   const chapati = `${pot} na chapati`;
   const soda = `Soda ${suffix}`;
@@ -71,7 +72,7 @@ test("portions are counted, sold down, warned about and stopped at zero", async 
   await sheet.getByRole("button", { name: "Save", exact: true }).click();
   const list = page.getByRole("list", { name: "Portions", exact: true });
   await expect(list.getByRole("button", { name: new RegExp(pot) })).toContainText("Low");
-  const warnings = page.getByRole("status", { name: "Low stock warnings" });
+  const warnings = page.getByRole("log", { name: "Low stock warnings" });
   await expect(warnings).toContainText(`${pot} is running low: 4 left`);
   await shot("portions-low-phone");
 

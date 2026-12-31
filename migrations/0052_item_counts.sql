@@ -43,6 +43,9 @@ CREATE TABLE item_count_movements (
   quantity_change INTEGER NOT NULL,
   quantity_after INTEGER NOT NULL,
   order_id TEXT,
+  -- For a sale: the item sold and how many one took, so a cancellation gives back exactly that.
+  menu_item_id TEXT,
+  units_per_sale INTEGER,
   note TEXT,
   actor_id TEXT NOT NULL,
   actor_name TEXT NOT NULL,

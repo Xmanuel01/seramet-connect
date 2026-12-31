@@ -175,13 +175,15 @@ export class GuestExperienceService {
     const rows = await this.db
       .prepare(
         `SELECT m.id,m.code,m.name,m.category_code,m.description,m.selling_price_minor,m.currency,
-                m.station_id,s.code AS station_code,m.payload_json,m.updated_at,
+                COALESCE(bs.station_id,m.station_id) AS station_id,s.code AS station_code,
+                m.payload_json,m.updated_at,
                 COALESCE(bs.selling_price_minor,m.selling_price_minor) AS effective_price_minor,
                 COALESCE(bs.available,m.sellable) AS available,bs.channel_availability_json
          FROM menu_catalog_items m
-         LEFT JOIN stations s ON s.tenant_id=m.tenant_id AND s.id=m.station_id
          LEFT JOIN menu_item_branch_settings bs ON bs.tenant_id=m.tenant_id
            AND bs.menu_item_id=m.id AND bs.branch_id=?
+         LEFT JOIN stations s ON s.tenant_id=m.tenant_id
+           AND s.id=COALESCE(bs.station_id,m.station_id)
          WHERE m.tenant_id=? AND m.active=1 AND m.sellable=1
            AND (bs.menu_item_id IS NOT NULL OR NOT EXISTS (
              SELECT 1 FROM menu_item_branch_settings scoped

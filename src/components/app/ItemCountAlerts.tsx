@@ -37,7 +37,7 @@ export function ItemCountAlerts() {
 
   return (
     <div
-      role="status"
+      role="log"
       aria-label="Low stock warnings"
       className="pointer-events-none fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] grid justify-items-end gap-2 print:hidden sm:left-auto sm:w-[22rem]"
     >
