@@ -83,6 +83,34 @@ describe("a payment code typed without a connected provider", () => {
     ).toBe("PAID");
   });
 
+  it("may be its last three characters, refused for another bill the same day", () => {
+    const paid = pay(openBills(2), "BILL-1", "DIGITAL_WALLET", "9QP");
+    expect(paid.bills.find((bill) => bill.id === "BILL-1")!.status).toBe("PAID");
+    expect(() => pay(paid, "BILL-2", "DIGITAL_WALLET", "9qp")).toThrow(/type more of its code/);
+    // Another payment ending the same way: one more character tells them apart.
+    expect(() => pay(paid, "BILL-2", "DIGITAL_WALLET", "X9QP")).not.toThrow();
+  });
+
+  it("can end like one from an earlier day, but a whole code never pays twice", () => {
+    const aged = (reference: string, category = "DIGITAL_WALLET") => {
+      const paid = pay(openBills(2), "BILL-1", category, reference);
+      const occurredAt = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+      paid.paymentOperations!.transactions = paid.paymentOperations!.transactions.map((row) => ({
+        ...row,
+        occurredAt,
+      }));
+      return paid;
+    };
+    expect(() => pay(aged("9QP"), "BILL-2", "DIGITAL_WALLET", "9QP")).not.toThrow();
+    expect(() => pay(aged("TLU4K2X9QP"), "BILL-2", "DIGITAL_WALLET", "TLU4K2X9QP")).toThrow(
+      /already paid BILL-1/,
+    );
+    // Only M-Pesa codes are shortened: a bank reference stays used.
+    expect(() => pay(aged("FT123", "BANK_TRANSFER"), "BILL-2", "BANK_TRANSFER", "FT123")).toThrow(
+      /already paid BILL-1/,
+    );
+  });
+
   it("can be used again once the first payment was reversed", () => {
     const paid = pay(openBills(2), "BILL-1", "DIGITAL_WALLET", "TLU4K2X9QP");
     paid.paymentOperations!.transactions = paid.paymentOperations!.transactions.map((row) => ({
