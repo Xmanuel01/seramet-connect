@@ -30,7 +30,7 @@ import {
 } from "@/platform/repositories/configuration-repository";
 import type { PaymentMethodDefinition } from "@/platform/types";
 import { normalizedCode } from "@/payments/mpesa-matching";
-import { PaymentReferenceError } from "@/payments/payment-reference";
+import { codeStillTaken, PaymentReferenceError } from "@/payments/payment-reference";
 
 type AllocationRequest = { invoiceId: string; amountMinor: number };
 
@@ -546,7 +546,10 @@ export class PaymentOrchestrator {
     const operations = requiredOperations(normalizeTransactionState(state));
     const method = this.method(input.tenantId, input.paymentMethodId);
     // The same M-Pesa code or bank reference can't pay twice.
-    this.assertUniqueReference(operations, method.providerConnectionId, reference, method.id);
+    this.assertUniqueReference(operations, method.providerConnectionId, reference, {
+      paymentMethodId: method.id,
+      paidAt: input.occurredAt,
+    });
     return this.recordConfirmedCollection(state, {
       ...input,
       customerReference: reference,
@@ -1782,12 +1785,10 @@ export class PaymentOrchestrator {
     const operations = requiredOperations(next);
     const method = this.method(input.tenantId, input.paymentMethodId);
     if (!input.customerReference?.trim()) throw new Error("Payment reference is required");
-    this.assertUniqueReference(
-      operations,
-      method.providerConnectionId,
-      input.customerReference,
-      method.id,
-    );
+    this.assertUniqueReference(operations, method.providerConnectionId, input.customerReference, {
+      paymentMethodId: method.id,
+      paidAt: input.occurredAt,
+    });
     this.validateAllocations(
       next,
       input.tenantId,
@@ -2180,22 +2181,25 @@ export class PaymentOrchestrator {
     providerConnectionId: string | undefined,
     reference: string,
     /** Without a connection, a typed code is compared with others paid by the same method. */
-    paymentMethodId?: string,
+    typed?: { paymentMethodId: string; paidAt: string | undefined },
   ) {
     if (!providerConnectionId) {
       const code = normalizedCode(reference);
-      if (!paymentMethodId || !code) return;
+      if (!typed || !code) return;
+      const paidAt = typed.paidAt ?? new Date().toISOString();
       const used = operations.transactions.find(
         (transaction) =>
           !transaction.providerConnectionId &&
           transaction.direction === "COLLECTION" &&
-          transaction.paymentMethodId === paymentMethodId &&
+          transaction.paymentMethodId === typed.paymentMethodId &&
           !["FAILED", "REVERSED", "NOT_FOUND"].includes(transaction.status) &&
-          normalizedCode(transaction.customerReference) === code,
+          normalizedCode(transaction.customerReference) === code &&
+          codeStillTaken(code, transaction.occurredAt, paidAt),
       );
       if (used)
         throw new PaymentReferenceError(
           `Code ${reference.trim()} already paid ${used.merchantReference}. ` +
+            "For a different payment, type more of its code. " +
             "If one payment covers several bills, merge the bills first.",
         );
       return;

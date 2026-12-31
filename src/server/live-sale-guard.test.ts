@@ -224,9 +224,8 @@ describe("an M-Pesa code typed at the till", () => {
       },
       undefined,
     );
-  it("must be the full ten characters", () => {
-    for (const code of ["X", "PAID", "TLU4K2X9Q", "TLU4K2X9QPA", "1234567890"])
-      expect(() => pay(code)).toThrow(/10 letters and numbers/);
-    expect(() => pay("tlu4k2x9qp")).not.toThrow();
+  it("needs only the last three characters", () => {
+    for (const code of ["X", "9P", "9-P"]) expect(() => pay(code)).toThrow(/last 3 characters/);
+    for (const code of ["9qp", "123", "X9QP", "tlu4k2x9qp"]) expect(() => pay(code)).not.toThrow();
   });
 });

@@ -1,4 +1,4 @@
-import { mpesaReferenceProblem } from "@/payments/payment-reference";
+import { isMpesaMethod, mpesaReferenceProblem } from "@/payments/payment-reference";
 import { plainStatus } from "@/lib/plain-status";
 import { useChannelNames } from "@/hooks/use-channel-names";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
@@ -1278,7 +1278,11 @@ function Invoices() {
                             aria-label={`Part ${index + 1} reference`}
                             maxLength={64}
                             value={row.reference}
-                            placeholder={settlementReferenceLabel(method)}
+                            placeholder={
+                              isMpesaMethod(method)
+                                ? "Last 3 characters"
+                                : settlementReferenceLabel(method)
+                            }
                             onChange={(event) =>
                               update({
                                 reference: event.target.value
@@ -1390,7 +1394,11 @@ function Invoices() {
                         )
                       }
                       className="h-10 rounded-md border border-border bg-card px-3 text-[13px] uppercase text-foreground outline-none"
-                      placeholder="Enter the reference"
+                      placeholder={
+                        isMpesaMethod(selectedSettlementMethod)
+                          ? "Last 3 characters of the code"
+                          : "Enter the reference"
+                      }
                     />
                   </label>
                 )}
