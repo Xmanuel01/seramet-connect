@@ -186,9 +186,8 @@ function MarketplaceControlCentre() {
   const [notice, setNotice] = useState("");
   const [working, setWorking] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState("");
-  const [prepMinutes, setPrepMinutes] = useState(
-    () => parseMarketplaceConnectionConfig({}).defaultPrepMinutes,
-  );
+  // Until staff type a time, it follows the app's ready time as that counts down.
+  const [typedPrepMinutes, setPrepMinutes] = useState<number>();
   const [rejectionReason, setRejectionReason] = useState("");
   const [rejectedOnApp, setRejectedOnApp] = useState(false);
   const [allMarketplaces, setAllMarketplaces] = useState(false);
@@ -224,11 +223,16 @@ function MarketplaceControlCentre() {
   const appMinutes = selectedOrder && appReadyMinutes(selectedOrder);
   const defaultPrepMinutes = appMinutes ?? orderPolicy.defaultPrepMinutes;
   const maximumPrepMinutes = Math.max(orderPolicy.maximumPrepMinutes, appMinutes ?? 0);
-  // The app's ready time counts down while the order is open; what staff typed stays.
-  const openedPrepMinutes = useRef(defaultPrepMinutes);
-  openedPrepMinutes.current = defaultPrepMinutes;
+  const prepMinutes = typedPrepMinutes ?? defaultPrepMinutes;
+  const countsDown = appMinutes !== undefined;
+  const [, countDown] = useState(0);
   useEffect(() => {
-    setPrepMinutes(openedPrepMinutes.current);
+    if (!countsDown) return;
+    const timer = window.setInterval(() => countDown((tick) => tick + 1), 15_000);
+    return () => window.clearInterval(timer);
+  }, [countsDown]);
+  useEffect(() => {
+    setPrepMinutes(undefined);
     setRejectionReason("");
     setRejectedOnApp(false);
   }, [selectedOrderId, orderConnection?.id, scope]);

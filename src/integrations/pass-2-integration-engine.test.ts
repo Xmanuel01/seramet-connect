@@ -1277,7 +1277,7 @@ describe("Pass 3 marketplace acceptance", () => {
         decision: "ACCEPT",
         prepMinutes,
       });
-    await expect(accept(41)).rejects.toThrow("between 1 and 40");
+    await expect(accept(42)).rejects.toThrow("between 1 and 41");
     await expect(accept(40)).resolves.toMatchObject({ created: true });
   });
 
@@ -2250,6 +2250,7 @@ describe("Pass 3 marketplace acceptance", () => {
       ),
     );
     expect(app()[0]!.total).toBe(1500);
+    expect(appReceiptOf(app()[0]!)).toMatchObject({ subtotal: 1500, items: [{ quantity: 3 }] });
     expect(sales()).toHaveLength(7);
 
     tillSavesAfterRead(f, 3);

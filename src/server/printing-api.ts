@@ -1668,7 +1668,8 @@ export async function handlePrintingApi(
     claimToken: input.claimToken ?? null,
     reprintReason: input.reprintReason ?? null,
     reprintId: input.reprintId ?? null,
-    documentType: input.documentType,
+    // Installed print bridges refuse a type they don't know; this one only needs plain printing.
+    documentType: input.documentType === "APP_ORDER" ? "RECEIPT" : input.documentType,
     content,
     ...(document ? { document } : {}),
     ...(typeset ? { rich: typeset } : {}),

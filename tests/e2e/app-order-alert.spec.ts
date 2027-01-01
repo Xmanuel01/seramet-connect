@@ -180,7 +180,7 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
       return route.fulfill({ status: 202, json: { ok: true } });
     });
     // The print bridge of this till, which takes the receipt without anyone asking.
-    const printed: { documentType: string; sourceRecordId: string; content: string }[] = [];
+    const printed: { id: string; sourceRecordId: string; content: string }[] = [];
     await page.route("http://127.0.0.1:48777/**", async (route) => {
       const headers = {
         "access-control-allow-origin": "*",
@@ -265,7 +265,7 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
     expect(answers).toHaveLength(2);
     await shot("accepted");
     const receipts = () =>
-      printed.filter((job) => job.documentType === "APP_ORDER" && job.sourceRecordId === order.id);
+      printed.filter((job) => job.id.startsWith("APP_ORDER:") && job.sourceRecordId === order.id);
     await expect.poll(() => receipts().length, { timeout: 30_000 }).toBe(1);
     expect(receipts()[0]!.content).toContain("Sample Court, Test Road");
 

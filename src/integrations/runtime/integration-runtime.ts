@@ -1905,7 +1905,8 @@ export class IntegrationRuntime {
         // The app's own ready time is always allowed, even past the restaurant's limit.
         const longest = Math.max(
           config.maximumPrepMinutes,
-          minutesUntilReady(appReceiptOf(order)?.readyBy) ?? 0,
+          // A minute more, for a time that was on the screen when it was accepted.
+          minutesUntilReady(appReceiptOf(order)?.readyBy, Date.now() - 60_000) ?? 0,
         );
         if (
           !Number.isInteger(input.prepMinutes) ||
@@ -4747,6 +4748,11 @@ export class IntegrationRuntime {
           },
         );
         const changedOrder = next.orders.find((row) => row.id === mapping.internalId);
+        if (changedOrder?.externalSource)
+          changedOrder.externalSource.metadata[APP_RECEIPT_KEY] = buildAppReceipt(
+            normalized.value,
+            adapter.definition.displayName,
+          );
         // An app that moves a still-held scheduled order moves its ready and kitchen times too.
         if (changedOrder?.externalSource && isScheduledHold(changedOrder)) {
           const prep = Number(changedOrder.externalSource.metadata["estimatedPrepMinutes"]);

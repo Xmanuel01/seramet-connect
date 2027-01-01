@@ -22,6 +22,8 @@ import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import { loadTenantConfigurationState } from "@/server/database/authoritative-configuration";
 import { validateRenderJob } from "../../printing-core/thermal-layout.mjs";
 import { prepareReceiptLogo } from "../../printing-core/receipt-logo.mjs";
+// @ts-expect-error Shared JavaScript print bridge.
+import { verifyPrintAuthorization } from "../../local-print-bridge/authorization.mjs";
 // @ts-expect-error Shared JavaScript bridge renderer.
 import { encodePrintDocument } from "../../local-print-bridge/raster-renderer.mjs";
 
@@ -439,6 +441,19 @@ it("prints an app order's receipt once it is accepted, and never twice by itself
   const { content } = JSON.parse(
     Buffer.from(first.authorization.payload, "base64url").toString("utf8"),
   );
+  // The installed print bridge, unchanged, takes it.
+  const bridge = {
+    bridgeId: printer.bridgeId,
+    tenantId: actor.tenantId,
+    branchId,
+    signingKey: await deriveBridgeSigningKey(
+      signingKey,
+      actor.tenantId,
+      branchId,
+      printer.bridgeId,
+    ),
+  };
+  expect(verifyPrintAuthorization(first.authorization, bridge).id).toBe(`APP_ORDER:${order.id}:0`);
   expect(content).toContain("Sample Court");
   expect(content).toMatch(/CASH DUE\s+KES 545.00/);
 

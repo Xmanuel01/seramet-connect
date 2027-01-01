@@ -584,7 +584,7 @@ function uberDropOff(order: unknown, details: unknown) {
 
 /**
  * The link that starts the delivery on the rider's phone. Uber documents where it is, not what
- * the field is called, so a field named for the driver comes before any other link.
+ * the field is called.
  */
 function uberTrackingUrl(metadata: unknown): string | undefined {
   const links: { field: string; url: string }[] = [];
@@ -596,7 +596,11 @@ function uberTrackingUrl(metadata: unknown): string | undefined {
       for (const [key, child] of Object.entries(value)) collect(child, key);
   };
   collect(metadata, "");
-  return (links.find(({ field }) => /driver|courier|pickup/i.test(field)) ?? links[0])?.url;
+  // Without such a name, only a link that is the only one can't be some other page.
+  return (
+    links.find(({ field }) => /driver|courier|pickup|tracking/i.test(field)) ??
+    (links.length === 1 ? links[0] : undefined)
+  )?.url;
 }
 
 /**

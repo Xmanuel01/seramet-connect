@@ -459,7 +459,9 @@ describe("Pass 3 Uber Eats official contract", () => {
           ? json({ access_token: "token", expires_in: 7200 })
           : url.pathname.startsWith("/v2/eats/order/")
             ? json(order)
-            : details,
+            : url.pathname === "/v1/delivery/order/uber-order-1"
+              ? details
+              : json({ unexpected: url.pathname }, 500),
       );
       const adapter = createUberEatsAdapter(mock.runtime);
       const fetched = await adapter.getOrder!(
