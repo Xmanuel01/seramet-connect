@@ -13,6 +13,7 @@ import {
   serviceRequestSchema,
   submitGuestOrderSchema,
   waitlistSchema,
+  publicProfileSettingsSchema,
 } from "@/guest/schemas";
 import { hashCapabilityToken } from "@/guest/security";
 import { GuestDomainError } from "@/guest/types";
@@ -586,7 +587,23 @@ async function handleGuestAdmin(
     return response({ ok: true, tables: await service.listQrTables(actor, branchId) });
   }
   if (route[0] === "qr" && !route[1] && request.method === "GET") {
-    return response({ ok: true, tokens: await service.listQrTokens(actor, branchId) });
+    return response({
+      ok: true,
+      tokens: await service.listQrTokens(actor, branchId),
+      readiness: await service.qrReadiness(actor, branchId),
+    });
+  }
+  if (route[0] === "public-profile" && !route[1] && request.method === "GET") {
+    return response({ ok: true, setup: await service.publicProfileSetup(actor, branchId) });
+  }
+  if (route[0] === "public-profile" && !route[1] && request.method === "PUT") {
+    return response({
+      ok: true,
+      setup: await service.savePublicProfile(
+        actor,
+        publicProfileSettingsSchema.parse(await readJson(request)),
+      ),
+    });
   }
   if (route[0] === "qr" && route[1] === "rotate" && request.method === "POST") {
     return response(

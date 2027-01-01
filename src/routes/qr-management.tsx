@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
 import { useCrmApi, useCrmQuery } from "@/crm/use-crm";
+import { PublicProfileSetupPanel } from "@/guest/PublicProfileSetupPanel";
+import type { QrReadiness } from "@/guest/types";
 import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
 
@@ -43,7 +45,7 @@ function QrWorkspace() {
   const { branchId, branchLabel, isAllBranches, hasPermission } = useAppContext();
   const enabled = !isAllBranches && hasPermission(permissions.qrManage);
   const { command } = useCrmApi();
-  const query = useCrmQuery<{ tokens: QrRow[] }>(
+  const query = useCrmQuery<{ tokens: QrRow[]; readiness?: QrReadiness }>(
     `/api/seramet/guest-admin/qr?branchId=${encodeURIComponent(branchId)}`,
     enabled,
   );
@@ -56,6 +58,11 @@ function QrWorkspace() {
   const [issued, setIssued] = useState<IssuedQr | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const readiness = query.data?.readiness;
+  const canSetUpGuestPage = enabled && hasPermission(permissions.digitalMenuManage);
+  const guestPageReady = !readiness || readiness.publicProfile === "ENABLED";
+  const qrChannelReady = !readiness || readiness.qrChannelConfigured;
+  const readyToIssue = guestPageReady && qrChannelReady;
 
   useEffect(() => {
     if (!tableId && host.data?.tables[0]) setTableId(host.data.tables[0].id);
@@ -63,7 +70,7 @@ function QrWorkspace() {
 
   const rotate = async () => {
     const table = host.data?.tables.find((candidate) => candidate.id === tableId);
-    if (!table || !enabled || busy || host.status !== "ready") return;
+    if (!table || !enabled || busy || host.status !== "ready" || !readyToIssue) return;
     setBusy(true);
     setNotice("");
     try {
@@ -87,7 +94,7 @@ function QrWorkspace() {
       const message = cause instanceof Error ? cause.message : "QR could not be generated";
       setNotice(
         message === "Public branch was not found"
-          ? "This branch has no enabled public guest profile. Ask an administrator to configure public ordering for this branch before issuing a QR code."
+          ? "This branch's guest page is not switched on, so a QR code has nowhere to send guests."
           : message,
       );
     } finally {
@@ -151,6 +158,37 @@ function QrWorkspace() {
           )}
         </p>
       )}
+      {enabled && !guestPageReady && (
+        <p
+          role="status"
+          className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[13px]"
+        >
+          {readiness?.publicProfile === "MISSING"
+            ? "This branch has no guest page yet, and table QR codes open that page."
+            : "This branch's guest page is switched off, and table QR codes open that page."}{" "}
+          {canSetUpGuestPage
+            ? "Set it up and switch it on below, then issue the code."
+            : "Someone who manages the digital menu needs to switch it on first."}
+        </p>
+      )}
+      {enabled && !qrChannelReady && (
+        <p
+          role="status"
+          className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-[13px]"
+        >
+          Guest table orders need an order channel of type QR.{" "}
+          {hasPermission(permissions.settingsChannelManage) ? (
+            <Link to="/settings" className="underline">
+              Add one in Settings, under POS and restaurant
+            </Link>
+          ) : (
+            "Ask someone who manages order channels to add one."
+          )}
+        </p>
+      )}
+      {canSetUpGuestPage && (
+        <PublicProfileSetupPanel branchId={branchId} onSaved={() => query.refresh()} />
+      )}
       {notice && (
         <div
           role="status"
@@ -195,7 +233,7 @@ function QrWorkspace() {
             <Btn
               variant="primary"
               onClick={rotate}
-              disabled={!enabled || busy || host.status !== "ready" || !tableId}
+              disabled={!enabled || busy || host.status !== "ready" || !tableId || !readyToIssue}
             >
               <RefreshCw className="h-4 w-4" />
               {busy ? "Issuing" : "Generate or rotate"}
