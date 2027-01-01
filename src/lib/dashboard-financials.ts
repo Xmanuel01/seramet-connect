@@ -6,6 +6,7 @@ import {
   shiftBusinessDate,
 } from "@/lib/business-date";
 import { projectFinancialLifecycle } from "@/lib/financial-lifecycle";
+import { orderedAtOf } from "@/lib/order-time";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { salesFigures } from "@/payments/invoice-components";
 import { majorFromMinor, parseMajorAmount, sumMinor } from "@/payments/money";
@@ -192,7 +193,7 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
   const hourTotals = Array.from({ length: 24 }, () => 0);
   for (const report of branchReports)
     for (const order of report.orders) {
-      const hour = localHour(order.createdAt, report.context.timeZone);
+      const hour = localHour(orderedAtOf(order), report.context.timeZone);
       hourTotals[hour] = sumMinor([
         hourTotals[hour]!,
         salesFigures(order, input.currency).grossMinor,

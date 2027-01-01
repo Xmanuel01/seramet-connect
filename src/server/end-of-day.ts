@@ -1,5 +1,6 @@
 import { salesFigures } from "@/payments/invoice-components";
 import type { TipPayout } from "@/payments/types";
+import { orderedAtOf } from "@/lib/order-time";
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
 import type { OrderChannelDefinition, PaymentMethodDefinition } from "@/platform/types";
@@ -276,6 +277,12 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
   const invoices: ReportCell[][] = [];
   const items: ReportCell[][] = [];
   const salesByHour = new Map<string, number>();
+  // An order entered late counts in the hour the customer ordered, not the hour it was typed.
+  const lateOrders = state.orders.filter(
+    (o) =>
+      scoped(o) && o.orderedAt && o.status !== "CANCELLED" && within(o.createdAt, o.businessDate),
+  );
+  const lateById = new Map(lateOrders.map((o) => [o.id, orderedAtOf(o)]));
   const splitTotals = new Map<string, number>();
   const splitDeliveries = new Map<string, number>();
   const voidIds = new Set<string>();
@@ -336,7 +343,9 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     gross = sumMinor([gross, value]);
     tax = sumMinor([tax, figures.taxMinor]);
     deliveryCharged = sumMinor([deliveryCharged, figures.deliveryMinor]);
-    add(salesByHour, issued.slice(0, 13) + ":00", figures.grossMinor);
+    const ordered = b.orderIds.length === 1 ? lateById.get(b.orderIds[0]!) : undefined;
+    const soldAt = ordered ? local(ordered).replace("T", " ") : issued;
+    add(salesByHour, soldAt.slice(0, 13) + ":00", figures.grossMinor);
     let assigned = 0,
       creditTender = 0;
     for (const payment of payments.get(b.id) ?? []) {
@@ -586,7 +595,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
                 rows: [...deliveries]
                   .reverse()
                   .map((row) => [
-                    local(row.order.createdAt).replace("T", " "),
+                    local(orderedAtOf(row.order)).replace("T", " "),
                     row.order.id,
                     row.source,
                     row.rider,
@@ -615,6 +624,21 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           "Hour",
           new Map([...salesByHour].sort(([a], [b]) => a.localeCompare(b))),
         ),
+        ...(lateOrders.length
+          ? [
+              {
+                title: "Orders entered late",
+                columns: ["Ordered", "Entered", "Order", "Entered by", "Total"],
+                rows: lateOrders.map((o) => [
+                  local(orderedAtOf(o)).replace("T", " "),
+                  local(o.createdAt).replace("T", " "),
+                  o.id,
+                  o.cashier,
+                  money(amount(o.total)),
+                ]),
+              },
+            ]
+          : []),
         byMethod("Returns by method", returns, returnCounts),
         {
           title: "Net money movement",

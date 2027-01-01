@@ -1,5 +1,16 @@
 # Known issues and evidence
 
+## KI-PRNUM-LATE-ORDERS: Orders typed in after the food went out carry the wrong time
+
+- 2027-01-01, P2, fixed in [#PRNUM](https://github.com/Xmanuel01/seramet-connect/pull/PRNUM), not released. Owner: orders / till. Found on `main` at `f16d9f02`.
+- Observed (read-only, live branch): three delivery-app orders were marked handed over 29 to 33 seconds after they were entered (`ORD-00027`, `ORD-00046`, `ORD-00048`). That staff typed them in afterwards is inferred, not confirmed by them.
+- Impact: the kitchen gets a ticket for food it already made, and sales show in the hour of typing. Amounts, bills and the ledger are right.
+- Cause: an order had one time, `createdAt`, and the only way to enter it was to send it to the kitchen.
+- Fix: `orderedAt` holds when the customer ordered; `createdAt` stays the entry (`src/lib/order-time.ts`). In the cart, "Food already served" saves the order as served, with its time and no kitchen ticket (needs `orders.serve`). Orders asks for the time when an order is handed over within two minutes of entry, and "Change order time" corrects it (`setOrderTime`, `orders.update`, audited). The time must be earlier, on the same business day, and that day still open. The dashboard's hours, End of day's hours and the Orders list use it; End of day lists orders entered late.
+- Evidence: `src/lib/order-time.test.ts`; "enters food that already went out" in `src/server/full-day-of-sales.test.ts`; "counts an order entered late" in `src/server/end-of-day.test.ts`; `tests/e2e/simpler-pages.spec.ts`.
+- Open, KI-PRNUM-APP-TYPING: live delivery-app orders are typed by hand from the app's tablet, which is where the delay starts. Next step: connect each branch's own stores once KI-490-UBER-SIGN-INS is proven in a test store; the owner supplies the store access. Acceptance: a real app order reaches the till and kitchen without being typed.
+- Open, KI-PRNUM-SERVED-SKIPPED: most app orders at that branch are never marked handed over, so handover times are missing and the question above is not asked. Next step: owner decides whether handover is required before closing the day. Acceptance: app orders of a closed day all have a handover time.
+
 ## KI-490-UBER-SIGN-INS: An accepted Uber order never reached Uber
 
 - 2027-01-01, P0, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), not released. Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.

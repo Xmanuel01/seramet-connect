@@ -99,6 +99,41 @@ it("distinguishes documented credit from unpaid invoices and marketplace receiva
   expect(sheets[1].data.flat()).toContainEqual({ value: "=1+1", type: String });
 });
 
+it("counts an order entered late in the hour the customer ordered, and lists it", () => {
+  const state = createEmptyTransactionState("one");
+  state.bills.push({ ...bill, status: "PAID", paymentStatus: "PAID", orderIds: ["late"] });
+  const entered = Date.parse(stamp);
+  const orderedAt = new Date(entered - 2 * 60 * 60_000).toISOString();
+  const order = {
+    id: "late",
+    tenantId: "one",
+    branchId: "west",
+    branch: "West",
+    status: "PAID",
+    paymentStatus: "PAID",
+    cashier: "Amina",
+    channel: "Table",
+    createdAt: stamp,
+    updatedAt: stamp,
+    businessDate: bill.businessDate,
+    lines: [],
+    total: 250,
+  };
+  const hours = (orders: unknown[]) => {
+    state.orders = orders as typeof state.orders;
+    return endOfDay(state, scope).sections.Analysis;
+  };
+  const hourOf = (sections: ReturnType<typeof hours>) =>
+    Number(/(\d{2}):00$/.exec(String(sections[0]!.rows[0]![0]))![1]);
+  const usual = hours([order]);
+  const late = hours([{ ...order, orderedAt }]);
+  expect(usual.map((section) => section.title)).not.toContain("Orders entered late");
+  expect((hourOf(usual) - hourOf(late) + 24) % 24).toBe(2);
+  expect(late.find((section) => section.title === "Orders entered late")!.rows).toEqual([
+    [expect.any(String), expect.any(String), "late", "Amina", { minor: 25000 }],
+  ]);
+});
+
 it("puts money taken here for an app order under how it was paid, and only the rest as owed", () => {
   const state = createEmptyTransactionState("one");
   state.bills.push({

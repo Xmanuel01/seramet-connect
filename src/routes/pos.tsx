@@ -87,6 +87,7 @@ import {
 } from "@/lib/transaction-engine";
 import { payoutApproverLabel } from "@/payments/cash-controls";
 import { similarAppOrder } from "@/payments/manual-app-order";
+import { clockTimeBefore } from "@/lib/order-time";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import { posInvoicePricing } from "@/payments/pos-invoice-components";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
@@ -337,6 +338,9 @@ function POS() {
   const [dueOnDelivery, setDueOnDelivery] = useState(recoveredApp?.dueOnDelivery ?? "");
   // Scheduled app order: when the app's rider collects it (empty: cook now).
   const [appReadyBy, setAppReadyBy] = useState(recoveredApp?.appReadyBy ?? "");
+  // Food that went out before anyone entered it: when the customer ordered, as a clock time.
+  const [alreadyServed, setAlreadyServed] = useState(false);
+  const [orderedClock, setOrderedClock] = useState("");
   const deliveryHydratedOrderRef = useRef<string | null>(null);
   const [printNotice, setPrintNotice] = useState(IDLE_PRINT_NOTICE);
   const [printNoticeType, setPrintNoticeType] = useState<"idle" | "success" | "warning">("idle");
@@ -980,6 +984,15 @@ function POS() {
   const orderTable = activeOrder?.table ?? selectedTableNo ?? undefined;
   const activeOrderHasSentLines = Boolean(activeOrder?.lines.some((line) => line.sentAt));
   const channelLocked = activeOrderHasSentLines;
+  // A connected app's order carries the app's own times; the kitchen's orders are past this.
+  const mayEnterServed =
+    hasPermission(permissions.ordersServe) &&
+    !activeOrderHasSentLines &&
+    !activeOrder?.externalSource;
+  useEffect(() => {
+    setAlreadyServed(false);
+    setOrderedClock("");
+  }, [activeOrderId, branchId]);
   const hasUnsentItems = items.some((line) => line.qty > (sentQuantities[line.p.id] ?? 0));
   const mayVoidSentItems = Boolean(
     activeOrder &&
@@ -1364,6 +1377,8 @@ function POS() {
     setAppOrderNumber("");
     setDueOnDelivery("");
     setAppReadyBy("");
+    setAlreadyServed(false);
+    setOrderedClock("");
     orderOutcomeNoticeRef.current = true;
     setPrintNotice(message);
     setPrintNoticeType(noticeType);
@@ -1480,10 +1495,17 @@ function POS() {
         printResult: null,
       };
     }
+    const enteringServed = mayEnterServed && alreadyServed;
+    if (enteringServed && appOrder?.readyBy)
+      throw new Error("Clear the ready-by time first: this order is already served.");
+    const served = enteringServed
+      ? { orderedAt: clockTimeBefore(orderedClock, clockTimeZone) }
+      : undefined;
     const resultState = await mutateTransaction("upsertAndSendKitchen", {
       ...(activeOrder?.id ? { orderId: activeOrder.id } : {}),
       draft,
       ...(appOrder ? { appOrder } : {}),
+      ...(served ? { alreadyServed: served } : {}),
     });
     if (resultState && "offline" in resultState && resultState.offline) {
       clearCurrentOrder(
@@ -1506,6 +1528,13 @@ function POS() {
         "The kitchen didn't confirm this order. Check Orders before sending it again.",
       );
     }
+    if (served)
+      return {
+        order: authoritativeOrder,
+        state: resultState.state,
+        printResult: null,
+        served: true,
+      };
     const ticketLines = authoritativeOrder.lines.filter(
       (line) => line.sentAt && !sentLineIds.has(line.id),
     );
@@ -1754,6 +1783,11 @@ function POS() {
         if ("bypassed" in result && result.bypassed) {
           clearCurrentOrder(IDLE_PRINT_NOTICE);
           showOrderIsland("saved", `${result.order.id} · printer bypass is on`);
+          return;
+        }
+        if ("served" in result && result.served) {
+          clearCurrentOrder(IDLE_PRINT_NOTICE);
+          showOrderIsland("saved", `${result.order.id} · served, no kitchen ticket`);
           return;
         }
         const dispatched = kitchenDispatchHasDelivery(result);
@@ -2988,6 +3022,33 @@ function POS() {
                   <dd className="num">{formatMoney(total)}</dd>
                 </div>
               </dl>
+              {mayEnterServed && items.length > 0 && (
+                <div className="mt-3 rounded-lg border border-border px-3 py-1 text-[13px]">
+                  <label className="flex min-h-11 items-center gap-2 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={alreadyServed}
+                      onChange={(event) => setAlreadyServed(event.target.checked)}
+                      className="h-4 w-4"
+                    />
+                    Food already served
+                  </label>
+                  {alreadyServed && (
+                    <div className="grid gap-1 pb-2">
+                      <label className="flex items-center justify-between gap-2">
+                        Customer ordered at
+                        <input
+                          type="time"
+                          value={orderedClock}
+                          onChange={(event) => setOrderedClock(event.target.value)}
+                          className="h-11 rounded-md border border-border bg-card px-3"
+                        />
+                      </label>
+                      <p className="text-[12px] text-muted-foreground">No kitchen ticket prints.</p>
+                    </div>
+                  )}
+                </div>
+              )}
               {/* Place Order sends new items to the kitchen; Bill turns a sent order
                 into an unpaid invoice. */}
               <div className="mt-3 grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-2">
@@ -3020,7 +3081,9 @@ function POS() {
                       ? menuUnavailable
                         ? "Reconnect to order"
                         : "Checking prices…"
-                      : "Place Order"}
+                      : mayEnterServed && alreadyServed
+                        ? "Save order"
+                        : "Place Order"}
                 </Btn>
                 <Btn
                   variant={billReady ? "primary" : undefined}

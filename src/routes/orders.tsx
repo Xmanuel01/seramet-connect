@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatDate, formatDateTime, formatTime, formatMoney } from "@/lib/currency";
 import { businessDateForTimestamp } from "@/lib/business-date";
+import { clockTimeBefore, handedOverTooSoon, orderedAtOf } from "@/lib/order-time";
 import { ordersDashboardFinancials } from "@/lib/orders-dashboard-financials";
 import { invoiceCandidatesForOrder, orderBusinessDate } from "@/lib/orders-interface";
 import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
@@ -102,6 +103,10 @@ function Orders() {
   const [view, setView] = useState<OrderView>("all");
   const [allTotals, setAllTotals] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
+  // The order whose time is being set, and whether the page asked or staff did.
+  const [timing, setTiming] = useState<{ order: TransactionOrder; asked: boolean } | null>(null);
+  const [orderedClock, setOrderedClock] = useState("");
+  const [timeError, setTimeError] = useState("");
   const [returnCode, setReturnCode] = useState("");
   const [cancelError, setCancelError] = useState("");
   const [operationNotice, setOperationNotice] = useState("");
@@ -129,7 +134,7 @@ function Orders() {
   const rows = branchOrders
     .filter(inView)
     .filter((order) => matchesOrderFilters(order, filters, branchTimeZone, cutoffMinutes))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => orderedAtOf(b).localeCompare(orderedAtOf(a)));
   const financials = ordersDashboardFinancials(
     state,
     matchesBranch,
@@ -155,6 +160,7 @@ function Orders() {
       [
         "Order",
         "Date/time",
+        "Entered late at",
         "Customer/table",
         "Channel",
         "Added by",
@@ -166,7 +172,10 @@ function Orders() {
       ],
       ...rows.map((order) => [
         order.id,
-        formatDateTime(order.createdAt, undefined, undefined, branchTimeZone),
+        formatDateTime(orderedAtOf(order), undefined, undefined, branchTimeZone),
+        order.orderedAt
+          ? formatDateTime(order.createdAt, undefined, undefined, branchTimeZone)
+          : "",
         order.customer,
         order.channel,
         order.cashier,
@@ -225,6 +234,36 @@ function Orders() {
     (order) => selectedOrders.includes(order.id) && awaitingRiderHandover(order),
   );
 
+  const clockOf = (timestamp: string) =>
+    formatTime(
+      timestamp,
+      { hour: "2-digit", minute: "2-digit", hourCycle: "h23" },
+      "en-GB",
+      branchTimeZone,
+    );
+  const askTime = (order: TransactionOrder, asked: boolean) => {
+    setOrderedClock(asked ? "" : clockOf(orderedAtOf(order)));
+    setTimeError("");
+    setTiming({ order, asked });
+  };
+  const saveTime = async () => {
+    if (!timing) return;
+    setOperationBusy(true);
+    setTimeError("");
+    try {
+      await mutate("setOrderTime", {
+        orderId: timing.order.id,
+        orderedAt: clockTimeBefore(orderedClock, branchTimeZone, new Date(timing.order.createdAt)),
+      });
+      setOperationNotice(`${timing.order.id} now shows ${orderedClock}.`);
+      setTiming(null);
+    } catch (error) {
+      setTimeError(error instanceof Error ? error.message : "The time could not be saved.");
+    } finally {
+      setOperationBusy(false);
+    }
+  };
+
   const markHandedOver = async (orders = handoverOrders) => {
     if (!orders.length) {
       setOperationNotice("Select delivery-app orders that the rider has collected.");
@@ -238,6 +277,8 @@ function Orders() {
         done.push(order.id);
       }
       clearChoice();
+      const quick = orders.length === 1 && handedOverTooSoon(orders[0]!) ? orders[0]! : null;
+      if (quick && hasPermission(permissions.ordersUpdate)) askTime(quick, true);
       setOperationNotice(
         done.length === 1
           ? `${done[0]} handed to the rider.`
@@ -325,14 +366,14 @@ function Orders() {
   const oneDay = filters.from !== "" && filters.from === filters.to;
   const timeOf = (order: TransactionOrder) => {
     const time = formatTime(
-      order.createdAt,
+      orderedAtOf(order),
       { hour: "2-digit", minute: "2-digit" },
       undefined,
       branchTimeZone,
     );
     return oneDay
       ? time
-      : `${formatDate(order.createdAt, { dateStyle: "medium" }, undefined, branchTimeZone)} ${time}`;
+      : `${formatDate(orderedAtOf(order), { dateStyle: "medium" }, undefined, branchTimeZone)} ${time}`;
   };
   // While an order is being worked on, where it is matters; after that, how it was paid.
   const mainStatus = (order: TransactionOrder) =>
@@ -380,6 +421,13 @@ function Orders() {
         >
           Print bill
         </Btn>
+        {hasPermission(permissions.ordersUpdate) &&
+          order.status !== "CANCELLED" &&
+          orderBusinessDate(order, branchTimeZone, cutoffMinutes) === currentBusinessDate && (
+            <Btn onClick={() => askTime(order, false)} disabled={operationBusy}>
+              Change order time
+            </Btn>
+          )}
         <div className="grid grid-cols-2 gap-2">
           {hasPermission(permissions.ordersCancel) && (
             <Btn variant="danger" disabled={operationBusy} onClick={() => setVoidOpen(true)}>
@@ -417,6 +465,8 @@ function Orders() {
           ["Customer", order.customer],
           ["Table", order.table],
           ["Added by", order.cashier],
+          ["Ordered at", clockOf(orderedAtOf(order))],
+          ["Entered late at", order.orderedAt ? clockOf(order.createdAt) : undefined],
           ["Business day", orderBusinessDate(order, branchTimeZone, cutoffMinutes)],
           ["Cancelled because", order.cancellation?.reason],
         ]}
@@ -575,9 +625,48 @@ function Orders() {
           onSelect={setSelectedOrders}
           emptyText={emptyText}
           notice={operationNotice}
-          sheetHidden={voidOpen || cancelOpen}
+          sheetHidden={voidOpen || cancelOpen || Boolean(timing)}
         />
       </div>
+      <Dialog open={Boolean(timing)} onOpenChange={(open) => !open && setTiming(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>When did they order?</DialogTitle>
+            <DialogDescription>
+              {timing &&
+                `${timing.order.id} was entered at ${clockOf(timing.order.createdAt)}${
+                  timing.asked ? " and is already handed over" : ""
+                }.`}
+            </DialogDescription>
+          </DialogHeader>
+          <label className="grid gap-1 text-[13px] font-semibold">
+            Customer ordered at
+            <input
+              type="time"
+              value={orderedClock}
+              onChange={(event) => setOrderedClock(event.target.value)}
+              className="h-11 w-full rounded-md border border-border bg-background px-3 text-[15px]"
+            />
+          </label>
+          {timeError && (
+            <p role="alert" className="text-[13px] text-destructive">
+              {timeError}
+            </p>
+          )}
+          <DialogFooter>
+            <Btn onClick={() => setTiming(null)} disabled={operationBusy}>
+              {timing?.asked ? "Just now" : "Keep time"}
+            </Btn>
+            <Btn
+              variant="primary"
+              onClick={() => void saveTime()}
+              disabled={operationBusy || !orderedClock}
+            >
+              Save time
+            </Btn>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>

@@ -29,6 +29,7 @@ export const localCommandPolicies: Readonly<Record<string, LocalCommandPolicy>> 
   sendToKitchen: { workflow: "order" },
   amendKitchenOrder: { workflow: "order" },
   markOrderServed: { workflow: "order" },
+  setOrderTime: { workflow: "order" },
   cancelOrder: { workflow: "order", sensitive: true },
   voidOrder: { workflow: "order", sensitive: true },
   clearTable: { workflow: "order", sensitive: true },

@@ -120,6 +120,8 @@ export type TransactionOrder = {
   status: OrderStatus;
   paymentStatus: "UNPAID" | "PARTIAL" | "PAID" | "PROVIDER_RECEIVABLE" | "REFUNDED";
   createdAt: string;
+  /** When the customer ordered, if the order was entered later; `createdAt` is the entry. */
+  orderedAt?: string;
   updatedAt: string;
   businessDate?: string;
   lines: TransactionLine[];
@@ -2402,7 +2404,13 @@ export const TransactionEngine = {
     return next;
   },
 
-  sendToKitchen(state: TransactionState, orderId: string, user: string) {
+  sendToKitchen(
+    state: TransactionState,
+    orderId: string,
+    user: string,
+    /** The food already went out: the kitchen gets no ticket telling it to cook again. */
+    options: { alreadyServed?: boolean } = {},
+  ) {
     const next = clone(state);
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
@@ -2419,6 +2427,8 @@ export const TransactionEngine = {
     const before = order.status;
     const stamp = now();
     const unsentLines = order.lines.filter((line) => !line.sentAt);
+    if (options.alreadyServed && order.lines.some((line) => line.sentAt))
+      throw new Error("The kitchen already has this order. Place the new items as usual");
     if (unsentLines.length === 0 && before !== "OPEN" && before !== "HELD") return next;
     unsentLines.forEach((line) => {
       line.sentAt = stamp;
@@ -2448,7 +2458,8 @@ export const TransactionEngine = {
         createdAt: stamp,
       });
     }
-    this.queueKitchenPrintObligations(next, order, unsentLines, sourceId, obligationKind, stamp);
+    if (!options.alreadyServed)
+      this.queueKitchenPrintObligations(next, order, unsentLines, sourceId, obligationKind, stamp);
     order.status = "SENT_TO_KITCHEN";
     if (order.externalSource && !order.externalSource.preparationStartedAt) {
       order.externalSource.preparationStartedAt = now();
@@ -2459,10 +2470,12 @@ export const TransactionEngine = {
       role: "Cashier",
       branch: order.branch,
       module: "Orders",
-      action: "Sent order to kitchen",
+      action: options.alreadyServed ? "Entered order already served" : "Sent order to kitchen",
       record: order.id,
       before,
-      after: "SENT_TO_KITCHEN with KOT routing",
+      after: options.alreadyServed
+        ? "No kitchen ticket: the food had already gone out"
+        : "SENT_TO_KITCHEN with KOT routing",
     });
     return next;
   },

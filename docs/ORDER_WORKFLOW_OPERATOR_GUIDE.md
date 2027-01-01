@@ -16,6 +16,12 @@ receipt is printed only from the authoritative receipt record.
 If the screen reports that the payment session is invalid, close payment, refresh and reopen the
 same invoice. Never start another order to work around the error.
 
+### Orders entered late
+
+- Enter an order when the customer orders. The kitchen ticket and the times depend on it.
+- If the food already went out: tick **Food already served** in the cart, enter when the customer ordered, then **Save order**. No kitchen ticket prints, and both times are kept.
+- To correct a time later the same day, open the order on Orders and choose **Change order time**.
+
 ## Supervisor
 
 Use selected records for cancellation, split and merge. A cancellation reason is mandatory and the

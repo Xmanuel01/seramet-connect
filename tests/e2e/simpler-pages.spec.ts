@@ -1115,4 +1115,50 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
   await expect(numberBox).toHaveValue(`${typed}2`);
   await page.getByRole("button", { name: "Place Order", exact: true }).click();
   await expect(numberBox).toHaveValue("");
+
+  // Food that went out before anyone typed it in: its real time, and no kitchen ticket.
+  const clock = (at: number) =>
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Africa/Nairobi",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(at);
+  const earlier = clock(Date.now() - 2 * 60_000);
+  await page.getByRole("button", { name: "Test Eats", exact: true }).click();
+  await page.getByPlaceholder("Search dishes or scan barcode").fill("Pilot meal");
+  await page.getByRole("button", { name: "Add Pilot meal to order", exact: true }).click();
+  await page.getByRole("button", { name: "Add Pilot meal to order", exact: true }).click();
+  await numberBox.fill(`${typed}3`);
+  await page.getByLabel("Food already served").check();
+  const save = page.getByRole("button", { name: "Save order", exact: true });
+  await save.click();
+  await expect(page.getByText("Enter the time they ordered").first()).toBeVisible();
+  await page.getByLabel("Customer ordered at").fill(earlier);
+  await page.getByLabel("Customer ordered at").scrollIntoViewIfNeeded();
+  await shot("order-already-served");
+  await save.click();
+  await expect(page.getByText(/served, no kitchen ticket/).first()).toBeVisible();
+  await expect(page.getByLabel("Food already served")).toHaveCount(0);
+
+  // Handed over right after it was typed in: the page asks when they really ordered.
+  await place(`${typed}4`);
+  await page.getByRole("button", { name: "Place Order", exact: true }).click();
+  await expect(numberBox).toHaveValue("");
+  await page.goto("/orders");
+  await page.setViewportSize(phone);
+  await page
+    .getByRole("button", { name: /Test Eats/ })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Handed to rider", exact: true }).click();
+  const asking = page.getByRole("dialog", { name: "When did they order?" });
+  await expect(asking).toContainText("already handed over");
+  await expect(asking.getByRole("button", { name: "Just now" })).toBeVisible();
+  await asking.getByLabel("Customer ordered at").fill(earlier);
+  await shot("order-time-question");
+  await asking.getByRole("button", { name: "Save time" }).click();
+  await expect(asking).toBeHidden();
+  await expect(page.getByText(new RegExp(`now shows ${earlier}`)).first()).toBeVisible();
+  await page.setViewportSize(computer);
 });

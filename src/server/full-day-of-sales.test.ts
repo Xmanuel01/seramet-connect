@@ -788,6 +788,55 @@ describe("voids, split bills, merged bills and late-night sales", () => {
     );
   });
 
+  it("enters food that already went out with its real time and no kitchen ticket", async () => {
+    const earlier = new Date(Date.now() - 60_000).toISOString();
+    const late = {
+      draft: draft("DINE_IN", [line("Pilau", 800, 1)]),
+      alreadyServed: { orderedAt: earlier },
+    };
+    // Skipping the kitchen ticket is for people who serve.
+    await expect(run(cashier, "upsertAndSendKitchen", late)).rejects.toThrow(/can serve orders/);
+    const serving = { ...cashier, permissions: [...cashier.permissions, "orders.serve"] };
+    const state = await run(serving as typeof cashier, "upsertAndSendKitchen", late);
+    const order = state.orders[0]!;
+    expect(order).toMatchObject({ orderedAt: earlier, status: "SERVED", total: 800 });
+    expect(Date.parse(order.createdAt)).toBeGreaterThan(Date.parse(earlier));
+    expect(order.lines[0]!.productionStatus).toBe("SERVED");
+    expect((state.kitchenPrintObligations ?? []).filter((row) => row.orderId === order.id)).toEqual(
+      [],
+    );
+    // The same money as any other order.
+    const billed = await bill(order.id);
+    expect(billed).toMatchObject({ total: 800 });
+
+    // An order placed as usual still prints, and its time can be put right afterwards.
+    const usual = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    const printed = (await repo.loadState(tenantId)).kitchenPrintObligations ?? [];
+    expect(printed.some((row) => row.orderId === usual.id)).toBe(true);
+    const set = (orderedAt: string) =>
+      run(cashier, "setOrderTime", { orderId: usual.id, orderedAt });
+    await expect(set(new Date(Date.now() + 60_000).toISOString())).rejects.toThrow(/after/);
+    await expect(set(new Date(Date.now() - 3 * 86_400_000).toISOString())).rejects.toThrow(
+      /same day/,
+    );
+    await expect(set("nonsense")).rejects.toThrow(/Enter the time/);
+    const corrected = (await set(earlier)).orders.find((row) => row.id === usual.id)!;
+    expect(corrected).toMatchObject({
+      orderedAt: earlier,
+      createdAt: usual.createdAt,
+      businessDate: usual.businessDate,
+      total: usual.total,
+    });
+    // More food for a table the kitchen already has is an ordinary order.
+    await expect(
+      run(serving as typeof cashier, "upsertAndSendKitchen", {
+        orderId: usual.id,
+        draft: draft("DINE_IN", [...usual.lines, line("Chips", 300, 1)]),
+        alreadyServed: { orderedAt: earlier },
+      }),
+    ).rejects.toThrow(/already has this order/);
+  });
+
   it("cancelling a billed order closes its bill, and is refused once money was taken", async () => {
     await openDrawer();
     const cancel = (orderId: string) =>

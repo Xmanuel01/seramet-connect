@@ -1,5 +1,6 @@
 import type { RecordKeys } from "@/lib/transaction-state-changes";
 import { clearTable } from "@/lib/clear-table";
+import { setOrderTime } from "@/lib/order-time";
 import { awaitsAppAnswer } from "@/integrations/marketplace/attention";
 import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import { payOutRefund } from "@/payments/refund-payout";
@@ -537,6 +538,12 @@ export function applyServerMutation(
         throw new Error(
           `Enter the ${channel!.displayName} order number before sending to the kitchen`,
         );
+      // Food that went out before anyone entered it: its real time, and no kitchen ticket.
+      const served = input["alreadyServed"] as { orderedAt?: unknown } | undefined;
+      if (served && !actor.permissions.includes(permissions.ordersServe))
+        throw new Error("Only someone who can serve orders can enter one already served");
+      if (served && appOrder?.readyBy)
+        throw new Error("An order already served can't also be scheduled");
       // A scheduled app order waits for the kitchen until prep time before its ready-by time.
       const schedule =
         appOrder?.readyBy && channel
@@ -549,11 +556,28 @@ export function applyServerMutation(
             })
           : undefined;
       if (!schedule?.hold) {
-        next = TransactionEngine.sendToKitchen(next, createdOrderId, actor.name);
+        next = TransactionEngine.sendToKitchen(
+          next,
+          createdOrderId,
+          actor.name,
+          served ? { alreadyServed: true } : {},
+        );
         // An accepted delivery-app order from the cart: book the app's invoice now.
         next = bookMarketplaceOrderSentFromCart(next, createdOrderId);
       }
-      if (!appOrder || !channel) return next;
+      const finish = (current: TransactionState) =>
+        served
+          ? TransactionEngine.markOrderServed(
+              setOrderTime(
+                current,
+                { orderId: createdOrderId, orderedAt: served.orderedAt },
+                actor,
+              ),
+              createdOrderId,
+              actor.name,
+            )
+          : current;
+      if (!appOrder || !channel) return finish(next);
       const tenant = configuration.getTenant(actor.tenantId);
       next = recordManualAppOrder(next, createdOrderId, appOrder, {
         channel,
@@ -569,7 +593,7 @@ export function applyServerMutation(
         held.status = "HELD";
         held.updatedAt = new Date().toISOString();
       }
-      return next;
+      return finish(next);
     }
     case "claimKitchenPrintObligations":
       return TransactionEngine.claimKitchenPrintObligations(
@@ -979,6 +1003,8 @@ export function applyServerMutation(
         input["splits"] as Parameters<typeof TransactionEngine.splitBill>[2],
         actor.name,
       );
+    case "setOrderTime":
+      return setOrderTime(state, input as Parameters<typeof setOrderTime>[1], actor);
     case "clearTable":
       return clearTable(state, input as Parameters<typeof clearTable>[1], actor);
     case "voidOrder":
