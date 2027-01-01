@@ -698,36 +698,36 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
 const uberShortestPeriodMinutes = 60;
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 
-/** One entry per weekday with all its periods; the last hour after midnight may be too short. */
+/**
+ * One entry per weekday with all its periods. Yesterday's trading past midnight can run into
+ * today's opening and is then one period with it; a period still too short is left out.
+ */
 function uberServiceHours(
   hours: NonNullable<NormalizedMarketplaceMenu["menus"][number]["serviceAvailability"]>,
 ) {
   const days = new Map<string, Array<{ start_time: string; end_time: string }>>();
-  for (const period of hours) {
-    if (minutesOf(period.endTime) - minutesOf(period.startTime) <= uberShortestPeriodMinutes)
-      continue;
-    const day = period.dayOfWeek.toLowerCase();
-    days.set(day, [
-      ...(days.get(day) ?? []),
-      { start_time: period.startTime, end_time: period.endTime },
-    ]);
+  const inOrder = [...hours].sort((a, b) => a.startTime.localeCompare(b.startTime));
+  for (const day of new Set(hours.map((period) => period.dayOfWeek)))
+    days.set(day.toLowerCase(), []);
+  for (const period of inOrder) {
+    const periods = days.get(period.dayOfWeek.toLowerCase())!;
+    const last = periods.at(-1);
+    if (!last || period.startTime > last.end_time)
+      periods.push({ start_time: period.startTime, end_time: period.endTime });
+    else if (period.endTime > last.end_time) last.end_time = period.endTime;
   }
-  return [...days].map(([day_of_week, periods]) => ({
-    day_of_week,
-    // Yesterday's trading past midnight can run into today's opening: one period, not two.
-    time_periods: periods
-      .sort((a, b) => a.start_time.localeCompare(b.start_time))
-      .reduce<typeof periods>((merged, period) => {
-        const last = merged.at(-1);
-        if (!last || period.start_time > last.end_time) return [...merged, period];
-        if (period.end_time > last.end_time) last.end_time = period.end_time;
-        return merged;
-      }, []),
-  }));
+  return [...days].flatMap(([day_of_week, periods]) => {
+    const time_periods = periods.filter(
+      (period) =>
+        minutesOf(period.end_time) - minutesOf(period.start_time) > uberShortestPeriodMinutes,
+    );
+    return time_periods.length ? [{ day_of_week, time_periods }] : [];
+  });
 }
 
+/** Uber always wants VAT stated, so a business without a VAT rule states none. */
 function uberTax(vat: MarketplaceVat | undefined) {
-  if (!vat) return {};
+  if (!vat) return { vat_rate_percentage: 0 };
   return vat.included ? { vat_rate_percentage: vat.percent } : { tax_rate: vat.percent };
 }
 
@@ -735,14 +735,23 @@ function uberTax(vat: MarketplaceVat | undefined) {
 export function uberMenuProblem(menu: NormalizedMarketplaceMenu) {
   if (menu.menus.some((entry) => !uberServiceHours(entry.serviceAvailability ?? []).length))
     return "Uber needs this branch's opening hours, longer than an hour. Set them in Setup first.";
-  const ids = menu.items.filter((item) =>
-    /[/;]/.test(item.externalId ?? item.sku ?? item.internalId),
-  );
-  if (ids.length)
-    return `Uber doesn't allow / or ; in item codes. Change the code of: ${ids
+  const refused = [
+    ...menu.items.map((item) => ({
+      id: item.externalId ?? item.sku ?? item.internalId,
+      name: item.name,
+    })),
+    ...menu.modifierGroups.flatMap((group) =>
+      group.modifiers.map((option) => ({
+        id: option.externalId ?? option.internalId,
+        name: option.name,
+      })),
+    ),
+  ].filter((entry) => /[/;]/.test(entry.id));
+  if (refused.length)
+    return `Uber doesn't allow / or ; in item codes. Change the code of: ${refused
       .slice(0, 5)
-      .map((item) => item.name)
-      .join(", ")}${ids.length > 5 ? ` and ${ids.length - 5} more` : ""}.`;
+      .map((entry) => entry.name)
+      .join(", ")}${refused.length > 5 ? ` and ${refused.length - 5} more` : ""}.`;
   return undefined;
 }
 
