@@ -31,8 +31,12 @@ import type {
   GuestSessionType,
   PublicBranchProfile,
   PublicMenuItem,
+  PublicProfileSettings,
+  PublicProfileSetup,
+  QrReadiness,
   ReservationStatus,
 } from "@/guest/types";
+import type { PublicProfileSettingsInput } from "@/guest/schemas";
 import { GuestDomainError } from "@/guest/types";
 import { vatRuleFor, vatTotals } from "@/lib/vat-rules";
 
@@ -2767,6 +2771,154 @@ export class GuestExperienceService {
     return rows.results ?? [];
   }
 
+  /** Tells staff, before they try, whether a table QR can be issued for this branch. */
+  async qrReadiness(actor: ServerActor, branchId: string): Promise<QrReadiness> {
+    assertStaffBranch(actor, branchId, permissions.qrManage);
+    const row = await this.db
+      .prepare(
+        "SELECT publicly_enabled FROM public_branch_profiles WHERE tenant_id=? AND branch_id=?",
+      )
+      .bind(actor.tenantId, branchId)
+      .first<{ publicly_enabled: number }>();
+    await this.useTenant(actor.tenantId);
+    return {
+      publicProfile: !row ? "MISSING" : Number(row.publicly_enabled) === 1 ? "ENABLED" : "DISABLED",
+      qrChannelConfigured: this.hasOrderChannel(actor.tenantId, "QR"),
+    };
+  }
+
+  async publicProfileSetup(actor: ServerActor, branchId: string): Promise<PublicProfileSetup> {
+    assertStaffBranch(actor, branchId, permissions.digitalMenuManage);
+    const branch = await this.staffBranch(actor, branchId);
+    await this.useTenant(actor.tenantId);
+    const tenant = getConfigurationRepository().getTenant(actor.tenantId);
+    const row = await this.db
+      .prepare("SELECT * FROM public_branch_profiles WHERE tenant_id=? AND branch_id=?")
+      .bind(actor.tenantId, branchId)
+      .first<Row>();
+    return {
+      branchName: branch.name,
+      currency: row ? String(row["currency"]) : tenant.defaultCurrency,
+      profile: row ? profileSettingsFromRow(row) : null,
+      suggested: {
+        restaurantSlug: suggestWebName(tenant.slug || tenant.tradingName || tenant.legalName),
+        branchSlug: suggestWebName(branch.name),
+        publicName: tenant.tradingName || tenant.legalName,
+      },
+      qrChannelConfigured: this.hasOrderChannel(actor.tenantId, "QR"),
+    };
+  }
+
+  /**
+   * Creates or updates the branch's public guest page. Table QR codes, online ordering and
+   * reservations all resolve through it, so without it none of them can be used.
+   */
+  async savePublicProfile(actor: ServerActor, input: PublicProfileSettingsInput) {
+    assertStaffBranch(actor, input.branchId, permissions.digitalMenuManage);
+    const branch = await this.staffBranch(actor, input.branchId);
+    await this.useTenant(actor.tenantId);
+    const tenant = getConfigurationRepository().getTenant(actor.tenantId);
+    // Every branch under a restaurant web name is listed on that restaurant's public page, so
+    // the name must stay with one business.
+    const otherBusiness = await this.db
+      .prepare(
+        "SELECT id FROM public_branch_profiles WHERE restaurant_slug=? AND tenant_id<>? LIMIT 1",
+      )
+      .bind(input.restaurantSlug, actor.tenantId)
+      .first<{ id: string }>();
+    if (otherBusiness)
+      throw new GuestDomainError(
+        "CONFLICT",
+        409,
+        "Another business already uses that restaurant web name",
+      );
+    const otherBranch = await this.db
+      .prepare(
+        `SELECT id FROM public_branch_profiles
+       WHERE restaurant_slug=? AND branch_slug=? AND NOT (tenant_id=? AND branch_id=?) LIMIT 1`,
+      )
+      .bind(input.restaurantSlug, input.branchSlug, actor.tenantId, input.branchId)
+      .first<{ id: string }>();
+    if (otherBranch)
+      throw new GuestDomainError(
+        "CONFLICT",
+        409,
+        "Another branch already uses that branch web name",
+      );
+    const existing = await this.db
+      .prepare("SELECT id FROM public_branch_profiles WHERE tenant_id=? AND branch_id=?")
+      .bind(actor.tenantId, input.branchId)
+      .first<{ id: string }>();
+    const id = existing?.id ?? crypto.randomUUID();
+    const stamp = new Date().toISOString();
+    await this.db.batch([
+      this.db
+        .prepare(
+          `INSERT INTO public_branch_profiles
+          (tenant_id,id,brand_id,branch_id,restaurant_slug,branch_slug,public_name,description,
+           address,public_phone,public_email,currency,public_status,service_modes_json,
+           operating_hours_json,minimum_order_minor,ordering_enabled,reservations_enabled,
+           publicly_enabled,updated_by,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(tenant_id,branch_id) DO UPDATE SET
+           restaurant_slug=excluded.restaurant_slug,branch_slug=excluded.branch_slug,
+           public_name=excluded.public_name,description=excluded.description,
+           address=excluded.address,public_phone=excluded.public_phone,
+           public_email=excluded.public_email,public_status=excluded.public_status,
+           service_modes_json=excluded.service_modes_json,
+           operating_hours_json=excluded.operating_hours_json,
+           minimum_order_minor=excluded.minimum_order_minor,
+           ordering_enabled=excluded.ordering_enabled,
+           reservations_enabled=excluded.reservations_enabled,
+           publicly_enabled=excluded.publicly_enabled,updated_by=excluded.updated_by,
+           updated_at=excluded.updated_at`,
+        )
+        .bind(
+          actor.tenantId,
+          id,
+          branch.brandId,
+          input.branchId,
+          input.restaurantSlug,
+          input.branchSlug,
+          requiredPublicText(input.publicName, "Public name", 120),
+          sanitizeGuestText(input.description ?? undefined, 500) || null,
+          requiredPublicText(input.address, "Address", 240),
+          input.phone ?? null,
+          input.email ?? null,
+          tenant.defaultCurrency,
+          input.status,
+          JSON.stringify(input.serviceModes),
+          JSON.stringify(input.operatingHours),
+          input.minimumOrderMinor,
+          input.orderingEnabled ? 1 : 0,
+          input.reservationsEnabled ? 1 : 0,
+          input.publiclyEnabled ? 1 : 0,
+          actor.id,
+          stamp,
+          stamp,
+        ),
+      auditStatement(
+        this.db,
+        actor,
+        existing ? "PUBLIC_PROFILE_UPDATED" : "PUBLIC_PROFILE_CREATED",
+        "PUBLIC_BRANCH_PROFILE",
+        id,
+        undefined,
+        stamp,
+      ),
+    ]);
+    return this.publicProfileSetup(actor, input.branchId);
+  }
+
+  private async staffBranch(actor: ServerActor, branchId: string) {
+    const branch = await this.db
+      .prepare("SELECT id,name,brand_id FROM branches WHERE tenant_id=? AND id=? AND active=1")
+      .bind(actor.tenantId, branchId)
+      .first<{ id: string; name: string; brand_id: string | null }>();
+    if (!branch) throw new GuestDomainError("NOT_FOUND", 404, "Branch was not found");
+    return { id: branch.id, name: branch.name, brandId: branch.brand_id ?? null };
+  }
+
   async rotateQrToken(
     actor: ServerActor,
     input: {
@@ -4012,6 +4164,12 @@ export class GuestExperienceService {
     return row?.code;
   }
 
+  private hasOrderChannel(tenantId: string, channelType: "QR" | "WEB" | "KIOSK") {
+    return getConfigurationRepository()
+      .listOrderChannels(tenantId)
+      .some((candidate) => candidate.channelType === channelType);
+  }
+
   private channelCode(tenantId: string, type: GuestSessionType) {
     const channelType = type === "QR" ? "QR" : type === "KIOSK" ? "KIOSK" : "WEB";
     const channel = getConfigurationRepository()
@@ -4106,6 +4264,47 @@ function profileFromRow(row: Row): ProfileScope {
       {},
     ),
   };
+}
+
+function profileSettingsFromRow(row: Row): PublicProfileSettings {
+  const text = (key: string) => (row[key] ? String(row[key]) : null);
+  return {
+    restaurantSlug: String(row["restaurant_slug"]),
+    branchSlug: String(row["branch_slug"]),
+    publicName: String(row["public_name"]),
+    description: text("description"),
+    address: String(row["address"]),
+    phone: text("public_phone"),
+    email: text("public_email"),
+    status: String(row["public_status"]) as PublicProfileSettings["status"],
+    serviceModes: safeJson<GuestServiceMode[]>(String(row["service_modes_json"]), []),
+    operatingHours: safeJson<Record<string, [string, string]>>(
+      String(row["operating_hours_json"]),
+      {},
+    ),
+    orderingEnabled: Number(row["ordering_enabled"]) === 1,
+    reservationsEnabled: Number(row["reservations_enabled"]) === 1,
+    publiclyEnabled: Number(row["publicly_enabled"]) === 1,
+    minimumOrderMinor: Number(row["minimum_order_minor"]),
+  };
+}
+
+function requiredPublicText(value: string, label: string, maximum: number) {
+  const text = sanitizeGuestText(value, maximum);
+  if (!text) throw new GuestDomainError("VALIDATION_FAILED", 400, `${label} is required`);
+  return text;
+}
+
+/** Turns a name such as "The Location Rooftop" into a web name such as "the-location-rooftop". */
+function suggestWebName(value: string) {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "");
 }
 
 function publicProfile(profile: ProfileScope): PublicBranchProfile {
