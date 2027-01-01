@@ -11,7 +11,9 @@ import type {
   ProviderAdapter,
   ProviderExecutionContext,
   ProviderOperationResult,
+  ProviderStoreAvailability,
   ProviderWebhookRequest,
+  StorePrepDelay,
 } from "@/integrations/types";
 import type { IntegrationConnection, ProviderDefinition } from "@/platform/types";
 import { minorDigits } from "@/payments/money";
@@ -218,6 +220,12 @@ export function createUberEatsAdapter(
         );
       }),
     normalizeIncomingOrder: async (payload, connection) => normalizeUberOrder(payload, connection),
+    // Uber's order guide: a scheduled order is accepted on orders.scheduled.notification and
+    // again on the orders.notification that follows when it is due to be cooked.
+    isScheduledOrderDueNotice: (webhookPayload) =>
+      Boolean(webhookPayload) &&
+      typeof webhookPayload === "object" &&
+      (webhookPayload as { event_type?: unknown }).event_type === "orders.notification",
     acceptOrder: (externalOrderId, _connection, context, input) =>
       context
         ? execute(context, (accessToken) =>
@@ -319,6 +327,34 @@ export function createUberEatsAdapter(
           "store-status",
           `/v1/delivery/store/${encodeURIComponent(externalStoreId)}/status`,
           accessToken,
+        ),
+      ),
+    // Uber's store guide: update-store-prep-time with `delay_config` keeps the store online and
+    // adds preparation time for a bounded window. The field names inside `delay_config` and their
+    // units come from that guide's wording only; Uber's reference page could not be read
+    // (KI-503-BUSY-MODE-BODY). A refusal shows Uber's own reason.
+    setStorePrepDelay: (externalStoreId, delay, context) =>
+      execute(context, (accessToken) =>
+        requestUber(
+          runtime,
+          context,
+          "update-store-prep-time",
+          `/v1/delivery/store/${encodeURIComponent(externalStoreId)}/update-store-prep-time`,
+          accessToken,
+          "POST",
+          uberPrepDelayBody(delay),
+        ),
+      ),
+    getStoreAvailability: (externalStoreId, context) =>
+      execute(context, async (accessToken) =>
+        uberStoreAvailability(
+          await requestUber<unknown>(
+            runtime,
+            context,
+            "store-status",
+            `/v1/delivery/store/${encodeURIComponent(externalStoreId)}/status`,
+            accessToken,
+          ),
         ),
       ),
     setStoreStatus: (externalStoreId, status, context, options) =>
@@ -1159,6 +1195,51 @@ function uberRejectionReason(
       OTHER: { type: "OTHER", info: "Order rejected", client_error_code: "SERAMET_OTHER" },
     };
   return mapping[reason];
+}
+
+export function uberPrepDelayBody(delay: StorePrepDelay | null) {
+  return {
+    delay_config: {
+      delay_duration: (delay?.durationMinutes ?? 0) * 60,
+      additional_prep_time: (delay?.extraMinutes ?? 0) * 60,
+    },
+  };
+}
+
+/** Uber's offline reasons in staff's words; Uber asks integrators not to show the codes. */
+const uberOfflineReasons: Record<string, string> = {
+  INVISIBLE: "Hidden on Uber Eats",
+  PAUSED_BY_UBER: "Paused by Uber",
+  PAUSED_BY_RESTAURANT: "Paused on the Uber Eats tablet or Manager",
+  PAUSED_BY_API_INTEGRATION: "Paused from Seramet",
+  OUT_OF_MENU_HOURS: "Outside the menu's opening hours",
+};
+
+/**
+ * Reads Uber's Get Store Status answer (`status` ONLINE or OFFLINE, `offline_reason`,
+ * `is_offline_until`), as Uber's store integration guide describes it.
+ */
+export function uberStoreAvailability(data: unknown): ProviderStoreAvailability {
+  const record = recordValue(data);
+  const status = typeof record["status"] === "string" ? record["status"].toUpperCase() : "";
+  if (status === "ONLINE") return { online: true };
+  if (status !== "OFFLINE") throw new Error("Uber's store status answer has no status");
+  const code = typeof record["offline_reason"] === "string" ? record["offline_reason"] : undefined;
+  const until = record["is_offline_until"];
+  const untilMs =
+    typeof until === "number"
+      ? until > 10_000_000_000
+        ? until
+        : until * 1000
+      : typeof until === "string"
+        ? Date.parse(until)
+        : Number.NaN;
+  return {
+    online: false,
+    ...(code ? { reasonCode: code } : {}),
+    reason: (code && uberOfflineReasons[code]) || "Offline on Uber Eats",
+    ...(Number.isFinite(untilMs) ? { offlineUntil: new Date(untilMs).toISOString() } : {}),
+  };
 }
 
 function uberEventType(value: string) {

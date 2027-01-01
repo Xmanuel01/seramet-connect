@@ -1714,6 +1714,79 @@ describe("Pass 3 marketplace acceptance", () => {
     ).toEqual({ released: [] });
   });
 
+  describe("second acceptance of a scheduled order", () => {
+    const scheduled = (extra: Record<string, unknown> = {}) =>
+      ({
+        ...order({ scheduledFor: new Date(Date.now() + 3_600_000).toISOString() }),
+        ...extra,
+      }) as NormalizedExternalOrder;
+    const acceptances = async (f: Fixture) =>
+      (await f.repository.listOutbox(DEMO_TENANT_ID)).filter(
+        (record) => record.eventType === "ORDER_ACCEPTED",
+      );
+
+    it("accepts again when the app sends the order for cooking", async () => {
+      const controls: TestDeliveryControls = { acceptedOrders: [] };
+      const f = fixture(controls);
+      await f.ready;
+      await f.runtime.handleWebhook(webhook(scheduled()));
+      const [first] = await acceptances(f);
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first!.id);
+      expect(controls.acceptedOrders).toEqual(["external-order-001"]);
+
+      await f.runtime.handleWebhook(webhook(scheduled({ dueNotice: true }), "event-due"));
+      const second = (await acceptances(f)).find((record) => record.id !== first!.id);
+      expect(second?.payload).toMatchObject({ repeatAcceptance: true });
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, second!.id);
+      expect(controls.acceptedOrders).toEqual(["external-order-001", "external-order-001"]);
+      const source = f.transactions.state.orders[0]!.externalSource!;
+      expect(source.metadata["preparationAcceptanceConfirmedAt"]).toBeTruthy();
+
+      // Uber repeats a notice it thinks went unanswered: nothing more is sent.
+      await f.runtime.handleWebhook(webhook(scheduled({ dueNotice: true }), "event-due-again"));
+      expect(await acceptances(f)).toHaveLength(2);
+    });
+
+    it("sends the second acceptance after staff accept when the notice came first", async () => {
+      const controls: TestDeliveryControls = { acceptedOrders: [] };
+      const f = fixture(controls, { acceptancePolicy: "MANUAL" });
+      await f.ready;
+      await f.runtime.handleWebhook(webhook(scheduled()));
+      await f.runtime.handleWebhook(webhook(scheduled({ dueNotice: true }), "event-due"));
+      expect(await acceptances(f)).toHaveLength(0);
+      const local = f.transactions.state.orders[0]!;
+      expect(local.externalSource!.metadata["preparationNoticeAt"]).toBeTruthy();
+      await f.runtime.decideMarketplaceOrder({
+        tenantId: DEMO_TENANT_ID,
+        branchId: DEMO_WESTLANDS_BRANCH_ID,
+        orderId: local.id,
+        actorId: "manager",
+        decision: "ACCEPT",
+        prepMinutes: 20,
+      });
+      const [first] = await acceptances(f);
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first!.id);
+      const second = (await acceptances(f)).find((record) => record.id !== first!.id);
+      expect(second?.payload).toMatchObject({ repeatAcceptance: true });
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, second!.id);
+      expect(controls.acceptedOrders).toEqual(["external-order-001", "external-order-001"]);
+    });
+
+    it("does not accept an ordinary order twice", async () => {
+      const controls: TestDeliveryControls = { acceptedOrders: [] };
+      const f = fixture(controls);
+      await f.ready;
+      await f.runtime.handleWebhook(webhook());
+      const [first] = await acceptances(f);
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first!.id);
+      await f.runtime.handleWebhook(
+        webhook({ ...order(), dueNotice: true } as NormalizedExternalOrder, "event-repeat"),
+      );
+      expect(await acceptances(f)).toHaveLength(1);
+      expect(controls.acceptedOrders).toEqual(["external-order-001"]);
+    });
+  });
+
   it("tells staff and the kitchen when a scheduled order is wanted", async () => {
     const f = fixture({}, { acceptancePolicy: "MANUAL" });
     await f.ready;
@@ -2310,6 +2383,184 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(first).toMatchObject({ found: 1, imported: 1, failed: 0 });
     expect(second).toMatchObject({ found: 1, duplicates: 1, failed: 0 });
     expect(f.transactions.state.orders).toHaveLength(1);
+  });
+
+  describe("busy mode", () => {
+    const storeMapping = async (f: Fixture) =>
+      (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+        (row) => row.resourceType === "STORE",
+      )!;
+
+    it("asks the app for extra preparation time and records until when", async () => {
+      const controls: TestDeliveryControls = {};
+      const f = fixture(controls);
+      await f.ready;
+      const at = new Date("2027-01-01T12:00:00.000Z");
+      const delay = { extraMinutes: 15, durationMinutes: 60 };
+      const busy = (change: typeof delay | null, key: string) =>
+        f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, change, "manager", key, at);
+      await busy(delay, "busy-on");
+      expect(controls.prepDelays).toEqual([delay]);
+      expect((await storeMapping(f)).metadata["busyMode"]).toEqual({
+        extraMinutes: 15,
+        until: "2027-01-01T13:00:00.000Z",
+        actorId: "manager",
+        setAt: at.toISOString(),
+      });
+      await busy(null, "busy-off");
+      expect(controls.prepDelays).toEqual([delay, null]);
+      expect((await storeMapping(f)).metadata["busyMode"]).toBeUndefined();
+      // A retried press is answered from the record; the app is not asked again.
+      await expect(busy(delay, "busy-on")).resolves.toEqual({ busyMode: null });
+      expect(controls.prepDelays).toEqual([delay, null]);
+    });
+
+    it("refuses a second change while another is still being sent", async () => {
+      const controls: TestDeliveryControls = {};
+      const f = fixture(controls);
+      await f.ready;
+      const at = new Date("2027-01-01T12:00:00.000Z");
+      const store = await storeMapping(f);
+      await f.repository.replaceMapping(store, {
+        ...store,
+        metadata: {
+          ...store.metadata,
+          busyModeRequest: { key: "other-terminal", at: "2027-01-01T11:59:40.000Z" },
+        },
+      });
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(
+          DEMO_TENANT_ID,
+          connectionId,
+          null,
+          "manager",
+          "this-terminal",
+          at,
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(controls.prepDelays).toBeUndefined();
+      // A claim left by a request that never finished stops holding the store after a minute.
+      await f.runtime.setMarketplaceStoreBusy(
+        DEMO_TENANT_ID,
+        connectionId,
+        null,
+        "manager",
+        "this-terminal",
+        new Date("2027-01-01T12:01:00.000Z"),
+      );
+      expect(controls.prepDelays).toEqual([null]);
+      expect((await storeMapping(f)).metadata["busyModeRequest"]).toBeUndefined();
+    });
+
+    it("records nothing when the app refuses, and refuses silly times itself", async () => {
+      const controls: TestDeliveryControls = { failuresRemaining: 1, failureCode: "VALIDATION" };
+      const f = fixture(controls);
+      await f.ready;
+      const delay = { extraMinutes: 15, durationMinutes: 60 };
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, delay, "manager", "k1"),
+      ).rejects.toMatchObject({ code: "VALIDATION" });
+      expect((await storeMapping(f)).metadata["busyMode"]).toBeUndefined();
+      expect((await storeMapping(f)).metadata["busyModeRequest"]).toBeUndefined();
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(
+          DEMO_TENANT_ID,
+          connectionId,
+          { extraMinutes: 0, durationMinutes: 60 },
+          "manager",
+          "k2",
+        ),
+      ).rejects.toThrow("extra minutes");
+      expect(controls.prepDelays).toBeUndefined();
+    });
+  });
+
+  describe("store sweep", () => {
+    const storeMapping = async (f: Fixture) =>
+      (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+        (row) => row.resourceType === "STORE",
+      )!;
+
+    it("imports an order the app holds whose notice never came, but not a brand-new one", async () => {
+      const missed = order({ providerOrderId: "missed-order" });
+      const fresh = order({ providerOrderId: "fresh-order" });
+      const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+      const controls: TestDeliveryControls = {
+        recoverableOrders: [
+          { externalOrderId: missed.providerOrderId, placedAt: minutesAgo(4) },
+          { externalOrderId: fresh.providerOrderId, placedAt: minutesAgo(0.5) },
+        ],
+        ordersById: { [missed.providerOrderId]: missed, [fresh.providerOrderId]: fresh },
+        storeAvailabilityReads: [],
+      };
+      const f = fixture(controls);
+      await f.ready;
+      const [first] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(first).toMatchObject({ imported: 1, online: true, errors: [] });
+      expect(f.transactions.state.orders.map((row) => row.externalSource?.externalOrderId)).toEqual(
+        ["missed-order"],
+      );
+      // The next sweep finds the same order again and changes nothing.
+      const [second] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(second).toMatchObject({ imported: 0 });
+      expect(f.transactions.state.orders).toHaveLength(1);
+      expect(controls.storeAvailabilityReads).toEqual([externalStoreId, externalStoreId]);
+    });
+
+    it("keeps the app's own store status, and when it changed", async () => {
+      const controls: TestDeliveryControls = {
+        storeAvailability: {
+          online: false,
+          reasonCode: "PAUSED_BY_UBER",
+          reason: "Paused by Uber",
+        },
+      };
+      const f = fixture(controls);
+      await f.ready;
+      const first = new Date("2027-01-01T10:00:00.000Z");
+      await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID, first);
+      await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID, new Date("2027-01-01T10:05:00.000Z"));
+      expect((await storeMapping(f)).metadata["providerStoreStatus"]).toEqual({
+        online: false,
+        reasonCode: "PAUSED_BY_UBER",
+        reason: "Paused by Uber",
+        checkedAt: "2027-01-01T10:05:00.000Z",
+        since: first.toISOString(),
+      });
+    });
+
+    it("reads the status again when the app says it changed", async () => {
+      const controls: TestDeliveryControls = { storeAvailability: { online: true } };
+      const f = fixture(controls);
+      await f.ready;
+      await f.runtime.handleWebhook(webhook(order(), "store-status-event", "STORE_STATUS_CHANGED"));
+      expect((await storeMapping(f)).metadata["providerStoreStatus"]).toMatchObject({
+        online: true,
+      });
+    });
+
+    it("asks to run again soon when the app's order list fails for a passing reason", async () => {
+      const controls: TestDeliveryControls = { recoverableOrdersUnavailable: true };
+      const f = fixture(controls);
+      await f.ready;
+      const [result] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(result).toMatchObject({ retryOrders: true, online: true });
+      controls.recoverableOrdersUnavailable = false;
+      const [next] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(next).toMatchObject({ retryOrders: false, errors: [] });
+    });
+
+    it("leaves a disabled connection alone", async () => {
+      const controls: TestDeliveryControls = { storeAvailabilityReads: [] };
+      const f = fixture(controls);
+      await f.ready;
+      const connection = f.configuration
+        .listConnections(DEMO_TENANT_ID)
+        .find((row) => row.id === connectionId)!;
+      f.configuration.upsertConnection(DEMO_TENANT_ID, { ...connection, status: "DISABLED" });
+      expect(await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID)).toEqual([]);
+      expect(controls.storeAvailabilityReads).toEqual([]);
+    });
   });
 
   it("R. exports the configured channel price instead of a provider-name multiplier", async () => {

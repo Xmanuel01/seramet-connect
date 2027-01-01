@@ -1,4 +1,9 @@
-import type { NormalizedExternalOrder, ProviderAdapter } from "@/integrations/types";
+import type {
+  NormalizedExternalOrder,
+  ProviderAdapter,
+  StorePrepDelay,
+  ProviderStoreAvailability,
+} from "@/integrations/types";
 import type { ProviderDefinition } from "@/platform/types";
 
 export const testDeliveryDefinition: ProviderDefinition = {
@@ -61,6 +66,13 @@ export type TestDeliveryControls = {
     payload?: unknown;
   }>;
   ordersById?: Record<string, NormalizedExternalOrder>;
+  /** Busy-mode requests the app received; `null` ended one. */
+  prepDelays?: Array<StorePrepDelay | null>;
+  /** Makes the app's list of held orders fail for a passing reason. */
+  recoverableOrdersUnavailable?: boolean;
+  /** What the app says about the store; unset means online. */
+  storeAvailability?: ProviderStoreAvailability;
+  storeAvailabilityReads?: string[];
 };
 
 export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): ProviderAdapter {
@@ -135,7 +147,18 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
         ? { ok: true, value }
         : { ok: false, code: "VALIDATION", message: `No test order ${id}`, retryable: false };
     },
-    recoverActiveOrders: async () => ({ ok: true, value: controls.recoverableOrders ?? [] }),
+    // A test order marked `dueNotice` stands for Uber's orders.notification of a scheduled order.
+    isScheduledOrderDueNotice: (payload) =>
+      (payload as { dueNotice?: unknown } | undefined)?.dueNotice === true,
+    recoverActiveOrders: async () =>
+      controls.recoverableOrdersUnavailable
+        ? {
+            ok: false,
+            code: "PROVIDER_UNAVAILABLE",
+            message: "Order list unavailable",
+            retryable: true,
+          }
+        : { ok: true, value: controls.recoverableOrders ?? [] },
     acceptOrder: async (id) => {
       const failure = maybeFail();
       if (failure) return failure;
@@ -176,6 +199,16 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
       return { ok: true, value: { synced: true } };
     },
     getStoreStatus: async () => ({ ok: true, value: { status: "OPEN" } }),
+    setStorePrepDelay: async (_id, delay) => {
+      const failure = maybeFail();
+      if (failure) return failure;
+      (controls.prepDelays ??= []).push(delay);
+      return { ok: true, value: { delayed: Boolean(delay) } };
+    },
+    getStoreAvailability: async (storeId) => {
+      controls.storeAvailabilityReads?.push(storeId);
+      return { ok: true, value: controls.storeAvailability ?? { online: true } };
+    },
     setStoreStatus: async (_id, status) => {
       (controls.storeStatuses ??= []).push(status);
       return { ok: true, value: { status } };

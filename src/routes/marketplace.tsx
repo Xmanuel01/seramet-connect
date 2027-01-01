@@ -176,6 +176,8 @@ function MarketplaceControlCentre() {
     selectedPolicy.defaultPauseDuration,
   );
   const [pauseDelay, setPauseDelay] = useState(String(selectedPolicy.defaultPauseDelayMinutes));
+  const [busyExtra, setBusyExtra] = useState("15");
+  const [busyFor, setBusyFor] = useState("60");
   const currentConnection = useRef(selectedConnectionId);
   useEffect(() => {
     currentConnection.current = selectedConnectionId;
@@ -198,6 +200,7 @@ function MarketplaceControlCentre() {
   const currentScope = useRef(scope);
   const pendingStore = useRef<ManualAttempt | undefined>(undefined);
   const pendingAvailability = useRef<ManualAttempt | undefined>(undefined);
+  const pendingBusy = useRef<ManualAttempt | undefined>(undefined);
   const [availabilityReport, setAvailabilityReport] = useState<{
     scope: string;
     store: string;
@@ -648,6 +651,31 @@ function MarketplaceControlCentre() {
     );
   };
 
+  const setBusyMode = async (on: boolean) => {
+    // A retried press keeps its key, so the app is not sent the same change twice.
+    const attempt = manualAttempt(pendingBusy.current, [
+      scope,
+      selectedConnectionId,
+      on ? [busyExtra, busyFor] : "end",
+    ]);
+    pendingBusy.current = attempt;
+    const done = await postAction(
+      "/api/seramet/integrations/marketplace/store-busy",
+      on
+        ? {
+            idempotencyKey: attempt.keys[0],
+            connectionId: selectedConnectionId,
+            extraMinutes: Number(busyExtra),
+            durationMinutes: Number(busyFor),
+          }
+        : { idempotencyKey: attempt.keys[0], connectionId: selectedConnectionId, end: true },
+      on
+        ? `Busy mode is on: ${busyExtra} extra minutes for the next ${busyFor} minutes.`
+        : "Busy mode is off.",
+    );
+    if (done && pendingBusy.current === attempt) pendingBusy.current = undefined;
+  };
+
   const recoverOrders = () =>
     postAction(
       "/api/seramet/integrations/workers/recover-marketplace-orders",
@@ -675,13 +703,15 @@ function MarketplaceControlCentre() {
           success = "Store request already processed. Check confirmed store status.";
         if (status === "DEAD_LETTER") success = "Store update failed. Check exceptions.";
       }
-      if (currentScope.current !== scope) return;
+      if (currentScope.current !== scope) return true;
       setNotice(success);
       await loadDiagnostics();
       await syncFromBackend();
+      return true;
     } catch (error) {
       if (currentScope.current === scope)
         setNotice(error instanceof Error ? error.message : "Marketplace action failed");
+      return false;
     } finally {
       if (currentScope.current === scope) setWorking(false);
     }
@@ -1900,6 +1930,11 @@ function MarketplaceControlCentre() {
                         <div className="text-xs text-muted-foreground">
                           {provider?.displayName ?? "Delivery app"}
                         </div>
+                        <ProviderStoreStatusLine
+                          status={mapping?.metadata["providerStoreStatus"]}
+                          app={provider?.displayName ?? "the app"}
+                          timeZone={timeZone}
+                        />
                       </div>
                       <Status>{label}</Status>
                     </div>
@@ -1984,6 +2019,14 @@ function MarketplaceControlCentre() {
                           {timeZone})
                         </p>
                       )}
+                      <ProviderStoreStatusLine
+                        status={mapping?.metadata["providerStoreStatus"]}
+                        app={
+                          providers.find((row) => row.id === selectedConnection?.providerId)
+                            ?.displayName ?? "the app"
+                        }
+                        timeZone={timeZone}
+                      />
                       {mapping?.lastError && <p className="text-warning">{mapping.lastError}</p>}
                     </>
                   );
@@ -2091,6 +2134,18 @@ function MarketplaceControlCentre() {
                 <p className="text-sm text-muted-foreground">
                   Store availability updates are disabled or unsupported on this connection.
                 </p>
+              )}
+              {canUpdateStore && hasPermission(permissions.integrationsStoreManage) && (
+                <BusyModeControls
+                  mapping={selectedMappings.find((row) => row.resourceType === "STORE")}
+                  extra={busyExtra}
+                  onExtra={setBusyExtra}
+                  duration={busyFor}
+                  onDuration={setBusyFor}
+                  disabled={!selectedConnectionId || working}
+                  onSet={(on) => void setBusyMode(on)}
+                  timeZone={timeZone}
+                />
               )}
               {supports("RECOVER_ACTIVE_ORDERS") &&
                 hasPermission(permissions.integrationsOrdersManage) && (
@@ -2286,5 +2341,107 @@ function AppReceiptDetails({
       </dl>
       {receipt.mapUrl && <MapLink url={receipt.mapUrl} />}
     </div>
+  );
+}
+
+/**
+ * Busy mode: the app adds preparation time for a while and the store stays online. The app
+ * ends it by itself when the time is up.
+ */
+function BusyModeControls({
+  mapping,
+  extra,
+  onExtra,
+  duration,
+  onDuration,
+  disabled,
+  onSet,
+  timeZone,
+}: {
+  mapping: { metadata: Record<string, unknown> } | undefined;
+  extra: string;
+  onExtra: (value: string) => void;
+  duration: string;
+  onDuration: (value: string) => void;
+  disabled: boolean;
+  onSet: (on: boolean) => void;
+  timeZone: string;
+}) {
+  const busy = mapping?.metadata["busyMode"] as
+    { extraMinutes?: number; until?: string } | undefined;
+  const active = Boolean(busy?.until && Date.parse(busy.until) > Date.now());
+  const until = busy?.until
+    ? new Date(busy.until).toLocaleTimeString(undefined, {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+  const minutes = (values: number[]) =>
+    values.map((value) => ({ value: String(value), label: `${value} minutes` }));
+  return (
+    <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="text-sm font-semibold">Busy mode</div>
+      <p className="text-xs text-muted-foreground">
+        {active
+          ? `On: ${busy?.extraMinutes ?? "?"} extra minutes until ${until}.`
+          : "Adds preparation time on the app for a while. The store stays online."}
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="grid gap-1 text-xs">
+          Extra time
+          <Select value={extra} onChange={onExtra} options={minutes([10, 15, 20, 30, 45])} />
+        </label>
+        <label className="grid gap-1 text-xs">
+          For
+          <Select value={duration} onChange={onDuration} options={minutes([30, 60, 90, 120])} />
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Btn onClick={() => onSet(true)} disabled={disabled}>
+          {active ? "Change busy mode" : "Turn on busy mode"}
+        </Btn>
+        <Btn onClick={() => onSet(false)} disabled={disabled || !active}>
+          End busy mode
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The delivery app's own status for a store, read every few minutes, so staff see when the app
+ * has taken the store offline, whoever did it.
+ */
+function ProviderStoreStatusLine({
+  status,
+  app,
+  timeZone,
+}: {
+  status: unknown;
+  app: string;
+  timeZone: string;
+}) {
+  const read = status as
+    | {
+        online?: boolean;
+        reason?: string;
+        offlineUntil?: string;
+        checkedAt?: string;
+        lastCheckError?: string;
+      }
+    | undefined;
+  if (!read || typeof read.online !== "boolean") return null;
+  const at = (value: string) =>
+    new Date(value).toLocaleString(undefined, { timeZone, hour: "2-digit", minute: "2-digit" });
+  return (
+    <p className={`text-xs ${read.online ? "text-muted-foreground" : "text-warning"}`}>
+      {read.online
+        ? `Online on ${app}`
+        : `Offline on ${app}: ${read.reason ?? "no reason given"}${
+            read.offlineUntil ? `, back at ${at(read.offlineUntil)}` : ""
+          }`}
+      {read.checkedAt ? ` (checked ${at(read.checkedAt)})` : ""}
+    </p>
   );
 }
