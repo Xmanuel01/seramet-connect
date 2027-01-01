@@ -1,20 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-  CheckCircle2,
-  ChefHat,
-  ClipboardList,
-  Pencil,
-  Play,
-  Plus,
-  Printer,
-  RefreshCw,
-  ShieldCheck,
-  XCircle,
-} from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { TotalsStrip } from "@/components/app/page-parts";
-import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordList } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
@@ -26,6 +15,11 @@ import {
   type PrepWarehouse,
   usePrep,
 } from "@/prep/use-prep";
+
+const views = [
+  { key: "TODO", label: "To do" },
+  { key: "DONE", label: "Done" },
+] as const;
 
 export const Route = createFileRoute("/prep")({
   head: () => ({
@@ -51,7 +45,11 @@ function PrepWorkspace() {
   const authoritative = persistenceMode === "authoritative";
   const prep = usePrep(authoritative && !isAllBranches);
   const [notice, setNotice] = useState("");
+  /** Why the last press didn't work; shown inside the dialog it was pressed in. */
+  const [failure, setFailure] = useState("");
   const [creating, setCreating] = useState(false);
+  const [view, setView] = useState<(typeof views)[number]["key"]>("TODO");
+  const [openId, setOpenId] = useState("");
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
   const [detail, setDetail] = useState<PrepTask | null>(null);
@@ -64,19 +62,16 @@ function PrepWorkspace() {
     () => (prep.data?.branchId === branchId ? prep.data.tasks : []),
     [branchId, prep.data],
   );
-  const actionable = tasks.filter((task) => task.status !== "DISMISSED");
-  const completed = actionable.filter((task) => task.status === "COMPLETED").length;
-  const inProgress = actionable.filter((task) => task.status === "STARTED").length;
-  const methodMissing = actionable.filter((task) => !task.cookbookPublished).length;
-
-  const sections = useMemo(() => {
-    const grouped = new Map<string, PrepTask[]>();
-    for (const task of tasks) {
-      const label = task.stationName ?? "No station";
-      grouped.set(label, [...(grouped.get(label) ?? []), task]);
-    }
-    return [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right));
-  }, [tasks]);
+  const count = (...statuses: PrepTask["status"][]) =>
+    tasks.filter((task) => statuses.includes(task.status)).length;
+  const closed = (task: PrepTask) => ["COMPLETED", "DISMISSED"].includes(task.status);
+  const shown = tasks
+    .filter((task) => closed(task) === (view === "DONE"))
+    .sort(
+      (a, b) =>
+        (a.dueAt ?? "9999").localeCompare(b.dueAt ?? "9999") ||
+        a.recipeName.localeCompare(b.recipeName),
+    );
 
   const canPlan =
     prep.status === "ready" &&
@@ -104,147 +99,256 @@ function PrepWorkspace() {
     actionLock.current = true;
     setBusy(true);
     setNotice("");
+    setFailure("");
     try {
       const outcome = await operation();
       setNotice(typeof outcome === "string" && outcome ? outcome : success);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
+      setFailure(error instanceof Error ? error.message : "That didn't work. Try again.");
     } finally {
       actionLock.current = false;
       setBusy(false);
     }
   };
 
+  const start = (task: PrepTask) =>
+    void run(
+      () =>
+        prep.command("/api/seramet/prep/" + encodeURIComponent(task.id) + "/start", {
+          expectedRevision: task.revision,
+        }),
+      task.recipeName + " started.",
+    );
+  const due = (task: PrepTask) => (task.dueAt ? formatDue(task.dueAt) : "");
+  const problem = (task: PrepTask) =>
+    closed(task) || task.status === "STARTED"
+      ? ""
+      : !task.cookbookPublished
+        ? "No method"
+        : !task.recipeVersionCurrent
+          ? "Recipe changed"
+          : "";
+  const status = (task: PrepTask) => {
+    const label = problem(task) || taskWords[task.status];
+    return (
+      <Status
+        className={
+          problem(task)
+            ? "bg-warning-soft text-warning"
+            : label === "Done"
+              ? "bg-success-soft text-success"
+              : label === "Being made"
+                ? "bg-info-soft text-info"
+                : undefined
+        }
+      >
+        {label}
+      </Status>
+    );
+  };
+
   return (
-    <AppShell
-      title="Prep list"
-      subtitle={branchLabel}
-      actions={
-        <>
-          <Btn disabled={!tasks.length} onClick={() => printPrepSheet(prep.data, branchLabel)}>
-            <Printer className="h-4 w-4" /> Print
-          </Btn>
-          <Btn
-            disabled={!authoritative || busy || isAllBranches}
-            onClick={() => void prep.refresh()}
-          >
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </Btn>
-          <Btn
-            variant="primary"
-            disabled={!canPlan || busy || prep.status === "loading"}
-            onClick={() => setCreating(true)}
-          >
-            <Plus className="h-4 w-4" /> New prep
-          </Btn>
-          <Btn
-            disabled={!canPlan || busy}
-            onClick={() =>
-              void run(
-                () => prep.regenerate(),
-                "A new list is being made. Press Refresh in a minute to see it.",
-              )
-            }
-          >
-            <RefreshCw className="h-4 w-4" /> Suggest again
-          </Btn>
-        </>
-      }
-    >
-      <TotalsStrip
-        items={[
-          { label: "Prep done", value: `${completed} of ${actionable.length}` },
-          { label: "Being made", value: inProgress },
-          { label: "No method yet", value: methodMissing, warn: methodMissing > 0 },
-        ]}
-      />
-
-      {(notice || prep.error || !authoritative || isAllBranches) && (
-        <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
-          {notice ||
-            prep.error ||
-            (!authoritative
-              ? "Can't reach Seramet right now. Check your connection, then refresh."
-              : "Choose one branch at the top of the page first.")}
-        </div>
-      )}
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-2">
-        {sections.map(([station, stationTasks]) => (
-          <Panel key={station}>
-            <PanelHead
-              title={station}
-              sub={
-                stationTasks.length +
-                " task" +
-                (stationTasks.length === 1 ? "" : "s") +
-                " · " +
-                stationTasks.filter((task) => task.status === "COMPLETED").length +
-                " completed"
-              }
-              right={<ChefHat className="h-4 w-4 text-primary" />}
-            />
-            <div className="divide-y divide-border">
-              {stationTasks.map((task) => (
-                <PrepTaskCard
-                  key={task.id}
-                  task={task}
-                  busy={busy}
-                  canPlan={canPlan}
-                  canStart={canStart}
-                  canComplete={canComplete}
-                  canDismiss={canDismiss}
-                  onView={() => setDetail(task)}
-                  onAdjust={() => setAdjusting(task)}
-                  onApprove={() => setApproving(task)}
-                  onStart={() =>
-                    void run(
-                      () =>
-                        prep.command(
-                          "/api/seramet/prep/" + encodeURIComponent(task.id) + "/start",
-                          {
-                            expectedRevision: task.revision,
-                          },
-                        ),
-                      task.recipeName + " prep started.",
-                    )
-                  }
-                  onComplete={() => setCompleting(task)}
-                  onDismiss={() => setDismissing(task)}
-                />
-              ))}
-            </div>
-          </Panel>
-        ))}
-      </div>
-
-      {!sections.length && prep.status === "ready" && (
-        <Panel className="mt-4">
-          <div className="p-12 text-center">
-            <ClipboardList className="mx-auto h-10 w-10 text-muted-foreground" />
-            <div className="mt-3 text-sm font-semibold">Nothing to prepare today</div>
-            <div className="mt-1 text-[12px] text-muted-foreground">
-              Add prep yourself, or set up recipes so Seramet can suggest it.{" "}
-              <Link to="/recipes" className="text-primary underline">
-                Set up recipes
-              </Link>
-              .
-            </div>
+    <AppShell title="Prep">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "To do", value: count("RECOMMENDED", "ADJUSTED", "APPROVED") },
+            { label: "Being made", value: count("STARTED") },
+            { label: "Done", value: count("COMPLETED") },
+          ]}
+          loading={prep.data ? false : prep.status === "error" ? "failed" : true}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ViewChips
+            label="Which prep"
+            views={views}
+            value={view}
+            onChange={(next) => {
+              setView(next);
+              setOpenId("");
+            }}
+          />
+          <div className="grid grid-cols-2 gap-2 max-sm:w-full sm:flex">
+            <Btn
+              className="sm:order-2"
+              variant="primary"
+              disabled={!canPlan || busy}
+              onClick={() => {
+                setFailure("");
+                setCreating(true);
+              }}
+            >
+              New prep
+            </Btn>
+            <Btn disabled={!tasks.length} onClick={() => printPrepSheet(prep.data, branchLabel)}>
+              Print
+            </Btn>
           </div>
-        </Panel>
-      )}
+        </div>
+        {(notice || failure || prep.error || !authoritative || isAllBranches) && (
+          <p role="status" className="text-[13px] font-medium">
+            {notice ||
+              failure ||
+              prep.error ||
+              (isAllBranches ? "Choose one branch first." : "No connection. Check the internet.")}
+          </p>
+        )}
+        <RecordList
+          label="Prep"
+          one="item"
+          rows={shown}
+          name={(task) => task.recipeName}
+          openId={openId}
+          onOpen={(id) => {
+            setNotice("");
+            setFailure("");
+            setOpenId(id);
+          }}
+          columns={[
+            { label: "Make", cell: (task) => quantity(amountOf(task), task) },
+            { label: "By", cell: due },
+            { label: "Station", cell: (task) => task.stationName ?? "" },
+            { label: "Status", cell: status },
+          ]}
+          phone={(task) => ({
+            title: task.recipeName,
+            sub: [
+              `${task.status === "COMPLETED" ? "Made" : "Make"} ${quantity(amountOf(task), task)}`,
+              due(task) && `by ${due(task)}`,
+              task.stationName,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            amount: "",
+            status: status(task),
+          })}
+          heading={(task) => ({ title: task.recipeName, description: task.stationName ?? "" })}
+          emptyText={view === "DONE" ? "Nothing done yet today." : "Nothing to prepare."}
+          loading={prep.data || isAllBranches ? false : prep.status === "error" ? "failed" : true}
+          notice={notice || failure}
+          sheetHidden={Boolean(detail || adjusting || approving || completing || dismissing)}
+          details={(task) => (
+            <RecordFacts
+              facts={[
+                [task.status === "COMPLETED" ? "Made" : "Make", quantity(amountOf(task), task)],
+                ["Ready now", quantity(task.preparedAvailableMicro, task)],
+                [
+                  "Likely needed",
+                  task.quality === "INSUFFICIENT_DATA"
+                    ? "Too few sales to say"
+                    : quantity(task.forecastRequiredMicro, task),
+                ],
+                ["By", due(task)],
+                ["From", task.warehouseName ?? undefined],
+                ["Why", task.dismissalReason ?? task.adjustmentReason ?? undefined],
+              ]}
+            />
+          )}
+          actions={(task) => {
+            const open = ["RECOMMENDED", "ADJUSTED"].includes(task.status);
+            const ready = !problem(task) && task.effectiveTargetMicro > 0;
+            return (
+              <div className="grid gap-2">
+                {problem(task) && (
+                  <p className="text-[13px] font-medium text-warning">
+                    {task.cookbookPublished
+                      ? "The recipe has changed. Suggest again for a new amount."
+                      : "Write how to make it first."}
+                  </p>
+                )}
+                {!task.cookbookPublished && !closed(task) && (
+                  <Link
+                    to="/cookbook"
+                    search={{ recipe: task.recipeId }}
+                    className="grid min-h-11 place-items-center rounded-md border border-border bg-card text-[13px] font-semibold md:min-h-9"
+                  >
+                    Open the cookbook
+                  </Link>
+                )}
+                {open && canPlan && ready && (
+                  <Btn
+                    variant="primary"
+                    disabled={busy}
+                    onClick={() => {
+                      setFailure("");
+                      setApproving(task);
+                    }}
+                  >
+                    {canStart ? "Start" : "Approve"}
+                  </Btn>
+                )}
+                {open && !canPlan && ready && (
+                  <p className="text-[13px] text-muted-foreground">Waiting for approval.</p>
+                )}
+                {task.status === "APPROVED" && canStart && ready && (
+                  <Btn variant="primary" disabled={busy} onClick={() => start(task)}>
+                    Start
+                  </Btn>
+                )}
+                {task.status === "STARTED" && canComplete && (
+                  <Btn
+                    variant="primary"
+                    disabled={busy}
+                    onClick={() => {
+                      setFailure("");
+                      setCompleting(task);
+                    }}
+                  >
+                    Finish
+                  </Btn>
+                )}
+                <Btn onClick={() => setDetail(task)}>How to make it</Btn>
+                {open && canPlan && (
+                  <Btn
+                    disabled={busy}
+                    onClick={() => {
+                      setFailure("");
+                      setAdjusting(task);
+                    }}
+                  >
+                    Change amount
+                  </Btn>
+                )}
+                {(open || task.status === "APPROVED") && canDismiss && (
+                  <Btn
+                    variant="danger"
+                    disabled={busy}
+                    onClick={() => {
+                      setFailure("");
+                      setDismissing(task);
+                    }}
+                  >
+                    Remove
+                  </Btn>
+                )}
+              </div>
+            );
+          }}
+        />
+        {view === "TODO" && !isAllBranches && (
+          <Btn
+            variant="ghost"
+            className="justify-self-center"
+            disabled={!canPlan || busy}
+            onClick={() => void run(() => prep.regenerate(), "Prep list updated.")}
+          >
+            Suggest again
+          </Btn>
+        )}
+      </div>
 
       {creating && (
         <ManualPrepDialog
           recipes={prep.data?.branchId === branchId ? (prep.data.recipes ?? []) : []}
           stations={prep.data?.stations ?? []}
           busy={busy}
+          error={failure}
           onClose={() => setCreating(false)}
           onSubmit={(body) =>
             void run(async () => {
               await prep.command("/api/seramet/prep/create", { branchId, ...body });
               setCreating(false);
-            }, "Prep added. Its recipe needs a written method before it can be approved.")
+            }, "Prep added.")
           }
         />
       )}
@@ -257,6 +361,7 @@ function PrepWorkspace() {
           task={adjusting}
           stations={prep.data?.stations ?? []}
           busy={busy}
+          error={failure}
           onClose={() => setAdjusting(null)}
           onSubmit={(body) =>
             void run(async () => {
@@ -275,19 +380,22 @@ function PrepWorkspace() {
           key={approving.id}
           task={approving}
           warehouses={prep.data?.warehouses ?? []}
+          starts={canStart}
           busy={busy}
+          error={failure}
           onClose={() => setApproving(null)}
           onSubmit={(warehouseId) =>
             void run(async () => {
-              await prep.command(
-                "/api/seramet/prep/" + encodeURIComponent(approving.id) + "/approve",
-                {
-                  expectedRevision: approving.revision,
-                  warehouseId,
-                },
-              );
+              const path = "/api/seramet/prep/" + encodeURIComponent(approving.id);
+              const approved = await prep.command<{ task: PrepTask }>(path + "/approve", {
+                expectedRevision: approving.revision,
+                warehouseId,
+              });
               setApproving(null);
-            }, approving.recipeName + " approved.")
+              if (!canStart) return approving.recipeName + " approved.";
+              await prep.command(path + "/start", { expectedRevision: approved.task.revision });
+              return approving.recipeName + " started.";
+            }, "")
           }
         />
       ) : null}
@@ -297,6 +405,7 @@ function PrepWorkspace() {
           key={completing.id}
           task={completing}
           busy={busy}
+          error={failure}
           onClose={() => setCompleting(null)}
           onSubmit={(actualOutputQuantityMicro) =>
             void run(async () => {
@@ -318,6 +427,7 @@ function PrepWorkspace() {
           key={dismissing.id}
           task={dismissing}
           busy={busy}
+          error={failure}
           onClose={() => setDismissing(null)}
           onSubmit={(reason) =>
             void run(async () => {
@@ -337,101 +447,31 @@ function PrepWorkspace() {
   );
 }
 
-function PrepTaskCard({
-  task,
-  busy,
-  canPlan,
-  canStart,
-  canComplete,
-  canDismiss,
-  onView,
-  onAdjust,
-  onApprove,
-  onStart,
-  onComplete,
-  onDismiss,
-}: {
-  task: PrepTask;
-  busy: boolean;
-  canPlan: boolean;
-  canStart: boolean;
-  canComplete: boolean;
-  canDismiss: boolean;
-  onView: () => void;
-  onAdjust: () => void;
-  onApprove: () => void;
-  onStart: () => void;
-  onComplete: () => void;
-  onDismiss: () => void;
-}) {
-  const executable =
-    task.cookbookPublished && task.recipeVersionCurrent && task.effectiveTargetMicro > 0;
-  return (
-    <article className={task.status === "DISMISSED" ? "px-4 py-4 opacity-60" : "px-4 py-4"}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[14px] font-semibold">{task.recipeName}</div>
-          <div className="mt-1 text-[11px] text-muted-foreground">
-            {task.outputItemName}
-            {task.dueAt ? " · due " + formatDateTime(task.dueAt) : ""}
-          </div>
-        </div>
-        <Status>{task.status}</Status>
-      </div>
+const taskWords: Record<PrepTask["status"], string> = {
+  RECOMMENDED: "To do",
+  ADJUSTED: "To do",
+  APPROVED: "To do",
+  STARTED: "Being made",
+  COMPLETED: "Done",
+  DISMISSED: "Removed",
+};
 
-      <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
-        <Mini label="Suggested" value={quantity(task.recommendedBatchMicro, task)} />
-        <Mini label="To make" value={quantity(task.effectiveTargetMicro, task)} />
-        <Mini label="Ready now" value={quantity(task.preparedAvailableMicro, task)} />
-        <Mini label="Likely needed" value={quantity(task.forecastRequiredMicro, task)} />
-      </div>
+/** What was made once it is done; what to make until then. */
+const amountOf = (task: PrepTask) =>
+  task.status === "COMPLETED"
+    ? (task.actualOutputQuantityMicro ?? task.effectiveTargetMicro)
+    : task.effectiveTargetMicro;
 
-      <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-        {/* Only what needs attention; a task with no labels is ready to go. */}
-        {!task.cookbookPublished && <Badge good={false}>No method yet</Badge>}
-        {!task.recipeVersionCurrent && <Badge good={false}>Recipe has changed</Badge>}
-        {task.quality === "INSUFFICIENT_DATA" && (
-          <Badge good={false}>Too few sales to suggest well</Badge>
-        )}
-      </div>
-
-      <div className="mt-3 flex flex-wrap gap-3">
-        <Action onClick={onView}>View recipe</Action>
-        {["RECOMMENDED", "ADJUSTED"].includes(task.status) && canPlan ? (
-          <Action onClick={onAdjust} disabled={busy}>
-            <Pencil className="h-3 w-3" /> Adjust
-          </Action>
-        ) : null}
-        {["RECOMMENDED", "ADJUSTED"].includes(task.status) && canPlan ? (
-          <Action onClick={onApprove} disabled={busy || !executable}>
-            <ShieldCheck className="h-3 w-3" /> Approve
-          </Action>
-        ) : null}
-        {task.status === "APPROVED" && canStart ? (
-          <Action onClick={onStart} disabled={busy || !executable}>
-            <Play className="h-3 w-3" /> Start prep
-          </Action>
-        ) : null}
-        {task.status === "STARTED" && canComplete ? (
-          <Action onClick={onComplete} disabled={busy}>
-            <CheckCircle2 className="h-3 w-3" /> Complete
-          </Action>
-        ) : null}
-        {["RECOMMENDED", "ADJUSTED", "APPROVED"].includes(task.status) && canDismiss ? (
-          <Action danger onClick={onDismiss} disabled={busy}>
-            <XCircle className="h-3 w-3" /> Dismiss
-          </Action>
-        ) : null}
-      </div>
-
-      {!task.cookbookPublished && ["RECOMMENDED", "ADJUSTED", "APPROVED"].includes(task.status) ? (
-        <div className="mt-3 rounded-md bg-warning/10 px-3 py-2 text-[11px] text-warning">
-          Write and publish the method for this recipe in the Cookbook. Then this can be approved
-          and started.
-        </div>
-      ) : null}
-    </article>
-  );
+/** "11:00", or with the day when it isn't today. */
+function formatDue(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString([], {
+    ...(date.toDateString() === new Date().toDateString() ? {} : { weekday: "short" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
 }
 
 function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) {
@@ -439,14 +479,10 @@ function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) 
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{task.recipeName} · Recipe</DialogTitle>
+          <DialogTitle>
+            {task.recipeName} · {quantity(task.effectiveTargetMicro, task)}
+          </DialogTitle>
         </DialogHeader>
-        <div className="grid gap-4 md:grid-cols-3">
-          <Info label="Target" value={quantity(task.effectiveTargetMicro, task)} />
-          <Info label="Recipe version" value={"v" + task.recipeVersion} />
-          <Info label="Cookbook" value={task.cookbook ? "r" + task.cookbook.revision : "Missing"} />
-        </div>
-
         <Section title="Ingredients">
           <div className="overflow-hidden rounded-lg border border-border">
             {task.ingredients.map((ingredient) => (
@@ -457,12 +493,13 @@ function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) 
                 <div>
                   <div className="font-semibold">{ingredient.name}</div>
                   <div className="text-[11px] text-muted-foreground">
-                    {ingredient.optional ? "Optional" : "Required"}
-                    {ingredient.wasteFactorBps > 0
-                      ? " · includes " +
-                        (ingredient.wasteFactorBps / 100).toFixed(1) +
-                        "% for waste"
-                      : ""}
+                    {[
+                      ingredient.optional && "Optional",
+                      ingredient.wasteFactorBps > 0 &&
+                        `includes ${(ingredient.wasteFactorBps / 100).toFixed(1)}% for waste`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </div>
                 </div>
                 <div className="num text-right font-semibold">
@@ -491,9 +528,7 @@ function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) 
                   </span>
                   <div>
                     {step.title ? <div className="font-semibold">{step.title}</div> : null}
-                    <div className="text-[13px] leading-6">
-                      {step.instruction ?? "No instruction text"}
-                    </div>
+                    <div className="text-[13px] leading-6">{step.instruction ?? ""}</div>
                     <div className="mt-1 text-[11px] text-muted-foreground">
                       {[
                         step.durationMinutes ? step.durationMinutes + " min" : "",
@@ -521,19 +556,6 @@ function PrepDetail({ task, onClose }: { task: PrepTask; onClose: () => void }) 
             </div>
           </Section>
         ) : null}
-
-        <div className="grid gap-3 md:grid-cols-3">
-          <Info
-            label="Prep / cook time"
-            value={
-              task.cookbook
-                ? task.cookbook.prepMinutes + " / " + task.cookbook.cookMinutes + " min"
-                : "—"
-            }
-          />
-          <Info label="Station" value={task.stationName ?? "Unassigned"} />
-          <Info label="Warehouse" value={task.warehouseName ?? "Not approved yet"} />
-        </div>
       </DialogContent>
     </Dialog>
   );
@@ -543,12 +565,14 @@ function AdjustDialog({
   task,
   stations,
   busy,
+  error,
   onClose,
   onSubmit,
 }: {
   task: PrepTask;
   stations: PrepStation[];
   busy: boolean;
+  error: string;
   onClose: () => void;
   onSubmit: (body: Record<string, unknown>) => void;
 }) {
@@ -574,10 +598,10 @@ function AdjustDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Adjust prep · {task.recipeName}</DialogTitle>
+          <DialogTitle>Change amount · {task.recipeName}</DialogTitle>
         </DialogHeader>
         <form className="space-y-4" onSubmit={submit}>
-          <Field label={"Target output (" + (task.yieldUnitSymbol ?? "units") + ")"}>
+          <Field label={"How much" + unitOf(task.yieldUnitSymbol)}>
             <input
               className={inputClass}
               type="number"
@@ -593,7 +617,7 @@ function AdjustDialog({
               value={stationId}
               onChange={(event) => setStationId(event.target.value)}
             >
-              <option value="">Unassigned</option>
+              <option value="">No station</option>
               {stations.map((station) => (
                 <option key={station.id} value={station.id}>
                   {station.name}
@@ -601,7 +625,7 @@ function AdjustDialog({
               ))}
             </select>
           </Field>
-          <Field label="Due time">
+          <Field label="Ready by">
             <input
               className={inputClass}
               type="datetime-local"
@@ -609,19 +633,21 @@ function AdjustDialog({
               onChange={(event) => setDueAt(event.target.value)}
             />
           </Field>
-          <Field label="Reason for adjustment">
+          <Field label="Why?">
             <textarea
               className={textareaClass}
               rows={3}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
-              placeholder="Expected covers, event demand, stock position…"
+              placeholder="Big booking tonight"
             />
           </Field>
-          <div className="rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
-            Ingredient amounts adjust to the quantity you choose.
-          </div>
-          <DialogActions busy={busy} onClose={onClose} submitLabel="Save adjustment" />
+          {error && (
+            <p role="alert" className="text-[13px] font-medium text-danger">
+              {error}
+            </p>
+          )}
+          <DialogActions busy={busy} onClose={onClose} submitLabel="Save" />
         </form>
       </DialogContent>
     </Dialog>
@@ -631,13 +657,18 @@ function AdjustDialog({
 function ApproveDialog({
   task,
   warehouses,
+  starts,
   busy,
+  error,
   onClose,
   onSubmit,
 }: {
   task: PrepTask;
   warehouses: PrepWarehouse[];
+  /** This person may also start it, so one press does both. */
+  starts: boolean;
   busy: boolean;
+  error: string;
   onClose: () => void;
   onSubmit: (warehouseId: string) => void;
 }) {
@@ -650,11 +681,15 @@ function ApproveDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Approve prep · {task.recipeName}</DialogTitle>
+          <DialogTitle>
+            {starts ? "Start" : "Approve"} {task.recipeName}
+          </DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
-          <Info label="Amount to make" value={quantity(task.effectiveTargetMicro, task)} />
-          <Field label="Store to take ingredients from">
+          <p className="text-[14px] font-semibold">
+            Make {quantity(task.effectiveTargetMicro, task)}
+          </p>
+          <Field label="Take ingredients from">
             <select
               className={inputClass}
               value={warehouseId}
@@ -667,9 +702,14 @@ function ApproveDialog({
               ))}
             </select>
           </Field>
-          <div className="rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
-            Stock changes only when the prep is finished. Check you have the ingredients first.
-          </div>
+          {!warehouses.length && (
+            <p className="text-[13px] text-warning">Add a store for this branch first.</p>
+          )}
+          {error && (
+            <p role="alert" className="text-[13px] font-medium text-danger">
+              {error}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={onClose}>
               Cancel
@@ -679,7 +719,7 @@ function ApproveDialog({
               disabled={busy || !warehouseId}
               onClick={() => onSubmit(warehouseId)}
             >
-              Approve
+              {starts ? "Start" : "Approve"}
             </Btn>
           </div>
         </div>
@@ -691,11 +731,13 @@ function ApproveDialog({
 function CompleteDialog({
   task,
   busy,
+  error,
   onClose,
   onSubmit,
 }: {
   task: PrepTask;
   busy: boolean;
+  error: string;
   onClose: () => void;
   onSubmit: (actualOutputQuantityMicro: number) => void;
 }) {
@@ -704,10 +746,10 @@ function CompleteDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Complete prep · {task.recipeName}</DialogTitle>
+          <DialogTitle>Finish {task.recipeName}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
-          <Field label={"Actual output (" + (task.yieldUnitSymbol ?? "units") + ")"}>
+          <Field label={"How much was made?" + unitOf(task.yieldUnitSymbol)}>
             <input
               className={inputClass}
               type="number"
@@ -717,10 +759,14 @@ function CompleteDialog({
               onChange={(event) => setActual(event.target.value)}
             />
           </Field>
-          <div className="rounded-md bg-warning/10 p-3 text-[12px] text-warning">
-            The planned ingredients come out of stock and what you made goes in. Tell your
-            supervisor if you used much more or less.
-          </div>
+          <p className="text-[13px] text-muted-foreground">
+            The ingredients for {quantity(task.effectiveTargetMicro, task)} come out of stock.
+          </p>
+          {error && (
+            <p role="alert" className="text-[13px] font-medium text-danger">
+              {error}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={onClose}>
               Cancel
@@ -742,11 +788,13 @@ function CompleteDialog({
 function DismissDialog({
   task,
   busy,
+  error,
   onClose,
   onSubmit,
 }: {
   task: PrepTask;
   busy: boolean;
+  error: string;
   onClose: () => void;
   onSubmit: (reason: string) => void;
 }) {
@@ -755,16 +803,16 @@ function DismissDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Dismiss prep · {task.recipeName}</DialogTitle>
+          <DialogTitle>Remove {task.recipeName}?</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
-          <Field label="Reason">
+          <Field label="Why?">
             <textarea
               className={textareaClass}
               rows={4}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
-              placeholder="Already prepared, demand changed, item unavailable…"
+              placeholder="Already made"
             />
           </Field>
           {task.productionBatchId ? (
@@ -772,6 +820,11 @@ function DismissDialog({
               Its production run will be cancelled too.
             </div>
           ) : null}
+          {error && (
+            <p role="alert" className="text-[13px] font-medium text-danger">
+              {error}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={onClose}>
               Cancel
@@ -780,7 +833,7 @@ function DismissDialog({
               disabled={busy || reason.trim().length < 3}
               onClick={() => onSubmit(reason.trim())}
             >
-              Dismiss task
+              Remove
             </Btn>
           </div>
         </div>
@@ -830,69 +883,11 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border border-border px-3 py-2">
-      <div className="text-[10px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
-        {label}
-      </div>
-      <div className="mt-1 text-[13px] font-semibold">{value}</div>
-    </div>
-  );
-}
-
-function Mini({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md bg-secondary/45 px-3 py-2">
-      <div className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground">{label}</div>
-      <div className="num mt-1 text-[12px] font-semibold">{value}</div>
-    </div>
-  );
-}
-
-function Badge({ children, good = false }: { children: ReactNode; good?: boolean }) {
-  return (
-    <span
-      className={
-        good
-          ? "rounded-full bg-success/10 px-2 py-1 text-success"
-          : "rounded-full bg-warning/10 px-2 py-1 text-warning"
-      }
-    >
-      {children}
-    </span>
-  );
-}
-
-function Action({
-  children,
-  onClick,
-  disabled = false,
-  danger = false,
-}: {
-  children: ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={
-        "inline-flex items-center gap-1 text-[11px] font-semibold disabled:opacity-40 " +
-        (danger ? "text-danger" : "text-primary")
-      }
-    >
-      {children}
-    </button>
-  );
-}
-
 function quantity(value: number, task: PrepTask) {
   return formatMicro(value) + " " + (task.yieldUnitSymbol ?? "");
 }
+
+const unitOf = (symbol: string | null | undefined) => (symbol ? ` (${symbol})` : "");
 
 function formatMicro(value: number) {
   return (Number(value) / 1_000_000).toLocaleString(undefined, {
@@ -937,7 +932,7 @@ function printPrepSheet(data: PrepLibrary | null, branchLabel: string) {
         " <small>v" +
         task.recipeVersion +
         " · " +
-        escapeHtml(task.status) +
+        escapeHtml(taskWords[task.status]) +
         "</small></h2>" +
         "<p><strong>Target:</strong> " +
         escapeHtml(quantity(task.effectiveTargetMicro, task)) +
@@ -1006,12 +1001,14 @@ function ManualPrepDialog({
   recipes,
   stations,
   busy,
+  error,
   onClose,
   onSubmit,
 }: {
   recipes: NonNullable<PrepLibrary["recipes"]>;
   stations: PrepStation[];
   busy: boolean;
+  error: string;
   onClose: () => void;
   onSubmit: (body: {
     recipeId: string;
@@ -1045,13 +1042,13 @@ function ManualPrepDialog({
     >
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>New prep task</DialogTitle>
+          <DialogTitle>New prep</DialogTitle>
         </DialogHeader>
         {!recipes.length ? (
           <div className="space-y-3 text-sm">
-            <p>No active production recipes are configured for this branch.</p>
+            <p>Add a recipe for something you prepare first.</p>
             <Link to="/recipes" className="text-primary underline">
-              Configure a production recipe
+              Set up recipes
             </Link>
           </div>
         ) : (
@@ -1069,7 +1066,7 @@ function ManualPrepDialog({
                 });
             }}
           >
-            <Field label="Production recipe">
+            <Field label="What">
               <select
                 className={fieldClass}
                 value={recipeId}
@@ -1082,7 +1079,7 @@ function ManualPrepDialog({
                 ))}
               </select>
             </Field>
-            <Field label={"Target output (" + (recipe?.yield_unit_symbol ?? "recipe unit") + ")"}>
+            <Field label={"How much" + unitOf(recipe?.yield_unit_symbol)}>
               <input
                 className={fieldClass}
                 type="number"
@@ -1093,13 +1090,13 @@ function ManualPrepDialog({
                 required
               />
             </Field>
-            <Field label="Station (optional)">
+            <Field label="Station">
               <select
                 className={fieldClass}
                 value={stationId}
                 onChange={(event) => setStationId(event.target.value)}
               >
-                <option value="">Unassigned</option>
+                <option value="">No station</option>
                 {stations.map((row) => (
                   <option key={row.id} value={row.id}>
                     {row.name}
@@ -1107,7 +1104,7 @@ function ManualPrepDialog({
                 ))}
               </select>
             </Field>
-            <Field label="Due at (optional, device time)">
+            <Field label="Ready by">
               <input
                 className={fieldClass}
                 type="datetime-local"
@@ -1115,7 +1112,7 @@ function ManualPrepDialog({
                 onChange={(event) => setDue(event.target.value)}
               />
             </Field>
-            <Field label="Reason">
+            <Field label="Why?">
               <input
                 className={fieldClass}
                 value={reason}
@@ -1124,16 +1121,20 @@ function ManualPrepDialog({
                 required
               />
             </Field>
-            <p className="text-xs text-muted-foreground">
-              One prep task per recipe per business day. For additional batches, use Production.
-              Stock changes only on production completion.
+            <p className="text-[12px] text-muted-foreground">
+              Once a day for each recipe. For more, use Production.
             </p>
+            {error && (
+              <p role="alert" className="text-[13px] font-medium text-danger">
+                {error}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <Btn type="button" disabled={busy} onClick={onClose}>
                 Cancel
               </Btn>
               <Btn type="submit" variant="primary" disabled={!valid || busy}>
-                Create prep
+                Add
               </Btn>
             </div>
           </form>

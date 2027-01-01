@@ -1,15 +1,18 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, FileSpreadsheet, Pencil, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Download, FileSpreadsheet, Plus, Trash2, Upload } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, InfoTip, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable } from "@/components/app/Tabs";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
+import { Btn, InfoTip, Metric, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   createRecipeImportTemplate,
   parseRecipeImportFile,
   type RecipeImportPreview,
 } from "@/inventory/recipe-import";
+import { quantityInput } from "@/cookbook/scaling";
+import { costEachMinor, losesMoney, marginPercent, needsCheck } from "@/inventory/recipe-margin";
 import { QUANTITY_SCALE } from "@/inventory/quantity";
 import {
   type RecipeBranchLibrary,
@@ -24,6 +27,14 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { formatMinor, majorFromMinor, parseMajorAmount } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
+
+const views = [
+  { key: "ALL", label: "All" },
+  { key: "LOSS", label: "Losing money" },
+  { key: "OUT", label: "Out of stock" },
+  { key: "CHECK", label: "Needs a check" },
+] as const;
+type View = (typeof views)[number]["key"];
 
 export const Route = createFileRoute("/recipes")({
   head: () => ({
@@ -56,13 +67,13 @@ function Recipes() {
 }
 
 function RecipesWorkspace() {
-  const { branchId, branchLabel, branchRecords, currency, hasPermission, isAllBranches } =
-    useAppContext();
+  const { branchId, branchRecords, currency, hasPermission, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useRecipeControlCentre(authoritative);
   const [selectedRecipeId, setSelectedRecipeId] = useState("");
   const [search, setSearch] = useState("");
+  const [view, setView] = useState<View>("ALL");
   const [editor, setEditor] = useState<{ key: string; recipe: RecipeLibraryRow | null } | null>(
     null,
   );
@@ -102,19 +113,20 @@ function RecipesWorkspace() {
         .includes(needle),
     );
   });
-  const selected =
-    rows.find((recipe) => recipe.id === selectedRecipeId) ?? filtered[0] ?? rows[0] ?? null;
-  const priced = rows.filter(
-    (recipe) =>
-      recipe.current_version_id && !recipe.costing_error && Number(recipe.selling_price_minor) > 0,
-  );
-  const averageFoodCost = priced.length
-    ? priced.reduce((sum, recipe) => sum + foodCostPercent(recipe), 0) / priced.length
+  const margins = rows.map(marginPercent).filter((margin) => margin !== null);
+  const averageFoodCost = margins.length
+    ? 100 - margins.reduce((sum, margin) => sum + margin, 0) / margins.length
     : null;
-  const negativeMargin = priced.filter((recipe) => marginPercent(recipe) < 0).length;
-  const unavailable = rows.filter(
-    (recipe) => recipe.current_version_id && recipe.available_output_quantity_minor <= 0,
-  ).length;
+  const inView = (recipe: RecipeLibraryRow, which: View) =>
+    which === "ALL" ||
+    (which === "CHECK" && needsCheck(recipe)) ||
+    (which === "LOSS" && losesMoney(recipe)) ||
+    (which === "OUT" &&
+      Boolean(recipe.current_version_id) &&
+      recipe.available_output_quantity_minor <= 0);
+  const shown = filtered
+    .filter((recipe) => inView(recipe, view))
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   const canManage =
     control.status === "ready" &&
     authoritative &&
@@ -137,224 +149,219 @@ function RecipesWorkspace() {
     }
   };
 
+  const money = (minor: number) => formatMinor(minor, currency);
+  /** For one portion, or for one kilo or litre of something prepared. */
+  const cost = (recipe: RecipeLibraryRow) => {
+    const each = costEachMinor(recipe);
+    return each === null
+      ? ""
+      : `${money(each)}${recipe.production_item_id && recipe.yield_unit_symbol ? ` / ${recipe.yield_unit_symbol}` : ""}`;
+  };
+  const price = (recipe: RecipeLibraryRow) =>
+    Number(recipe.selling_price_minor) > 0 ? money(Number(recipe.selling_price_minor)) : "";
+  const canMake = (recipe: RecipeLibraryRow) =>
+    recipe.current_version_id
+      ? `${formatQuantity(recipe.available_output_quantity_minor)} ${
+          recipe.production_item_id ? (recipe.yield_unit_symbol ?? "") : ""
+        }`.trim()
+      : "";
+  const keep = (recipe: RecipeLibraryRow) => {
+    const label = needsCheck(recipe)
+      ? "Needs a check"
+      : price(recipe)
+        ? `${(marginPercent(recipe) ?? 0).toFixed(0)}%`
+        : recipe.production_item_id
+          ? "Prep item"
+          : "No price";
+    return (
+      <Status
+        className={
+          needsCheck(recipe) || losesMoney(recipe)
+            ? "bg-warning-soft text-warning"
+            : price(recipe)
+              ? "bg-success-soft text-success"
+              : undefined
+        }
+      >
+        {label}
+      </Status>
+    );
+  };
+  const loading = control.data.length ? false : control.status === "error" ? "failed" : true;
+  const importButton = (className: string) => (
+    <Btn className={className} disabled={!canManage || busy} onClick={() => setImportOpen(true)}>
+      Import
+    </Btn>
+  );
+
   return (
-    <AppShell
-      title="Recipes"
-      subtitle={branchLabel}
-      actions={
-        <>
-          <Btn disabled={!canManage || busy} onClick={() => setImportOpen(true)}>
-            <Upload className="h-4 w-4" /> Import
-          </Btn>
-          <Btn disabled={!authoritative || busy} onClick={() => void control.refresh()}>
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </Btn>
+    <AppShell title="Recipes">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "Recipes", value: rows.length },
+            {
+              label: "Food cost",
+              value: averageFoodCost === null ? "—" : averageFoodCost.toFixed(0) + "%",
+            },
+            {
+              label: "Losing money",
+              value: rows.filter(losesMoney).length,
+              warn: rows.some(losesMoney),
+            },
+          ]}
+          loading={loading}
+        />
+        <div className="flex min-w-0 items-center gap-2">
+          <RecordSearch
+            label="recipes"
+            placeholder="Search dish"
+            value={search}
+            onChange={setSearch}
+          />
+          {importButton("max-sm:hidden")}
           <Btn
             variant="primary"
+            aria-label="New recipe"
             disabled={!canManage || busy}
             onClick={() => setEditor({ key: crypto.randomUUID(), recipe: null })}
           >
-            <Plus className="h-4 w-4" /> New recipe
+            <Plus className="h-4 w-4" aria-hidden /> New
           </Btn>
-        </>
-      }
-    >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric
-          label="Costed recipes"
-          value={rows.filter((recipe) => recipe.current_version_id && !recipe.costing_error).length}
-        />
-        <Metric
-          label="Average food cost"
-          value={averageFoodCost === null ? "—" : averageFoodCost.toFixed(1) + "%"}
-        />
-        <Metric label="Negative margin" value={negativeMargin} />
-        <Metric label="No available output" value={unavailable} invert />
-      </div>
-
-      {(notice || control.error || !authoritative || isAllBranches) && (
-        <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
-          {notice ||
-            control.error ||
-            (!authoritative
-              ? "Can't reach Seramet right now. Check your connection, then refresh."
-              : "All branches is read-only. Select a branch to create, edit or import recipes.")}
         </div>
-      )}
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <Panel>
-          <PanelHead
-            title="Recipe library"
-            sub={`${filtered.length} recipe${filtered.length === 1 ? "" : "s"} shown`}
-            right={
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search dish or code..."
-                className="h-9 w-[220px] max-w-full rounded-md border border-border bg-card px-3 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
-              />
-            }
-          />
-          <DataTable
-            cols={[
-              "Dish",
-              "Version",
-              "Yield",
-              { l: "Cost", r: true },
-              { l: "Price", r: true },
-              { l: "Margin", r: true },
-              { l: "Available", r: true },
-              "Status",
-            ]}
-          >
-            {filtered.map((recipe) => {
-              const margin = marginPercent(recipe);
-              return (
-                <tr
-                  key={recipe.id}
-                  className={`cursor-pointer hover:bg-secondary/50 ${
-                    selected?.id === recipe.id ? "bg-accent/40" : ""
-                  }`}
-                  onClick={() => setSelectedRecipeId(recipe.id)}
-                >
-                  <TD>
-                    <div className="font-semibold">{recipe.name || targetName(recipe)}</div>
-                    <div className="mt-1 text-[11px] text-muted-foreground">
-                      {targetCode(recipe)}
-                    </div>
-                  </TD>
-                  <TD className="num">{recipe.version ? `v${recipe.version}` : "—"}</TD>
-                  <TD className="text-muted-foreground">{yieldLabel(recipe)}</TD>
-                  <TD className="num text-right">
-                    {recipe.costing_error
-                      ? "Needs review"
-                      : formatMinor(recipe.cost_minor, currency)}
-                  </TD>
-                  <TD className="num text-right">
-                    {recipe.selling_price_minor == null
-                      ? "—"
-                      : formatMinor(Number(recipe.selling_price_minor), currency)}
-                  </TD>
-                  <TD className="num text-right font-semibold">
-                    {recipe.selling_price_minor && !recipe.costing_error
-                      ? `${margin.toFixed(1)}%`
-                      : "—"}
-                  </TD>
-                  <TD className="num text-right font-semibold">
-                    {formatQuantity(recipe.available_output_quantity_minor)}{" "}
-                    {recipe.yield_unit_symbol ?? ""}
-                  </TD>
-                  <TD>
-                    <Status>{recipeStatus(recipe)}</Status>
-                  </TD>
-                </tr>
-              );
-            })}
-            {!filtered.length && (
-              <tr>
-                <TD colSpan={8} className="py-10 text-center text-muted-foreground">
-                  {control.status === "loading"
-                    ? "Loading recipes…"
-                    : search
-                      ? "No recipes match this search."
-                      : "No recipes have been configured for this branch."}
-                </TD>
-              </tr>
-            )}
-          </DataTable>
-        </Panel>
-
-        <Panel className="self-start">
-          <PanelHead
-            title={selected?.name ?? "Recipe"}
-            sub={
-              selected ? `${yieldLabel(selected)} · v${selected.version ?? "—"}` : "Select a recipe"
-            }
-            right={
-              selected ? (
-                <Btn
-                  disabled={!canManage || busy}
-                  onClick={() => setEditor({ key: crypto.randomUUID(), recipe: selected })}
-                >
-                  <Pencil className="h-4 w-4" /> Edit
-                </Btn>
-              ) : undefined
-            }
-          />
-          {selected ? (
-            <>
-              {selected.costing_error && (
-                <div className="m-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px]">
-                  {selected.costing_error}
-                </div>
+        <ViewChips
+          label="Which recipes"
+          views={views.filter(({ key }) => key !== "CHECK" || rows.some(needsCheck))}
+          value={view}
+          onChange={setView}
+        />
+        {(notice || control.error || !authoritative || isAllBranches) && (
+          <p role="status" className="text-[13px] font-medium">
+            {notice ||
+              control.error ||
+              (isAllBranches
+                ? "Choose one branch to change recipes."
+                : "No connection. Check the internet.")}
+          </p>
+        )}
+        <RecordList
+          label="Recipes"
+          one="recipe"
+          rows={shown}
+          name={nameOf}
+          nameLabel="Dish"
+          openId={selectedRecipeId}
+          onOpen={(id) => {
+            setNotice("");
+            setSelectedRecipeId(id);
+          }}
+          columns={[
+            { label: "Cost", right: true, cell: cost },
+            { label: "Price", right: true, cell: price },
+            { label: "You keep", cell: keep },
+            { label: "Can make", right: true, cell: canMake },
+          ]}
+          phone={(recipe) => ({
+            title: nameOf(recipe),
+            sub: [
+              cost(recipe) && `Costs ${cost(recipe)}`,
+              canMake(recipe) && `can make ${canMake(recipe)}`,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            amount: price(recipe),
+            status: keep(recipe),
+          })}
+          heading={(recipe) => ({
+            title: nameOf(recipe),
+            description: recipe.version ? `Makes ${yieldLabel(recipe)}` : "",
+          })}
+          emptyText={rows.length ? "No recipes here." : "No recipes yet."}
+          loading={loading}
+          notice={notice}
+          sheetHidden={Boolean(editor)}
+          details={(recipe) => (
+            <div className="grid gap-4 text-[13px]">
+              {recipe.costing_error && (
+                <p className="font-medium text-warning">{recipe.costing_error}</p>
               )}
-              <DataTable cols={["Ingredient", "Quantity", { l: "Cost", r: true }]}>
-                {selected.components.map((line) => (
-                  <tr key={line.id}>
-                    <TD>
-                      <div>{componentName(line)}</div>
-                      {line.optional ? (
-                        <div className="text-[10px] uppercase text-muted-foreground">Optional</div>
-                      ) : null}
-                    </TD>
-                    <TD className="num text-muted-foreground">
-                      {formatQuantity(line.quantity_minor)} {line.unit_symbol ?? ""}
-                      {line.waste_factor_bps
-                        ? ` + ${(line.waste_factor_bps / 100).toFixed(1)}% waste`
-                        : ""}
-                    </TD>
-                    <TD className="num text-right">
-                      {line.component_costing_error
-                        ? "Review"
-                        : formatMinor(line.component_cost_minor, currency)}
-                    </TD>
-                  </tr>
+              <ul
+                aria-label="Ingredients"
+                className="divide-y divide-border border-y border-border"
+              >
+                {recipe.components.map((line) => (
+                  <li key={line.id} className="flex justify-between gap-3 py-2">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      {componentName(line)}
+                      <span className="block text-[12px] text-muted-foreground">
+                        {[
+                          `${formatQuantity(line.quantity_minor)} ${line.unit_symbol ?? ""}`.trim(),
+                          line.waste_factor_bps &&
+                            `+ ${(line.waste_factor_bps / 100).toFixed(1)}% waste`,
+                          line.optional && "optional",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                    <span className="num shrink-0 font-semibold">
+                      {line.component_costing_error ? "?" : money(line.component_cost_minor)}
+                    </span>
+                  </li>
                 ))}
-              </DataTable>
-              <div className="space-y-1.5 border-t border-border px-4 py-3 text-[13px]">
-                <SummaryLine
-                  label="Ingredient + overhead cost"
-                  value={
-                    selected.costing_error
-                      ? "Needs review"
-                      : formatMinor(selected.cost_minor, currency)
-                  }
-                />
-                <SummaryLine
-                  label="Selling price"
-                  value={
-                    selected.selling_price_minor == null
-                      ? "Not linked"
-                      : formatMinor(Number(selected.selling_price_minor), currency)
-                  }
-                />
-                <SummaryLine
-                  label="Gross margin"
-                  value={
-                    selected.selling_price_minor ? `${marginPercent(selected).toFixed(1)}%` : "—"
-                  }
-                  strong
-                />
-                <SummaryLine
-                  label="Available output"
-                  value={`${formatQuantity(selected.available_output_quantity_minor)} ${
-                    selected.yield_unit_symbol ?? ""
-                  }`}
-                  strong
-                />
-                <SummaryLine
-                  label="Target"
-                  value={`${targetName(selected)} · ${selected.production_item_id ? "Prep item" : "Menu item"}`}
-                />
-              </div>
-            </>
-          ) : (
-            <div className="p-8 text-center text-[12px] text-muted-foreground">
-              Select a recipe to inspect its current version and ingredients.
+                {(
+                  [
+                    ["Packaging", recipe.packaging_cost_minor],
+                    ["Other costs", recipe.production_overhead_minor],
+                  ] as const
+                )
+                  .filter(([, value]) => Number(value) > 0)
+                  .map(([label, value]) => (
+                    <li key={label} className="flex justify-between gap-3 py-2">
+                      <span>{label}</span>
+                      <span className="num font-semibold">{money(Number(value))}</span>
+                    </li>
+                  ))}
+              </ul>
+              <RecordFacts
+                facts={[
+                  [`All ${yieldLabel(recipe)}`, needsCheck(recipe) ? "" : money(recipe.cost_minor)],
+                  ["Cost of one", cost(recipe)],
+                  ["Price", price(recipe)],
+                  [
+                    "You keep",
+                    cost(recipe) && price(recipe)
+                      ? money(Number(recipe.selling_price_minor) - (costEachMinor(recipe) ?? 0))
+                      : undefined,
+                  ],
+                  ["Can make now", canMake(recipe)],
+                  ["For", targetName(recipe) === nameOf(recipe) ? undefined : targetName(recipe)],
+                ]}
+              />
             </div>
           )}
-        </Panel>
+          actions={(recipe) => (
+            <div className="grid grid-cols-2 gap-2">
+              <Btn
+                variant="primary"
+                disabled={!canManage || busy}
+                onClick={() => setEditor({ key: crypto.randomUUID(), recipe })}
+              >
+                Edit
+              </Btn>
+              {hasPermission(permissions.cookbookView) && recipe.current_version_id && (
+                <Link
+                  to="/cookbook"
+                  search={{ recipe: recipe.id }}
+                  className="grid min-h-11 place-items-center rounded-md border border-border bg-card px-2 text-[13px] font-semibold md:min-h-9"
+                >
+                  How to make it
+                </Link>
+              )}
+            </div>
+          )}
+        />
+        {importButton("justify-self-center sm:hidden")}
       </div>
 
       {editor && activeData && (
@@ -378,9 +385,7 @@ function RecipesWorkspace() {
                 setSelectedRecipeId(result.recipe.recipeId);
                 setEditor(null);
               },
-              editor.recipe
-                ? "Recipe saved as a new version."
-                : "Recipe created with its first costed version.",
+              editor.recipe ? "Recipe saved." : "Recipe added.",
             )
           }
         />
@@ -452,7 +457,7 @@ function RecipeEditorDialog({
     recipe?.production_item_id ?? recipe?.menu_item_id ?? library.menuItems[0]?.id ?? "",
   );
   const [yieldQuantity, setYieldQuantity] = useState(
-    recipe?.yield_quantity_minor ? formatQuantity(recipe.yield_quantity_minor) : "1",
+    recipe?.yield_quantity_minor ? quantityInput(recipe.yield_quantity_minor) : "1",
   );
   const [yieldUnitId, setYieldUnitId] = useState(
     recipe?.yield_unit_id ?? library.units[0]?.id ?? "",
@@ -953,7 +958,7 @@ function componentToDraft(component: RecipeComponentRow): EditorComponent {
     key: crypto.randomUUID(),
     type: component.inventory_item_id ? "INVENTORY" : "SUB_RECIPE",
     referenceId: component.inventory_item_id ?? component.sub_recipe_id ?? "",
-    quantity: formatQuantity(component.quantity_minor),
+    quantity: quantityInput(component.quantity_minor),
     unitId: component.unit_id,
     wastePercent: String(component.waste_factor_bps / 100),
     optional: Boolean(component.optional),
@@ -983,40 +988,12 @@ function targetName(recipe: RecipeLibraryRow) {
   return recipe.menu_item_name ?? recipe.production_item_name ?? recipe.name ?? "Unlinked recipe";
 }
 
-function targetCode(recipe: RecipeLibraryRow) {
-  return (
-    recipe.menu_item_code ??
-    recipe.menu_item_sku ??
-    recipe.production_item_code ??
-    recipe.production_item_sku ??
-    "No target code"
-  );
-}
-
 function yieldLabel(recipe: RecipeLibraryRow) {
   if (!recipe.yield_quantity_minor) return "No active version";
   return `${formatQuantity(recipe.yield_quantity_minor)} ${recipe.yield_unit_symbol ?? ""}`.trim();
 }
 
-function marginPercent(recipe: RecipeLibraryRow) {
-  const price = Number(recipe.selling_price_minor ?? 0);
-  if (price <= 0) return 0;
-  return ((price - Number(recipe.cost_minor ?? 0)) / price) * 100;
-}
-
-function foodCostPercent(recipe: RecipeLibraryRow) {
-  const price = Number(recipe.selling_price_minor ?? 0);
-  if (price <= 0) return 0;
-  return (Number(recipe.cost_minor ?? 0) / price) * 100;
-}
-
-function recipeStatus(recipe: RecipeLibraryRow) {
-  if (!recipe.current_version_id || recipe.costing_error) return "Needs review";
-  if (recipe.available_output_quantity_minor <= 0) return "No available output";
-  const margin = marginPercent(recipe);
-  if (!recipe.selling_price_minor) return "Unpriced";
-  return margin < 0 ? "Negative margin" : "Costed";
-}
+const nameOf = (recipe: RecipeLibraryRow) => recipe.name || targetName(recipe);
 
 function formatQuantity(value: number) {
   return (Number(value) / QUANTITY_SCALE).toLocaleString(undefined, {
@@ -1032,15 +1009,6 @@ function toMicro(value: string) {
   if (!Number.isSafeInteger(scaled) || scaled <= 0)
     throw new Error("Quantity is outside the supported range");
   return scaled;
-}
-
-function SummaryLine({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
-  return (
-    <div className="flex justify-between gap-3">
-      <span className="text-muted-foreground">{label}</span>
-      <span className={`num text-right ${strong ? "font-bold" : "font-semibold"}`}>{value}</span>
-    </div>
-  );
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {

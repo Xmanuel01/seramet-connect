@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 
@@ -117,48 +118,66 @@ export function useRecipeControlCentre(enabled: boolean) {
     };
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
 
-  const refresh = useCallback(async () => {
-    if (!enabled) {
-      setData([]);
-      setStatus("idle");
-      return;
-    }
-    setStatus("loading");
-    setError("");
-    try {
-      const branches = branchKey.split("|").filter(Boolean);
-      const next = await Promise.all(
-        branches.map(async (selectedBranchId): Promise<RecipeBranchLibrary> => {
-          const response = await fetch(
-            `/api/seramet/inventory/recipes?branchId=${encodeURIComponent(selectedBranchId)}`,
-            { headers },
-          );
-          const payload = (await response.json().catch(() => ({}))) as RecipeBranchLibrary & {
-            error?: string;
-            message?: string;
-          };
-          if (!response.ok) {
-            throw new Error(
-              payload.message ?? payload.error ?? `Recipe query failed (${response.status})`,
+  // Only the newest answer counts, so a slow one can't bring back how things were.
+  const newest = useRef(0);
+  const refresh = useCallback(
+    async ({ quiet = false } = {}) => {
+      if (!enabled) {
+        setData([]);
+        setStatus("idle");
+        return;
+      }
+      const request = ++newest.current;
+      if (!quiet) {
+        setStatus("loading");
+        setError("");
+      }
+      try {
+        const branches = branchKey.split("|").filter(Boolean);
+        const next = await Promise.all(
+          branches.map(async (selectedBranchId): Promise<RecipeBranchLibrary> => {
+            const response = await fetch(
+              `/api/seramet/inventory/recipes?branchId=${encodeURIComponent(selectedBranchId)}`,
+              { headers },
             );
-          }
-          if (payload.library?.branchId !== selectedBranchId)
-            throw new Error("Recipe response does not match the selected branch");
-          return { branchId: selectedBranchId, library: payload.library };
-        }),
-      );
-      setData(next);
-      setStatus("ready");
-    } catch (cause) {
-      setData([]);
-      setError(cause instanceof Error ? cause.message : "Recipe query failed");
-      setStatus("error");
-    }
-  }, [branchKey, enabled, headers]);
+            const payload = (await response.json().catch(() => ({}))) as RecipeBranchLibrary & {
+              error?: string;
+              message?: string;
+            };
+            if (!response.ok) {
+              throw new Error(
+                payload.message ?? payload.error ?? `Recipe query failed (${response.status})`,
+              );
+            }
+            if (payload.library?.branchId !== selectedBranchId)
+              throw new Error("Recipe response does not match the selected branch");
+            return { branchId: selectedBranchId, library: payload.library };
+          }),
+        );
+        if (request !== newest.current) return;
+        setData(next);
+        setStatus("ready");
+        setError("");
+      } catch (cause) {
+        if (request !== newest.current) return;
+        const message = cause instanceof Error ? cause.message : "Recipe query failed";
+        if (quiet) {
+          // What is on the screen stays; a first load that was overtaken still has to end.
+          setStatus((current) => (current === "loading" ? "error" : current));
+          return;
+        }
+        setData([]);
+        setError(message);
+        setStatus("error");
+      }
+    },
+    [branchKey, enabled, headers],
+  );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useQuietRefresh(refresh, enabled, { eachMinute: false });
 
   const command = useCallback(
     async <T>(path: string, body: unknown): Promise<T> => {

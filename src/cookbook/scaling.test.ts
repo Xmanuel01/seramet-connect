@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ScaledIngredients } from "./ScaledIngredients";
+import { useScaledRecipe } from "./use-scaled-recipe";
 import { quantityInput, scaleCookbook, sourceQuantity, sourceQuantityLabel } from "./scaling";
 
 const recipe = {
@@ -25,6 +26,9 @@ const recipe = {
     },
   ],
 };
+
+const Scaled = ({ of }: { of: Parameters<typeof useScaledRecipe>[0] }) =>
+  createElement(ScaledIngredients, { scale: useScaledRecipe(of) });
 
 describe("cookbook scaling", () => {
   it("scales one portion to two without mutating quantities, units or waste", () => {
@@ -181,23 +185,19 @@ describe("cookbook scaling", () => {
 
 describe("cookbook scaling markup", () => {
   it("renders labeled controls, source/scaled columns, units, waste, and sub-recipes", () => {
-    const html = renderToStaticMarkup(createElement(ScaledIngredients, { recipe }));
-    expect(html).toContain("Portions / yield");
-    expect(html).toContain("Ingredient amount");
-    expect(html).toContain("Target portions / yield (portion)");
-    expect(html).toContain("Source</th>");
-    expect(html).toContain("Scaled</th>");
+    const html = renderToStaticMarkup(createElement(Scaled, { of: recipe }));
+    expect(html).toContain("How many? (portion)");
+    expect(html).toContain("Start from an ingredient");
     expect(html).toContain("2 kg");
     expect(html).toContain("5% waste");
     expect(html).toContain("Sauce");
-    expect(html).toContain("Reset");
     expect(html).not.toContain('role="alert"');
   });
 
   it("shows ambiguous sources unchanged and announces invalid bases accessibly", () => {
     const html = renderToStaticMarkup(
-      createElement(ScaledIngredients, {
-        recipe: {
+      createElement(Scaled, {
+        of: {
           ...recipe,
           yield_quantity_minor: 0,
           ingredients: [
@@ -207,7 +207,7 @@ describe("cookbook scaling markup", () => {
       }),
     );
     expect(html).toContain("300-500 ml");
-    expect(html).toContain("Unscaled");
+    expect(html).toContain("as written, not changed");
     expect(html).toContain('role="alert"');
     expect(html).toContain('aria-invalid="true"');
     expect(html).not.toContain("NaN");

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 
@@ -73,37 +74,55 @@ export function useCookbook(enabled: boolean) {
     };
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
 
-  const refresh = useCallback(async () => {
-    if (!enabled) {
-      setRecipes([]);
-      setStatus("idle");
-      setError("");
-      return;
-    }
-    setStatus("loading");
-    setError("");
-    try {
-      const response = await fetch(
-        `/api/seramet/cookbook/library?branchId=${encodeURIComponent(branchId)}`,
-        { headers },
-      );
-      const payload = (await response.json()) as {
-        library?: { recipes?: CookbookRecipe[] };
-        message?: string;
-      };
-      if (!response.ok) throw new Error(payload.message ?? "Cookbook query failed");
-      setRecipes(payload.library?.recipes ?? []);
-      setStatus("ready");
-    } catch (cause) {
-      setRecipes([]);
-      setError(cause instanceof Error ? cause.message : "Cookbook query failed");
-      setStatus("error");
-    }
-  }, [branchId, enabled, headers]);
+  // Only the newest answer counts, so a slow one can't bring back how things were.
+  const newest = useRef(0);
+  const refresh = useCallback(
+    async ({ quiet = false } = {}) => {
+      if (!enabled) {
+        setRecipes([]);
+        setStatus("idle");
+        setError("");
+        return;
+      }
+      const request = ++newest.current;
+      if (!quiet) {
+        setStatus("loading");
+        setError("");
+      }
+      try {
+        const response = await fetch(
+          `/api/seramet/cookbook/library?branchId=${encodeURIComponent(branchId)}`,
+          { headers },
+        );
+        const payload = (await response.json()) as {
+          library?: { recipes?: CookbookRecipe[] };
+          message?: string;
+        };
+        if (!response.ok) throw new Error(payload.message ?? "Cookbook query failed");
+        if (request !== newest.current) return;
+        setRecipes(payload.library?.recipes ?? []);
+        setStatus("ready");
+        setError("");
+      } catch (cause) {
+        if (request !== newest.current) return;
+        const message = cause instanceof Error ? cause.message : "Cookbook query failed";
+        if (quiet) {
+          // What is on the screen stays; a first load that was overtaken still has to end.
+          setStatus((current) => (current === "loading" ? "error" : current));
+          return;
+        }
+        setRecipes([]);
+        setError(message);
+        setStatus("error");
+      }
+    },
+    [branchId, enabled, headers],
+  );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useQuietRefresh(refresh, enabled, { eachMinute: false });
 
   const command = useCallback(
     async <T>(path: string, body: unknown) => {

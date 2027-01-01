@@ -446,21 +446,27 @@ test("cookbook scales portions and a rice anchor without changing the stored rec
   const path = `/api/seramet/cookbook/library?branchId=${fixture.firstBranchId}`;
   const before = await (await context.request.get(path, { headers })).json();
   await page.goto("/cookbook");
-  await page.getByRole("button", { name: /Acceptance Rice/ }).click();
-  const scaling = page.getByRole("region", { name: "Ingredient scaling" });
-  await scaling.getByLabel(/Target portions/).fill("50");
-  await expect(scaling.getByRole("row").filter({ hasText: "Rice" })).toContainText("4 kg");
-  await scaling.getByLabel("Ingredient amount", { exact: true }).check();
-  const ingredients = scaling.getByRole("combobox", { name: "Base ingredient", exact: true });
-  const rice = ingredients.locator("option").filter({ hasText: /^Rice / });
-  await expect(rice).toHaveCount(1);
-  await ingredients.selectOption((await rice.getAttribute("value"))!);
-  await scaling.getByLabel(/Target ingredient amount/).fill("3");
-  await expect(scaling).toContainText("Scaled yield: 37.5");
-  await expect(scaling.getByRole("row").filter({ hasText: "Rice" })).toContainText("3 kg");
-  await page.getByRole("button", { name: /Acceptance Breakfast/ }).click();
-  await scaling.getByLabel(/Target portions/).fill("2");
-  await expect(scaling.getByRole("row").filter({ hasText: "Bread" })).toContainText("4 slice");
+  await page.getByRole("link", { name: /Acceptance Rice/ }).click();
+  const ingredients = page.getByRole("region", { name: "Ingredients" });
+  const line = (text: string) => ingredients.getByRole("listitem").filter({ hasText: text });
+  await ingredients.getByLabel(/How many/).fill("50");
+  await expect(line("Rice")).toContainText("4 kg");
+  await ingredients.getByRole("button", { name: "Start from an ingredient" }).click();
+  await ingredients.getByRole("combobox").selectOption({ label: "Rice" });
+  await ingredients.getByLabel(/How much do you have/).fill("3");
+  await expect(ingredients.getByText("Makes 37.5", { exact: false })).toBeVisible();
+  await expect(line("Rice")).toContainText("3 kg");
+  // What prints is what is on the screen, for the amount chosen.
+  await page.emulateMedia({ media: "print" });
+  const sheet = page.locator("[data-print-card]");
+  await expect(sheet).toContainText("37.5");
+  await expect(sheet).toContainText("3 kg Rice");
+  await expect(page.locator("main")).toBeHidden();
+  await page.emulateMedia({ media: "screen" });
+  await page.getByRole("link", { name: "All recipes" }).click();
+  await page.getByRole("link", { name: /Acceptance Breakfast/ }).click();
+  await ingredients.getByLabel(/How many/).fill("2");
+  await expect(line("Bread")).toContainText("4 slice");
   const after = await (await context.request.get(path, { headers })).json();
   expect(after.library.recipes).toEqual(before.library.recipes);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -470,4 +476,67 @@ test("cookbook scales portions and a rice anchor without changing the stored rec
     path: ".seramet/category-acceptance/cookbook-phone.png",
     fullPage: true,
   });
+});
+
+test("prep and production are made from start to finish on their short lists", async ({
+  context,
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await signIn(context, page);
+  const list = (name: string) => page.getByRole("table", { name });
+  const dialog = page.getByRole("dialog");
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+
+  await page.goto("/prep");
+  await press("New prep");
+  await dialog.getByLabel("What").selectOption({ label: "Acceptance Rice" });
+  await dialog.getByLabel(/How much/).fill("25");
+  await dialog.getByLabel("Why?").fill("Browser test");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  const prep = list("Prep").getByRole("row").filter({ hasText: "Acceptance Rice" });
+  await expect(prep).toContainText("To do");
+  await prep.click();
+  // Approving and starting are one press for somebody who may do both.
+  await press("Start");
+  await dialog.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(prep).toContainText("Being made");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await page.goto("/production");
+  await press("New run");
+  const recipe = dialog.getByLabel("Recipe");
+  const breakfast = recipe.locator("option").filter({ hasText: "Acceptance Breakfast" });
+  await recipe.selectOption((await breakfast.getAttribute("value"))!);
+  // Over a thousand, which used to leave the amount empty when finishing.
+  await dialog.getByLabel("Amount to make").fill("1500");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  const run = list("Production runs").getByRole("row").filter({ hasText: "1,500" });
+  await expect(run).toContainText("Planned");
+  await run.click();
+  await press("Start");
+  await expect(run).toContainText("Being made");
+  await press("Finish");
+  await expect(dialog.getByLabel(/How much was made/)).toHaveValue("1500");
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  // Started food has used stock, so a run can be cancelled only before that.
+  await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
+  await press("New run");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  const planned = list("Production runs").getByRole("row").filter({ hasText: "Planned" });
+  await planned.click();
+  await press("Cancel run");
+  await dialog.getByLabel("Why?").fill("Browser test");
+  await dialog.getByRole("button", { name: "Cancel run", exact: true }).click();
+  await expect(planned).toHaveCount(0);
+  await press("Done");
+  await expect(list("Production runs").getByRole("row").nth(1)).toContainText("Cancelled");
+
+  await page.goto("/recipes");
+  await page.getByRole("searchbox", { name: "Search recipes" }).fill("rice");
+  await list("Recipes").getByRole("row").filter({ hasText: "Acceptance Rice" }).click();
+  await page.getByRole("link", { name: "How to make it" }).click();
+  await expect(page.getByRole("heading", { name: "Acceptance Rice", level: 1 })).toBeVisible();
 });

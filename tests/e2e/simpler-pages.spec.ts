@@ -755,10 +755,10 @@ test("Kitchen analytics, Loyalty, Prep, Production and the Windows app are short
   await test.step("Prep and Production: plain words", async () => {
     await page.goto("/prep");
     await expect(page.getByRole("button", { name: "Suggest again", exact: true })).toBeVisible();
-    await expect(page.getByText("Prep done", { exact: true })).toBeVisible();
+    await expect(page.getByText("Nothing to prepare.", { exact: true })).toBeVisible();
     await both("prep");
     await page.goto("/production");
-    await expect(page.getByText("Value made today", { exact: true })).toBeVisible();
+    await expect(page.getByText("Made today", { exact: true })).toBeVisible();
     await both("production");
   });
 });

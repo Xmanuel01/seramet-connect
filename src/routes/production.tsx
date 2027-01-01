@@ -1,13 +1,13 @@
 import { plainStatus } from "@/lib/plain-status";
-import { toMajor } from "@/lib/currency";
+import { formatMoney, toMajor } from "@/lib/currency";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { CheckCircle2, Factory, Play, Plus, Printer, RefreshCw, XCircle } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
-import { TotalsStrip } from "@/components/app/page-parts";
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
-import { Btn, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { RecordFacts, RecordList } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { quantityInput } from "@/cookbook/scaling";
 import { QUANTITY_SCALE } from "@/inventory/quantity";
 import {
   type ProductionBatchRow,
@@ -19,6 +19,18 @@ import {
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
+
+const views = [
+  { key: "OPEN", label: "Open" },
+  { key: "DONE", label: "Done" },
+] as const;
+
+const runWords: Record<ProductionBatchRow["status"], string> = {
+  PLANNED: "Planned",
+  IN_PROGRESS: "Being made",
+  COMPLETED: "Done",
+  CANCELLED: "Cancelled",
+};
 
 export const Route = createFileRoute("/production")({
   head: () => ({
@@ -54,9 +66,13 @@ function ProductionWorkspace() {
   const authoritative = persistenceMode === "authoritative";
   const control = useProductionControlCentre(authoritative);
   const [planOpen, setPlanOpen] = useState(false);
+  const [view, setView] = useState<(typeof views)[number]["key"]>("OPEN");
+  const [openId, setOpenId] = useState("");
   const [completion, setCompletion] = useState<ProductionBatchRow | null>(null);
   const [cancellation, setCancellation] = useState<ProductionBatchRow | null>(null);
   const [notice, setNotice] = useState("");
+  /** Why the last press didn't work; shown inside the dialog it was pressed in. */
+  const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
   const planIntent = useRef("");
@@ -112,11 +128,12 @@ function ProductionWorkspace() {
     actionLock.current = true;
     setBusy(true);
     setNotice("");
+    setProblem("");
     try {
       await operation();
       setNotice(success);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
+      setProblem(error instanceof Error ? error.message : "That didn't work. Try again.");
     } finally {
       actionLock.current = false;
       setBusy(false);
@@ -127,176 +144,201 @@ function ProductionWorkspace() {
     run(
       () =>
         control.command(`/api/seramet/production/batches/${encodeURIComponent(batch.id)}/start`),
-      `${batch.recipe_name} production started.`,
+      `${batch.recipe_name} started.`,
     );
 
-  return (
-    <AppShell
-      title="Production"
-      subtitle={branchLabel}
-      actions={
-        <>
-          <Btn
-            disabled={!rows.length}
-            onClick={() => printProductionSheet(rows, branchNames, branchLabel)}
-          >
-            <Printer className="h-4 w-4" /> Print sheet
-          </Btn>
-          <Btn disabled={!authoritative || busy} onClick={() => void control.refresh()}>
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </Btn>
-          <Btn
-            title={
-              !canPlan
-                ? "Choose one branch, and ask the account owner if your role can plan production"
-                : undefined
-            }
-            variant="primary"
-            disabled={!canPlan || busy}
-            onClick={() => {
-              planIntent.current = crypto.randomUUID();
-              setPlanOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" /> New production run
-          </Btn>
-        </>
+  const isOpen = (row: ProductionBatchRow) => ["PLANNED", "IN_PROGRESS"].includes(row.status);
+  const shown = rows.filter((row) => isOpen(row) === (view === "OPEN"));
+  const amount = (value: number | null, row: ProductionBatchRow) =>
+    value === null ? "" : `${formatQuantity(value)} ${row.unit_symbol ?? ""}`.trim();
+  const made = (row: ProductionBatchRow) =>
+    amount(
+      row.status === "COMPLETED" ? row.actual_output_quantity_minor : row.planned_quantity_minor,
+      row,
+    );
+  const today = (row: ProductionBatchRow) =>
+    control.data.find((branch) => branch.branchId === row.branch_id)?.businessDate ===
+    row.business_date;
+  const day = (row: ProductionBatchRow) =>
+    today(row) ? "Today" : formatDate(`${row.business_date}T12:00:00Z`);
+  const status = (row: ProductionBatchRow) => (
+    <Status
+      className={
+        row.status === "COMPLETED"
+          ? "bg-success-soft text-success"
+          : row.status === "IN_PROGRESS"
+            ? "bg-info-soft text-info"
+            : undefined
       }
     >
-      <TotalsStrip
-        items={[
-          { label: "Runs today", value: todayRows.length },
-          { label: "Being made", value: inProgress },
-          { label: "Value made today", value: formatMoneyMinor(outputValueMinor, currency) },
-        ]}
-      />
+      {runWords[row.status]}
+    </Status>
+  );
+  const loading = control.data.length ? false : control.status === "error" ? "failed" : true;
 
-      {(notice || control.error || !authoritative || isAllBranches) && (
-        <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
-          {notice ||
-            control.error ||
-            (!authoritative
-              ? "Can't reach Seramet right now. Check your connection, then refresh."
-              : "Choose one branch at the top of the page to plan or start a run.")}
+  return (
+    <AppShell title="Production">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "Today", value: todayRows.length },
+            { label: "Being made", value: inProgress },
+            { label: "Made today", value: formatMoneyMinor(outputValueMinor, currency) },
+          ]}
+          loading={loading}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ViewChips
+            label="Which runs"
+            views={views}
+            value={view}
+            onChange={(next) => {
+              setView(next);
+              setOpenId("");
+            }}
+          />
+          <div className="grid grid-cols-2 gap-2 max-sm:w-full sm:flex">
+            <Btn
+              className="sm:order-2"
+              variant="primary"
+              disabled={!canPlan || busy}
+              onClick={() => {
+                planIntent.current = crypto.randomUUID();
+                setProblem("");
+                setPlanOpen(true);
+              }}
+            >
+              New run
+            </Btn>
+            <Btn
+              disabled={!shown.length}
+              onClick={() => printProductionSheet(shown, branchNames, branchLabel)}
+            >
+              Print
+            </Btn>
+          </div>
         </div>
-      )}
-
-      <Panel className="mt-4">
-        <PanelHead title="Production runs" sub="Stock changes when a run is finished." />
-        <ResponsiveTable className="w-full min-w-[860px]" phoneRow={{ end: 6, under: [1, 2] }}>
-          <thead>
-            <tr>
-              <TH>Item</TH>
-              <TH className="text-right">Planned</TH>
-              <TH className="text-right">Made</TH>
-              <TH className="text-right">Difference</TH>
-              <TH className="text-right">Value</TH>
-              <TH>Store</TH>
-              <TH>Status</TH>
-              <TH>Actions</TH>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id} className="align-top hover:bg-secondary/50">
-                <TD>
-                  <div className="font-semibold">{row.output_item_name}</div>
-                  <div className="mt-0.5 text-[12px] font-normal text-muted-foreground">
-                    {[
-                      row.recipe_name === row.output_item_name ? "" : row.recipe_name,
-                      row.business_date,
-                      isAllBranches ? (branchNames.get(row.branch_id) ?? "") : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </div>
-                </TD>
-                <TD className="num text-right">
-                  {formatQuantity(row.planned_quantity_minor)} {row.unit_symbol ?? ""}
-                </TD>
-                <TD
-                  className="num text-right"
-                  {...(row.actual_output_quantity_minor === null ? { "data-phone-empty": "" } : {})}
-                >
-                  {row.actual_output_quantity_minor === null
-                    ? "—"
-                    : `${formatQuantity(row.actual_output_quantity_minor)} ${row.unit_symbol ?? ""}`}
-                </TD>
-                <TD
-                  className={`num text-right font-semibold ${varianceClass(row.yield_variance_bps)}`}
-                >
-                  {row.yield_variance_bps === null
-                    ? "—"
-                    : `${(row.yield_variance_bps / 100).toFixed(1)}%`}
-                </TD>
-                <TD className="num text-right">
-                  {row.status === "COMPLETED"
+        {(notice || problem || control.error || !authoritative || isAllBranches) && (
+          <p role="status" className="text-[13px] font-medium">
+            {notice ||
+              problem ||
+              control.error ||
+              (isAllBranches
+                ? "Choose one branch to start or plan a run."
+                : "No connection. Check the internet.")}
+          </p>
+        )}
+        <RecordList
+          label="Production runs"
+          one="run"
+          rows={shown}
+          name={(row) => row.output_item_name}
+          nameLabel="What"
+          openId={openId}
+          onOpen={(id) => {
+            setNotice("");
+            setProblem("");
+            setOpenId(id);
+          }}
+          columns={[
+            { label: view === "DONE" ? "Made" : "Make", cell: made },
+            { label: "Store", cell: (row) => row.warehouse_name },
+            { label: "Day", cell: day },
+            { label: "Status", cell: status },
+          ]}
+          phone={(row) => ({
+            title: row.output_item_name,
+            sub: [
+              made(row),
+              row.warehouse_name,
+              !today(row) && day(row),
+              isAllBranches && branchNames.get(row.branch_id),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            amount: "",
+            status: status(row),
+          })}
+          heading={(row) => ({
+            title: row.output_item_name,
+            description: row.recipe_name === row.output_item_name ? "" : row.recipe_name,
+          })}
+          emptyText={view === "DONE" ? "No runs here." : "Nothing planned."}
+          loading={loading}
+          notice={notice || problem}
+          sheetHidden={Boolean(completion || cancellation)}
+          details={(row) => (
+            <RecordFacts
+              facts={[
+                ["Planned", amount(row.planned_quantity_minor, row)],
+                ["Made", amount(row.actual_output_quantity_minor, row)],
+                [
+                  "Difference",
+                  row.yield_variance_bps === null
+                    ? undefined
+                    : `${row.yield_variance_bps > 0 ? "+" : ""}${(row.yield_variance_bps / 100).toFixed(1)}%`,
+                ],
+                [
+                  "Value",
+                  row.status === "COMPLETED"
                     ? formatMoneyMinor(row.output_value_minor, currency)
-                    : "—"}
-                </TD>
-                <TD>{row.warehouse_name}</TD>
-                <TD>
-                  <Status>{row.status.replaceAll("_", " ")}</Status>
-                  {row.started_at && (
-                    <div data-phone-more className="mt-1 text-[11px] text-muted-foreground">
-                      Started {formatDateTime(row.started_at)}
-                    </div>
-                  )}
-                </TD>
-                <TD>
-                  <div className="flex min-w-[150px] flex-wrap gap-2">
-                    {row.linked_prep_id && ["PLANNED", "IN_PROGRESS"].includes(row.status) && (
-                      <Link to="/prep" className="text-[11px] font-semibold text-primary underline">
-                        Manage in Prep
-                      </Link>
-                    )}
-                    {!row.linked_prep_id && row.status === "PLANNED" && (
-                      <button
-                        type="button"
-                        disabled={!canStart || busy}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary disabled:opacity-40"
-                        onClick={() => void startBatch(row)}
-                      >
-                        <Play className="h-3 w-3" /> Start
-                      </button>
-                    )}
-                    {!row.linked_prep_id && row.status === "IN_PROGRESS" && (
-                      <button
-                        type="button"
-                        disabled={!canComplete || busy}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary disabled:opacity-40"
-                        onClick={() => setCompletion(row)}
-                      >
-                        <CheckCircle2 className="h-3 w-3" /> Finish
-                      </button>
-                    )}
-                    {["PLANNED", "IN_PROGRESS"].includes(row.status) && (
-                      <button
-                        type="button"
-                        disabled={!canCancel || busy}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-danger disabled:opacity-40"
-                        onClick={() => setCancellation(row)}
-                      >
-                        <XCircle className="h-3 w-3" /> Cancel
-                      </button>
-                    )}
-                    {["COMPLETED", "CANCELLED"].includes(row.status) && (
-                      <span className="text-[11px] text-muted-foreground">Closed</span>
-                    )}
-                  </div>
-                </TD>
-              </tr>
-            ))}
-            {!rows.length && (
-              <tr>
-                <TD colSpan={8} className="py-10 text-center text-muted-foreground">
-                  {control.status === "loading" ? "Loading…" : "No production runs yet."}
-                </TD>
-              </tr>
-            )}
-          </tbody>
-        </ResponsiveTable>
-      </Panel>
+                    : undefined,
+                ],
+                ["Store", row.warehouse_name],
+                ["Day", day(row)],
+                ["Started", row.started_at ? formatDateTime(row.started_at) : undefined],
+                ["Branch", isAllBranches ? branchNames.get(row.branch_id) : undefined],
+              ]}
+            />
+          )}
+          actions={(row) =>
+            isOpen(row) ? (
+              <div className="grid gap-2">
+                {row.linked_prep_id ? (
+                  <Link
+                    to="/prep"
+                    className="grid min-h-11 place-items-center rounded-md bg-primary text-[13px] font-semibold text-primary-foreground md:min-h-9"
+                  >
+                    Open in Prep
+                  </Link>
+                ) : row.status === "PLANNED" ? (
+                  <Btn
+                    variant="primary"
+                    disabled={!canStart || busy}
+                    onClick={() => void startBatch(row)}
+                  >
+                    Start
+                  </Btn>
+                ) : (
+                  <Btn
+                    variant="primary"
+                    disabled={!canComplete || busy}
+                    onClick={() => {
+                      setProblem("");
+                      setCompletion(row);
+                    }}
+                  >
+                    Finish
+                  </Btn>
+                )}
+                {/* Once started, what was used has to be recorded, so only a planned run can go. */}
+                {row.status === "PLANNED" && (
+                  <Btn
+                    variant="danger"
+                    disabled={!canCancel || busy}
+                    onClick={() => {
+                      setProblem("");
+                      setCancellation(row);
+                    }}
+                  >
+                    Cancel run
+                  </Btn>
+                )}
+              </div>
+            ) : null
+          }
+        />
+      </div>
 
       {planOpen && !readyToPlan && (
         <Dialog open onOpenChange={setPlanOpen}>
@@ -342,6 +384,7 @@ function ProductionWorkspace() {
         key={branchId + ":" + String(planOpen)}
         open={planOpen && readyToPlan}
         busy={busy}
+        error={problem}
         recipes={activeData?.production.recipes ?? []}
         warehouses={activeData?.production.warehouses ?? []}
         stations={activeData?.production.stations ?? []}
@@ -366,6 +409,7 @@ function ProductionWorkspace() {
         key={completion?.id ?? "complete-none"}
         batch={completion}
         busy={busy}
+        error={problem}
         onOpenChange={(open) => {
           if (!open) setCompletion(null);
         }}
@@ -385,6 +429,7 @@ function ProductionWorkspace() {
         key={cancellation?.id ?? "cancel-none"}
         batch={cancellation}
         busy={busy}
+        error={problem}
         onOpenChange={(open) => {
           if (!open) setCancellation(null);
         }}
@@ -396,7 +441,7 @@ function ProductionWorkspace() {
               { reason },
             );
             setCancellation(null);
-          }, `${cancellation.recipe_name} production run cancelled.`);
+          }, `${cancellation.recipe_name} cancelled.`);
         }}
       />
     </AppShell>
@@ -406,6 +451,7 @@ function ProductionWorkspace() {
 function PlanProductionDialog({
   open,
   busy,
+  error,
   recipes,
   warehouses,
   stations,
@@ -414,6 +460,7 @@ function PlanProductionDialog({
 }: {
   open: boolean;
   busy: boolean;
+  error: string;
   recipes: ProductionRecipeOption[];
   warehouses: ProductionWarehouseOption[];
   stations: ProductionStationOption[];
@@ -430,13 +477,13 @@ function PlanProductionDialog({
   const [stationId, setStationId] = useState("");
   const [quantity, setQuantity] = useState("");
   const recipe = recipes.find((candidate) => candidate.id === recipeId) ?? recipes[0];
-  const resolvedQuantity = quantity || (recipe ? formatQuantity(recipe.yield_quantity_minor) : "");
+  const resolvedQuantity = quantity || (recipe ? quantityInput(recipe.yield_quantity_minor) : "");
 
   const chooseRecipe = (nextId: string) => {
     setRecipeId(nextId);
     const selected = recipes.find((candidate) => candidate.id === nextId);
     if (!selected) return;
-    setQuantity(formatQuantity(selected.yield_quantity_minor));
+    setQuantity(quantityInput(selected.yield_quantity_minor));
     if (
       selected.default_warehouse_id &&
       warehouses.some((warehouse) => warehouse.id === selected.default_warehouse_id)
@@ -456,7 +503,7 @@ function PlanProductionDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Plan production run</DialogTitle>
+          <DialogTitle>New run</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <Field label="Recipe">
@@ -467,7 +514,9 @@ function PlanProductionDialog({
             >
               {recipes.map((option) => (
                 <option key={option.id} value={option.id}>
-                  {option.name} → {option.output_item_name}
+                  {option.name === option.output_item_name
+                    ? option.name
+                    : `${option.name} → ${option.output_item_name}`}
                 </option>
               ))}
             </select>
@@ -502,7 +551,7 @@ function PlanProductionDialog({
               ))}
             </select>
           </Field>
-          <Field label="Station (optional)">
+          <Field label="Station">
             <select
               className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
               value={stationId}
@@ -516,9 +565,11 @@ function PlanProductionDialog({
               ))}
             </select>
           </Field>
-          <p className="rounded-md bg-secondary/50 p-3 text-[12px] text-muted-foreground">
-            Stock changes only when you finish the run.
-          </p>
+          {error && (
+            <p role="alert" className="text-[13px] font-medium text-danger">
+              {error}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <Btn disabled={busy} onClick={() => onOpenChange(false)}>
               Cancel
@@ -536,7 +587,7 @@ function PlanProductionDialog({
                 })
               }
             >
-              Plan run
+              Add
             </Btn>
           </div>
         </div>
@@ -548,32 +599,30 @@ function PlanProductionDialog({
 function CompleteProductionDialog({
   batch,
   busy,
+  error,
   onOpenChange,
   onSubmit,
 }: {
   batch: ProductionBatchRow | null;
   busy: boolean;
+  error: string;
   onOpenChange: (open: boolean) => void;
   onSubmit: (quantity: string) => void;
 }) {
   const [quantity, setQuantity] = useState(
-    batch ? formatQuantity(batch.planned_quantity_minor) : "",
+    batch ? quantityInput(batch.planned_quantity_minor) : "",
   );
   return (
     <Dialog open={Boolean(batch)} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Finish production run</DialogTitle>
+          <DialogTitle>Finish {batch?.output_item_name}</DialogTitle>
         </DialogHeader>
         {batch && (
           <div className="space-y-4">
-            <div className="rounded-md bg-secondary/50 p-3 text-sm">
-              <div className="font-semibold">{batch.output_item_name}</div>
-              <div className="mt-1 text-[12px] text-muted-foreground">
-                Planned {formatQuantity(batch.planned_quantity_minor)} {batch.unit_symbol ?? ""}
-              </div>
-            </div>
-            <Field label="Amount made">
+            <Field
+              label={`How much was made?${batch.unit_symbol ? ` (${batch.unit_symbol})` : ""}`}
+            >
               <input
                 className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
                 type="number"
@@ -583,10 +632,14 @@ function CompleteProductionDialog({
                 onChange={(event) => setQuantity(event.target.value)}
               />
             </Field>
-            <div className="rounded-md border border-border p-3 text-[12px] text-muted-foreground">
-              The ingredients come out of stock and what you made goes in. You can't cancel this
-              afterwards.
-            </div>
+            <p className="text-[13px] text-muted-foreground">
+              The ingredients come out of stock. You can't undo this.
+            </p>
+            {error && (
+              <p role="alert" className="text-[13px] font-medium text-danger">
+                {error}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <Btn disabled={busy} onClick={() => onOpenChange(false)}>
                 Back
@@ -609,11 +662,13 @@ function CompleteProductionDialog({
 function CancelProductionDialog({
   batch,
   busy,
+  error,
   onOpenChange,
   onSubmit,
 }: {
   batch: ProductionBatchRow | null;
   busy: boolean;
+  error: string;
   onOpenChange: (open: boolean) => void;
   onSubmit: (reason: string) => void;
 }) {
@@ -622,21 +677,22 @@ function CancelProductionDialog({
     <Dialog open={Boolean(batch)} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Cancel production run</DialogTitle>
+          <DialogTitle>Cancel {batch?.output_item_name}?</DialogTitle>
         </DialogHeader>
         {batch && (
           <div className="space-y-4">
-            <div className="text-sm">
-              Cancel <strong>{batch.output_item_name}</strong>? Stock stays as it is.
-            </div>
-            <Field label="Reason">
+            <Field label="Why?">
               <textarea
                 className="min-h-24 w-full rounded-md border border-border bg-background p-3 text-sm"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
-                placeholder="Why is this run being cancelled?"
               />
             </Field>
+            {error && (
+              <p role="alert" className="text-[13px] font-medium text-danger">
+                {error}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <Btn disabled={busy} onClick={() => onOpenChange(false)}>
                 Back
@@ -659,9 +715,7 @@ function CancelProductionDialog({
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground">
-        {label}
-      </span>
+      <span className="mb-1.5 block text-[12px] font-semibold">{label}</span>
       {children}
     </label>
   );
@@ -685,20 +739,12 @@ function formatQuantity(value: number) {
   });
 }
 
-function varianceClass(value: number | null) {
-  if (value === null) return "text-muted-foreground";
-  if (value < -500) return "text-danger";
-  if (value < 0) return "text-warning";
-  return "text-success";
+function formatMoneyMinor(value: number, currency: string) {
+  return formatMoney(toMajor(Number(value), currency), currency);
 }
 
-function formatMoneyMinor(value: number, currency: string) {
-  return new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 2,
-  }).format(toMajor(Number(value), currency));
-}
+const formatDate = (value: string) =>
+  new Date(value).toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC" });
 
 function formatDateTime(value: string) {
   const date = new Date(value);
@@ -738,7 +784,7 @@ body{font-family:Arial,sans-serif;padding:28px;color:#111}h1{font-size:20px;marg
 table{width:100%;border-collapse:collapse;margin-top:18px;font-size:11px}th,td{border:1px solid #bbb;padding:7px;text-align:left}
 th{background:#f3f3f3}@media print{body{padding:0}}
 </style></head><body>
-<h1>Seramet Production Sheet</h1>
+<h1>Production</h1>
 <p>${escapeHtml(branchLabel)} · Printed ${escapeHtml(new Date().toLocaleString())}</p>
 <table><thead><tr><th>Run</th><th>Branch</th><th>Item</th><th>Planned</th><th>Produced</th><th>Status</th><th>Business date</th></tr></thead>
 <tbody>${body}</tbody></table>

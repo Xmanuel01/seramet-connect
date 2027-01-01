@@ -712,6 +712,22 @@
     padding-top: 4rem;
     text-align: center;
   }
+  [data-print-card="page"] {
+    display: block;
+    padding: 0;
+    text-align: left;
+  }
+  [data-print-card="page"] > * {
+    margin-bottom: 1rem;
+  }
+  [data-print-card="page"] ol {
+    list-style: decimal;
+    padding-left: 1.5rem;
+  }
+  [data-print-card="page"] li {
+    break-inside: avoid;
+    padding-block: 0.25rem;
+  }
 }
 
 /* Shared mobile presentation: the business components, form handlers, and theme stay intact. */

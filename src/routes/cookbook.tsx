@@ -1,17 +1,30 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BookOpen, Copy, Pencil, RefreshCw, Send } from "lucide-react";
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
+import { ViewChips } from "@/components/app/page-parts";
+import { RecordSearch } from "@/components/app/RecordList";
+import { Btn, LoadingRecords, Panel, Status } from "@/components/app/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScaledIngredients } from "@/cookbook/ScaledIngredients";
+import { useScaledRecipe } from "@/cookbook/use-scaled-recipe";
 import { sourceQuantityLabel } from "@/cookbook/scaling";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
 import { type CookbookRecipe, useCookbook } from "@/cookbook/use-cookbook";
 
+const views = [
+  { key: "ALL", label: "All" },
+  { key: "MISSING", label: "No method" },
+  { key: "DRAFT", label: "Drafts" },
+] as const;
+
 export const Route = createFileRoute("/cookbook")({
+  // `recipe` opens one recipe, so Recipes and Prep can link to how it is made.
+  validateSearch: (search: Record<string, unknown>): { recipe?: string } =>
+    typeof search["recipe"] === "string" && search["recipe"] ? { recipe: search["recipe"] } : {},
   head: () => ({
     meta: [
       { title: "Cookbook - Seramet" },
@@ -32,7 +45,7 @@ function Cookbook() {
 }
 
 function CookbookWorkspace() {
-  const { activeTenantId, branchId, branchLabel, hasPermission, isAllBranches } = useAppContext();
+  const { hasPermission, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const cookbook = useCookbook(authoritative && !isAllBranches);
@@ -46,40 +59,28 @@ function CookbookWorkspace() {
     authoritative &&
     hasPermission(permissions.cookbookPublish) &&
     !isAllBranches;
-  const [selectedId, setSelectedId] = useState("");
+  const { recipe: openId } = Route.useSearch();
+  const [view, setView] = useState<(typeof views)[number]["key"]>("ALL");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<CookbookRecipe | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
 
-  const recipes = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return cookbook.recipes.filter((recipe) => {
-      if (!needle) return true;
-      return [
-        recipe.name,
-        recipe.menu_item_name,
-        recipe.production_item_name,
-        recipe.menu_item_code,
-      ].some((value) =>
-        String(value ?? "")
-          .toLowerCase()
-          .includes(needle),
-      );
-    });
-  }, [cookbook.recipes, search]);
-
-  const selected =
-    cookbook.recipes.find((recipe) => recipe.id === selectedId) ??
-    recipes[0] ??
-    cookbook.recipes[0] ??
-    null;
-  const displayContent = selected
-    ? canManage
-      ? (selected.latestContent ?? selected.publishedContent)
-      : selected.publishedContent
-    : null;
+  const needle = search.trim().toLowerCase();
+  const recipes = cookbook.recipes
+    .filter((recipe) => view === "ALL" || methodState(recipe) === view)
+    .filter((recipe) =>
+      [recipe.name, recipe.menu_item_name, recipe.production_item_name, recipe.menu_item_code].some(
+        (value) =>
+          String(value ?? "")
+            .toLowerCase()
+            .includes(needle),
+      ),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const selected = cookbook.recipes.find((recipe) => recipe.id === openId);
+  const loaded = cookbook.status === "ready" || cookbook.recipes.length > 0;
 
   const run = async (task: () => Promise<unknown>, success: string) => {
     if (actionLock.current) return;
@@ -99,252 +100,118 @@ function CookbookWorkspace() {
 
   return (
     <AppShell
-      title="Cookbook"
-      subtitle={branchLabel}
-      actions={
-        <Btn
-          disabled={!authoritative || busy || isAllBranches}
-          onClick={() => void cookbook.refresh()}
-        >
-          <RefreshCw className="h-4 w-4" /> Refresh
-        </Btn>
-      }
+      title={selected?.name ?? "Cookbook"}
+      actions={selected && methodState(selected) !== "READY" && <MethodStatus recipe={selected} />}
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Recipes" value={cookbook.recipes.length} />
-        <Metric
-          label="Published"
-          value={cookbook.recipes.filter((recipe) => recipe.publishedContent).length}
-        />
-        <Metric
-          label="Draft changes"
-          value={
-            cookbook.recipes.filter((recipe) => recipe.latestContent?.status === "DRAFT").length
-          }
-        />
-        <Metric
-          label="Needs method"
-          value={cookbook.recipes.filter((recipe) => !recipe.publishedContent).length}
-          invert
-        />
-      </div>
-
-      {(notice || cookbook.error || isAllBranches || !authoritative) && (
-        <div className="mt-3 rounded-md border border-border bg-secondary/50 px-3 py-2 text-[12px] text-muted-foreground">
-          {notice ||
-            cookbook.error ||
-            (isAllBranches
-              ? "Select a branch to view and manage the operational cookbook."
-              : "Can't reach Seramet right now. Check your connection, then refresh.")}
-        </div>
-      )}
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-        <Panel className="self-start">
-          <PanelHead
-            title="Recipe standards"
-            right={
-              <input
-                className="h-9 w-[170px] rounded-md border border-border bg-card px-3 text-[12px] outline-none"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search..."
-              />
-            }
-          />
-          <div className="max-h-[72vh] divide-y divide-border overflow-y-auto">
-            {recipes.map((recipe) => {
-              const status =
-                recipe.latestContent?.status ?? (recipe.publishedContent ? "PUBLISHED" : "MISSING");
-              return (
-                <button
-                  key={recipe.id}
-                  type="button"
-                  onClick={() => setSelectedId(recipe.id)}
-                  className={`w-full px-4 py-3 text-left hover:bg-secondary/50 ${
-                    selected?.id === recipe.id ? "bg-accent/40" : ""
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-[13px] font-semibold">{recipe.name}</div>
-                      <div className="mt-1 text-[11px] text-muted-foreground">
-                        v{recipe.version} · {formatYield(recipe)}
-                      </div>
-                    </div>
-                    <Status>{status === "MISSING" ? "Needs method" : status}</Status>
-                  </div>
-                </button>
-              );
-            })}
-            {!recipes.length && (
-              <div className="p-8 text-center text-[12px] text-muted-foreground">
-                {cookbook.status === "loading" ? "Loading cookbook…" : "No recipes found."}
-                {cookbook.status === "ready" && !cookbook.recipes.length && (
-                  <div className="mt-2">
-                    <Link to="/recipes" className="text-primary underline">
-                      Create or import recipes
-                    </Link>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </Panel>
-
-        <Panel>
-          <PanelHead
-            title={selected?.name ?? "Cookbook"}
-            sub={
-              selected
-                ? `Recipe v${selected.version} · ${formatYield(selected)}`
-                : "Select a recipe standard"
-            }
-            right={
-              selected && canManage ? (
-                <div className="flex gap-2">
-                  {!selected.latestContent && selected.previousPublishedContent ? (
-                    <Btn
-                      disabled={busy}
-                      onClick={() =>
-                        void run(
-                          () =>
-                            cookbook.command("/api/seramet/cookbook/copy-previous", {
-                              recipeId: selected.id,
-                              targetRecipeVersionId: selected.current_version_id,
-                              changeSummary: "Copied previous published method for review",
-                            }),
-                          "Previous published method copied into a draft for this recipe version.",
-                        )
-                      }
-                    >
-                      <Copy className="h-4 w-4" /> Copy previous
-                    </Btn>
-                  ) : null}
-                  <Btn disabled={busy} onClick={() => setEditing(selected)}>
-                    <Pencil className="h-4 w-4" />{" "}
-                    {selected.latestContent || selected.publishedContent
-                      ? "Edit method"
-                      : "Add method"}
-                  </Btn>
-                </div>
-              ) : undefined
-            }
-          />
-          {selected ? (
-            <div className="p-4">
-              <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
-                <div>
-                  <ScaledIngredients
-                    key={`${activeTenantId}:${branchId}:${selected.id}:${selected.current_version_id}`}
-                    recipe={selected}
-                  />
-
-                  <SectionTitle className="mt-5">Method</SectionTitle>
-                  {displayContent?.method.length ? (
-                    <ol className="mt-3 space-y-3">
-                      {displayContent.method.map((step) => (
-                        <li key={step.step} className="rounded-lg border border-border p-3">
-                          <div className="flex gap-3">
-                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-[12px] font-bold text-primary-foreground">
-                              {step.step}
-                            </div>
-                            <div className="min-w-0">
-                              {step.title ? (
-                                <div className="font-semibold">{step.title}</div>
-                              ) : null}
-                              <div className="mt-1 text-[13px] leading-6">{step.instruction}</div>
-                              {(step.durationMinutes || step.temperature || step.checkpoint) && (
-                                <div className="mt-2 text-[11px] text-muted-foreground">
-                                  {[
-                                    step.durationMinutes ? `${step.durationMinutes} min` : "",
-                                    step.temperature ?? "",
-                                    step.checkpoint ?? "",
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
-                  ) : (
-                    <EmptyMethod canManage={canManage} />
-                  )}
-
-                  {displayContent?.chefNotes ? (
-                    <>
-                      <SectionTitle className="mt-5">Chef notes</SectionTitle>
-                      <div className="mt-2 whitespace-pre-wrap rounded-lg bg-secondary/40 p-3 text-[12px] leading-5">
-                        {displayContent.chefNotes}
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-
-                <div className="space-y-3">
-                  {displayContent?.imageUrl ? (
-                    <img
-                      src={displayContent.imageUrl}
-                      alt={selected.name}
-                      className="aspect-[4/3] w-full rounded-lg border border-border object-cover"
-                    />
-                  ) : (
-                    <div className="flex aspect-[4/3] items-center justify-center rounded-lg border border-dashed border-border bg-secondary/20">
-                      <BookOpen className="h-10 w-10 text-muted-foreground" />
-                    </div>
-                  )}
-                  <Info label="Content status" value={displayContent?.status ?? "Not published"} />
-                  <Info
-                    label="Prep time"
-                    value={displayContent ? `${displayContent.prepMinutes} min` : "—"}
-                  />
-                  <Info
-                    label="Cook time"
-                    value={displayContent ? `${displayContent.cookMinutes} min` : "—"}
-                  />
-                  <Info
-                    label="Portion standard"
-                    value={displayContent?.portionLabel ?? formatYield(selected)}
-                  />
-                  <Info
-                    label="Revision"
-                    value={displayContent ? `r${displayContent.revision}` : "—"}
-                  />
-                  {displayContent?.sourceDocument ? (
-                    <Info label="Source" value={displayContent.sourceDocument} />
-                  ) : null}
-                  {canPublish && selected.latestContent?.status === "DRAFT" ? (
-                    <Btn
-                      variant="primary"
-                      className="w-full justify-center"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(
-                          () =>
-                            cookbook.command("/api/seramet/cookbook/publish", {
-                              contentVersionId: selected.latestContent!.id,
-                              changeSummary:
-                                selected.latestContent!.changeSummary ?? "Approved kitchen method",
-                            }),
-                          "Cookbook method published for kitchen use.",
-                        )
-                      }
-                    >
-                      <Send className="h-4 w-4" /> Publish draft
-                    </Btn>
-                  ) : null}
-                </div>
-              </div>
-            </div>
+      <div className="grid gap-3">
+        {openId && (
+          <Link
+            to="/cookbook"
+            search={{}}
+            className="-mt-2 inline-flex min-h-9 items-center gap-1 justify-self-start text-[13px] font-semibold text-primary"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden /> All recipes
+          </Link>
+        )}
+        {(notice || cookbook.error || isAllBranches || !authoritative) && (
+          <p role="status" className="text-[13px] font-medium">
+            {notice ||
+              cookbook.error ||
+              (isAllBranches ? "Choose one branch first." : "No connection. Check the internet.")}
+          </p>
+        )}
+        {openId ? (
+          selected ? (
+            <RecipePage
+              key={`${selected.id}:${selected.current_version_id}`}
+              recipe={selected}
+              canManage={canManage}
+              canPublish={canPublish}
+              busy={busy}
+              onEdit={() => setEditing(selected)}
+              onCopy={() =>
+                void run(
+                  () =>
+                    cookbook.command("/api/seramet/cookbook/copy-previous", {
+                      recipeId: selected.id,
+                      targetRecipeVersionId: selected.current_version_id,
+                      changeSummary: "Copied previous published method for review",
+                    }),
+                  "The last method is here as a draft. Check it, then publish.",
+                )
+              }
+              onPublish={() =>
+                void run(
+                  () =>
+                    cookbook.command("/api/seramet/cookbook/publish", {
+                      contentVersionId: selected.latestContent!.id,
+                      changeSummary:
+                        selected.latestContent!.changeSummary ?? "Approved kitchen method",
+                    }),
+                  "Published. The kitchen can see it now.",
+                )
+              }
+            />
+          ) : loaded ? (
+            <p className="text-[13px]">This recipe isn't in this branch's cookbook.</p>
           ) : (
-            <div className="p-12 text-center text-sm text-muted-foreground">
-              Select a recipe from the cookbook.
+            <Panel>
+              <LoadingRecords failed={cookbook.status === "error"} />
+            </Panel>
+          )
+        ) : (
+          <>
+            <div className="flex">
+              <RecordSearch
+                label="cookbook"
+                placeholder="Search recipe"
+                value={search}
+                onChange={setSearch}
+              />
             </div>
-          )}
-        </Panel>
+            <ViewChips label="Which recipes" views={views} value={view} onChange={setView} />
+            <Panel className="overflow-hidden">
+              <ul aria-label="Recipes" className="divide-y divide-border">
+                {recipes.map((recipe) => (
+                  <li key={recipe.id}>
+                    <Link
+                      to="/cookbook"
+                      search={{ recipe: recipe.id }}
+                      className="flex min-h-16 items-center gap-3 px-4 py-2.5 hover:bg-secondary/50"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-semibold">
+                          {recipe.name}
+                        </span>
+                        <span className="mt-0.5 block text-[12px] text-muted-foreground">
+                          {minutesOf(recipe.latestContent ?? recipe.publishedContent)}
+                        </span>
+                      </span>
+                      <MethodStatus recipe={recipe} />
+                      <ChevronRight
+                        className="h-4 w-4 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              {!recipes.length &&
+                (loaded || isAllBranches ? (
+                  <div className="grid justify-items-center gap-2 px-4 py-10 text-[13px] text-muted-foreground">
+                    No recipes here.
+                    {cookbook.status === "ready" && !cookbook.recipes.length && (
+                      <Link to="/recipes" className="text-primary underline">
+                        Add recipes
+                      </Link>
+                    )}
+                  </div>
+                ) : (
+                  <LoadingRecords failed={cookbook.status === "error"} />
+                ))}
+            </Panel>
+          </>
+        )}
       </div>
 
       {editing ? (
@@ -356,11 +223,172 @@ function CookbookWorkspace() {
             void run(async () => {
               await cookbook.command("/api/seramet/cookbook/drafts", body);
               setEditing(null);
-            }, "Cookbook draft saved as a new revision.")
+            }, "Saved as a draft. Publish it for the kitchen.")
           }
         />
       ) : null}
     </AppShell>
+  );
+}
+
+type MethodState = "READY" | "DRAFT" | "MISSING";
+const methodState = (recipe: CookbookRecipe): MethodState =>
+  recipe.latestContent?.status === "DRAFT"
+    ? "DRAFT"
+    : recipe.publishedContent
+      ? "READY"
+      : "MISSING";
+
+function MethodStatus({ recipe }: { recipe: CookbookRecipe }) {
+  const state = methodState(recipe);
+  return (
+    <Status
+      className={
+        state === "READY"
+          ? "bg-success-soft text-success"
+          : state === "DRAFT"
+            ? "bg-warning-soft text-warning"
+            : undefined
+      }
+    >
+      {{ READY: "Ready", DRAFT: "Draft", MISSING: "No method" }[state]}
+    </Status>
+  );
+}
+
+function minutesOf(content: CookbookRecipe["latestContent"]) {
+  const minutes = (content?.prepMinutes ?? 0) + (content?.cookMinutes ?? 0);
+  return minutes ? `${minutes} min` : "";
+}
+
+/** One recipe as a cook reads it: how many, what goes in, what to do. */
+function RecipePage({
+  recipe,
+  canManage,
+  canPublish,
+  busy,
+  onEdit,
+  onCopy,
+  onPublish,
+}: {
+  recipe: CookbookRecipe;
+  canManage: boolean;
+  canPublish: boolean;
+  busy: boolean;
+  onEdit: () => void;
+  onCopy: () => void;
+  onPublish: () => void;
+}) {
+  const scale = useScaledRecipe(recipe);
+  // People who write methods see their draft; the kitchen sees what was published.
+  const content = canManage
+    ? (recipe.latestContent ?? recipe.publishedContent)
+    : recipe.publishedContent;
+  const facts = [
+    content?.prepMinutes && `Prepare ${content.prepMinutes} min`,
+    content?.cookMinutes && `Cook ${content.cookMinutes} min`,
+    content?.portionLabel,
+  ].filter(Boolean);
+  return (
+    <div className="grid max-w-3xl gap-3">
+      {content?.imageUrl && (
+        <img
+          src={content.imageUrl}
+          alt={recipe.name}
+          className="max-h-64 w-full rounded-xl border border-border object-cover"
+        />
+      )}
+      {facts.length > 0 && <p className="text-[13px] text-muted-foreground">{facts.join(" · ")}</p>}
+      <Panel className="p-4">
+        <ScaledIngredients scale={scale} />
+      </Panel>
+      <Panel className="p-4">
+        {content?.method.length ? (
+          <ol aria-label="Method" className="grid gap-4">
+            {content.method.map((step) => (
+              <li key={step.step} className="flex gap-3 text-[14px] leading-6">
+                <span className="num w-5 shrink-0 font-bold text-primary">{step.step}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {step.title && <span className="block font-semibold">{step.title}</span>}
+                  {step.instruction}
+                  {(step.durationMinutes || step.temperature || step.checkpoint) && (
+                    <span className="block text-[12px] text-muted-foreground">
+                      {[
+                        step.durationMinutes && `${step.durationMinutes} min`,
+                        step.temperature,
+                        step.checkpoint,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="py-4 text-center text-[13px] text-muted-foreground">
+            Nobody has written how to make this yet.
+          </p>
+        )}
+        {content?.chefNotes && (
+          <p className="mt-4 whitespace-pre-wrap border-t border-border pt-3 text-[13px]">
+            {content.chefNotes}
+          </p>
+        )}
+        {content?.sourceDocument && canManage && (
+          <p className="mt-3 text-[12px] text-muted-foreground">From {content.sourceDocument}</p>
+        )}
+      </Panel>
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        {canPublish && recipe.latestContent?.status === "DRAFT" && (
+          <Btn variant="primary" className="max-sm:col-span-2" disabled={busy} onClick={onPublish}>
+            Publish
+          </Btn>
+        )}
+        {canManage && (
+          <Btn disabled={busy} onClick={onEdit}>
+            {content ? "Edit" : "Write the method"}
+          </Btn>
+        )}
+        {canManage && !recipe.latestContent && recipe.previousPublishedContent && (
+          <Btn disabled={busy} onClick={onCopy}>
+            Use the last method
+          </Btn>
+        )}
+        <Btn disabled={Boolean(scale.error)} onClick={() => window.print()}>
+          Print
+        </Btn>
+      </div>
+      {createPortal(
+        <div data-print-card="page" className="hidden">
+          <h1 className="text-2xl font-bold">{recipe.name}</h1>
+          <p>
+            {[scale.makes, ...facts, content?.status === "DRAFT" && "Draft"]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <ul>
+            {scale.lines.map((line) => (
+              <li key={line.id}>
+                <strong>{line.amount}</strong> {line.name}
+                {line.note && ` (${line.note})`}
+              </li>
+            ))}
+          </ul>
+          <ol>
+            {(content?.method ?? []).map((step) => (
+              <li key={step.step}>
+                {[step.title, step.instruction].filter(Boolean).join(": ")}
+                {step.temperature && ` (${step.temperature})`}
+              </li>
+            ))}
+          </ol>
+          {content?.chefNotes && <p className="whitespace-pre-wrap">{content.chefNotes}</p>}
+        </div>,
+        document.body,
+      )}
+    </div>
   );
 }
 
@@ -445,11 +473,11 @@ function CookbookEditor({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{recipe.name} · Cookbook method</DialogTitle>
+          <DialogTitle>How to make {recipe.name}</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <div className="grid gap-3 md:grid-cols-3">
-            <Field label="Prep minutes">
+            <Field label="Minutes to prepare">
               <input
                 className={inputClass}
                 type="number"
@@ -458,7 +486,7 @@ function CookbookEditor({
                 onChange={(event) => setPrepMinutes(event.target.value)}
               />
             </Field>
-            <Field label="Cook minutes">
+            <Field label="Minutes to cook">
               <input
                 className={inputClass}
                 type="number"
@@ -467,7 +495,7 @@ function CookbookEditor({
                 onChange={(event) => setCookMinutes(event.target.value)}
               />
             </Field>
-            <Field label="Portion / yield label">
+            <Field label="Makes">
               <input
                 className={inputClass}
                 value={portionLabel}
@@ -475,7 +503,7 @@ function CookbookEditor({
               />
             </Field>
           </div>
-          <Field label="Import method (.txt, one step per line)">
+          <Field label="Bring in from a text file">
             <input
               className={inputClass}
               type="file"
@@ -487,12 +515,8 @@ function CookbookEditor({
                 event.target.value = "";
               }}
             />
-            <span className="text-xs text-muted-foreground">
-              Imported instructions replace the editor text only. Review and save a draft before
-              publishing.
-            </span>
           </Field>
-          <Field label="Method — one step per line">
+          <Field label="Steps, one on each line">
             <textarea
               className={textareaClass}
               rows={10}
@@ -501,7 +525,7 @@ function CookbookEditor({
               placeholder={"Prepare ingredients\nHeat the pan\nCook until ready"}
             />
           </Field>
-          <Field label="Chef notes">
+          <Field label="Notes">
             <textarea
               className={textareaClass}
               rows={4}
@@ -510,7 +534,7 @@ function CookbookEditor({
             />
           </Field>
           <div className="grid gap-3 md:grid-cols-2">
-            <Field label="Recipe image URL">
+            <Field label="Photo link">
               <input
                 className={inputClass}
                 value={imageUrl}
@@ -518,7 +542,7 @@ function CookbookEditor({
                 placeholder="https://..."
               />
             </Field>
-            <Field label="Source document">
+            <Field label="Where it came from">
               <input
                 className={inputClass}
                 value={sourceDocument}
@@ -527,7 +551,7 @@ function CookbookEditor({
               />
             </Field>
           </div>
-          <Field label="Source reference">
+          <Field label="Page or link">
             <input
               className={inputClass}
               value={sourceReference}
@@ -535,7 +559,7 @@ function CookbookEditor({
               placeholder="Page, section, document URL or reference"
             />
           </Field>
-          <Field label="Change summary">
+          <Field label="What changed">
             <input
               className={inputClass}
               value={changeSummary}
@@ -551,43 +575,12 @@ function CookbookEditor({
               Cancel
             </Btn>
             <Btn type="submit" variant="primary" disabled={busy}>
-              Save draft revision
+              Save draft
             </Btn>
           </div>
         </form>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function EmptyMethod({ canManage }: { canManage: boolean }) {
-  return (
-    <div className="mt-3 rounded-lg border border-dashed border-border p-8 text-center text-[12px] text-muted-foreground">
-      {canManage
-        ? "No method has been saved for this recipe version yet. Use Edit method to create the first draft."
-        : "No published kitchen method is available for this recipe version."}
-    </div>
-  );
-}
-
-function SectionTitle({ children, className = "" }: { children: string; className?: string }) {
-  return (
-    <h3
-      className={`text-[12px] font-bold uppercase tracking-[0.06em] text-muted-foreground ${className}`}
-    >
-      {children}
-    </h3>
-  );
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border border-border px-3 py-2">
-      <div className="text-[10px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
-        {label}
-      </div>
-      <div className="mt-1 text-[13px] font-semibold">{value}</div>
-    </div>
   );
 }
 
