@@ -1,5 +1,12 @@
 # Known issues and evidence
 
+## KI-503-BUSY-MODE-BODY: Busy mode's request to Uber is not confirmed yet
+
+- 2027-01-01, P2, open, added in [#503](https://github.com/Xmanuel01/seramet-connect/pull/503), not released. Owner: integrations. Built on `main` at `5272c96`.
+- Uber's store integration guide names `POST /v1/delivery/store/{store_id}/update-store-prep-time` with `delay_config` and a capped `delay_duration`, and says the store stays online. Its field list, units and cap are on the Store API reference, which could not be read from here. `uberPrepDelayBody` (`src/integrations/delivery/uber-eats/adapter.ts`) sends `delay_duration` and `additional_prep_time` in seconds, and zeros to end busy mode. This is a hypothesis.
+- A refusal is shown to staff with Uber's reason (KI-501-PROVIDER-REFUSAL-REASON) and nothing is recorded, so a wrong field never shows as busy.
+- Next step: turn busy mode on and off once on an Uber test store; fix the fields from Uber's answer. Acceptance: Uber accepts both, and the store's ready times on Uber move by the extra time while it stays online.
+
 ## KI-495-READY-WITHOUT-SCREEN: Riders could not take orders from a kitchen without a screen
 
 - 2027-01-01, P1, fixed in [#495](https://github.com/Xmanuel01/seramet-connect/pull/495), not released. Owner: POS and delivery. Found on `main` at `f16d9f02`. Reported by the owner with a photo of `ORD-00044` (Uber Eats, own rider, The Location Rooftop): "The kitchen hasn't marked this order ready yet, so it can't be picked up."

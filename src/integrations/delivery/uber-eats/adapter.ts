@@ -325,7 +325,7 @@ export function createUberEatsAdapter(
     // Uber's store guide: update-store-prep-time with `delay_config` keeps the store online and
     // adds preparation time for a bounded window. The field names inside `delay_config` and their
     // units come from that guide's wording only; Uber's reference page could not be read
-    // (KI-BUSY-MODE-BODY). A refusal shows Uber's own reason.
+    // (KI-503-BUSY-MODE-BODY). A refusal shows Uber's own reason.
     setStorePrepDelay: (externalStoreId, delay, context) =>
       execute(context, (accessToken) =>
         requestUber(
