@@ -133,12 +133,24 @@ export function directCompanyCollectedAmount(state: TransactionState, order: Tra
   return majorFromMinor(minor, obligation.currency);
 }
 
+/** The delivery app took the whole payment, so there is nothing to record when it arrives. */
+export function paidInTheApp(state: TransactionState, order: TransactionOrder) {
+  return (
+    !custodyObligationForOrder(state, order) &&
+    (order.externalSource?.externallyPaid === true || order.paymentStatus === "PROVIDER_RECEIVABLE")
+  );
+}
+
+/** Whether someone still has to record how the customer paid. */
+export function customerPaymentMissing(state: TransactionState, order: TransactionOrder) {
+  if (custodyObligationForOrder(state, order)) return cashDueRemaining(state, order) > 0;
+  return order.paymentStatus !== "PAID" && !paidInTheApp(state, order);
+}
+
 export function deliveryFundsStatus(state: TransactionState, order: TransactionOrder) {
   const obligation = custodyObligationForOrder(state, order);
   if (!obligation) {
-    if (order.externalSource?.externallyPaid || order.paymentStatus === "PROVIDER_RECEIVABLE") {
-      return "Platform collected";
-    }
+    if (paidInTheApp(state, order)) return "Platform collected";
     if (order.paymentStatus === "PAID") return "Cleared";
     return "No cash-due obligation";
   }

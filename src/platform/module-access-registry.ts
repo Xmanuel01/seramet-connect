@@ -370,7 +370,6 @@ export const moduleAccessRegistry: readonly ModuleAccessDefinition[] = [
       "/stock-detail",
       "/stock-count",
       "/stock-losses",
-      "/goods",
       "/adjustments",
       "/wastage",
       "/breakages",

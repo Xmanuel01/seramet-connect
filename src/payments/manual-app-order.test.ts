@@ -8,6 +8,7 @@ import {
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { withRiderDelivery } from "@/delivery/delivery-charge";
+import { customerPaymentMissing, paidInTheApp } from "@/delivery/delivery-model";
 import { deliveryRows } from "@/delivery/delivery-list";
 import { appOrderBalance } from "@/payments/app-order-balance";
 import { businessDateForTimestamp } from "@/lib/business-date";
@@ -174,6 +175,9 @@ describe("a delivery-app order typed into the POS", () => {
     for (const status of ["PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"])
       step("setDeliveryStatus", { status });
     expect(row()).toMatchObject({ rider: "Test Rider", status: "Delivered" });
+    // The app took the whole payment, so nobody is asked how the customer paid.
+    expect(paidInTheApp(state, state.orders[0]!)).toBe(true);
+    expect(customerPaymentMissing(state, state.orders[0]!)).toBe(false);
     // Who carries the food changes nothing about who owes the money.
     expect(appOrderBalance(state, state.bills[0]!.id)).toMatchObject({ appOwes: 950 });
   });

@@ -105,7 +105,10 @@ function ItemDetail() {
         <>
           <Btn onClick={() => void navigate({ to: "/adjustments" })}>Adjust stock</Btn>
           <Btn onClick={() => void navigate({ to: "/transfers" })}>Transfer</Btn>
-          <Btn variant="primary" onClick={() => void navigate({ to: "/inventory-items" })}>
+          <Btn
+            variant="primary"
+            onClick={() => void navigate({ to: "/inventory-items", search: { view: "items" } })}
+          >
             Back to items
           </Btn>
         </>

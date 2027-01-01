@@ -40,7 +40,7 @@ test("inventory spreadsheet is scanned, reviewed, published once and visible aft
     name: `Import food ${suffix}`,
   });
   const code = `IMP-${suffix}-RICE`;
-  await page.goto("/inventory-items");
+  await page.goto("/inventory-items?view=items");
   await page.getByRole("button", { name: "Import items", exact: true }).click();
   let dialog = page.getByRole("dialog", { name: "Import inventory items" });
   await expect(dialog.getByLabel("Inventory spreadsheet")).toBeEnabled();
@@ -353,7 +353,7 @@ test("inventory item, category and location controls save authoritative records"
   await page.getByLabel("Code", { exact: true }).fill("ACCEPT-STORE");
   await page.getByRole("button", { name: "Create location", exact: true }).click();
   await expect(page.getByText("Warehouse created.", { exact: true })).toBeVisible();
-  await page.goto("/inventory-items");
+  await page.goto("/inventory-items?view=items");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   await page.getByLabel("Item name", { exact: true }).fill("Acceptance store item");
   await page.getByLabel("Item code", { exact: true }).fill("ACCEPT-ITEM");

@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
+import { ItemCounts } from "@/components/app/ItemCounts";
 import { ReorderLevelsPanel } from "@/inventory/ReorderLevelsPanel";
 import { StockByStorePanel } from "@/inventory/StockByStorePanel";
 import { cn } from "@/lib/utils";
@@ -15,9 +16,10 @@ import { useAppContext } from "@/lib/app-context";
 import { formatMoney, toMajor } from "@/lib/currency";
 import { InventoryImport } from "@/inventory/InventoryImport";
 
-type ItemsView = "items" | "stores" | "reorder";
+type ItemsView = "goods" | "items" | "stores" | "reorder";
 const itemViews: { id: ItemsView; label: string }[] = [
-  { id: "items", label: "All items" },
+  { id: "goods", label: "Drinks & goods" },
+  { id: "items", label: "Stock items" },
   { id: "stores", label: "By store" },
   { id: "reorder", label: "Reorder levels" },
 ];
@@ -50,9 +52,9 @@ type ItemView = InventoryListRow & {
 function InventoryItems() {
   const { branchLabel } = useAppContext();
   const navigate = useNavigate({ from: "/inventory-items" });
-  const view = Route.useSearch().view ?? "items";
+  const view = Route.useSearch().view ?? "goods";
   return (
-    <AppShell title="Inventory items" subtitle={branchLabel}>
+    <AppShell title="Items" subtitle={branchLabel}>
       <div
         role="tablist"
         aria-label="View"
@@ -65,7 +67,7 @@ function InventoryItems() {
             aria-selected={item.id === view}
             onClick={() =>
               void navigate({
-                search: item.id === "items" ? {} : { view: item.id },
+                search: item.id === "goods" ? {} : { view: item.id },
                 replace: true,
               })
             }
@@ -80,6 +82,7 @@ function InventoryItems() {
           </button>
         ))}
       </div>
+      {view === "goods" && <ItemCounts kind="GOODS" />}
       {view === "items" && <ItemsList />}
       {view === "stores" && <StockByStorePanel />}
       {view === "reorder" && <ReorderLevelsPanel />}
