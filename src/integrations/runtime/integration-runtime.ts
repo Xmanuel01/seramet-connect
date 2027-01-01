@@ -60,6 +60,7 @@ import type {
   ProviderAdapter,
   ProviderExecutionContext,
   ProviderOperationResult,
+  StorePrepDelay,
   ProviderStoreAvailability,
 } from "@/integrations/types";
 import {
@@ -2770,6 +2771,129 @@ export class IntegrationRuntime {
       ...(options.startsAt ? { nextAttemptAt: options.startsAt } : {}),
       idempotencyKey: `store:${connectionId}:${version}`,
     });
+  }
+
+  /**
+   * Busy mode: asks the app to add preparation time for a while, keeping the store online.
+   * It is sent at once so staff see the app's answer; the app ends it by itself when the time is
+   * up, and `delay: null` ends it early.
+   */
+  async setMarketplaceStoreBusy(
+    tenantId: string,
+    connectionId: string,
+    delay: StorePrepDelay | null,
+    actorId: string,
+    actionKey: string,
+    at = new Date(),
+  ) {
+    const connection = this.requireTenantConnection(tenantId, connectionId);
+    this.assertConnectionEnabled(connection);
+    this.assertMarketplaceProviderEnabled(connection);
+    const adapter = this.dependencies.registry.resolve(connection, "UPDATE_STORE_STATUS");
+    if (!adapter.setStorePrepDelay)
+      throw new UnsupportedCapabilityError(
+        `${adapter.definition.displayName} busy mode is not available from Seramet`,
+      );
+    if (!validActionKey(actionKey))
+      throw new IntegrationValidationError("A valid busy mode action key is required");
+    if (
+      delay &&
+      (!Number.isInteger(delay.extraMinutes) ||
+        delay.extraMinutes < 1 ||
+        delay.extraMinutes > BUSY_MODE_MAX_EXTRA_MINUTES ||
+        !Number.isInteger(delay.durationMinutes) ||
+        delay.durationMinutes < 1 ||
+        delay.durationMinutes > BUSY_MODE_MAX_DURATION_MINUTES)
+    )
+      throw new IntegrationValidationError(
+        `Choose up to ${BUSY_MODE_MAX_EXTRA_MINUTES} extra minutes for up to ${BUSY_MODE_MAX_DURATION_MINUTES} minutes`,
+      );
+    const findMapping = async () =>
+      (await this.dependencies.repository.listMappings(tenantId, connectionId)).find(
+        (row) =>
+          row.resourceType === "STORE" &&
+          row.status === "MAPPED" &&
+          (!connection.branchId || row.branchId === connection.branchId),
+      );
+    const stamp = at.toISOString();
+    const credentials = await this.resolveCredentials(connection);
+    // Claim the store before calling the app, so a retried press is answered from the record
+    // and two terminals cannot send busy mode changes to the app at the same time.
+    let claimed: ExternalResourceMapping | undefined;
+    for (let tries = 0; tries < 8 && !claimed; tries += 1) {
+      const current = await findMapping();
+      if (!current) throw new MappingError("Store mapping is required");
+      const done = current.metadata["busyModeKeys"];
+      if (Array.isArray(done) && done.includes(actionKey))
+        return { busyMode: (current.metadata["busyMode"] as BusyModeRecord | undefined) ?? null };
+      const pending = current.metadata["busyModeRequest"] as BusyModeRequest | undefined;
+      if (pending && at.getTime() - Date.parse(pending.at) < BUSY_MODE_REQUEST_HOLD_MS)
+        throw new IntegrationError(
+          pending.key === actionKey
+            ? "This busy mode change is still being sent. Check again in a moment."
+            : "Another busy mode change is being sent. Try again in a moment.",
+          "CONFLICT",
+          true,
+          409,
+        );
+      const next = {
+        ...current,
+        metadata: { ...current.metadata, busyModeRequest: { key: actionKey, at: stamp } },
+        updatedAt: stamp,
+      };
+      if (await this.dependencies.repository.replaceMapping(current, next)) claimed = next;
+    }
+    if (!claimed) throw new IntegrationError("The store record is busy", "CONFLICT", true, 409);
+    const sent = await adapter
+      .setStorePrepDelay(claimed.externalId, delay, {
+        connection: {
+          ...connection,
+          configuration: { ...connection.configuration, externalStoreId: claimed.externalId },
+        },
+        credentials,
+        correlationId: crypto.randomUUID(),
+      })
+      .catch((error: unknown) => ({ error }));
+    const busyMode: BusyModeRecord | undefined =
+      "ok" in sent && sent.ok && delay
+        ? {
+            extraMinutes: delay.extraMinutes,
+            until: new Date(at.getTime() + delay.durationMinutes * 60_000).toISOString(),
+            actorId,
+            setAt: stamp,
+          }
+        : undefined;
+    const succeeded = "ok" in sent && sent.ok;
+    // Release the claim; on success also record the new state, even if the row moved meanwhile.
+    for (let tries = 0; tries < 8; tries += 1) {
+      const latest = await findMapping();
+      if (!latest) break;
+      const request = latest.metadata["busyModeRequest"] as BusyModeRequest | undefined;
+      if (request?.key !== actionKey) break;
+      const { busyModeRequest: _claim, busyMode: previous, ...rest } = latest.metadata;
+      const done = Array.isArray(latest.metadata["busyModeKeys"])
+        ? (latest.metadata["busyModeKeys"] as string[])
+        : [];
+      const metadata = succeeded
+        ? {
+            ...rest,
+            ...(busyMode ? { busyMode } : {}),
+            busyModeKeys: [actionKey, ...done].slice(0, BUSY_MODE_KEYS_KEPT),
+            lastBusyModeChange: { on: Boolean(delay), actorId, at: stamp },
+          }
+        : { ...rest, ...(previous ? { busyMode: previous } : {}) };
+      if (
+        await this.dependencies.repository.replaceMapping(latest, {
+          ...latest,
+          metadata,
+          updatedAt: stamp,
+        })
+      )
+        break;
+    }
+    if ("error" in sent) throw sent.error;
+    if (!sent.ok) throw resultToError(sent);
+    return { busyMode: busyMode ?? null };
   }
 
   async recoverMarketplaceStores(tenantId: string, at = new Date()) {
@@ -5838,6 +5962,16 @@ function storedOrderEvent(event: IntegrationEvent, adapter: ProviderAdapter): Pa
     ...(requiresOrderFetch ? { requiresOrderFetch: true } : {}),
   };
 }
+
+/** Limits on a busy-mode request Seramet sends; the app may allow less. */
+export const BUSY_MODE_MAX_EXTRA_MINUTES = 120;
+export const BUSY_MODE_MAX_DURATION_MINUTES = 12 * 60;
+/** How long a busy mode change holds the store before another may be sent. */
+const BUSY_MODE_REQUEST_HOLD_MS = 60_000;
+/** How many finished busy mode presses are remembered, so a retried press is not sent twice. */
+const BUSY_MODE_KEYS_KEPT = 10;
+type BusyModeRecord = { extraMinutes: number; until: string; actorId: string; setAt: string };
+type BusyModeRequest = { key: string; at: string };
 
 /** Order states that mean no food is wanted. Uber spells it with one L. */
 const DECLINED = ["REJECTED", "DENIED", "CANCELLED", "CANCELED"];
