@@ -4325,10 +4325,7 @@ export class IntegrationRuntime {
             Number(local.externalSource.metadata["estimatedPrepMinutes"]),
         });
       }
-      if (
-        local?.externalSource?.isScheduled &&
-        adapter.isScheduledOrderDueNotice?.(parsed.payload)
-      )
+      if (local?.externalSource?.isScheduled && adapter.isScheduledOrderDueNotice?.(parsed.payload))
         await this.notePreparationNotice(event.tenantId, connection.id, local.id);
       return {
         ...(cancelledBeforeCreate ? {} : { orderId: existingOrder.internalId }),
