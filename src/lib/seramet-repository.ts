@@ -880,8 +880,13 @@ export function applyServerMutation(
         actor.name,
       );
     }
-    case "releaseHeldOrder":
+    case "releaseHeldOrder": {
+      const app = state.orders.find((order) => order.id === input["orderId"])?.externalSource
+        ?.metadata;
+      if (app?.["pendingMarketplaceFinancials"] && !app["acceptanceConfirmedAt"])
+        throw new Error("The delivery app is still waiting. Accept or reject the order first");
       return TransactionEngine.releaseHeldOrder(state, String(input["orderId"]), actor.name);
+    }
     case "createOpenBill":
       return TransactionEngine.createOpenBill(state, String(input["orderId"]));
     case "confirmPaymentIntent":

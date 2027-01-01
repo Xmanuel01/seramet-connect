@@ -1,0 +1,118 @@
+import { BOOKING_KEY } from "@/integrations/marketplace/accepted-order-booking";
+import { parseMarketplaceConnectionConfig } from "@/integrations/marketplace/types";
+import type { TransactionState } from "@/lib/transaction-engine";
+import type { ConfigurationRepository } from "@/platform/repositories/configuration-repository";
+import type { D1Database } from "@/server/database/d1";
+
+/** An app order that needs someone at the till: to answer it, or to send it to the kitchen. */
+export type WaitingAppOrder = {
+  id: string;
+  reference: string;
+  app: string;
+  step: "ANSWER" | "SEND";
+  /** The answer already given: still on its way, or not confirmed by the app. */
+  answer?: { decision: "ACCEPT" | "REJECT"; state: "SENDING" | "FAILED" };
+  customer: string;
+  note?: string;
+  items: { name: string; quantity: number; note?: string }[];
+  total: number;
+  receivedAt: string;
+  scheduledFor?: string;
+  prepMinutes: number;
+  maximumPrepMinutes: number;
+  canAccept: boolean;
+  canReject: boolean;
+};
+
+type Order = TransactionState["orders"][number];
+
+const awaitsAnswer = (order: Order) =>
+  order.status === "HELD" && !order.externalSource!.metadata["acceptanceConfirmedAt"];
+const awaitsKitchen = (order: Order) =>
+  order.status === "OPEN" && Boolean(order.externalSource!.metadata[BOOKING_KEY]);
+
+export async function waitingAppOrders(
+  db: D1Database | undefined,
+  configuration: ConfigurationRepository,
+  state: TransactionState,
+  tenantId: string,
+  branchId: string,
+): Promise<WaitingAppOrder[]> {
+  const orders = state.orders.filter(
+    (order) =>
+      order.branchId === branchId &&
+      order.externalSource &&
+      (awaitsAnswer(order) || awaitsKitchen(order)),
+  );
+  if (!orders.length) return [];
+  const ids = orders.filter(awaitsAnswer).map((order) => order.externalSource!.externalOrderId);
+  const answers =
+    db && ids.length
+      ? ((
+          await db
+            .prepare(
+              `SELECT connection_id,resource_id,event_type,status FROM integration_outbox
+               WHERE tenant_id=? AND event_type IN ('ORDER_ACCEPTED','ORDER_REJECTED')
+                 AND resource_id IN (${ids.map(() => "?").join(",")})
+               ORDER BY created_at DESC`,
+            )
+            .bind(tenantId, ...ids)
+            .all<{
+              connection_id: string;
+              resource_id: string;
+              event_type: string;
+              status: string;
+            }>()
+        ).results ?? [])
+      : [];
+  const connections = configuration.listConnections(tenantId);
+  const providers = configuration.listProviders();
+  return orders
+    .map((order): WaitingAppOrder => {
+      const source = order.externalSource!;
+      const provider = providers.find((row) => row.id === source.providerId);
+      const config = parseMarketplaceConnectionConfig(
+        connections.find((row) => row.id === source.connectionId)?.configuration ?? {},
+      );
+      const answer = answers.find(
+        (row) =>
+          row.connection_id === source.connectionId && row.resource_id === source.externalOrderId,
+      );
+      const can = (capability: "ACCEPT_ORDER" | "REJECT_ORDER") =>
+        Boolean(provider?.capabilities.includes(capability));
+      return {
+        id: order.id,
+        reference: source.providerDisplayReference ?? source.externalOrderId,
+        app: provider?.displayName ?? order.channel,
+        step: awaitsAnswer(order) ? "ANSWER" : "SEND",
+        ...(answer && awaitsAnswer(order)
+          ? {
+              answer: {
+                decision: answer.event_type === "ORDER_ACCEPTED" ? "ACCEPT" : "REJECT",
+                state: ["DEAD_LETTER", "FAILED"].includes(answer.status) ? "FAILED" : "SENDING",
+              },
+            }
+          : {}),
+        customer: order.customer,
+        ...(order.kitchenNote ? { note: order.kitchenNote } : {}),
+        items: order.lines
+          .filter((line) => line.productionStatus !== "CANCELLED")
+          .map((line) => ({
+            name: line.name,
+            quantity: line.quantity,
+            ...(line.itemNote ? { note: line.itemNote } : {}),
+          })),
+        total: order.total,
+        receivedAt: source.receivedAt ?? order.createdAt,
+        ...(source.scheduledFor ? { scheduledFor: source.scheduledFor } : {}),
+        prepMinutes: Math.min(
+          Number(source.metadata["estimatedPrepMinutes"]) || config.defaultPrepMinutes,
+          config.maximumPrepMinutes,
+        ),
+        maximumPrepMinutes: config.maximumPrepMinutes,
+        canAccept: can("ACCEPT_ORDER"),
+        canReject: can("REJECT_ORDER"),
+      };
+    })
+    .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+}

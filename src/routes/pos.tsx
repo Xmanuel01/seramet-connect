@@ -108,6 +108,11 @@ const lowRecipePortions = (portions: number | undefined) =>
   portions !== undefined && portions <= 5 ? portions : undefined;
 
 export const Route = createFileRoute("/pos")({
+  // An app order opened from its alert, and whether to send it to the kitchen at once.
+  validateSearch: (search: Record<string, unknown>): { order?: string; send?: boolean } => ({
+    ...(typeof search["order"] === "string" ? { order: search["order"] } : {}),
+    ...(search["send"] === true ? { send: true } : {}),
+  }),
   head: () => ({
     meta: [
       { title: "Seramet POS - Fast counter & table service" },
@@ -1762,6 +1767,51 @@ function POS() {
         }
       }
     });
+
+  const requested = Route.useSearch();
+  const requestedOrder = branchOrders.find((order) => order.id === requested.order);
+  const requestedReady =
+    Boolean(requestedOrder) &&
+    activeOrder?.id === requested.order &&
+    hydratedOrderIdRef.current === `${activeTenantId}:${branchId}:${requested.order}` &&
+    Boolean(orderBaseline.current) &&
+    !orderBlocked &&
+    !orderActionBusy &&
+    // Every dish is in the cart, so nothing is left behind by a menu still loading.
+    requestedOrder!.lines
+      .filter((line) => line.productionStatus !== "CANCELLED")
+      .every((line) => items.some((item) => item.p.id === line.productId));
+  const openRequestedRef = useRef<() => void>(() => undefined);
+  openRequestedRef.current = () => {
+    const done = () => void navigate({ to: "/pos", search: {}, replace: true });
+    if (!requestedOrder) return;
+    if (activeOrderId !== requestedOrder.id) {
+      if (!mayRecallPosOrder(activeOrderId, requestedOrder.id, hasUnsentItems)) {
+        showOrderIsland("failed", "Finish the order in the cart first", false);
+        return done();
+      }
+      hydratedOrderIdRef.current = null;
+      orderBaseline.current = undefined;
+      setActiveOrderId(requestedOrder.id);
+      return;
+    }
+    if (!requested.send) return done();
+    if (!requestedReady) return;
+    done();
+    queueKitchenTickets();
+  };
+  useEffect(() => {
+    if (requested.order) openRequestedRef.current();
+  }, [requested.order, requested.send, requestedOrder, activeOrderId, requestedReady]);
+  useEffect(() => {
+    if (!requested.order) return;
+    // Something keeps it from being sent by itself: leave it to the cashier, and say so.
+    const timer = window.setTimeout(() => {
+      showOrderIsland("failed", "Check the app order, then tap Place Order", false);
+      void navigate({ to: "/pos", search: {}, replace: true });
+    }, 15_000);
+    return () => window.clearTimeout(timer);
+  }, [navigate, requested.order]);
 
   const moveOrderToInvoice = async (printBill: boolean) => {
     if (orderActionRef.current) return;

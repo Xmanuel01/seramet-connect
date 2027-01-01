@@ -10,20 +10,23 @@ type AttentionHost = {
  * Re-reads the waiting marketplace orders now, on a live transaction event (a new order is
  * one), on the app's fallback refresh when live events are down (every 30 seconds), when the
  * tab is shown, and every minute as a backstop. It used to poll every 15 seconds, each poll
- * several database queries. A hidden tab reads nothing. Returns the function that stops it.
+ * several database queries. A hidden tab reads nothing, except on a till,
+ * where live events still count: a minimised till must hear a new order. Returns the function that stops it.
  */
 export function watchMarketplaceAttention(
   load: () => unknown,
   host: AttentionHost = { events: window, page: document },
+  { liveWhileHidden = false } = {},
 ) {
   const visible = () => host.page.visibilityState !== "hidden";
   let soon: ReturnType<typeof setTimeout> | undefined;
+  const mayLoad = () => liveWhileHidden || visible();
   const loadSoon = () => {
-    if (!visible()) return;
+    if (!mayLoad()) return;
     clearTimeout(soon);
     // One read per burst of events, not one per event.
     soon = setTimeout(() => {
-      if (visible()) void load();
+      if (mayLoad()) void load();
     }, 1_000);
   };
   const onLive = (event: Event) => {

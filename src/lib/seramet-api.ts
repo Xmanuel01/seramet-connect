@@ -104,6 +104,7 @@ import { handleHybridRolloutApi } from "@/server/hybrid-rollout-api";
 import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
 import { PosIdentityService, requireFullAuthentication } from "@/server/pos-auth-service";
+import { waitingAppOrders } from "@/integrations/marketplace/attention";
 import { validActionKey } from "@/integrations/marketplace/manual-actions";
 import { handleInventoryApi } from "@/server/inventory-api";
 import { handleCookbookApi } from "@/server/cookbook-api";
@@ -596,26 +597,19 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       const branchId = url.searchParams.get("branchId") ?? "";
       if (!branchId) throw new SerametHttpError(400, "Branch is required");
       authorizeBranchRead(actor, actor.tenantId, branchId);
-      // Polled by every open screen: held orders are open records, so the working set has them
-      // all without reading the restaurant's whole history.
+      // Polled by every open screen: waiting orders are open records, so the working set has
+      // them all without reading the restaurant's whole history.
       const state = await loadLiveState(
         createTransactionRepository(env.SERAMET_DB, env),
         actor.tenantId,
       );
-      const orders = state.orders
-        .filter(
-          (order) =>
-            order.branchId === branchId &&
-            order.status === "HELD" &&
-            order.externalSource &&
-            !order.externalSource.metadata["acceptanceConfirmedAt"],
-        )
-        .map((order) => ({
-          id: order.id,
-          reference:
-            order.externalSource!.providerDisplayReference ?? order.externalSource!.externalOrderId,
-          receivedAt: order.externalSource!.receivedAt,
-        }));
+      const orders = await waitingAppOrders(
+        env.SERAMET_DB,
+        getConfigurationRepository(),
+        state,
+        actor.tenantId,
+        branchId,
+      );
       return json({ ok: true, orders });
     }
     if (

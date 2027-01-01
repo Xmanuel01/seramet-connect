@@ -60,6 +60,13 @@ export const accessSections: readonly AccessSection[] = [
         view: [p.ordersView],
       },
       {
+        key: "app-orders",
+        label: "Delivery app orders",
+        hint: "Use: get the alert for a new app order, and accept or reject it",
+        view: [p.integrationsOrdersView],
+        use: [p.integrationsOrdersManage],
+      },
+      {
         key: "invoices",
         label: "Invoices",
         hint: "Use: create bills and invoices",
@@ -425,14 +432,9 @@ export const accessSections: readonly AccessSection[] = [
       {
         key: "integrations",
         label: "Delivery apps & integrations",
-        hint: "Use: handle app orders, menus and stores. Manage: connect and disconnect apps",
-        view: [p.integrationsView, p.integrationsOrdersView],
-        use: [
-          p.integrationsOrdersManage,
-          p.integrationsMenuSync,
-          p.integrationsMappingManage,
-          p.integrationsStoreManage,
-        ],
+        hint: "Use: handle app menus and stores. Manage: connect and disconnect apps",
+        view: [p.integrationsView],
+        use: [p.integrationsMenuSync, p.integrationsMappingManage, p.integrationsStoreManage],
         manage: [p.integrationsConnectionManage, p.settingsIntegrationManage],
       },
       {

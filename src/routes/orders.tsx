@@ -7,6 +7,7 @@ import { awaitingRiderHandover } from "@/lib/app-order-handover";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
+import { REVIEW_APP_ORDER } from "@/components/app/AppOrderAlert";
 import { Btn, Status } from "@/components/app/ui";
 import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
 import { RecordFacts, RecordLines, RecordList } from "@/components/app/RecordList";
@@ -309,6 +310,10 @@ function Orders() {
       : `${formatDate(order.createdAt, { dateStyle: "medium" }, undefined, branchTimeZone)} ${time}`;
   };
   // While an order is being worked on, where it is matters; after that, how it was paid.
+  const waitsForApp = (order: TransactionOrder) =>
+    order.status === "HELD" &&
+    Boolean(order.externalSource?.metadata["pendingMarketplaceFinancials"]) &&
+    !order.externalSource?.metadata["acceptanceConfirmedAt"];
   const mainStatus = (order: TransactionOrder) =>
     ["HELD", "OPEN", "SENT_TO_KITCHEN", "IN_PROGRESS", "READY", "CANCELLED", "REFUNDED"].includes(
       order.status,
@@ -321,10 +326,22 @@ function Orders() {
     const handover = hasPermission(permissions.ordersServe) && awaitingRiderHandover(order);
     return (
       <div className="grid gap-2">
-        {held && (
-          <Btn variant="primary" onClick={() => void resumeHeld()} disabled={operationBusy}>
-            Resume held
+        {held && waitsForApp(order) ? (
+          <Btn
+            variant="primary"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent(REVIEW_APP_ORDER, { detail: order.id }))
+            }
+            disabled={!hasPermission(permissions.integrationsOrdersManage)}
+          >
+            Accept or reject
           </Btn>
+        ) : (
+          held && (
+            <Btn variant="primary" onClick={() => void resumeHeld()} disabled={operationBusy}>
+              Resume held
+            </Btn>
+          )
         )}
         {handover && (
           <Btn

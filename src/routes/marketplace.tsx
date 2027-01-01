@@ -23,7 +23,7 @@ import {
 import { cn } from "@/lib/utils";
 import { formatDateTime, formatMoney } from "@/lib/currency";
 import { getSerametAccessToken } from "@/lib/access-token";
-import { marketplaceProgress } from "@/integrations/marketplace/order-progress";
+import { latestDecision, marketplaceProgress } from "@/integrations/marketplace/order-progress";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { permissions } from "@/platform/permissions";
 import type {
@@ -219,12 +219,16 @@ function MarketplaceControlCentre() {
     setRejectionReason("");
     setRejectedOnApp(false);
   }, [selectedOrderId, orderConnection?.id, scope, defaultPrepMinutes, maximumPrepMinutes]);
-  const decision = diagnostics.outbox.find(
-    (record) =>
-      record.connectionId === selectedOrder?.externalSource?.connectionId &&
-      record.resourceId === selectedOrder?.externalSource?.externalOrderId &&
-      ["ORDER_ACCEPTED", "ORDER_REJECTED"].includes(record.eventType),
-  );
+  const decisionFor = (source?: { connectionId: string; externalOrderId: string }) =>
+    latestDecision(
+      diagnostics.outbox.filter(
+        (record) =>
+          record.connectionId === source?.connectionId &&
+          record.resourceId === source?.externalOrderId &&
+          ["ORDER_ACCEPTED", "ORDER_REJECTED"].includes(record.eventType),
+      ),
+    );
+  const decision = decisionFor(selectedOrder?.externalSource);
 
   useEffect(() => {
     currentScope.current = scope;
@@ -790,12 +794,7 @@ function MarketplaceControlCentre() {
     order.status === "HELD" &&
     !order.source.metadata["acceptanceConfirmedAt"] &&
     hasPermission(permissions.integrationsOrdersManage) &&
-    !diagnostics.outbox.some(
-      (record) =>
-        record.connectionId === order.source.connectionId &&
-        record.resourceId === order.source.externalOrderId &&
-        ["ORDER_ACCEPTED", "ORDER_REJECTED"].includes(record.eventType),
-    );
+    (decisionFor(order.source)?.status ?? "DEAD_LETTER") === "DEAD_LETTER";
   const acceptOrder = (orderId: string, minutes: number) =>
     postAction(
       "/api/seramet/integrations/marketplace/decision",
@@ -1029,7 +1028,7 @@ function MarketplaceControlCentre() {
                   <span>Saved in POS: {selectedOrder.id}</span>
                 </div>
                 {selectedOrder.status === "HELD" &&
-                  !decision &&
+                  (!decision || decision.status === "DEAD_LETTER") &&
                   !selectedOrder.externalSource.metadata["acceptanceConfirmedAt"] &&
                   hasPermission(permissions.integrationsOrdersManage) && (
                     <div className="flex flex-wrap items-end gap-3">
