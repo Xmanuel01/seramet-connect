@@ -118,6 +118,46 @@ function addAppExtra(
   });
 }
 
+/** Two app orders typed this close together with the same food may be one order typed twice. */
+const similarOrderWindowMs = 30 * 60_000;
+
+/**
+ * An order from the same app, typed moments ago under another number, with the same items and
+ * total. It can be a real second order, so the till only asks; it never refuses.
+ */
+export function similarAppOrder(
+  orders: TransactionState["orders"],
+  typed: {
+    branchId: string;
+    channel: string;
+    externalOrderId: string;
+    lines: ReadonlyArray<{ name: string; quantity: number; unitPrice: number }>;
+  },
+  now = Date.now(),
+) {
+  const contents = (lines: typeof typed.lines) =>
+    lines
+      .map((line) => `${line.name.trim().toLowerCase()}|${line.quantity}|${line.unitPrice}`)
+      .sort()
+      .join("\n");
+  const wanted = contents(typed.lines);
+  return orders.find((order) => {
+    const age = now - Date.parse(order.createdAt);
+    return (
+      order.branchId === typed.branchId &&
+      order.channel === typed.channel &&
+      order.status !== "CANCELLED" &&
+      order.externalSource?.metadata["manualEntry"] === true &&
+      order.externalSource.externalOrderId.toUpperCase() !==
+        typed.externalOrderId.trim().toUpperCase() &&
+      age >= 0 &&
+      age <= similarOrderWindowMs &&
+      // The app's own extra is added when the order is booked; it is not something staff typed.
+      contents(order.lines.filter((line) => !line.id.startsWith("app-extra-"))) === wanted
+    );
+  });
+}
+
 /**
  * Books a hand-typed delivery-app order as owed by the app instead of a till sale: its invoice
  * waits for the app's payout, and any pay-on-delivery part waits to be collected. Amendments

@@ -257,7 +257,8 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
         );
       },
     }).connect("Front desk");
-  });
+    // Builds a whole database and starts the branch PC: seconds alone, over ten on a busy runner.
+  }, 60_000);
   afterEach(async () => {
     await runtime?.stop("test");
     if (postgres) await postgres.close();

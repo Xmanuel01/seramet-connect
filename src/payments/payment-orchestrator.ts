@@ -1097,7 +1097,14 @@ export class PaymentOrchestrator {
 
   reverseTransaction(
     state: TransactionState,
-    input: { tenantId: string; transactionId: string; actor: string; reason: string },
+    input: {
+      tenantId: string;
+      transactionId: string;
+      actor: string;
+      reason: string;
+      /** The code of the money sent back, when it was not cash. */
+      returnReference?: string;
+    },
   ) {
     const next = normalizeTransactionState(state);
     this.assertTenant(next, input.tenantId);
@@ -1144,7 +1151,10 @@ export class PaymentOrchestrator {
         confirmedAt: stamp,
         createdAt: stamp,
         createdBy: input.actor,
-        metadata: Object.freeze({ reason: input.reason }),
+        metadata: Object.freeze({
+          reason: input.reason,
+          ...(input.returnReference ? { returnReference: input.returnReference } : {}),
+        }),
       }),
     );
     // Extra money kept later was moved to what is owed by its own entry; both are undone.
@@ -1155,6 +1165,7 @@ export class PaymentOrchestrator {
         (candidate.sourceId === original.id ||
           (candidate.sourceType === "OVERPAYMENT_HELD" && candidate.sourceId === overpayment?.id)),
     );
+    // A posted entry is never changed once saved; the new entry names the one it reverses.
     for (const journal of journals) {
       operations.journals.unshift(
         reverseJournal(journal, {
@@ -1163,7 +1174,6 @@ export class PaymentOrchestrator {
           businessDate: this.branchBusinessDate(original.tenantId, original.branchId, stamp),
         }),
       );
-      journal.status = "REVERSED";
     }
     return next;
   }

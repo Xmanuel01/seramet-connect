@@ -158,6 +158,30 @@ describe.sequential("Pass 7 management intelligence and restaurant finance", () 
     expect(await net()).toEqual(before);
   });
 
+  it("keeps the rider's delivery charge out of a till sale", async () => {
+    seedInvoiceAndCogs(db);
+    db.sqlite.prepare("UPDATE invoices SET total_minor=62500,payload_json=? WHERE tenant_id=?").run(
+      JSON.stringify({
+        subtotalMinor: 55_603,
+        taxMinor: 6_897,
+        financialComponents: {
+          netSalesMinor: 45_603,
+          serviceChargeMinor: 0,
+          deliveryChargeMinor: 10_000,
+        },
+      }),
+      tenantId,
+    );
+    await service.recalculateTenant(branchId, businessDate);
+    const row = await db
+      .prepare(
+        "SELECT net_sales_minor FROM financial_summary_periods WHERE tenant_id=? AND period_type='DAY' AND period_start=?",
+      )
+      .bind(tenantId, businessDate)
+      .first<{ net_sales_minor: number }>();
+    expect(row!.net_sales_minor).toBe(45_603);
+  });
+
   it("persists configurable actions idempotently and keeps resolved history without duplication", async () => {
     seedDailyFacts(db);
     await service.upsertThreshold({

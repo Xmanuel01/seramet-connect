@@ -142,7 +142,8 @@ test("required check names stay pinned to workflows that always run for allowlis
   assert.ok(!/\n {4}name:/.test(browser.split("\n  two-terminal:\n")[1].split("\n    steps:")[0]));
   const contract = workflow("seramet-certification-contract.yml");
   assert.ok(contract.includes(`\n    name: ${requiredChecks[4]}\n`));
-  for (const filters of [browser, contract]) assert.ok(filters.includes('- "src/**"'));
+  assert.ok(contract.includes('- "src/**"'));
+  assert.match(browser, /PATHS: \|\n(?: {12}.*\n)* {12}src\/\*\*\n/);
   for (const path of allowedPaths) assert.ok(path.startsWith("src/"), `${path} is under src/**`);
   const gate = workflow("low-risk-ui-release.yml");
   for (const name of ["Seramet CI", "Verify Pilot Browser Workflows", "Seramet Certification"])

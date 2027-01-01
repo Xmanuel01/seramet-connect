@@ -1153,7 +1153,41 @@ function availableRecipePortions(state: TransactionState, branch: string, produc
 }
 
 function preservesFinancialOrderStatus(status: OrderStatus) {
-  return ["BILL_REQUESTED", "AWAITING_PAYMENT", "PARTIALLY_PAID", "PAID"].includes(status);
+  return ["BILL_REQUESTED", "AWAITING_PAYMENT", "PARTIALLY_PAID", "PAID", "REFUNDED"].includes(
+    status,
+  );
+}
+
+const billInForce = (state: TransactionState, orderId: string) =>
+  state.bills.find(
+    (row) => row.orderIds.includes(orderId) && !["VOID", "SPLIT", "MERGED"].includes(row.status),
+  );
+
+function assertBookedItemsKept(
+  state: TransactionState,
+  order: TransactionOrder,
+  draft: OrderDraft,
+) {
+  const contents = (lines: TransactionLine[]) => {
+    const totals = new Map<string, number>();
+    for (const line of lines)
+      if (line.productionStatus !== "CANCELLED" && line.quantity > 0) {
+        const key = `${line.productId ?? line.name}|${line.unitPrice}`;
+        totals.set(key, (totals.get(key) ?? 0) + line.quantity);
+      }
+    return JSON.stringify([...totals].sort(([a], [b]) => (a < b ? -1 : 1)));
+  };
+  if (billInForce(state, order.id) && contents(order.lines) !== contents(draft.lines))
+    throw new Error(
+      "This delivery-app order is already booked to the app. Ring extra items as a new order.",
+    );
+}
+
+/** A bill still in force fixes what the order sold, whatever the order's own status says. */
+function assertNoBillInForce(state: TransactionState, orderId: string) {
+  const bill = billInForce(state, orderId);
+  if (bill)
+    throw new Error(`Order ${orderId} is on bill ${bill.id}. Void the bill before changing it.`);
 }
 
 function productionStatusRank(status: Exclude<ProductionStatus, "CANCELLED">) {
@@ -2433,10 +2467,18 @@ export const TransactionEngine = {
     return next;
   },
 
-  amendKitchenOrder(state: TransactionState, orderId: string, draft: OrderDraft, user: string) {
+  amendKitchenOrder(
+    state: TransactionState,
+    orderId: string,
+    draft: OrderDraft,
+    user: string,
+    /** Given when items the kitchen already has are taken off. */
+    removalReason?: string,
+  ) {
     const next = clone(state);
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
+    assertNoBillInForce(next, orderId);
     if (!["SENT_TO_KITCHEN", "IN_PROGRESS", "READY", "SERVED"].includes(order.status)) {
       throw new Error(`Order ${orderId} cannot be amended from ${order.status}`);
     }
@@ -2542,7 +2584,7 @@ export const TransactionEngine = {
         orderId,
         type: "CANCEL_ITEM",
         lines: removals.map((line) => ({ ...line, productionStatus: "CANCELLED" })),
-        reason: "POS order amended after the original kitchen ticket",
+        reason: removalReason || "POS order amended after the original kitchen ticket",
         requestedBy: user,
         printStatus: "PENDING",
         createdAt: stamp,
@@ -2762,6 +2804,8 @@ export const TransactionEngine = {
     if (!order || order.status === "CANCELLED" || order.status === "PAID") return next;
     if (pendingGuestReview(order))
       throw new Error("Cashier acceptance is required before serving this guest order");
+    if (["HELD", "OPEN"].includes(order.status) && !order.lines.some((line) => line.sentAt))
+      throw new Error(`Send ${orderId} to the kitchen before marking it served`);
     const before = order.status;
     const stamp = now();
     order.lines.forEach((line) => {
@@ -2774,7 +2818,9 @@ export const TransactionEngine = {
         line.productionServedAt = stamp;
       }
     });
-    order.status = "SERVED";
+    // Serving the food says nothing about the money: a billed order stays billed, or it could be
+    // edited while its bill waits to be paid.
+    if (!preservesFinancialOrderStatus(order.status)) order.status = "SERVED";
     order.updatedAt = stamp;
     // Same as serving the last station: a delivery-app order is handed over once it is served.
     if (order.externalSource && !order.externalSource.completedAt)
@@ -2788,7 +2834,7 @@ export const TransactionEngine = {
       action: "Marked order served",
       record: order.id,
       before,
-      after: "SERVED",
+      after: order.status,
     });
     return next;
   },
@@ -3166,7 +3212,14 @@ export const TransactionEngine = {
     return next;
   },
 
-  updateOrderDraft(state: TransactionState, orderId: string, draft: OrderDraft, user: string) {
+  updateOrderDraft(
+    state: TransactionState,
+    orderId: string,
+    draft: OrderDraft,
+    user: string,
+    /** The caller brings the order's bill up to date in the same change. */
+    options: { updatesBill?: boolean } = {},
+  ) {
     const next = clone(state);
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
@@ -3183,6 +3236,9 @@ export const TransactionEngine = {
     ) {
       throw new Error(`Order ${orderId} cannot be edited from ${order.status}`);
     }
+    // An app order is billed to the app as it is booked, so it may still be sent, but not changed.
+    if (order.externalSource) assertBookedItemsKept(next, order, draft);
+    else if (!options.updatesBill) assertNoBillInForce(next, orderId);
     const before = `${order.lines.length} lines, ${order.total}`;
     const scope = resolveScope(
       draft.branchId ?? draft.branch,

@@ -933,7 +933,9 @@ for (const engine of engines) {
         const [sales, byMethod] = report.sections.Summary;
         const figure = (rows: typeof sales.rows, label: string) =>
           rows.find((row) => row[0] === label)?.at(-1);
-        expect(figure(sales!.rows, "Total sales (gross)")).toEqual({ minor: ledger.invoicedMinor });
+        expect(figure(sales!.rows, "Total billed (gross sales + deliveries)")).toEqual({
+          minor: ledger.invoicedMinor,
+        });
         expect(figure(sales!.rows, "Less: sales returns")).toEqual({ minor: ledger.refundsMinor });
         for (const [label, minorUnits] of [
           ["Cash", ledger.tenders["CASH"]],

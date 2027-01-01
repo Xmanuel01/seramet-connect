@@ -556,7 +556,11 @@ export function renderTaxInvoice(input: TaxInvoiceInput, ctx: PrintContext): Pri
       totals.discount !== 0 && ["Discount", `(${money(totals.discount)})`],
       totals.net !== undefined && ["Net (excl. VAT)", money(totals.net)],
       totals.vat !== undefined && [
-        totals.vatRate !== undefined ? `VAT ${totals.vatRate}%` : "VAT",
+        totals.vatRate !== undefined
+          ? `VAT ${totals.vatRate}%`
+          : totals.vatIncluded
+            ? "VAT (included)"
+            : "VAT",
         money(totals.vat),
       ],
       ...levyRows(totals),

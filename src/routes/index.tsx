@@ -106,11 +106,13 @@ function Home() {
   );
   const grossProfit = report.netSales - report.cost;
   const scopedKpis = [
+    { label: "Gross Sales", value: report.grossSales, money: true },
     { label: "Net Sales", value: report.netSales, money: true },
+    { label: "Deliveries", value: report.deliveries, money: true },
     { label: "Orders", value: report.orders.length },
     {
       label: "Avg Order Value",
-      value: report.orders.length ? Math.round(report.netSales / report.orders.length) : 0,
+      value: report.orders.length ? Math.round(report.orderValue / report.orders.length) : 0,
       money: true,
     },
     { label: "Gross Profit", value: grossProfit, money: true },
@@ -203,11 +205,15 @@ function Home() {
         </>
       }
     >
-      <div className="seramet-dashboard-kpis grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
+      <div className="seramet-dashboard-kpis grid grid-cols-2 gap-3 md:grid-cols-5">
         {scopedKpis.map((k) => (
           <Metric key={k.label} {...k} loading={loading} />
         ))}
       </div>
+
+      <p className="mt-2 text-[12px] text-muted-foreground">
+        Gross sales include tax; net sales don't. Delivery is counted on its own, in neither.
+      </p>
 
       {loading ? (
         <LoadingRecords failed={loading === "failed"} />

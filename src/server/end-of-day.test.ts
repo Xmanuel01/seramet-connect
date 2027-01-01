@@ -88,7 +88,7 @@ it("distinguishes documented credit from unpaid invoices and marketplace receiva
   const report = endOfDay(state, scope);
   const summary = report.sections.Summary;
   expect(summary[0].rows[0][1]).toEqual({ minor: 50000 });
-  expect(summary[0].rows[3][1]).toEqual({ minor: 25000 });
+  expect(summary[0].rows.at(-1)![1]).toEqual({ minor: 25000 });
   expect(summary[0].totals?.[0][1]).toEqual({ minor: 25000 });
   expect(summary[1].rows).toContainEqual(["Owed by delivery apps", 0, { minor: 25000 }]);
   expect(summary[1].rows).toContainEqual(["House account", 1, { minor: 25000 }]);
@@ -149,7 +149,7 @@ it("puts money taken here for an app order under how it was paid, and only the r
     ["M-Pesa", 1, { minor: 10000 }],
     ["Owed by delivery apps", 0, { minor: 15000 }],
   ]);
-  expect(byMethod.totals?.[0]).toEqual(["Total sales", 1, { minor: 25000 }]);
+  expect(byMethod.totals?.[0]).toEqual(["Total billed", 1, { minor: 25000 }]);
 });
 
 it("uses configured names and IDs, retains historical activity and excludes credit from collections", () => {
@@ -338,6 +338,6 @@ it("lists the day's deliveries with a total, without changing sales", () => {
   const detail = report.sections.Detailed.find((s) => s.title === "Deliveries")!;
   expect(detail.rows.map((row) => row[1])).toEqual(expect.arrayContaining(["O1", "O2"]));
   expect(detail.rows).toHaveLength(2);
-  expect(report.sections.Summary[0]!.rows[0]).toEqual(["Total sales (gross)", { minor: 0 }]);
+  expect(report.sections.Summary[0]!.rows[0]).toEqual(["Gross sales (with tax)", { minor: 0 }]);
   expect(workbookSheets(report)).toHaveLength(4);
 });

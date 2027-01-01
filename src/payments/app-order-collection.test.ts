@@ -17,6 +17,7 @@ import {
   invoiceDisplayStatus,
   marketplaceSettlementPresentation,
 } from "@/lib/invoice-settlement-display";
+import { appOrderMoneyTaken } from "@/payments/app-order-return";
 import { custodyLedger } from "@/payments/custody-ledger";
 import {
   createDefaultDemoPlatformState,
@@ -24,6 +25,7 @@ import {
   DEMO_WESTLANDS_BRANCH_ID,
 } from "@/platform/demo/default-demo-data";
 import { allPermissionCodes } from "@/platform/permissions";
+import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import {
   ConfigurationRepository,
   setConfigurationRepositoryForTests,
@@ -31,6 +33,16 @@ import {
 
 const tenantId = DEMO_TENANT_ID;
 const branchId = DEMO_WESTLANDS_BRANCH_ID;
+
+const withDrawer = (state: TransactionState) =>
+  paymentOrchestrator.openDrawer(state, {
+    tenantId,
+    branchId,
+    employeeId: "drawer-holder",
+    openingFloatMinor: 0,
+    currency: "KES",
+    actor: "drawer-holder",
+  });
 
 beforeEach(() => configure());
 afterEach(() => setConfigurationRepositoryForTests(undefined));
@@ -74,6 +86,13 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       collectionState: "IN_HAND",
       accountId: "account-demo-cash",
       amountMinor: 60_000,
+    });
+    // KI-435-APP-CASH-DRAWER: the drawer it went into expects it, once.
+    expect(next.paymentOperations!.drawerSessions[0]!.expectedCashMinor).toBe(60_000);
+    expect(next.paymentOperations!.cashMovements[0]).toMatchObject({
+      type: "SALE",
+      amountMinor: 60_000,
+      paymentTransactionId: next.paymentOperations!.transactions[0]!.id,
     });
     expect(invoiceCollectionStatus(next.bills[0]!, next)).toBe("paid");
     expect(next.bills[0]!.paymentStatus).toBe("PROVIDER_RECEIVABLE");
@@ -126,6 +145,68 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       toHolder: "MOBILE_MONEY_TILL",
       reference: "RKX91",
     });
+  });
+
+  it("gives back a part-cash, part-M-Pesa payment, even with cash since switched off", () => {
+    let state = appOrder({ total: 950, paidInApp: 350, payOnDelivery: 600 });
+    for (const input of [
+      collect(state, 40_000, "payment-demo-cash"),
+      { ...collect(state, 20_000, "payment-demo-mpesa-till"), reference: "rkx91" },
+    ])
+      state = applyServerMutation(state, "recordDirectCompanyCollection", { input }, cashier());
+    const platform = createDefaultDemoPlatformState();
+    platform.paymentMethods.find((method) => method.id === "payment-demo-cash")!.enabled = false;
+    setConfigurationRepositoryForTests(new ConfigurationRepository(platform));
+    const orderId = state.orders[0]!.id;
+    expect(appOrderMoneyTaken(state, orderId)).toEqual({
+      amountMinor: 60_000,
+      cashMinor: 40_000,
+      currency: "KES",
+      needsReference: true,
+    });
+    const next = applyServerMutation(
+      state,
+      "cancelOrder",
+      {
+        orderId,
+        input: { reason: "Customer refused it", returnMoney: true, returnReference: "rv1" },
+      },
+      cashier(),
+    );
+    expect(next.paymentOperations!.drawerSessions[0]!.expectedCashMinor).toBe(0);
+    expect(next.paymentOperations!.custodyObligations[0]!.status).toBe("CANCELLED");
+    expect(next.paymentOperations!.collections.map((row) => row.collectionState)).toEqual([
+      "REVERSED",
+      "REVERSED",
+    ]);
+    expect(appOrderMoneyTaken(next, orderId)).toBeUndefined();
+  });
+
+  it("can't gain or lose items once the app is billed for it", () => {
+    const state = appOrder({ total: 950, paidInApp: 350, payOnDelivery: 600 });
+    const order = state.orders[0]!;
+    order.status = "OPEN";
+    const draft = {
+      tenantId,
+      branchId,
+      branch: order.branch,
+      customer: order.customer,
+      channel: order.channel,
+      cashier: order.cashier,
+      lines: order.lines,
+    };
+    const extra = { ...order.lines[0]!, id: "L2", name: "Soda", unitPrice: 80 };
+    expect(() =>
+      TransactionEngine.updateOrderDraft(
+        state,
+        order.id,
+        { ...draft, lines: [...order.lines, extra] },
+        "Cashier",
+      ),
+    ).toThrow(/already booked to the app/);
+    expect(
+      TransactionEngine.updateOrderDraft(state, order.id, draft, "Cashier").orders[0]!.total,
+    ).toBe(950);
   });
 
   it("refuses more than is left to collect", () => {
@@ -208,6 +289,8 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     expect(riderRemittedForOrder(state, state.orders[0]!)).toBe(400);
     expect(state.paymentOperations!.transactions.length).toBe(before);
     expect(appOrderBalance(state, invoiceId)).toMatchObject({ appOwes: 350, toCollect: 0 });
+    // The drawer holds what the customer paid here and what the rider brought back.
+    expect(state.paymentOperations!.drawerSessions[0]!.expectedCashMinor).toBe(60_000);
     // Everything the rider held is handed over, so any further handover is refused.
     expect(() => handover(1)).toThrow();
   });
@@ -289,7 +372,7 @@ function configure(cashHandledBy?: "COUNTER" | "RIDER") {
 
 function appOrder(input: { total: number; paidInApp: number; payOnDelivery: number }) {
   let state: TransactionState = TransactionEngine.createOrder(
-    createEmptyTransactionState(tenantId),
+    withDrawer(createEmptyTransactionState(tenantId)),
     {
       tenantId,
       branchId,
