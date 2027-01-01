@@ -4,7 +4,7 @@
  * repository's own migrations so the shared transaction repository runs on the same tables.
  * Each version runs in one transaction; an interrupted migration leaves the previous version.
  */
-export const LOCAL_SCHEMA_VERSION = 4;
+export const LOCAL_SCHEMA_VERSION = 5;
 
 export const localMigrations: ReadonlyArray<{ version: number; name: string; sql: string }> = [
   {
@@ -375,6 +375,23 @@ CREATE TABLE local_migration_verifications (
   report_json TEXT NOT NULL
 );
 CREATE INDEX local_migration_verifications_recent ON local_migration_verifications (verified_at);
+`,
+  },
+  {
+    version: 5,
+    name: "delegated_records",
+    // Additive.
+    sql: `
+-- Records this hub may change itself that it has asked the cloud to change, kept until the
+-- cloud's change is here, so the hub never acts on the copy from before. version: the record's
+-- updatedAt when asked. clear_after: an inbound pass begun after this has seen the answer.
+CREATE TABLE local_delegated_records (
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  clear_after TEXT NOT NULL,
+  PRIMARY KEY (entity_type, entity_id)
+);
 `,
   },
 ];

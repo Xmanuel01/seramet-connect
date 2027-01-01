@@ -601,7 +601,7 @@ describe("Pass 10 CRM, loyalty and customer intelligence", () => {
       code: "PROMO10",
       name: "Configured promotion",
       validFrom: "2026-01-01T00:00:00.000Z",
-      validTo: "2027-01-01T00:00:00.000Z",
+      validTo: "2100-01-01T00:00:00.000Z",
       branchIds: [branchId],
       channels: ["DINE_IN"],
       itemIds: [],

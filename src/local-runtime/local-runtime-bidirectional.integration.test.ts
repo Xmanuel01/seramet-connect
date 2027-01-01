@@ -1617,7 +1617,7 @@ describe("one writer per branch", () => {
 });
 
 describe("money paid above the bill, taken in the cloud", () => {
-  it("cannot be spent on an offline till, and is spent once when it reconnects", async () => {
+  it("is used by the hub from its own drawer, once, and both sides agree", async () => {
     configureTransactionRecordIdNamespace(undefined);
     const commit = async (action: string, payload: unknown) => {
       const key = randomUUID();
@@ -1653,6 +1653,15 @@ describe("money paid above the bill, taken in the cloud", () => {
       },
     });
     const id = (await cloudState()).paymentOperations!.overpayments![0]!.id;
+    const second = await commit("upsertAndSendKitchen", {
+      draft: draft("TAKEAWAY", "user-peter", lines),
+    });
+    const onlineBill = (
+      await commit("requestBillWithDraft", {
+        orderId: second.orderId!,
+        draft: draft("TAKEAWAY", "user-peter", lines),
+      })
+    ).state.bills.find((row) => row.orderIds.includes(second.orderId!))!;
     expect((await syncer().syncOnce()).kind).toBe("applied");
     expect((await localState()).paymentOperations!.overpayments).toMatchObject([
       { id, amountMinor: 30_000, status: "OPEN" },
@@ -1662,26 +1671,6 @@ describe("money paid above the bill, taken in the cloud", () => {
     await uploader().runOnce();
     core.transactions.delegator = commandDelegator(core.cloudClient(CLOUD_URL)!);
     const { token, supervisorToken } = await signIn();
-    const key = `command:${randomUUID()}`;
-    const tip = () =>
-      runner()(
-        supervisorToken,
-        "settleOverpayment",
-        { overpaymentId: id, type: "TIP", customerConsent: true },
-        key,
-      );
-    cloud.network.offline = true;
-    await expect(tip()).rejects.toMatchObject({ code: "CLOUD_RECORD_NEEDS_CONNECTION" });
-    cloud.network.offline = false;
-    await tip();
-    expect((await tip()).duplicate).toBe(true);
-    const remote = (await cloudState()).paymentOperations!.overpayments![0]!;
-    expect(remote.status).toBe("SETTLED");
-    expect(remote.settlements).toHaveLength(1);
-
-    // The hub runs the branch, so it pays the tips from its own drawer, offline too. The online
-    // system then applies the same rules and agrees.
-    expect((await syncer().syncOnce()).kind).toBe("applied");
     const opened = await runner()(token, "openPaymentDrawer", {
       input: {
         tenantId: cloud.tenantId,
@@ -1694,27 +1683,116 @@ describe("money paid above the bill, taken in the cloud", () => {
       },
     });
     const drawerSessionId = opened.state.paymentOperations!.drawerSessions[0]!.id;
-    const payKey = `command:${randomUUID()}`;
-    const pay = (idempotencyKey: string, amountMinor: number) =>
-      runner()(
-        supervisorToken,
-        "payOutTips",
-        { type: "CASH", drawerSessionId, lines: [{ employeeId: "user-peter", amountMinor }] },
-        idempotencyKey,
-      );
-    cloud.network.offline = true;
-    await pay(payKey, 20_000);
-    expect((await pay(payKey, 20_000)).duplicate).toBe(true);
-    await expect(pay(`command:${randomUUID()}`, 10_001)).rejects.toThrow(/Only/);
-    cloud.network.offline = false;
-    await uploader().runOnce();
-    const [there, here] = [await cloudState(), await localState()].map((state) => ({
-      payouts: state.paymentOperations!.tipPayouts,
+    const command = (action: string, payload: unknown, key = `command:${randomUUID()}`) =>
+      runner()(supervisorToken, action, payload, key);
+    /** Everything the two sides must agree on. */
+    const view = (state: TransactionState) => ({
       expected: state.paymentOperations!.drawerSessions.find((row) => row.id === drawerSessionId)!
         .expectedCashMinor,
-    }));
-    expect(there).toEqual(here);
-    expect(there).toMatchObject({ expected: 180_000, payouts: [{ amountMinor: 20_000 }] });
+      movements: state
+        .paymentOperations!.cashMovements.map((row) => [row.id, row.type, row.amountMinor])
+        .sort(),
+      overpayments: state.paymentOperations!.overpayments,
+      payouts: state.paymentOperations!.tipPayouts,
+    });
+    const agreed = async () => {
+      const sent = await uploader().runOnce();
+      expect(sent).toMatchObject({ held: 0, pending: 0 });
+      await syncer().syncOnce();
+      const [there, here] = [view(await cloudState()), view(await localState())];
+      expect(there).toEqual(here);
+      return here;
+    };
+
+    // While the hub runs the branch the online system can't use the money, so the hub can, offline
+    // too. Cash goes in and out of the same drawer around it, and both sides still agree.
+    await expect(
+      commit("settleOverpayment", { overpaymentId: id, type: "TIP", customerConsent: true }),
+    ).rejects.toThrow();
+    cloud.network.offline = true;
+    const cashIn = () =>
+      runner()(token, "recordDrawerCashMovement", {
+        drawerSessionId,
+        type: "PAID_IN",
+        amountMinor: 5_000,
+        reason: "Float",
+      });
+    await cashIn();
+    const key = `command:${randomUUID()}`;
+    const back = { overpaymentId: id, type: "CASH", amountMinor: 10_000, reason: "Change" };
+    await command("settleOverpayment", back, key);
+    expect((await command("settleOverpayment", back, key)).duplicate).toBe(true);
+    await cashIn();
+    cloud.network.offline = false;
+    expect(await agreed()).toMatchObject({ expected: 200_000 });
+
+    // A bill made online is paid with it online, one change at a time: never from a stale copy.
+    const onBill = () =>
+      command("settleOverpayment", {
+        overpaymentId: id,
+        type: "INVOICE",
+        invoiceId: onlineBill.id,
+        amountMinor: 2_000,
+      });
+    await cashIn();
+    await expect(onBill()).rejects.toMatchObject({ code: "OVERPAYMENT_STILL_SYNCING" });
+    await agreed();
+    // The cloud does it but the answer is lost: the hub still waits for the change to come back.
+    const online = core.transactions.delegator!;
+    core.transactions.delegator = async (input) => {
+      await online(input);
+      throw new Error("connection lost");
+    };
+    await expect(onBill()).rejects.toMatchObject({ code: "CLOUD_RECORD_NEEDS_CONNECTION" });
+    core.transactions.delegator = online;
+    expect(core.database.get("SELECT entity_id FROM local_delegated_records")).toEqual({
+      entity_id: id,
+    });
+    await expect(
+      command("settleOverpayment", { overpaymentId: id, type: "CASH", amountMinor: 20_000 }),
+    ).rejects.toMatchObject({ code: "OVERPAYMENT_STILL_SYNCING" });
+    await syncer().syncOnce();
+    await expect(
+      command("settleOverpayment", { overpaymentId: id, type: "CASH", amountMinor: 20_000 }),
+    ).rejects.toThrow(/left|more than|Only/);
+
+    // A refund sent by hand is finished here as well.
+    await command("settleOverpayment", { overpaymentId: id, type: "REFUND", amountMinor: 5_000 });
+    const refund = (await localState()).paymentOperations!.overpayments![0]!.settlements.at(-1)!;
+    await command("finishOverpaymentRefund", {
+      overpaymentId: id,
+      settlementId: refund.id,
+      outcome: "SENT",
+      reference: "QHT4K2LMRR",
+    });
+    await command("settleOverpayment", { overpaymentId: id, type: "TIP", customerConsent: true });
+    await expect(
+      command("settleOverpayment", { overpaymentId: id, type: "CASH", amountMinor: 100 }),
+    ).rejects.toThrow();
+    expect((await agreed()).overpayments).toMatchObject([{ status: "SETTLED" }]);
+
+    // Tips are paid from the hub's drawer and a mistake is undone, offline too.
+    cloud.network.offline = true;
+    const pay = (amountMinor: number) =>
+      command("payOutTips", {
+        type: "CASH",
+        drawerSessionId,
+        lines: [{ employeeId: "user-peter", amountMinor }],
+      });
+    await pay(13_000);
+    await expect(pay(1)).rejects.toThrow(/Only/);
+    const mistake = (await localState()).paymentOperations!.tipPayouts![0]!.id;
+    await command("undoTipPayout", { tipPayoutId: mistake, drawerSessionId, reason: "Wrong" });
+    await pay(12_000);
+    cloud.network.offline = false;
+    const end = await agreed();
+    expect(end.expected).toBe(193_000);
+    expect(new Map(end.payouts!.map((row) => [row.amountMinor, Boolean(row.undone)]))).toEqual(
+      new Map([
+        [13_000, true],
+        [12_000, false],
+      ]),
+    );
   }, 120_000);
 });
 

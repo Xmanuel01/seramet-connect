@@ -1664,6 +1664,71 @@ describe("money paid above the bill", () => {
       });
     });
 
+    it("undoes a mistaken pay-out: cash back in the drawer, tips owed again", async () => {
+      await openDrawer();
+      await tipOf(500, "QHT4K2LMAA");
+      const sent = { type: "SENT", paymentMethodId: "mpesa", reference: "QHT4K2LMZZ" };
+      await pay(supervisor, [[cashier.id, 20_000]]);
+      let state = await pay(supervisor, [[chef.id, 15_000]], sent);
+      const [bySms, inCash] = state.paymentOperations!.tipPayouts!;
+      const undo = (actor: ServerActor, tipPayoutId: string, reason = "Wrong person") =>
+        run(actor, "undoTipPayout", { tipPayoutId, reason });
+      await expect(undo(cashier, inCash!.id)).rejects.toThrow();
+      await expect(undo(supervisor, inCash!.id, " ")).rejects.toThrow(/Say why/);
+      await expect(undo(supervisor, "TIPOUT-NONE")).rejects.toThrow(/not found/);
+      await undo(supervisor, inCash!.id);
+      await expect(undo(supervisor, inCash!.id)).rejects.toThrow(/already undone/);
+      expect(drawerOf(await repo.loadState(tenantId)).expectedCashMinor).toBe(500_000);
+      expect(await owed("2500")).toBe(35_000);
+      await undo(supervisor, bySms!.id);
+      expect(await owed("2500")).toBe(50_000);
+      // The code can be entered again, for the right person, and no more than is owed.
+      await expect(pay(supervisor, [[chef.id, 50_001]])).rejects.toThrow(/Only/);
+      state = await pay(supervisor, [[cashier.id, 15_000]], sent);
+
+      const report = await statement();
+      const byCode = new Map(report.lines.map((row) => [row.code, row.closingSignedMinor]));
+      expect(report.incomeStatement.expenseMinor).toBe(0);
+      expect(-byCode.get("2500")!).toBe(35_000);
+      expect(byCode.get("clearing")).toBe(170_000 - 15_000);
+      expect(report.cashMovement!.periodMinor).toBe(0);
+      expect(report.balanceSheet.differenceMinor).toBe(0);
+      expect(report.trial.balanced).toBe(true);
+      // Undone the same day, neither side shows as money in or out.
+      const table = summary(state, "Tips paid to staff (not sales or expenses)");
+      expect(table.rows).toEqual([[cashier.name, 1, { minor: 15_000 }]]);
+      // Undone on a later day, it takes one pay-out and its money back that day.
+      const later = structuredClone(state);
+      const moved = later.paymentOperations!.tipPayouts!.find((row) => row.id === inCash!.id)!;
+      moved.businessDate = "2020-01-01";
+      moved.createdAt = "2020-01-01T09:00:00.000Z";
+      expect(summary(later, "Tips paid to staff (not sales or expenses)").rows).toEqual([
+        [cashier.name, 0, { minor: -5_000 }],
+      ]);
+      const out = summary(state, "Payments made (money out)");
+      expect(out.rows.map((row) => [row[0], row[2]])).toEqual([["M-Pesa", { minor: 15_000 }]]);
+
+      state = await run(supervisor, "closeBusinessDay", {
+        businessDate,
+        drawerCounts: [
+          { drawerSessionId: drawerOf(state).id, countedByCurrency: { KES: 500_000 } },
+        ],
+        confirmed: true,
+      });
+      const day = state.paymentOperations!.dayCloses.find(
+        (row) => row.businessDate === businessDate,
+      )!;
+      expect(day.snapshot!.cashVarianceMinor).toBe(0);
+      expect(day.snapshot!.dailyReport!.tips).toEqual({
+        currency: "KES",
+        openingMinor: 0,
+        leftMinor: 50_000,
+        paidMinor: 50_000,
+        undoneMinor: 35_000,
+        closingMinor: 35_000,
+      });
+    });
+
     it("never pays more than is owed, twice, to a stranger or from an empty drawer", async () => {
       await openDrawer();
       await tipOf(500, "QHT4K2LMAA");

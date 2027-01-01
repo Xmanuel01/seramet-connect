@@ -77,6 +77,11 @@ export function StaffTips({
           </p>
         ))
       )}
+      {notice && (
+        <p role="status" className="text-[13px] font-medium">
+          {notice}
+        </p>
+      )}
       <RecordList
         label="Tip pay-outs"
         one="pay-out"
@@ -90,7 +95,10 @@ export function StaffTips({
         }}
         columns={[
           { label: "Paid by", cell: (row) => row.paidBy },
-          { label: "How", cell: howOf },
+          {
+            label: "How",
+            cell: (row) => (row.undone ? `${howOf(row)}, undone` : howOf(row)),
+          },
           { label: "Code", cell: (row) => row.reference ?? "—", className: "num" },
           {
             label: "Day",
@@ -101,7 +109,14 @@ export function StaffTips({
         ]}
         phone={(row) => ({
           title: nameOf(row),
-          sub: [howOf(row), row.reference, formatDate(row.createdAt)].filter(Boolean).join(" · "),
+          sub: [
+            row.undone ? "Undone" : undefined,
+            howOf(row),
+            row.reference,
+            formatDate(row.createdAt),
+          ]
+            .filter(Boolean)
+            .join(" · "),
           amount: money(row.amountMinor),
           status: null,
         })}
@@ -126,6 +141,12 @@ export function StaffTips({
                 ["Paid by", row.paidBy],
                 ["Drawer", row.drawerSessionId],
                 [
+                  "Undone",
+                  row.undone
+                    ? `${formatDateTime(row.undone.at)} by ${row.undone.by}: ${row.undone.reason}`
+                    : undefined,
+                ],
+                [
                   "Branch",
                   isAllBranches
                     ? branchRecords.find((branch) => branch.id === row.branchId)?.name
@@ -135,9 +156,23 @@ export function StaffTips({
             />
           </div>
         )}
-        actions={() => null}
+        actions={(row) =>
+          !isAllBranches &&
+          !row.undone &&
+          hasPermission(permissions.cashPayoutApprove) && (
+            <UndoPayout
+              key={row.id}
+              row={row}
+              state={state}
+              mutate={mutate}
+              onDone={() => {
+                setOpenId("");
+                setNotice(`Undone. ${money(row.amountMinor)} is owed to staff again.`);
+              }}
+            />
+          )
+        }
         emptyText={all.length ? "Nothing found." : "No tips have been paid out yet."}
-        notice={notice}
       />
       <SideSheet
         open={paying}
@@ -161,6 +196,119 @@ export function StaffTips({
   );
 }
 
+/** Takes back a pay-out recorded by mistake. */
+function UndoPayout({
+  row,
+  state,
+  mutate,
+  onDone,
+}: {
+  row: TipPayout;
+  state: TransactionState;
+  mutate: (action: string, payload: unknown) => Promise<unknown>;
+  onDone: () => void;
+}) {
+  const { currentUser } = useAppContext();
+  const drawers = openDrawers(state, row.tenantId, row.branchId);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [drawerId, setDrawerId] = useState(
+    () =>
+      (
+        drawers.find((drawer) => drawer.id === row.drawerSessionId) ??
+        drawers.find((drawer) => drawer.employeeId === currentUser.id) ??
+        drawers[0]
+      )?.id ?? "",
+  );
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const cash = row.type === "CASH";
+  const money = formatMinor(row.amountMinor, row.currency);
+  const missing = cash && !drawerId ? "Open a cash drawer first." : "";
+
+  if (!open)
+    return (
+      <Btn className="w-full" onClick={() => setOpen(true)}>
+        Undo this pay-out
+      </Btn>
+    );
+  return (
+    <form
+      aria-label="Undo this pay-out"
+      className="grid gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy || missing || reason.trim().length < 3) return;
+        setBusy(true);
+        setProblem("");
+        mutate("undoTipPayout", {
+          tipPayoutId: row.id,
+          reason,
+          ...(cash ? { drawerSessionId: drawerId } : {}),
+        }).then(onDone, (error) => {
+          setProblem(reportError(error, "That didn't save. Try again."));
+          setBusy(false);
+        });
+      }}
+    >
+      <p className="text-[13px]">
+        {cash
+          ? `Put ${money} back in the drawer first.`
+          : `Only if the ${money} was never sent, or has come back.`}
+      </p>
+      {cash && drawers.length > 1 && (
+        <label className={labelStyle}>
+          Drawer
+          <select
+            value={drawerId}
+            onChange={(event) => setDrawerId(event.target.value)}
+            className={field}
+          >
+            {drawers.map((drawer) => (
+              <option key={drawer.id} value={drawer.id}>
+                {tipStaff(row.tenantId, row.branchId).find((user) => user.id === drawer.employeeId)
+                  ?.name ?? drawer.id}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className={labelStyle}>
+        Reason
+        <input
+          value={reason}
+          maxLength={300}
+          onChange={(event) => setReason(event.target.value)}
+          className={field}
+        />
+      </label>
+      {(problem || missing) && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {problem || missing}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Btn type="button" className="flex-1" onClick={() => setOpen(false)}>
+          Keep it
+        </Btn>
+        <Btn
+          type="submit"
+          variant="primary"
+          className="flex-1"
+          disabled={busy || Boolean(missing) || reason.trim().length < 3}
+        >
+          Undo {money}
+        </Btn>
+      </div>
+    </form>
+  );
+}
+
+const openDrawers = (state: TransactionState, tenantId: string, branchId: string) =>
+  (state.paymentOperations?.drawerSessions ?? []).filter(
+    (row) => row.tenantId === tenantId && row.branchId === branchId && row.status === "OPEN",
+  );
+
 function PayTips({
   state,
   mutate,
@@ -177,9 +325,7 @@ function PayTips({
   const { activeTenantId, branchId, currentUser } = useAppContext();
   const staff = tipStaff(activeTenantId, branchId);
   const methods = tipPayoutMethods(activeTenantId);
-  const drawers = (state.paymentOperations?.drawerSessions ?? []).filter(
-    (row) => row.tenantId === activeTenantId && row.branchId === branchId && row.status === "OPEN",
-  );
+  const drawers = openDrawers(state, activeTenantId, branchId);
   const [amount, setAmount] = useState(String(majorFromMinor(owedMinor, currency)));
   const [chosen, setChosen] = useState<string[]>([]);
   /** Amounts typed for one person; everyone else shares what is left equally. */

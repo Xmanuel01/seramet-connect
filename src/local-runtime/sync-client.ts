@@ -106,6 +106,7 @@ export class SyncClient {
         retryInMs: this.core.config.sync.maximumPollMs,
       };
     this.stats.pulls += 1;
+    const begun = new Date().toISOString();
     try {
       const status = await this.client.request("GET", "status");
       await this.confirmAccess(status);
@@ -141,6 +142,7 @@ export class SyncClient {
       const stalled = failures.length > 0 && stopAt <= state.inbound_checkpoint;
       const stalledRetryMs = stalled ? this.recordFailure("EVENT_HASH_MISMATCH") : 0;
       const stamp = new Date().toISOString();
+      const caughtUp = page["hasMore"] !== true && stopAt >= nextCursor;
       if (!stalled)
         this.core.database.run(
           `UPDATE local_sync_state SET consecutive_failures=0, last_success_at=?, last_attempt_at=?,
@@ -150,9 +152,12 @@ export class SyncClient {
           stamp,
           events.length ? 0 : state.idle_polls + 1,
           stamp,
-          page["hasMore"] !== true && stopAt >= nextCursor ? 1 : 0,
+          caughtUp ? 1 : 0,
           stamp,
         );
+      // Whatever the cloud did for this hub before the pass began is here now.
+      if (!stalled && caughtUp)
+        this.core.database.run("DELETE FROM local_delegated_records WHERE clear_after < ?", begun);
       this.stats.eventsApplied += applied;
       const hasMore = page["hasMore"] === true || stopAt < nextCursor;
       const suggested = Number(page["pollAfterMs"] ?? this.core.config.sync.minimumPollMs);
