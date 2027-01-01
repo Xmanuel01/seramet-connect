@@ -285,8 +285,11 @@ export type ProviderAdapter = {
     externalStoreId: string,
     status: MarketplaceStoreStatus,
     context: ProviderExecutionContext,
+    options?: { resumeAt?: string | undefined },
   ) => Promise<ProviderOperationResult>;
   getMenu?: (context: ProviderExecutionContext) => Promise<ProviderOperationResult>;
+  /** Why this app would refuse the menu, in words staff can act on. Called before sending. */
+  menuProblem?: (menu: NormalizedMarketplaceMenu) => string | undefined;
   syncMenu?: (
     menu: NormalizedMarketplaceMenu,
     connection: IntegrationConnection,

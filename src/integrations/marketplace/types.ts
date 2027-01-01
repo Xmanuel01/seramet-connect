@@ -70,6 +70,8 @@ export type NormalizedMarketplaceMenu = {
     metadata: Record<string, unknown>;
   }>;
   items: MarketplaceMenuItem[];
+  /** VAT on options, which have no rule of their own. */
+  vat?: MarketplaceVat;
   modifierGroups: Array<{
     internalId: string;
     externalId?: string;
@@ -89,6 +91,9 @@ export type NormalizedMarketplaceMenu = {
   metadata: Record<string, unknown>;
 };
 
+/** A VAT rate in percent, already in the price or added on top of it. */
+export type MarketplaceVat = { percent: number; included: boolean };
+
 export type MarketplaceMenuItem = {
   internalId: string;
   externalId?: string;
@@ -96,7 +101,7 @@ export type MarketplaceMenuItem = {
   name: string;
   description?: string;
   price: number;
-  tax?: number;
+  vat?: MarketplaceVat;
   imageUrl?: string;
   available: boolean;
   quantityAvailable?: number;
@@ -213,7 +218,8 @@ export function parseMarketplaceConnectionConfig(
       ? { menuPriceSource: value["menuPriceSource"] }
       : {}),
     auto86Enabled: booleanValue(value["auto86Enabled"], true),
-    storeStatusSyncEnabled: booleanValue(value["storeStatusSyncEnabled"], false),
+    // Staff open and pause a store themselves, so this is on unless a connection turns it off.
+    storeStatusSyncEnabled: booleanValue(value["storeStatusSyncEnabled"], true),
     defaultPrepMinutes: Math.min(
       maximumPrepMinutes,
       policyMinutes(value["defaultPrepMinutes"], 25, 1, 240),

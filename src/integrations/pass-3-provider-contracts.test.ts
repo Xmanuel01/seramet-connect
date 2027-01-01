@@ -497,8 +497,14 @@ describe("Pass 3 Uber Eats official contract", () => {
       await adapter.rejectOrder!("uber-order-2", "ITEM_UNAVAILABLE", connectionValue, execution),
     ).toMatchObject({ ok: true });
     expect(await adapter.markOrderReady!("uber-order-1", execution)).toMatchObject({ ok: true });
-    expect(await adapter.setStoreStatus!("uber-store-1", "PAUSED", execution)).toMatchObject({
-      ok: true,
+    const resumeAt = "2026-08-29T15:00:00.000Z";
+    expect(
+      await adapter.setStoreStatus!("uber-store-1", "PAUSED", execution, { resumeAt }),
+    ).toMatchObject({ ok: true });
+    const paused = mock.calls.find((call) => call.url.endsWith("/update-store-status"))!;
+    expect(JSON.parse(paused.body!)).toMatchObject({
+      status: "OFFLINE",
+      is_offline_until: resumeAt,
     });
     expect(await adapter.recoverActiveOrders!("uber-store-1", execution)).toMatchObject({
       ok: true,
@@ -580,7 +586,7 @@ describe("Pass 3 Uber Eats official contract", () => {
             suspension: { suspend_until: 4_102_444_799 },
             overrides: [],
           },
-          modifier_group_ids: ["uber-group-1"],
+          modifier_group_ids: { ids: ["uber-group-1"] },
         },
         {
           id: "uber-modifier-1",
