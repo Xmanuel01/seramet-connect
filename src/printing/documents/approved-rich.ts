@@ -141,9 +141,9 @@ export function orderTicketRich(
     }),
     ...(item.modifiers ?? [])
       .filter((m) => clean(m))
-      .map((m) => text([run(s.note, `- ${m}`)], { indent, pad: 1 })),
+      .map((m) => text([run(s.note, `- ${m}`)], { indent, pad: gap(1) })),
     ...(clean(item.note)
-      ? [text([run(s.note, `Item instructions: ${clean(item.note)}`)], { indent, pad: 4 })]
+      ? [text([run(s.note, `Item instructions: ${clean(item.note)}`)], { indent, pad: gap(4) })]
       : []),
   ]);
   const general = clean(input.generalInstructions);
@@ -170,7 +170,7 @@ export function orderTicketRich(
       ...(clean(input.orderType) ? [meta("TYPE", clean(input.orderType))] : []),
       ...(clean(input.table) ? [meta("TABLE", clean(input.table))] : []),
       line,
-      ...(voided ? [centred("banner", "DO NOT PREPARE THESE ITEMS", 4)] : []),
+      ...(voided ? [centred("banner", "DO NOT PREPARE THESE ITEMS", gap(4))] : []),
       ...items,
       line,
       ...(general

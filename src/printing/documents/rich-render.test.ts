@@ -55,12 +55,12 @@ function inkBands(b: RichBitmap) {
  * approved design, then update these hashes.
  */
 const GOLDEN: Record<string, string> = {
-  "kot-80mm": "7c78ce607aa06bd9",
-  "bot-80mm": "6ceb97a37dee6d32",
+  "kot-80mm": "f5174208ee68cd58",
+  "bot-80mm": "a9cfcd1bfe1273ad",
   "invoice-80mm": "d0e198d440ee05c0",
   "receipt-80mm": "baeeec154b2be752",
-  "kot-58mm": "638fca36b69ec1bc",
-  "bot-58mm": "e38ce4303e292fe8",
+  "kot-58mm": "6035fcf5ff11fb5a",
+  "bot-58mm": "317293586a214ca4",
   "invoice-58mm": "083ab860da9daa53",
   "receipt-58mm": "801ac5b694615967",
 };
