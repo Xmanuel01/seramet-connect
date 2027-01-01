@@ -33,6 +33,8 @@ export function StoreSettings({
   canManage,
   initialPause,
   onStatus,
+  busy,
+  onBusy,
   onRecover,
   onSaved,
 }: {
@@ -52,6 +54,9 @@ export function StoreSettings({
     duration: AvailabilityDuration,
     delay: string,
   ) => void;
+  /** The app is adding cooking time until then; the store stays open. */
+  busy: { extraMinutes: number; until: string } | undefined;
+  onBusy: (change: { extraMinutes: number; durationMinutes: number } | null) => void;
   onRecover: (() => void) | undefined;
   onSaved: () => Promise<void>;
 }) {
@@ -227,6 +232,7 @@ export function StoreSettings({
       {!canManage && canSetStatus && (
         <DurationSelect label="Pause for" value={pause} onChange={setPause} words={pauseWords} />
       )}
+      {canSetStatus && <Busy busy={busy} when={when} disabled={working} onChange={onBusy} />}
       {canManage && policy && (
         <Panel className="grid gap-4 p-4">
           {number("defaultPrepMinutes", 1, 240)}
@@ -298,6 +304,73 @@ export function StoreSettings({
         </Btn>
       )}
     </div>
+  );
+}
+
+/** More cooking time for a while. The app ends it by itself. */
+function Busy({
+  busy,
+  when,
+  disabled,
+  onChange,
+}: {
+  busy: { extraMinutes: number; until: string } | undefined;
+  when: (at: string) => string;
+  disabled: boolean;
+  onChange: (change: { extraMinutes: number; durationMinutes: number } | null) => void;
+}) {
+  const [extra, setExtra] = useState(15);
+  const [length, setLength] = useState(60);
+  const pick = (
+    label: string,
+    value: number,
+    onPick: (value: number) => void,
+    options: number[],
+  ) => (
+    <label className={filterLabelClass}>
+      {label}
+      <select
+        className={filterFieldClass}
+        disabled={disabled}
+        value={value}
+        onChange={(event) => onPick(Number(event.target.value))}
+      >
+        {options.map((minutes) => (
+          <option key={minutes} value={minutes}>
+            {durationWords(String(minutes), pauseWords)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  return (
+    <Panel className="grid gap-3 p-4">
+      <div className="flex items-center justify-between gap-3 text-[14px]">
+        <h2 className="font-semibold">Busy</h2>
+        {busy && (
+          <span className="text-[12px] font-semibold text-warning">
+            +{busy.extraMinutes} min until {when(busy.until)}
+          </span>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        {pick("More cooking time", extra, setExtra, [10, 15, 20, 30, 45])}
+        {pick("For", length, setLength, [30, 60, 90, 120])}
+      </div>
+      <div className={busy ? "grid grid-cols-2 gap-2" : "grid gap-2"}>
+        <Btn
+          disabled={disabled}
+          onClick={() => onChange({ extraMinutes: extra, durationMinutes: length })}
+        >
+          {busy ? "Change" : "Turn on"}
+        </Btn>
+        {busy && (
+          <Btn disabled={disabled} onClick={() => onChange(null)}>
+            Turn off
+          </Btn>
+        )}
+      </div>
+    </Panel>
   );
 }
 

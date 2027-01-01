@@ -1,6 +1,7 @@
 import type {
   NormalizedExternalOrder,
   ProviderAdapter,
+  StorePrepDelay,
   ProviderStoreAvailability,
 } from "@/integrations/types";
 import type { ProviderDefinition } from "@/platform/types";
@@ -65,6 +66,8 @@ export type TestDeliveryControls = {
     payload?: unknown;
   }>;
   ordersById?: Record<string, NormalizedExternalOrder>;
+  /** Busy-mode requests the app received; `null` ended one. */
+  prepDelays?: Array<StorePrepDelay | null>;
   /** Makes the app's list of held orders fail for a passing reason. */
   recoverableOrdersUnavailable?: boolean;
   /** What the app says about the store; unset means online. */
@@ -196,6 +199,12 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
       return { ok: true, value: { synced: true } };
     },
     getStoreStatus: async () => ({ ok: true, value: { status: "OPEN" } }),
+    setStorePrepDelay: async (_id, delay) => {
+      const failure = maybeFail();
+      if (failure) return failure;
+      (controls.prepDelays ??= []).push(delay);
+      return { ok: true, value: { delayed: Boolean(delay) } };
+    },
     getStoreAvailability: async (storeId) => {
       controls.storeAvailabilityReads?.push(storeId);
       return { ok: true, value: controls.storeAvailability ?? { online: true } };

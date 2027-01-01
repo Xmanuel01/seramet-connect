@@ -3,6 +3,7 @@ import {
   restorationTime,
   dishUpdate,
   prepCountdown,
+  storeBusy,
   storeState,
   orderStage,
   matchesMarketplaceReceiptDate,
@@ -63,6 +64,19 @@ describe("marketplace staff controls", () => {
     expect(dishUpdate(mapping("FAILED"))).toBe("FAILED");
     expect(dishUpdate(mapping("SYNCED"))).toBe("DONE");
     expect(dishUpdate()).toBe("DONE");
+  });
+  it("shows busy only while the app is adding time", () => {
+    const store = (until: string) =>
+      ({
+        metadata: { busyMode: { extraMinutes: 15, until } },
+      }) as unknown as ExternalResourceMapping;
+    const now = new Date("2026-11-14T18:00:00Z");
+    expect(storeBusy(store("2026-11-14T18:30:00Z"), now)).toEqual({
+      extraMinutes: 15,
+      until: "2026-11-14T18:30:00Z",
+    });
+    expect(storeBusy(store("2026-11-14T17:30:00Z"), now)).toBeUndefined();
+    expect(storeBusy(undefined, now)).toBeUndefined();
   });
   it("calls a store open or paused only once the app confirmed it", () => {
     const now = new Date("2026-11-14T18:00:00Z");

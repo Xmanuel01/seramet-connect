@@ -949,6 +949,37 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
       return json({ ok: true, queued }, 202);
     }
 
+    if (
+      url.pathname === "/api/seramet/integrations/marketplace/store-busy" &&
+      request.method === "POST"
+    ) {
+      const actor = await requirePermission(request, env, permissions.integrationsStoreManage);
+      const input = await readJson<{
+        connectionId?: string;
+        extraMinutes?: unknown;
+        durationMinutes?: unknown;
+        end?: unknown;
+        idempotencyKey?: unknown;
+      }>(request);
+      if (!input.connectionId) throw new SerametHttpError(400, "connectionId is required");
+      authorizeMarketplaceConnection(actor, input.connectionId);
+      const delay =
+        input.end === true
+          ? null
+          : {
+              extraMinutes: Number(input.extraMinutes),
+              durationMinutes: Number(input.durationMinutes),
+            };
+      const result = await createIntegrationRuntime(env).setMarketplaceStoreBusy(
+        actor.tenantId,
+        input.connectionId,
+        delay,
+        actor.id,
+        marketplaceActionKey(request, input.idempotencyKey),
+      );
+      return json({ ok: true, ...result });
+    }
+
     if (url.pathname === "/api/seramet/integrations/workers/outbox" && request.method === "POST") {
       const actor = await requirePermission(request, env, permissions.integrationsConnectionManage);
       const input = await readJson<{ limit?: number }>(request);

@@ -165,3 +165,12 @@ export function dishUpdate(mapping?: ExternalResourceMapping) {
   if (mapping?.syncStatus === "FAILED") return "FAILED";
   return ["PENDING", "SYNCING"].includes(mapping?.syncStatus ?? "") ? "SENDING" : "DONE";
 }
+
+/** Extra cooking time the app is adding for now, if any. */
+export function storeBusy(mapping: ExternalResourceMapping | undefined, now: Date) {
+  const busy = mapping?.metadata["busyMode"] as
+    { extraMinutes?: number; until?: string } | undefined;
+  return busy?.until && Date.parse(busy.until) > now.getTime()
+    ? { extraMinutes: busy.extraMinutes ?? 0, until: busy.until }
+    : undefined;
+}

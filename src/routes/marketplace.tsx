@@ -42,6 +42,7 @@ import {
   orderStage,
   prepCountdown,
   restorationTime,
+  storeBusy,
   storeState,
   type AvailabilityDuration,
 } from "@/integrations/marketplace/operations-view";
@@ -179,6 +180,7 @@ function MarketplaceControlCentre() {
   const scope = `${activeTenantId}:${branchId}:${currentUser.id}`;
   const currentScope = useRef(scope);
   const pendingStore = useRef<ManualAttempt | undefined>(undefined);
+  const pendingBusy = useRef<ManualAttempt | undefined>(undefined);
 
   const selectedOrder = state.orders.find(
     (order) => order.id === selectedOrderId && matchesBranch(order.branchId ?? order.branch),
@@ -386,16 +388,15 @@ function MarketplaceControlCentre() {
     diagnostics.mappings.filter((mapping) => mapping.connectionId === connectionId);
   const stores = connections.map((connection) => {
     const mappings = ownMappings(connection.id);
+    const link = mappings.find((mapping) => mapping.resourceType === "STORE");
     return {
       connection,
       app: providers.find((provider) => provider.id === connection.providerId)?.displayName ?? "",
       dishes: mappings.filter(
         (mapping) => mapping.resourceType === "ITEM" && mapping.status !== "DISABLED",
       ).length,
-      state: storeState(
-        mappings.find((mapping) => mapping.resourceType === "STORE"),
-        now,
-      ),
+      state: storeState(link, now),
+      busy: storeBusy(link, now),
     };
   });
   const currentStore = stores.find((row) => row.connection.id === store?.id);
@@ -427,13 +428,15 @@ function MarketplaceControlCentre() {
         if (pendingStore.current === attempt) pendingStore.current = undefined;
         if (status === "DEAD_LETTER") success = "The app did not take the change.";
       }
-      if (currentScope.current !== scope) return;
+      if (currentScope.current !== scope) return true;
       setNotice(success);
       await loadDiagnostics();
       await syncFromBackend();
+      return true;
     } catch (error) {
       if (currentScope.current === scope)
         setNotice(error instanceof Error ? error.message : "That didn't work. Try again.");
+      return false;
     } finally {
       if (currentScope.current === scope) setWorking(false);
     }
@@ -477,6 +480,19 @@ function MarketplaceControlCentre() {
       `Sent to ${storeProvider?.displayName ?? "the app"}.`,
       attempt,
     );
+  };
+
+  const setBusyMode = async (change: { extraMinutes: number; durationMinutes: number } | null) => {
+    if (!store) return;
+    // A retried press keeps its key, so the app is not sent the same change twice.
+    const attempt = manualAttempt(pendingBusy.current, [scope, store.id, change]);
+    pendingBusy.current = attempt;
+    const done = await postAction(
+      "/api/seramet/integrations/marketplace/store-busy",
+      { idempotencyKey: attempt.keys[0], connectionId: store.id, ...(change ?? { end: true }) },
+      change ? "Busy is on." : "Busy is off.",
+    );
+    if (done && pendingBusy.current === attempt) pendingBusy.current = undefined;
   };
 
   /** An order the app is still waiting to hear about, that this person may answer. */
@@ -957,6 +973,7 @@ function MarketplaceControlCentre() {
                             row.app,
                             loaded && `${row.dishes} ${row.dishes === 1 ? "dish" : "dishes"}`,
                             row.state.label === "Offline" && row.state.error,
+                            row.busy && `busy until ${when(row.busy.until, timeZone)}`,
                             row.state.note &&
                               `${row.state.note.text.toLowerCase()} ${when(row.state.note.at, timeZone)}`,
                           ]
@@ -1028,6 +1045,8 @@ function MarketplaceControlCentre() {
               delay: storePolicy.defaultPauseDelayMinutes,
             }}
             onStatus={setStoreStatus}
+            busy={currentStore.busy}
+            onBusy={(change) => void setBusyMode(change)}
             onRecover={
               storeProvider?.capabilities.includes("RECOVER_ACTIVE_ORDERS") && mayManageOrders
                 ? () =>
