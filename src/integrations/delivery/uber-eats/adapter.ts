@@ -1,6 +1,6 @@
 import type { MarketplaceAdapterRuntime } from "@/integrations/delivery/adapter-runtime";
 import { createMarketplaceAdapterRuntime } from "@/integrations/delivery/adapter-runtime";
-import type { NormalizedMarketplaceMenu } from "@/integrations/marketplace/types";
+import type { MarketplaceVat, NormalizedMarketplaceMenu } from "@/integrations/marketplace/types";
 import { normalizeIntegrationError } from "@/integrations/runtime/integration-errors";
 import type {
   NormalizedExternalOrder,
@@ -330,6 +330,7 @@ export function createUberEatsAdapter(
         ),
       );
     },
+    menuProblem: uberMenuProblem,
     syncMenu: (menu, _connection, context) =>
       context
         ? execute(context, (accessToken) =>
@@ -693,6 +694,58 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
   };
 }
 
+/** Uber refuses a menu period of an hour or less. */
+const uberShortestPeriodMinutes = 60;
+const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+
+/** One entry per weekday with all its periods; the last hour after midnight may be too short. */
+function uberServiceHours(
+  hours: NonNullable<NormalizedMarketplaceMenu["menus"][number]["serviceAvailability"]>,
+) {
+  const days = new Map<string, Array<{ start_time: string; end_time: string }>>();
+  for (const period of hours) {
+    if (minutesOf(period.endTime) - minutesOf(period.startTime) <= uberShortestPeriodMinutes)
+      continue;
+    const day = period.dayOfWeek.toLowerCase();
+    days.set(day, [
+      ...(days.get(day) ?? []),
+      { start_time: period.startTime, end_time: period.endTime },
+    ]);
+  }
+  return [...days].map(([day_of_week, periods]) => ({
+    day_of_week,
+    // Yesterday's trading past midnight can run into today's opening: one period, not two.
+    time_periods: periods
+      .sort((a, b) => a.start_time.localeCompare(b.start_time))
+      .reduce<typeof periods>((merged, period) => {
+        const last = merged.at(-1);
+        if (!last || period.start_time > last.end_time) return [...merged, period];
+        if (period.end_time > last.end_time) last.end_time = period.end_time;
+        return merged;
+      }, []),
+  }));
+}
+
+function uberTax(vat: MarketplaceVat | undefined) {
+  if (!vat) return {};
+  return vat.included ? { vat_rate_percentage: vat.percent } : { tax_rate: vat.percent };
+}
+
+/** What Uber's menu upload would refuse, checked before the upload replaces the live menu. */
+export function uberMenuProblem(menu: NormalizedMarketplaceMenu) {
+  if (menu.menus.some((entry) => !uberServiceHours(entry.serviceAvailability ?? []).length))
+    return "Uber needs this branch's opening hours, longer than an hour. Set them in Setup first.";
+  const ids = menu.items.filter((item) =>
+    /[/;]/.test(item.externalId ?? item.sku ?? item.internalId),
+  );
+  if (ids.length)
+    return `Uber doesn't allow / or ; in item codes. Change the code of: ${ids
+      .slice(0, 5)
+      .map((item) => item.name)
+      .join(", ")}${ids.length > 5 ? ` and ${ids.length - 5} more` : ""}.`;
+  return undefined;
+}
+
 export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
   const factor = currencyMinorUnitFactor(menu.currency);
   const locale = menu.locale.replace("-", "_").toLowerCase();
@@ -719,7 +772,8 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
       suspension_info: modifier.available
         ? { suspension: null, overrides: [] }
         : { suspension: { suspend_until: 4_102_444_799 }, overrides: [] },
-      modifier_group_ids: [],
+      modifier_group_ids: { ids: [] as string[] },
+      tax_info: uberTax(menu.vat),
     })),
   );
   return {
@@ -729,12 +783,7 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
       category_ids: entry.categoryIds.map(categoryId),
       ...(entry.serviceAvailability
         ? {
-            service_availability: entry.serviceAvailability.map((availability) => ({
-              day_of_week: availability.dayOfWeek.toLowerCase(),
-              time_periods: [
-                { start_time: availability.startTime, end_time: availability.endTime },
-              ],
-            })),
+            service_availability: uberServiceHours(entry.serviceAvailability),
           }
         : {}),
     })),
@@ -754,7 +803,8 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
         suspension_info: item.available
           ? { suspension: null, overrides: [] }
           : { suspension: { suspend_until: 4_102_444_799 }, overrides: [] },
-        modifier_group_ids: item.modifierGroupIds.map(modifierGroupId),
+        modifier_group_ids: { ids: item.modifierGroupIds.map(modifierGroupId) },
+        tax_info: uberTax(item.vat),
       })),
       ...modifierItems,
     ],

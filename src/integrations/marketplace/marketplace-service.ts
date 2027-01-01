@@ -9,6 +9,8 @@ import {
   type NormalizedMarketplaceMenu,
   type PriceList,
 } from "@/integrations/marketplace/types";
+import type { StoreFacts } from "@/integrations/marketplace/store-facts";
+import { vatRuleFor, type VatRule } from "@/lib/vat-rules";
 import { TransactionEngine, type TransactionState } from "@/lib/transaction-engine";
 import { usesOnlinePrice } from "@/lib/online-order-channels";
 import { majorFromMinor } from "@/payments/money";
@@ -29,7 +31,16 @@ export type MarketplaceMenuBuildInput = {
   catalog: Product[];
   /** The order channel this connection feeds; its "Online price" setting picks the menu price. */
   channel?: Pick<OrderChannelDefinition, "metadata">;
+  /** The branch's opening hours and active VAT rules. */
+  facts?: StoreFacts;
 };
+
+function menuVat(taxRuleId: string | undefined, rules: VatRule[]) {
+  const rule = vatRuleFor(taxRuleId, rules);
+  return rule
+    ? { vat: { percent: rule.rate_bps / 100, included: rule.calculation_mode === "INCLUSIVE" } }
+    : {};
+}
 
 /**
  * The price an app's menu carries for an item: the item's online price where the restaurant
@@ -102,6 +113,7 @@ export async function buildMarketplaceMenu(
         (mapping?.metadata["priceOverride"] as { price?: number } | undefined)?.price ??
         configuredPrice ??
         menuPrice(product, input.branch.name, priceSource, input.tenant.defaultCurrency),
+      ...menuVat(product.taxRuleId, input.facts?.taxRules ?? []),
       available,
       ...(override?.quantityAvailable !== undefined
         ? { quantityAvailable: override.quantityAvailable }
@@ -129,6 +141,7 @@ export async function buildMarketplaceMenu(
         internalId: `menu-${input.branch.id}`,
         name: `${input.branch.name} Menu`,
         categoryIds: categories.map(categoryId),
+        ...(input.facts?.hours.length ? { serviceAvailability: input.facts.hours } : {}),
       },
     ],
     categories: categories.map((name) => {
@@ -145,6 +158,7 @@ export async function buildMarketplaceMenu(
       };
     }),
     items,
+    ...menuVat(undefined, input.facts?.taxRules ?? []),
     modifierGroups: marketplaceModifierGroups(input),
     metadata: {
       tenantId: input.tenant.id,
