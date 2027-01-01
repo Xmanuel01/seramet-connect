@@ -19,7 +19,7 @@ import {
 import type { ServerActor } from "@/lib/seramet-auth";
 import { emptyPaymentOperationsState, projectDirectCollection } from "@/payments/payment-state";
 import type { D1Database, D1PreparedStatement } from "@/server/database/d1";
-import { ServerOperationError } from "@/server/errors";
+import { DatabaseSerializationError, ServerOperationError } from "@/server/errors";
 import {
   drawerVarianceJournalStatements,
   isStandardLiability,
@@ -52,6 +52,7 @@ import {
   isSelectiveCommand,
   type CommandNotes,
   lastNumbers,
+  LINKED,
   NAMEABLE,
   referencesIn,
   selectCommandRecords,
@@ -246,7 +247,19 @@ const MAX_CHANGED_RECORDS = 600;
 const LINK_SLACK_MS = 60_000;
 /** More ids or codes than this, or more rounds, and a command reads everything instead. */
 const MAX_COMMAND_IDS = 150;
-const MAX_COMMAND_READS = 4;
+const MAX_COMMAND_READS = 8;
+const MAX_SELECTIVE_ATTEMPTS = 2;
+
+/** A known stale revision is not evidence that the selective record set was incomplete. */
+class SelectiveRevisionConflict extends ServerOperationError {
+  constructor() {
+    super(
+      "CONFLICT",
+      409,
+      "Authoritative state changed concurrently; reload and retry the command",
+    );
+  }
+}
 
 /** Keys or links per query, well inside every driver's bind limit. */
 const LOOKUP_CHUNK = 40;
@@ -571,12 +584,41 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     }
 
     if (input.changesOnly) {
-      const result = await this.commitOnCommandRead(input).catch((error: unknown) => {
-        // Whatever the reason, the answer comes from all the records, as it always has.
-        commandRecordsCheck.fellBack?.(input.action, error);
-        return undefined;
-      });
-      if (result) return result;
+      for (let attempt = 0; attempt < MAX_SELECTIVE_ATTEMPTS; attempt += 1) {
+        try {
+          const result = await this.commitOnCommandRead(input);
+          if (result) return result;
+          break;
+        } catch (error) {
+          if (!(error instanceof SelectiveRevisionConflict)) {
+            // An incomplete selection or uncertain failure still uses the full path.
+            commandRecordsCheck.fellBack?.(input.action, error);
+            break;
+          }
+          // A competing writer may have committed this same request. Never repeat its effects.
+          const duplicate = await this.readMutationCommit(
+            input.actor.tenantId,
+            input.idempotencyKey,
+          );
+          if (duplicate) {
+            if (duplicate.requestHash !== input.requestHash || duplicate.actorId !== input.actor.id)
+              throw new ServerOperationError(
+                "DUPLICATE",
+                409,
+                "Idempotency key was already used for a different request",
+              );
+            return {
+              ...(await this.replayState(input.actor.tenantId, duplicate)),
+              duplicate: true,
+            };
+          }
+          // With a client revision there is no permission to rebase here. Without one,
+          // retry the targeted read once; do not fetch the whole history just because
+          // another writer won the race.
+          if (input.expectedRevision !== undefined || attempt + 1 >= MAX_SELECTIVE_ATTEMPTS)
+            throw error;
+        }
+      }
     }
 
     const { rows, revision: baseRevision } = await this.loadRowsAtStableRevision(
@@ -681,9 +723,8 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     if (!worksOnSelection(input)) return undefined;
     const { tenantId } = input.actor;
     const { revision, notes } = await this.readCommandNotes(tenantId);
-    // The full path gives the usual answer to an outdated command.
     if (input.expectedRevision !== undefined && input.expectedRevision !== revision)
-      return undefined;
+      throw new SelectiveRevisionConflict();
     const rows = await this.readForCommand(tenantId, input.payload, revision, notes);
     if (!rows) return undefined;
     const { selected } = this.selectRecords(rows, input.payload);
@@ -693,10 +734,26 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       await this.compareReads(input, revision, selected, all);
     }
     // Rows read while another commit landed are caught by the base revision this one requires.
-    return {
-      ...(await this.commitOnRecords(input, selected, revision, notes!.unusualCodes, all)),
-      partial: true,
-    };
+    try {
+      return {
+        ...(await this.commitOnRecords(input, selected, revision, notes!.unusualCodes, all)),
+        partial: true,
+      };
+    } catch (error) {
+      // The batch rolls back on serialization failure. If the revision actually moved,
+      // a constraint failure can also be the normal concurrent-writer guard. A failed
+      // constraint with an unchanged revision may mean the selection missed a record.
+      if (
+        error instanceof DatabaseSerializationError ||
+        (error instanceof ServerOperationError &&
+          error.code === "CONFLICT" &&
+          error.message ===
+            "Authoritative state changed concurrently; reload and retry the command") ||
+        (isConstraintError(error) && (await this.revision(tenantId)) !== revision)
+      )
+        throw new SelectiveRevisionConflict();
+      throw error;
+    }
   }
 
   /** Tests only: the partial read must hold every record that would be picked from all of them. */
@@ -733,6 +790,10 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     if (!notes || transactionRecordIdNamespace()) return undefined;
 
     const ids = new Set(commandTargetIds(payload));
+    // Payloads also name tenants, branches, menu products and payment methods. Those
+    // identifiers may appear in every historical sale, but the selector only follows
+    // actual nameable records, not every identifier the caller sends.
+    const links = new Set<string>();
     const codes = new Set(referencesIn(payload));
     const closeDates = new Set<string>();
     const now = Date.now();
@@ -755,9 +816,15 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     if (ids.size) {
       const named = await this.loadNamedRows(tenantId, [...ids]);
       if (lower(named) === undefined) return undefined;
+      for (const row of named) if (LINKED.has(row.entity_type)) links.add(row.entity_id);
     }
     for (let round = 0; round < MAX_COMMAND_READS; round += 1) {
-      if (ids.size > MAX_COMMAND_IDS || codes.size > MAX_COMMAND_IDS) return undefined;
+      if (
+        ids.size > MAX_COMMAND_IDS ||
+        links.size > MAX_COMMAND_IDS ||
+        codes.size > MAX_COMMAND_IDS
+      )
+        return undefined;
       // A code without letters or digits cannot be searched for this way.
       if ([...codes].some((code) => !/^[A-Z0-9]+$/.test(code))) return undefined;
       if (codes.size && Object.values(notes.unusualCodes).flat().length > MAX_COMMAND_IDS)
@@ -766,6 +833,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         {
           tenantId,
           ids: [...ids],
+          links: [...links],
           codes: [...codes],
           since: since === undefined ? undefined : new Date(since).toISOString(),
           closesFrom: new Date(Math.min(since ?? now, now) - 4 * DAY_MS).toISOString().slice(0, 10),
@@ -779,7 +847,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
         .bind(...binds)
         .all<AuthoritativeRow>();
       const rows = result.results ?? [];
-      const { followed } = this.selectRecords(rows, payload);
+      const { followed, selected } = this.selectRecords(rows, payload);
 
       // Everything that was followed must have been asked for, and from early enough.
       const lowered = lower(followed.rows);
@@ -791,6 +859,23 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
           ids.add(id);
           more ||= !known.has(id);
         }
+      // Knowing an entity is not proof that its incoming links were fetched. Expand the
+      // reverse-link frontier explicitly, including dependencies used in ledger projection.
+      for (const row of followed.rows)
+        if (LINKED.has(row.entity_type) && !links.has(row.entity_id)) {
+          links.add(row.entity_id);
+          more = true;
+        }
+      if (since !== undefined)
+        for (const row of selected)
+          if (
+            (row.entity_type === "state:payments" || row.entity_type === "payments:transactions") &&
+            !notes.lastNumbers[row.entity_type]?.includes(row.entity_id) &&
+            !links.has(row.entity_id)
+          ) {
+            links.add(row.entity_id);
+            more = true;
+          }
       for (const code of followed.references)
         if (!codes.has(code)) {
           codes.add(code);
@@ -1156,13 +1241,7 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     ]);
     const observedRevision = stream.revision;
     const baseRevision = input.requiredBaseRevision ?? observedRevision;
-    if (observedRevision !== baseRevision) {
-      throw new ServerOperationError(
-        "CONFLICT",
-        409,
-        "Authoritative state changed concurrently; reload and retry the command",
-      );
-    }
+    if (observedRevision !== baseRevision) throw new SelectiveRevisionConflict();
     const currentDomainRows = currentRows.filter((row) => isStateEntity(row.entity_type));
     const currentByKey = new Map(
       currentDomainRows.map((row) => [`${row.entity_type}:${row.entity_id}`, row]),
@@ -1253,34 +1332,39 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     );
     statements.push(...this.fxPaymentBridgeStatements(tenantId, nextEntities, currentByKey, stamp));
 
-    statements.push(
-      this.db
-        .prepare(
-          `INSERT INTO mutation_commits
+    const mutationCommit = this.db
+      .prepare(
+        `INSERT INTO mutation_commits
             (tenant_id, id, idempotency_key, action, actor_id, device_id, correlation_id,
              base_revision, new_revision, request_hash, response_json, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${guards.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) AND (${EVENT_CAPTURE_GUARD}) THEN CAST(? AS INTEGER) ELSE NULL END, ?, ?, ?, ?)`,
-        )
-        .bind(
-          tenantId,
-          crypto.randomUUID(),
-          input.idempotencyKey,
-          input.action,
-          input.actor.id,
-          input.deviceId ?? null,
-          input.correlationId,
-          ...guards.flatMap((guard) => guard.bindings),
-          // The commit is refused (as a concurrent change) if capture was switched on or off
-          // after it was read, so no commit can skip events once capture is on.
-          tenantId,
-          stream.eventCapture ? 1 : 0,
-          baseRevision,
-          newRevision,
-          input.requestHash,
-          responseJson,
-          stamp,
-        ),
-    );
+      )
+      .bind(
+        tenantId,
+        crypto.randomUUID(),
+        input.idempotencyKey,
+        input.action,
+        input.actor.id,
+        input.deviceId ?? null,
+        input.correlationId,
+        ...guards.flatMap((guard) => guard.bindings),
+        // The commit is refused (as a concurrent change) if capture was switched on or off
+        // after it was read, so no commit can skip events once capture is on.
+        tenantId,
+        stream.eventCapture ? 1 : 0,
+        baseRevision,
+        newRevision,
+        input.requestHash,
+        responseJson,
+        stamp,
+      );
+    // For ordinary unguarded cloud writes, claim the unique tenant/base revision
+    // before any bridge tries to persist a newly numbered invoice/payment. Competing
+    // writers then lose at the commit gate instead of reaching unrelated immutable
+    // payment rows first. A later error still rolls the entire batch (including the
+    // claim) back. Guarded and hybrid writes retain their existing statement order.
+    if (!guards.length && !stream.eventCapture) statements.unshift(mutationCommit);
+    else statements.push(mutationCommit);
     const realtimeEvent: RealtimeEvent = {
       id: crypto.randomUUID(),
       branchId: input.actor.branchId ?? null,

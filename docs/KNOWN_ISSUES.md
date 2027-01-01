@@ -1,5 +1,18 @@
 # Known issues and evidence
 
+## KI-507-terminal-settlement-starvation — 2027-01-01
+
+- High/P1, transactions, **open**, [#507](https://github.com/Xmanuel01/seramet-connect/issues/507), PR #506 tree `a1efcd17`. Under a four-loop unlimited same-tenant PostgreSQL workload, a terminal can exhaust 100 conflict retries during payment. Local abort retained 349 orders/invoices and 346 paid bills/allocations/receipts; the affected bill was open with no allocation and a sequential same-key retry settled it. Independent [GitHub run](https://github.com/Xmanuel01/seramet-connect/actions/runs/53165963322) reproduced after 200 completions. No evidence of duplicated payments in these observations; no full-day pass.
+- Impact: delayed or pending customer settlement during heavy simultaneous till activity. Next: early claim of unguarded cloud commit revision, independent paced and saturated 1,000-order tests, eventual tenant-write fairness design if unresolved. Retain idempotency, immutable accounting, hybrid writer and guard protections; do not increase retries alone or certify on a paced run. See TD-445-COMMAND-TIME-GROWS and PRR-289-mixed-shift.
+
+
+## KI-496-inventory-load-fixture — 2027-01-01
+
+- Medium, QA/onboarding, [#496](https://github.com/Xmanuel01/seramet-connect/issues/496), base `5272c965`. Fixed in the remediation candidate, not deployed.
+- The 1,000-row inventory import load fixture lacked the now-required warehouse and category references. The fixture now uses its existing active branch warehouse and a seeded active inventory category; production validation is unchanged.
+- Evidence: `npm exec vitest -- run --config vitest.load.config.ts --maxWorkers=2 --reporter=verbose` passed all seven load tests; commit-level CI still required.
+
+
 ## KI-495-READY-WITHOUT-SCREEN: Riders could not take orders from a kitchen without a screen
 
 - 2027-01-01, P1, fixed in [#495](https://github.com/Xmanuel01/seramet-connect/pull/495), not released. Owner: POS and delivery. Found on `main` at `f16d9f02`. Reported by the owner with a photo of `ORD-00044` (Uber Eats, own rider, The Location Rooftop): "The kitchen hasn't marked this order ready yet, so it can't be picked up."

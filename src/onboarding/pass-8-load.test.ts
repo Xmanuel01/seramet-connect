@@ -107,9 +107,10 @@ describe.sequential("Pass 8 realistic onboarding load foundation", () => {
     );
 
     const inventoryCsv = csv(
-      "code,name,baseUnit,purchaseUnit,dimension,factorNumerator,factorDenominator",
+      "code,name,baseUnit,purchaseUnit,dimension,factorNumerator,factorDenominator,warehouseId,categoryCode",
       1_000,
-      (index) => `IMPORT-INV-${index},Imported inventory ${index},KG,KG,MASS,1,1`,
+      (index) =>
+        `IMPORT-INV-${index},Imported inventory ${index},KG,KG,MASS,1,1,warehouse-0,LOAD-INV`,
     );
     const inventoryPreview = await measure(metrics, "inventoryImportPreviewMs", () =>
       service.previewImport({
@@ -246,6 +247,12 @@ function seedScaleFixture(db: SqliteD1TestDatabase) {
         `Warehouse ${index}`,
       );
     }
+
+    sqlite
+      .prepare(
+        "INSERT INTO inventory_categories (tenant_id,id,code,name,active,created_at,updated_at) VALUES (?,'category-load','LOAD-INV','Load inventory',1,?,?)",
+      )
+      .run(tenantId, stamp, stamp);
 
     for (const code of allPermissionCodes) {
       sqlite

@@ -1,0 +1,63 @@
+name: POS four-terminal endurance
+
+on:
+  pull_request:
+    paths:
+      - "scripts/verify-pos-postgres.ts"
+      - ".github/workflows/pos-endurance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pos-endurance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  endurance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [saturated, paced]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: seramet_pos_ci
+          POSTGRES_USER: pos_ci
+          POSTGRES_PASSWORD: isolated_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pos_ci -d seramet_pos_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: "true"
+      SERAMET_POSTGRES_URL: postgresql://pos_ci:isolated_ci_only@127.0.0.1:5432/seramet_pos_ci
+      SERAMET_POS_ENDURANCE: "1"
+      SERAMET_POS_ENDURANCE_ORDERS: "1000"
+      SERAMET_POS_ENDURANCE_WAVES: "${{ matrix.workload == 'paced' && '1' || '0' }}"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run migrate:postgres
+      - name: Trade and reconcile 1000 synthetic orders
+        run: |
+          set -o pipefail
+          npm run test:pos-postgres | tee endurance.log
+      - name: Retain synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pos-endurance-${{ matrix.workload }}-${{ github.sha }}
+          path: endurance.log
+          retention-days: 14
