@@ -959,6 +959,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         extraMinutes?: unknown;
         durationMinutes?: unknown;
         end?: unknown;
+        idempotencyKey?: unknown;
       }>(request);
       if (!input.connectionId) throw new SerametHttpError(400, "connectionId is required");
       authorizeMarketplaceConnection(actor, input.connectionId);
@@ -974,6 +975,7 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         input.connectionId,
         delay,
         actor.id,
+        marketplaceActionKey(request, input.idempotencyKey),
       );
       return json({ ok: true, ...result });
     }

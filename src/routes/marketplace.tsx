@@ -200,6 +200,7 @@ function MarketplaceControlCentre() {
   const currentScope = useRef(scope);
   const pendingStore = useRef<ManualAttempt | undefined>(undefined);
   const pendingAvailability = useRef<ManualAttempt | undefined>(undefined);
+  const pendingBusy = useRef<ManualAttempt | undefined>(undefined);
   const [availabilityReport, setAvailabilityReport] = useState<{
     scope: string;
     store: string;
@@ -650,20 +651,30 @@ function MarketplaceControlCentre() {
     );
   };
 
-  const setBusyMode = (on: boolean) =>
-    postAction(
+  const setBusyMode = async (on: boolean) => {
+    // A retried press keeps its key, so the app is not sent the same change twice.
+    const attempt = manualAttempt(pendingBusy.current, [
+      scope,
+      selectedConnectionId,
+      on ? [busyExtra, busyFor] : "end",
+    ]);
+    pendingBusy.current = attempt;
+    const done = await postAction(
       "/api/seramet/integrations/marketplace/store-busy",
       on
         ? {
+            idempotencyKey: attempt.keys[0],
             connectionId: selectedConnectionId,
             extraMinutes: Number(busyExtra),
             durationMinutes: Number(busyFor),
           }
-        : { connectionId: selectedConnectionId, end: true },
+        : { idempotencyKey: attempt.keys[0], connectionId: selectedConnectionId, end: true },
       on
         ? `Busy mode is on: ${busyExtra} extra minutes for the next ${busyFor} minutes.`
         : "Busy mode is off.",
     );
+    if (done && pendingBusy.current === attempt) pendingBusy.current = undefined;
+  };
 
   const recoverOrders = () =>
     postAction(
@@ -692,13 +703,15 @@ function MarketplaceControlCentre() {
           success = "Store request already processed. Check confirmed store status.";
         if (status === "DEAD_LETTER") success = "Store update failed. Check exceptions.";
       }
-      if (currentScope.current !== scope) return;
+      if (currentScope.current !== scope) return true;
       setNotice(success);
       await loadDiagnostics();
       await syncFromBackend();
+      return true;
     } catch (error) {
       if (currentScope.current === scope)
         setNotice(error instanceof Error ? error.message : "Marketplace action failed");
+      return false;
     } finally {
       if (currentScope.current === scope) setWorking(false);
     }

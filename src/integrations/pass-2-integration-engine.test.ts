@@ -2324,7 +2324,9 @@ describe("Pass 3 marketplace acceptance", () => {
       await f.ready;
       const at = new Date("2027-01-01T12:00:00.000Z");
       const delay = { extraMinutes: 15, durationMinutes: 60 };
-      await f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, delay, "manager", at);
+      const busy = (change: typeof delay | null, key: string) =>
+        f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, change, "manager", key, at);
+      await busy(delay, "busy-on");
       expect(controls.prepDelays).toEqual([delay]);
       expect((await storeMapping(f)).metadata["busyMode"]).toEqual({
         extraMinutes: 15,
@@ -2332,9 +2334,49 @@ describe("Pass 3 marketplace acceptance", () => {
         actorId: "manager",
         setAt: at.toISOString(),
       });
-      await f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, null, "manager", at);
+      await busy(null, "busy-off");
       expect(controls.prepDelays).toEqual([delay, null]);
       expect((await storeMapping(f)).metadata["busyMode"]).toBeUndefined();
+      // A retried press is answered from the record; the app is not asked again.
+      await expect(busy(delay, "busy-on")).resolves.toEqual({ busyMode: null });
+      expect(controls.prepDelays).toEqual([delay, null]);
+    });
+
+    it("refuses a second change while another is still being sent", async () => {
+      const controls: TestDeliveryControls = {};
+      const f = fixture(controls);
+      await f.ready;
+      const at = new Date("2027-01-01T12:00:00.000Z");
+      const store = await storeMapping(f);
+      await f.repository.replaceMapping(store, {
+        ...store,
+        metadata: {
+          ...store.metadata,
+          busyModeRequest: { key: "other-terminal", at: "2027-01-01T11:59:40.000Z" },
+        },
+      });
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(
+          DEMO_TENANT_ID,
+          connectionId,
+          null,
+          "manager",
+          "this-terminal",
+          at,
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(controls.prepDelays).toBeUndefined();
+      // A claim left by a request that never finished stops holding the store after a minute.
+      await f.runtime.setMarketplaceStoreBusy(
+        DEMO_TENANT_ID,
+        connectionId,
+        null,
+        "manager",
+        "this-terminal",
+        new Date("2027-01-01T12:01:00.000Z"),
+      );
+      expect(controls.prepDelays).toEqual([null]);
+      expect((await storeMapping(f)).metadata["busyModeRequest"]).toBeUndefined();
     });
 
     it("records nothing when the app refuses, and refuses silly times itself", async () => {
@@ -2343,15 +2385,17 @@ describe("Pass 3 marketplace acceptance", () => {
       await f.ready;
       const delay = { extraMinutes: 15, durationMinutes: 60 };
       await expect(
-        f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, delay, "manager"),
+        f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, delay, "manager", "k1"),
       ).rejects.toMatchObject({ code: "VALIDATION" });
       expect((await storeMapping(f)).metadata["busyMode"]).toBeUndefined();
+      expect((await storeMapping(f)).metadata["busyModeRequest"]).toBeUndefined();
       await expect(
         f.runtime.setMarketplaceStoreBusy(
           DEMO_TENANT_ID,
           connectionId,
           { extraMinutes: 0, durationMinutes: 60 },
           "manager",
+          "k2",
         ),
       ).rejects.toThrow("extra minutes");
       expect(controls.prepDelays).toBeUndefined();
