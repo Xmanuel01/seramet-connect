@@ -1,5 +1,16 @@
 # Known issues and evidence
 
+
+## KI-493-GUEST-INVOICE-PARTS — 2027-01-01
+
+- **Status:** high; fixed in the candidate for PR #493, not released. Owner: guest ordering.
+- **Seen:** a guest checkout on the live site (The Location Rooftop, table QR, VAT included in prices) failed with "Recorded invoice components are required for accounting" (`src/server/database/pos-invoice-ledger.ts` L111), inspected at `f16d9f02`.
+- **Cause:** `executeSubmission` and `reviewGuestOrder` (`src/guest/guest-service.ts`) passed a `financialOverride` without `financialComponents`; production saves bills with `requireInvoiceLedger`, which refuses them. The checkout bill also reported the service charge as tax. Guest suites run without the ledger, so no test caught it.
+- **Impact:** no guest order (QR, pickup, web) could be saved in production. Live had no guest page until 2027-01-01, so no earlier orders were affected.
+- **Fix:** `guestInvoiceAmounts` builds verified parts for both paths: sales are the total less VAT and service charge; a voucher stays a payment against the full-price bill.
+- **Open:** a guest delivery-zone fee is still counted as sales, not as a delivery charge (unchanged behaviour); giving it its own charge needs a delivery fee income account decision.
+- **Evidence:** `src/guest/guest-invoice-ledger.test.ts` (ledger on). After release: place one guest order at the Rooftop and see it reach the POS.
+
 ## KI-490-UBER-SIGN-INS: An accepted Uber order never reached Uber
 
 - 2027-01-01, P0, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), not released. Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.
