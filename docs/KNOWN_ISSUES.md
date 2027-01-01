@@ -1,6 +1,5 @@
 # Known issues and evidence
 
-<<<<<<< HEAD
 ## KI-498-LATE-ORDERS: Orders typed in after the food went out carry the wrong time
 
 - 2027-01-01, P2, fixed in [#498](https://github.com/Xmanuel01/seramet-connect/pull/498), not released. Owner: orders / till. Found on `main` at `f16d9f02`.
@@ -11,7 +10,6 @@
 - Evidence: `src/lib/order-time.test.ts`; "enters food that already went out" in `src/server/full-day-of-sales.test.ts`; "counts an order entered late" in `src/server/end-of-day.test.ts`; `tests/e2e/simpler-pages.spec.ts`.
 - Open, KI-498-APP-TYPING: live delivery-app orders are typed by hand from the app's tablet, which is where the delay starts. Next step: connect each branch's own stores once KI-490-UBER-SIGN-INS is proven in a test store; the owner supplies the store access. Acceptance: a real app order reaches the till and kitchen without being typed.
 - Open, KI-498-SERVED-SKIPPED: most app orders at that branch are never marked handed over, so handover times are missing and the question above is not asked. Next step: owner decides whether handover is required before closing the day. Acceptance: app orders of a closed day all have a handover time.
-=======
 
 ## KI-493-GUEST-INVOICE-PARTS — 2027-01-01
 
@@ -22,7 +20,6 @@
 - **Fix:** `guestInvoiceAmounts` builds verified parts for both paths: sales are the total less VAT and service charge; a voucher stays a payment against the full-price bill.
 - **Open:** a guest delivery-zone fee is still counted as sales, not as a delivery charge (unchanged behaviour); giving it its own charge needs a delivery fee income account decision.
 - **Evidence:** `src/guest/guest-invoice-ledger.test.ts` (ledger on). After release: place one guest order at the Rooftop and see it reach the POS.
->>>>>>> origin/main
 
 ## KI-490-UBER-SIGN-INS: An accepted Uber order never reached Uber
 
