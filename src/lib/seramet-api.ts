@@ -105,6 +105,7 @@ import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
 import { PosIdentityService, requireFullAuthentication } from "@/server/pos-auth-service";
 import { waitingAppOrders } from "@/integrations/marketplace/attention";
+import { sendOutboxNow } from "@/server/workers";
 import { appReceiptsToPrint } from "@/server/app-receipt-printing";
 import { validActionKey } from "@/integrations/marketplace/manual-actions";
 import { handleInventoryApi } from "@/server/inventory-api";
@@ -698,7 +699,12 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         ...(input.prepMinutes !== undefined ? { prepMinutes: input.prepMinutes } : {}),
         ...(input.reason ? { reason: input.reason } : {}),
       });
-      return json({ ok: true, queued }, 202);
+      // Someone at the till and the customer are both waiting for the app to hear this. Nitro's
+      // Cloudflare handler puts waitUntil on the request: it finishes even if the till closes.
+      const sending = sendOutboxNow(env, queued.record);
+      (request as Request & { waitUntil?: (work: Promise<unknown>) => void }).waitUntil?.(sending);
+      const sent = await sending;
+      return json({ ok: true, queued: sent ? { ...queued, record: sent } : queued }, 202);
     }
 
     if (

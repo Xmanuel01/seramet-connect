@@ -668,19 +668,21 @@ function uberNamedFees(order: unknown, factor: number) {
     rows = [];
     collect(payment["payment_detail"], false);
   }
-  return rows.flatMap((row) => {
+  // Uber lists the service fee once per dish (order of 1 Jan 2027: 100, 10 and 40 of 150).
+  const fees = new Map<string, number>();
+  for (const row of rows) {
     const type = uberFeeType(row);
     const amount = uberAmount(row, factor);
-    if (!type || !amount) return [];
+    if (!type || !amount) continue;
     const words = type.toLowerCase().replaceAll("_", " ").trim();
-    return [
-      {
-        label: words.charAt(0).toUpperCase() + words.slice(1),
-        amount,
-        delivery: words.startsWith("delivery"),
-      },
-    ];
-  });
+    const label = words.charAt(0).toUpperCase() + words.slice(1);
+    fees.set(label, Math.round(((fees.get(label) ?? 0) + amount) * 100) / 100);
+  }
+  return [...fees].map(([label, amount]) => ({
+    label,
+    amount,
+    delivery: label.startsWith("Delivery"),
+  }));
 }
 
 const uberFeeType = (row: unknown) =>

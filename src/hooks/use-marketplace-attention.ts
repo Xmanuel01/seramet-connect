@@ -37,10 +37,15 @@ export function useMarketplaceAttention() {
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false,
-      busy = false;
+      busy = false,
+      again = false;
     const controller = new AbortController();
     const load = async () => {
-      if (busy) return;
+      // A read already under way may have missed what just changed, so one more follows it.
+      if (busy) {
+        again = true;
+        return;
+      }
       busy = true;
       try {
         const token = getSerametAccessToken();
@@ -70,6 +75,10 @@ export function useMarketplaceAttention() {
         if (!cancelled) setUnavailable(true);
       } finally {
         busy = false;
+        if (again && !cancelled) {
+          again = false;
+          void load();
+        }
       }
     };
     loader.current = () => void load();
