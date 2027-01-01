@@ -51,10 +51,14 @@ export const localCommandPolicies: Readonly<Record<string, LocalCommandPolicy>> 
   // Payments: cash only (see tender rule).
   settleInvoice: { workflow: "payment", tender: "settleInvoice" },
   applyConfiguredPayment: { workflow: "payment", tender: "applyConfiguredPayment" },
-  // Money paid above the bill, for payments the branch already holds. Refunds need the provider.
+  // Money paid above the bill, for payments the branch already holds. Staff send a refund
+  // themselves, outside Seramet, and enter its code: no provider is called.
   settleOverpayment: { workflow: "payment", sensitive: true },
   decideOverpayment: { workflow: "payment", sensitive: true },
+  finishOverpaymentRefund: { workflow: "payment", sensitive: true },
+  keepOverpaymentAsCredit: { workflow: "payment", sensitive: true },
   payOutTips: { workflow: "payment", sensitive: true },
+  undoTipPayout: { workflow: "payment", sensitive: true },
   // Cash drawer.
   openPaymentDrawer: { workflow: "drawer" },
   recordDrawerCashMovement: { workflow: "drawer", sensitive: true },
@@ -77,6 +81,16 @@ export const localCommandPolicies: Readonly<Record<string, LocalCommandPolicy>> 
   approveBreakage: { workflow: "inventory", sensitive: true },
 };
 
+/**
+ * Records the cloud may have created that the branch's hub still changes itself. Only the hub
+ * writes to a branch it runs, and these move cash in drawers it owns: changed in the cloud, the
+ * hub's next cash entry would disagree with the cloud's drawer and be held for review.
+ */
+export const hubChangedEntities: ReadonlySet<string> = new Set([
+  "payments:overpayments",
+  "payments:tipPayouts",
+]);
+
 /** Payload references to existing records: their entity type in the authoritative store. */
 export const referenceFields: ReadonlyArray<{ path: string[]; entityType: string }> = [
   { path: ["orderId"], entityType: "state:orders" },
@@ -91,6 +105,7 @@ export const referenceFields: ReadonlyArray<{ path: string[]; entityType: string
   { path: ["drawerSessionId"], entityType: "payments:drawerSessions" },
   { path: ["requestId"], entityType: "payments:cashRequests" },
   { path: ["overpaymentId"], entityType: "payments:overpayments" },
+  { path: ["tipPayoutId"], entityType: "payments:tipPayouts" },
   { path: ["input", "invoiceId"], entityType: "state:bills" },
   { path: ["input", "orderId"], entityType: "state:orders" },
   { path: ["input", "receiptId"], entityType: "state:receipts" },

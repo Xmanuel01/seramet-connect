@@ -27,6 +27,7 @@ const SOURCE_LABELS: Record<string, string> = {
   OVERPAYMENT_HELD: "Extra money kept",
   OVERPAYMENT_SETTLEMENT: "Extra money used",
   TIP_PAYOUT: "Tips paid to staff",
+  TIP_PAYOUT_UNDONE: "Tip pay-out undone",
   CUSTODY_COLLECTION: "Rider cash collected",
   CUSTODY_REMITTANCE: "Rider cash handed in",
   GIFT_CARD_ISSUE: "Gift card sold",
