@@ -80,6 +80,7 @@ import type {
 } from "@/platform/types";
 import {
   loadLiveState,
+  loadStateRecords,
   TransactionConflictError,
   type TransactionRepository,
 } from "@/lib/seramet-repository";
@@ -2869,10 +2870,11 @@ export class IntegrationRuntime {
     )
       return record;
     const adapter = this.dependencies.registry.resolve(connection);
-    const credentials = await this.resolveCredentials(connection);
-    const storeMapping = (
-      await this.dependencies.repository.listMappings(tenantId, connection.id)
-    ).find(
+    const [credentials, mappings] = await Promise.all([
+      this.resolveCredentials(connection),
+      this.dependencies.repository.listMappings(tenantId, connection.id),
+    ]);
+    const storeMapping = mappings.find(
       (mapping) =>
         mapping.resourceType === "STORE" &&
         mapping.status === "MAPPED" &&
@@ -3067,7 +3069,13 @@ export class IntegrationRuntime {
           }
         }
         if (record.eventType === "ORDER_ACCEPTED" && !alreadyConfirmed) {
-          const state = await this.dependencies.transactions.loadState(tenantId);
+          const orderId = (record.payload as { orderId?: unknown }).orderId;
+          const state =
+            typeof orderId === "string"
+              ? await loadStateRecords(this.dependencies.transactions, tenantId, [
+                  { collection: "orders", id: orderId },
+                ])
+              : await this.dependencies.transactions.loadState(tenantId);
           const order = state.orders.find(
             (row) =>
               row.externalSource?.connectionId === connection.id &&
@@ -5208,92 +5216,23 @@ export class IntegrationRuntime {
       return;
     }
     if (["ORDER_ACCEPTED", "ORDER_REJECTED"].includes(record.eventType)) {
-      const state = await this.dependencies.transactions.loadState(record.tenantId);
-      const order = state.orders.find(
-        (row) =>
-          row.externalSource?.connectionId === record.connectionId &&
-          row.externalSource.externalOrderId === record.resourceId,
-      );
-      if (!order?.externalSource) {
-        if (
-          record.eventType === "ORDER_REJECTED" ||
-          !(record.payload as Record<string, unknown>)?.["decisionKey"]
-        )
-          return;
-        throw new IntegrationValidationError("Confirmed marketplace order is missing locally");
-      }
-      const payload = record.payload as Record<string, unknown>;
-      let next = state;
-      if (record.eventType === "ORDER_ACCEPTED") {
-        if (order.status === "CANCELLED")
-          throw new IntegrationValidationError(
-            "Provider accepted an order cancelled locally. Resolve the conflict without replaying acceptance.",
-          );
-        order.externalSource.metadata["acceptanceConfirmedAt"] ??= stamp;
-        order.externalSource.acceptedAt ??= stamp;
-        if (typeof payload["estimatedReadyAt"] === "string")
-          order.externalSource.estimatedReadyAt = payload["estimatedReadyAt"];
-        const pending = order.externalSource.metadata["pendingMarketplaceFinancials"] as
-          | {
-              platformExpectedAmount: number;
-              cashAmountDue: number;
-              merchantCashPortion: number;
-              marketplaceFeeDue: number;
-              unclassifiedCashDue: number;
-              collectionMode: string;
-              externallyPaid: boolean;
-              providerPaymentReference?: string;
-              charges: NonNullable<NormalizedExternalOrder["charges"]>;
-            }
-          | undefined;
-        if (pending) {
-          // Booked when staff send the order from the cart to the kitchen (see
-          // accepted-order-booking), so they can still change its items first.
-          const connection = this.requireTenantConnection(record.tenantId, record.connectionId);
-          const config = parseMarketplaceConnectionConfig(connection.configuration);
-          const booking: MarketplaceBooking = {
-            connectionId: record.connectionId,
-            providerId: record.providerId,
-            externalOrderId: record.resourceId,
-            currency: this.dependencies.configuration.getTenant(record.tenantId).defaultCurrency,
-            receivableAccount:
-              pending.externallyPaid || pending.cashAmountDue > 0
-                ? this.marketplaceReceivableAccount(
-                    record.tenantId,
-                    config.settlementAccountId,
-                    config.externalPaymentMethodId,
-                  )
-                : "",
-            cashDueAccounts: (connection.configuration["cashDueAccounts"] ?? {}) as Record<
-              string,
-              string
-            >,
-          };
-          const waiting = next.orders.find((row) => row.id === order.id);
-          if (waiting?.externalSource) waiting.externalSource.metadata[BOOKING_KEY] = booking;
-        }
-        if (
-          order.status === "HELD" &&
-          (!order.externalSource.scheduledReleaseAt ||
-            Date.parse(order.externalSource.scheduledReleaseAt) <= Date.now())
-        ) {
-          // Into the till's cart, not the kitchen: staff send it once any change is made.
-          next = TransactionEngine.releaseHeldOrder(
-            next,
-            order.id,
-            String(payload["actorId"] ?? "Marketplace"),
-          );
-        }
-      } else if (order.status !== "CANCELLED") {
-        next = TransactionEngine.cancelOrder(next, order.id, {
-          user: String(payload["actorId"] ?? "Marketplace"),
-          reason: String(payload["reasonDetail"] ?? payload["reason"] ?? "Rejected by marketplace"),
-          affectedItems: order.lines.map((line) => line.id),
-        });
-      }
-      await this.dependencies.transactions.saveState(
-        next,
-        systemActor(record.tenantId, order.branchId!, order.branch),
+      const branchId =
+        record.branchId ??
+        this.requireTenantConnection(record.tenantId, record.connectionId).branchId;
+      if (!branchId) throw new MappingError("Confirmed marketplace order has no branch");
+      // A till may save while the app answers, so the answer goes onto the newest records.
+      await commitOnLatest(
+        this.dependencies.transactions,
+        record.tenantId,
+        (state) => {
+          const next = this.withConfirmedDecision(state, record, stamp);
+          return { ...(next ? { state: next } : {}), value: undefined };
+        },
+        systemActor(
+          record.tenantId,
+          branchId,
+          this.dependencies.configuration.getBranch(record.tenantId, branchId).name,
+        ),
         `Confirmed marketplace ${record.eventType}`,
       );
       return;
@@ -5387,6 +5326,97 @@ export class IntegrationRuntime {
         updatedAt: stamp,
       });
     }
+  }
+
+  /** The order once its app has confirmed the restaurant's answer; nothing when it isn't here. */
+  private withConfirmedDecision(
+    state: TransactionState,
+    record: IntegrationOutbox,
+    stamp: string,
+  ): TransactionState | undefined {
+    const order = state.orders.find(
+      (row) =>
+        row.externalSource?.connectionId === record.connectionId &&
+        row.externalSource.externalOrderId === record.resourceId,
+    );
+    if (!order?.externalSource) {
+      if (
+        record.eventType === "ORDER_REJECTED" ||
+        !(record.payload as Record<string, unknown>)?.["decisionKey"]
+      )
+        return undefined;
+      throw new IntegrationValidationError("Confirmed marketplace order is missing locally");
+    }
+    const payload = record.payload as Record<string, unknown>;
+    let next = state;
+    if (record.eventType === "ORDER_ACCEPTED") {
+      if (order.status === "CANCELLED")
+        throw new IntegrationValidationError(
+          "Provider accepted an order cancelled locally. Resolve the conflict without replaying acceptance.",
+        );
+      order.externalSource.metadata["acceptanceConfirmedAt"] ??= stamp;
+      order.externalSource.acceptedAt ??= stamp;
+      if (typeof payload["estimatedReadyAt"] === "string")
+        order.externalSource.estimatedReadyAt = payload["estimatedReadyAt"];
+      const pending = order.externalSource.metadata["pendingMarketplaceFinancials"] as
+        | {
+            platformExpectedAmount: number;
+            cashAmountDue: number;
+            merchantCashPortion: number;
+            marketplaceFeeDue: number;
+            unclassifiedCashDue: number;
+            collectionMode: string;
+            externallyPaid: boolean;
+            providerPaymentReference?: string;
+            charges: NonNullable<NormalizedExternalOrder["charges"]>;
+          }
+        | undefined;
+      if (pending) {
+        // Booked when staff send the order from the cart to the kitchen (see
+        // accepted-order-booking), so they can still change its items first.
+        const connection = this.requireTenantConnection(record.tenantId, record.connectionId);
+        const config = parseMarketplaceConnectionConfig(connection.configuration);
+        const booking: MarketplaceBooking = {
+          connectionId: record.connectionId,
+          providerId: record.providerId,
+          externalOrderId: record.resourceId,
+          currency: this.dependencies.configuration.getTenant(record.tenantId).defaultCurrency,
+          receivableAccount:
+            pending.externallyPaid || pending.cashAmountDue > 0
+              ? this.marketplaceReceivableAccount(
+                  record.tenantId,
+                  config.settlementAccountId,
+                  config.externalPaymentMethodId,
+                )
+              : "",
+          cashDueAccounts: (connection.configuration["cashDueAccounts"] ?? {}) as Record<
+            string,
+            string
+          >,
+        };
+        const waiting = next.orders.find((row) => row.id === order.id);
+        if (waiting?.externalSource) waiting.externalSource.metadata[BOOKING_KEY] = booking;
+      }
+      if (
+        order.status === "HELD" &&
+        (!order.externalSource.scheduledReleaseAt ||
+          Date.parse(order.externalSource.scheduledReleaseAt) <= Date.now())
+      ) {
+        // Into the till's cart, not the kitchen: staff send it once any change is made.
+        next = TransactionEngine.releaseHeldOrder(
+          next,
+          order.id,
+          String(payload["actorId"] ?? "Marketplace"),
+        );
+      }
+    } else if (order.status !== "CANCELLED") {
+      next = TransactionEngine.cancelOrder(next, order.id, {
+        user: String(payload["actorId"] ?? "Marketplace"),
+        reason: String(payload["reasonDetail"] ?? payload["reason"] ?? "Rejected by marketplace"),
+        affectedItems: order.lines.map((line) => line.id),
+      });
+    }
+    return next;
   }
 
   private async recordOutboundFailure(

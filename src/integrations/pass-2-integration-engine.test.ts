@@ -2262,7 +2262,11 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(app()).toHaveLength(1);
     expect(new Set(f.transactions.state.orders.map((row) => row.id)).size).toBe(5);
 
+    // Two more sales while the app is being told the order is accepted.
+    tillSavesAfterRead(f, 2);
     await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(sales()).toHaveLength(6);
+    expect(app()[0]!.status).toBe("OPEN");
     sendFromCart(f, f.transactions.state.orders.indexOf(app()[0]!));
     tillSavesAfterRead(f, 3);
     await f.runtime.handleWebhook(
@@ -2287,11 +2291,11 @@ describe("Pass 3 marketplace acceptance", () => {
     );
     expect(app()[0]!.total).toBe(1500);
     expect(appReceiptOf(app()[0]!)).toMatchObject({ subtotal: 1500, items: [{ quantity: 3 }] });
-    expect(sales()).toHaveLength(7);
+    expect(sales()).toHaveLength(9);
 
     tillSavesAfterRead(f, 3);
     await f.runtime.handleWebhook(webhook(order(), "cancel-busy", "ORDER_CANCELLED"));
-    expect(sales()).toHaveLength(10);
+    expect(sales()).toHaveLength(12);
     expect(app()[0]!.status).toBe("CANCELLED");
   });
 

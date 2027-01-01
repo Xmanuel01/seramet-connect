@@ -10,9 +10,22 @@
 - Open: not tried on a live till; the prompt's wording and the 20-minute fallback need the owner's acceptance.
 - Evidence: `src/kitchen/ready-without-screen.test.ts`. Acceptance: at The Location Rooftop, an own-rider order still "Preparing" is picked up and delivered; an order 20 minutes after sending (or after the app's ready time) raises the prompt, and Mark ready sets it ready.
 
+## KI-500-SLOW-ACCEPTANCE: Accepting an app order took 16 to 19 seconds
+
+- 2027-01-01, P1, fixed in [#500](https://github.com/Xmanuel01/seramet-connect/pull/500), not released. Owner: integrations. Found on `main` at `5272c965`. Reported by the owner.
+- Verified read-only in production, from saved times: ORD-00044, ORD-00046 and ORD-00047 took 17.2, 16.3 and 19.6 seconds from saving the cashier's answer to finishing it. For ORD-00047, 10.7 seconds passed before the queue started on it, 3.7 until Uber had answered, and the rest saving the result. In the queue's worker one database write took about 0.4 seconds; in the cashier's own request about 0.05.
+- Fix: the request that saves the answer also sends it (`sendOutboxNow`, `src/server/workers.ts`). The same claim as before lets only the request or the queue send it, and the queue still does if the request can't. Before sending, only that order is read instead of the whole history.
+- Also fixed: the confirmed answer was saved over whatever a till had saved meanwhile (`recordOutboundSuccess`). It now goes onto the newest records.
+- Evidence: `src/server/urgent-outbox.test.ts`; "keeps every till sale saved while an app order arrives" in the integration tests. The time itself is not yet measured live.
+
+| ID                    | Severity | Finding                                                                                           | Next step and acceptance                                                               |
+| --------------------- | -------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| KI-500-MEASURE-LIVE   | Medium   | The new time is an estimate of 2 to 4 seconds, most of it Uber's own answer and saving the order. | Open. Compare the saved times of the next accepted order. Acceptance: under 5 seconds. |
+| KI-500-QUEUE-DISTANCE | Low      | Hypothesis: the queue's worker runs far from the database, which makes every background job slow. | Open. Check where it runs and whether it can be placed near the database.              |
+
 ## KI-499-APP-ORDER-CHANNEL: App orders took the channel selected on the till, and scheduled orders looked like ordinary ones
 
-- 2027-01-01, P1, fixed in [#499](https://github.com/Xmanuel01/seramet-connect/pull/499), not released. Owner: integrations / POS. Found on `main` at `813d0580`. Reported by the owner with photos.
+- 2027-01-01, P1, fixed in [#499](https://github.com/Xmanuel01/seramet-connect/pull/499), live since 2027-01-01 18:36 EAT (approved `59d8b63e`, merge `5272c965`). Owner: integrations / POS. Found on `main` at `813d0580`. Reported by the owner with photos.
 - Verified read-only: ORD-00047 (Uber, Test Store 01, 17:31 EAT) is saved with channel `BOLT` and customer "Bolt Food", and `isScheduled` false. Uber's event was `orders.scheduled.notification`, and its order held `scheduled_order_target_delivery_time_range` (18:00 to 18:30).
 - Cause, channel: a till channel links to one app connection. Orders from a second store of the same app matched no channel (`src/lib/pos-workflow.ts`, `resolvePosOrderChannel`), so the till kept the one selected, and `updateOrderDraft` (`src/lib/transaction-engine.ts`) saved it.
 - Cause, schedule: the adapter read only `scheduled_order_info.deliver_at`, which Uber did not send.
