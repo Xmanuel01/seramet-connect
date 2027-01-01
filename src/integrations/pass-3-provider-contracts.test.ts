@@ -580,7 +580,7 @@ describe("Pass 3 Uber Eats official contract", () => {
             suspension: { suspend_until: 4_102_444_799 },
             overrides: [],
           },
-          modifier_group_ids: ["uber-group-1"],
+          modifier_group_ids: { ids: ["uber-group-1"] },
         },
         {
           id: "uber-modifier-1",

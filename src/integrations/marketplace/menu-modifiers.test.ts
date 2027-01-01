@@ -108,7 +108,7 @@ describe("modifier groups on an app's menu", () => {
       suspension_info: { suspension: { suspend_until: 4_102_444_799 } },
     });
     expect(uber.items.find((item) => item.external_data === "pilau")).toMatchObject({
-      modifier_group_ids: ["uber-group-9"],
+      modifier_group_ids: { ids: ["uber-group-9"] },
     });
   });
 

@@ -1,6 +1,6 @@
 import type { MarketplaceAdapterRuntime } from "@/integrations/delivery/adapter-runtime";
 import { createMarketplaceAdapterRuntime } from "@/integrations/delivery/adapter-runtime";
-import type { NormalizedMarketplaceMenu } from "@/integrations/marketplace/types";
+import type { MarketplaceVat, NormalizedMarketplaceMenu } from "@/integrations/marketplace/types";
 import { normalizeIntegrationError } from "@/integrations/runtime/integration-errors";
 import type {
   NormalizedExternalOrder,
@@ -330,6 +330,7 @@ export function createUberEatsAdapter(
         ),
       );
     },
+    menuProblem: uberMenuProblem,
     syncMenu: (menu, _connection, context) =>
       context
         ? execute(context, (accessToken) =>
@@ -693,6 +694,67 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
   };
 }
 
+/** Uber refuses a menu period of an hour or less. */
+const uberShortestPeriodMinutes = 60;
+const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+
+/**
+ * One entry per weekday with all its periods. Yesterday's trading past midnight can run into
+ * today's opening and is then one period with it; a period still too short is left out.
+ */
+function uberServiceHours(
+  hours: NonNullable<NormalizedMarketplaceMenu["menus"][number]["serviceAvailability"]>,
+) {
+  const days = new Map<string, Array<{ start_time: string; end_time: string }>>();
+  const inOrder = [...hours].sort((a, b) => a.startTime.localeCompare(b.startTime));
+  for (const day of new Set(hours.map((period) => period.dayOfWeek)))
+    days.set(day.toLowerCase(), []);
+  for (const period of inOrder) {
+    const periods = days.get(period.dayOfWeek.toLowerCase())!;
+    const last = periods.at(-1);
+    if (!last || period.startTime > last.end_time)
+      periods.push({ start_time: period.startTime, end_time: period.endTime });
+    else if (period.endTime > last.end_time) last.end_time = period.endTime;
+  }
+  return [...days].flatMap(([day_of_week, periods]) => {
+    const time_periods = periods.filter(
+      (period) =>
+        minutesOf(period.end_time) - minutesOf(period.start_time) > uberShortestPeriodMinutes,
+    );
+    return time_periods.length ? [{ day_of_week, time_periods }] : [];
+  });
+}
+
+/** Uber always wants VAT stated, so a business without a VAT rule states none. */
+function uberTax(vat: MarketplaceVat | undefined) {
+  if (!vat) return { vat_rate_percentage: 0 };
+  return vat.included ? { vat_rate_percentage: vat.percent } : { tax_rate: vat.percent };
+}
+
+/** What Uber's menu upload would refuse, checked before the upload replaces the live menu. */
+export function uberMenuProblem(menu: NormalizedMarketplaceMenu) {
+  if (menu.menus.some((entry) => !uberServiceHours(entry.serviceAvailability ?? []).length))
+    return "Uber needs this branch's opening hours, longer than an hour. Set them in Setup first.";
+  const refused = [
+    ...menu.items.map((item) => ({
+      id: item.externalId ?? item.sku ?? item.internalId,
+      name: item.name,
+    })),
+    ...menu.modifierGroups.flatMap((group) =>
+      group.modifiers.map((option) => ({
+        id: option.externalId ?? option.internalId,
+        name: option.name,
+      })),
+    ),
+  ].filter((entry) => /[/;]/.test(entry.id));
+  if (refused.length)
+    return `Uber doesn't allow / or ; in item codes. Change the code of: ${refused
+      .slice(0, 5)
+      .map((entry) => entry.name)
+      .join(", ")}${refused.length > 5 ? ` and ${refused.length - 5} more` : ""}.`;
+  return undefined;
+}
+
 export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
   const factor = currencyMinorUnitFactor(menu.currency);
   const locale = menu.locale.replace("-", "_").toLowerCase();
@@ -719,7 +781,8 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
       suspension_info: modifier.available
         ? { suspension: null, overrides: [] }
         : { suspension: { suspend_until: 4_102_444_799 }, overrides: [] },
-      modifier_group_ids: [],
+      modifier_group_ids: { ids: [] as string[] },
+      tax_info: uberTax(menu.vat),
     })),
   );
   return {
@@ -729,12 +792,7 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
       category_ids: entry.categoryIds.map(categoryId),
       ...(entry.serviceAvailability
         ? {
-            service_availability: entry.serviceAvailability.map((availability) => ({
-              day_of_week: availability.dayOfWeek.toLowerCase(),
-              time_periods: [
-                { start_time: availability.startTime, end_time: availability.endTime },
-              ],
-            })),
+            service_availability: uberServiceHours(entry.serviceAvailability),
           }
         : {}),
     })),
@@ -754,7 +812,8 @@ export function serializeUberMenu(menu: NormalizedMarketplaceMenu) {
         suspension_info: item.available
           ? { suspension: null, overrides: [] }
           : { suspension: { suspend_until: 4_102_444_799 }, overrides: [] },
-        modifier_group_ids: item.modifierGroupIds.map(modifierGroupId),
+        modifier_group_ids: { ids: item.modifierGroupIds.map(modifierGroupId) },
+        tax_info: uberTax(item.vat),
       })),
       ...modifierItems,
     ],
