@@ -27,7 +27,7 @@ import {
 import { RetryService } from "@/integrations/runtime/retry-service";
 import type { NormalizedExternalOrder } from "@/integrations/types";
 import type { ServerActor } from "@/lib/seramet-auth";
-import type { TransactionRepository } from "@/lib/seramet-repository";
+import { TransactionConflictError, type TransactionRepository } from "@/lib/seramet-repository";
 import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import {
   createEmptyTransactionState,
@@ -84,7 +84,7 @@ class TestTransactionRepository implements TransactionRepository {
       options?.expectedRevision !== undefined &&
       options.expectedRevision !== this.currentRevision
     )
-      throw new Error("State changed since it was loaded");
+      throw new TransactionConflictError("State changed since it was loaded");
     this.state = structuredClone(state);
     this.currentRevision += 1;
   }
@@ -1936,6 +1936,74 @@ describe("Pass 3 marketplace acceptance", () => {
         expectedRevision: loaded.revision,
       }),
     ).rejects.toThrow(/changed/i);
+  });
+
+  /** A till saves one sale right after the server has read the records for its own change. */
+  function tillSavesAfterRead(f: Fixture, reads = 1) {
+    let left = reads;
+    const load = f.transactions.loadState.bind(f.transactions);
+    const sell = () => {
+      left -= 1;
+      f.transactions.state = TransactionEngine.createOrder(
+        f.transactions.state,
+        {
+          tenantId: DEMO_TENANT_ID,
+          branchId: DEMO_WESTLANDS_BRANCH_ID,
+          branch: "Westlands",
+          customer: `Till sale ${left}`,
+          channel: "Takeaway",
+          cashier: "Till",
+          lines: [
+            {
+              id: `till-line-${left}`,
+              name: "Tea",
+              category: "Drinks",
+              quantity: 1,
+              unitPrice: 100,
+              productionStation: "NONE",
+            },
+          ],
+        },
+        "HELD",
+      );
+      f.transactions.currentRevision += 1;
+    };
+    f.transactions.loadState = async (tenantId) => {
+      const read = await load(tenantId);
+      if (left > 0) sell();
+      return read;
+    };
+    f.transactions.loadStateWithRevision = async (tenantId) => {
+      const read = { revision: f.transactions.currentRevision, state: await load(tenantId) };
+      if (left > 0) sell();
+      return read;
+    };
+  }
+
+  it("keeps every till sale saved while an app order arrives, updates or is cancelled", async () => {
+    const f = fixture();
+    await f.ready;
+    tillSavesAfterRead(f, 4);
+    await f.runtime.handleWebhook(webhook());
+    const sales = () =>
+      f.transactions.state.orders.filter((row) => row.customer.startsWith("Till sale"));
+    const app = () => f.transactions.state.orders.filter((row) => row.externalSource);
+    expect(sales()).toHaveLength(4);
+    expect(app()).toHaveLength(1);
+    expect(new Set(f.transactions.state.orders.map((row) => row.id)).size).toBe(5);
+
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    sendFromCart(f, f.transactions.state.orders.indexOf(app()[0]!));
+    tillSavesAfterRead(f, 3);
+    await f.runtime.handleWebhook(
+      webhook(order({ providerStatus: "UPDATED" }), "update-busy", "ORDER_UPDATED"),
+    );
+    expect(sales()).toHaveLength(7);
+
+    tillSavesAfterRead(f, 3);
+    await f.runtime.handleWebhook(webhook(order(), "cancel-busy", "ORDER_CANCELLED"));
+    expect(sales()).toHaveLength(10);
+    expect(app()[0]!.status).toBe("CANCELLED");
   });
 
   it("recovers missed active orders through the same idempotent ingestion path", async () => {

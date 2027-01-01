@@ -1590,6 +1590,27 @@ describe("a payment prompt whose provider call never finished", () => {
     expect(retried.intent?.status).toBe("AWAITING_CUSTOMER");
   });
 
+  it.each([true, false])(
+    "keeps a bill another till changes while the provider answers (accepted: %s)",
+    async (accepted) => {
+      const base = createTestPaymentProvider();
+      const fixture = paymentRuntimeFixture({
+        ...base,
+        createPaymentPrompt: async (...args) => {
+          const state = structuredClone(fixture.transactions.state);
+          state.bills.push({ ...state.bills[0]!, id: "INV-OTHER-TILL", orderIds: [] });
+          fixture.transactions.state = state;
+          if (!accepted) throw new Error("Network dropped");
+          return base.createPaymentPrompt!(...args);
+        },
+      });
+      const sent = fixture.runtime.initiatePayment(promptInput("prompt-busy"));
+      if (accepted) expect((await sent).intent?.status).toBe("AWAITING_CUSTOMER");
+      else await expect(sent).rejects.toThrow("Network dropped");
+      expect(fixture.transactions.state.bills.map((bill) => bill.id)).toContain("INV-OTHER-TILL");
+    },
+  );
+
   it("keeps a request with an unknown outcome open, however old", async () => {
     const fixture = paymentRuntimeFixture();
     const created = orchestrator.createIntent(fixture.transactions.state, {
