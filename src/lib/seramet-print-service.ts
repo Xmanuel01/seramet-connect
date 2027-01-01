@@ -251,6 +251,10 @@ export type PrintJob = {
   authorizationReprintId?: string;
 };
 
+/** What the server needs to approve a print; it writes the document itself from the record. */
+export type PrintSubmission = Pick<PrintJob, "orderId" | "printerId"> &
+  Partial<Omit<PrintJob, "documentType">> & { documentType: PrintDocumentType | "APP_ORDER" };
+
 export type PrintPlanResult = {
   jobs: PrintJob[];
   skipped: string[];
@@ -1000,7 +1004,7 @@ export const SerametLocalPrintBridge = {
   },
 
   async submitToInstalledBridge(
-    job: PrintJob,
+    job: PrintSubmission,
     token: string,
     endpoint = "http://127.0.0.1:48777",
     printerName?: string,

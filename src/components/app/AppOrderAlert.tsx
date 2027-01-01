@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { useCrmApi } from "@/crm/use-crm";
 import type { useMarketplaceAttention } from "@/hooks/use-marketplace-attention";
+import { minutesUntilReady } from "@/integrations/marketplace/app-receipt";
 import type { WaitingAppOrder } from "@/integrations/marketplace/attention";
 import { useAppContext } from "@/lib/app-context";
 import { formatMoney } from "@/lib/currency";
@@ -18,6 +19,9 @@ import { permissions } from "@/platform/permissions";
 
 /** Any page can open an app order here: `new CustomEvent(REVIEW_APP_ORDER, { detail: orderId })`. */
 export const REVIEW_APP_ORDER = "seramet:review-app-order";
+
+const clock = (time: string) =>
+  new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 // Each page mounts its own shell, so what was put aside is remembered outside it.
 const putAside = new Set<string>();
@@ -90,7 +94,8 @@ function AppOrderDialog({
   const { branchId, hasPermission } = useAppContext();
   const { command } = useCrmApi();
   const navigate = useNavigate();
-  const [minutes, setMinutes] = useState(order.prepMinutes);
+  // Until the cashier types a time, it counts down to when the app expects the food.
+  const [typedMinutes, setMinutes] = useState<number>();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [onTablet, setOnTablet] = useState(false);
@@ -105,6 +110,7 @@ function AppOrderDialog({
   const sending = order.answer?.state === "SENDING";
   const unconfirmed = order.answer?.state === "FAILED";
   const waited = Math.max(0, Math.floor((now - Date.parse(order.receivedAt)) / 60_000));
+  const minutes = typedMinutes ?? minutesUntilReady(order.readyBy, now) ?? order.prepMinutes;
   const minutesValid =
     Number.isInteger(minutes) && minutes >= 1 && minutes <= order.maximumPrepMinutes;
 
@@ -171,6 +177,10 @@ function AppOrderDialog({
         {order.note && <p className="text-sm">Note: {order.note}</p>}
         {order.scheduledFor && (
           <p className="text-sm">For {new Date(order.scheduledFor).toLocaleString()}</p>
+        )}
+        {order.deliverTo && <p className="text-sm">Deliver to: {order.deliverTo}</p>}
+        {order.deliverBy && !order.scheduledFor && (
+          <p className="text-sm">Deliver by {clock(order.deliverBy)}</p>
         )}
         {(error || unconfirmed) && !sending && (
           <p role="alert" className="text-sm text-danger">
@@ -244,7 +254,14 @@ function AppOrderDialog({
         ) : (
           <div className="grid gap-3">
             <label className="flex items-center justify-between gap-3 text-sm font-semibold">
-              Ready in minutes
+              <span>
+                Ready in minutes
+                {order.readyBy && (
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {order.app} expects it at {clock(order.readyBy)}
+                  </span>
+                )}
+              </span>
               <input
                 type="number"
                 inputMode="numeric"
