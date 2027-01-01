@@ -166,6 +166,23 @@ describe("KI-495-READY-WITHOUT-SCREEN: a branch whose kitchen has no screen", ()
     expect(done.orders[0]!.delivery?.status).toBe("DELIVERED");
   });
 
+  it("refuses to send out items that never reached the kitchen", () => {
+    const { state, orderId, run } = assignedOrder(printerBranch, "G-5004");
+    const withAddition = structuredClone(state);
+    withAddition.orders[0]!.lines.push({
+      id: "ln-2",
+      name: "Chips",
+      category: "Sides",
+      quantity: 1,
+      unitPrice: 200,
+      productionStation: "MAIN KITCHEN",
+      productionStatus: "NEW",
+    });
+    expect(() => run(withAddition, "setDeliveryStatus", { orderId, status: "PICKED_UP" })).toThrow(
+      /Send the added items/,
+    );
+  });
+
   it("is marked ready from the till when its preparation time is up", () => {
     const { state, orderId, run } = assignedOrder(printerBranch, "G-5003");
     const ready = run(state, "markOrderReady", { orderId });
@@ -213,6 +230,19 @@ describe("when an order's preparation time is up", () => {
       externalSource: { estimatedReadyAt: "2027-01-01T12:35:00.000Z" } as never,
     });
     expect(prepDueAt(app)).toBe(Date.parse("2027-01-01T12:35:00.000Z"));
+  });
+
+  it("times items added later from when they were sent", () => {
+    const added = "2027-01-01T12:45:00.000Z";
+    const withAddition = order();
+    withAddition.lines[0]!.productionStatus = "READY";
+    withAddition.lines.push({
+      ...withAddition.lines[0]!,
+      id: "l2",
+      productionStatus: "NEW",
+      sentAt: added,
+    });
+    expect(prepDueAt(withAddition)).toBe(Date.parse(added) + fallbackPrepMinutes * 60_000);
   });
 
   it("asks only about orders still cooking, at this branch, and not hours later", () => {

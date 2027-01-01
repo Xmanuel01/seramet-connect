@@ -57,7 +57,8 @@ export function prepDueAt(order: TransactionOrder) {
   const planned = order.externalSource?.scheduledReadyAt ?? order.externalSource?.estimatedReadyAt;
   const plannedAt = planned ? Date.parse(planned) : Number.NaN;
   if (Number.isFinite(plannedAt)) return plannedAt;
-  const sent = order.lines
+  // The items still cooking set the time: items added later are due later.
+  const sent = linesAwaitingReady(order)
     .map((line) => line.sentAt)
     .filter((stamp): stamp is string => Boolean(stamp && Number.isFinite(Date.parse(stamp))))
     .sort()[0];

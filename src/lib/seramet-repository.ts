@@ -951,6 +951,10 @@ export function applyServerMutation(
           actor.name,
           "DISPATCH",
         );
+        // Items added but never sent to the kitchen cannot be ready.
+        const marked = dispatched.orders.find((item) => item.id === orderId);
+        if (!marked || !readyForPickup(marked))
+          throw new Error("Send the added items to the kitchen before the rider takes the order");
       }
       return TransactionEngine.setDeliveryStatus(
         dispatched,
