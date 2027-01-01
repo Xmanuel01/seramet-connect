@@ -16,6 +16,16 @@
 | KI-494-TEXT-PRINTER-CODE  | Low      | A printer in text mode prints the receipt without the code; codes print only in image mode.                                                                                                                                                                                                                                                                                                                                                                                                                                | Open. Set the receipt printer to image mode, or add codes to text mode in a Print Bridge release.                                                                                                                                                                           |
 | KI-494-READY-TIME-REFUSED | Medium   | Verified read-only in production: "Update ready time" on accepted order ORD-00044 (sent 16:00 EAT for 16:25, 36 minutes after the order came) was refused by Uber with HTTP 400 and not retried (`src/integrations/delivery/uber-eats/adapter.ts`, `updateReadyTime`). The reason Uber gave is not kept. Hypothesis: the order was past the time Uber allows a change, or restaurant-delivered orders do not take one.                                                                                                     | Open. Keep the reason of a refused request without personal data, and try a change within minutes of accepting a test order. Acceptance: Uber confirms the change, or staff see why it was refused.                                                                         |
 
+## KI-493-GUEST-INVOICE-PARTS — 2027-01-01
+
+- **Status:** high; fixed in the candidate for PR #493, not released. Owner: guest ordering.
+- **Seen:** a guest checkout on the live site (The Location Rooftop, table QR, VAT included in prices) failed with "Recorded invoice components are required for accounting" (`src/server/database/pos-invoice-ledger.ts` L111), inspected at `f16d9f02`.
+- **Cause:** `executeSubmission` and `reviewGuestOrder` (`src/guest/guest-service.ts`) passed a `financialOverride` without `financialComponents`; production saves bills with `requireInvoiceLedger`, which refuses them. The checkout bill also reported the service charge as tax. Guest suites run without the ledger, so no test caught it.
+- **Impact:** no guest order (QR, pickup, web) could be saved in production. Live had no guest page until 2027-01-01, so no earlier orders were affected.
+- **Fix:** `guestInvoiceAmounts` builds verified parts for both paths: sales are the total less VAT and service charge; a voucher stays a payment against the full-price bill.
+- **Open:** a guest delivery-zone fee is still counted as sales, not as a delivery charge (unchanged behaviour); giving it its own charge needs a delivery fee income account decision.
+- **Evidence:** `src/guest/guest-invoice-ledger.test.ts` (ledger on). After release: place one guest order at the Rooftop and see it reach the POS.
+
 ## KI-490-UBER-SIGN-INS: An accepted Uber order never reached Uber
 
 - 2027-01-01, P0, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), live since 2027-01-01 15:12 EAT (head `5e1d6b91`, merge `f16d9f02`, merged from the owner's account). Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.
