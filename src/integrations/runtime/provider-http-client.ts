@@ -138,7 +138,58 @@ function errorForResponse(status: number, headers: Record<string, string>, data:
       parseRetryAfter(headers["retry-after"]),
     );
   if (status >= 500) return new ProviderUnavailableError(`Provider returned HTTP ${status}`);
-  return new IntegrationError(`Provider returned HTTP ${status}`, `HTTP_${status}`, false, status);
+  const reason = providerReason(data);
+  return new IntegrationError(
+    `Provider returned HTTP ${status}${reason ? `: ${reason}` : ""}`,
+    `HTTP_${status}`,
+    false,
+    status,
+  );
+}
+
+const REASON_FIELDS = ["code", "error_code", "errorCode", "error", "title"] as const;
+const DETAIL_FIELDS = ["message", "error_description", "errorMessage", "detail", "description"];
+const MAX_REASON_LENGTH = 200;
+
+/**
+ * The provider's own short reason for refusing a request (for example Uber's `code` and
+ * `message`), so staff and support can see why it was refused instead of a bare status.
+ * Only short text fields are read; anything that looks like an email address or a phone or
+ * card number is masked, and the result is cut to a short line.
+ */
+export function providerReason(data: unknown): string | undefined {
+  const record =
+    data && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : undefined;
+  const text = (value: unknown) =>
+    typeof value === "string" && value.trim() ? value.trim() : undefined;
+  let parts: string[];
+  if (record) {
+    const nested =
+      record["error"] && typeof record["error"] === "object"
+        ? (record["error"] as Record<string, unknown>)
+        : undefined;
+    const source = nested ?? record;
+    const code = REASON_FIELDS.map((field) => text(source[field])).find(Boolean);
+    const detail = DETAIL_FIELDS.map((field) => text(source[field])).find(Boolean);
+    parts = [code, detail].filter((part): part is string => Boolean(part));
+    if (parts.length === 2 && parts[1]!.toLowerCase().includes(parts[0]!.toLowerCase()))
+      parts = [parts[1]!];
+  } else {
+    const raw = text(data);
+    // A page of HTML or other long text says nothing useful in a log line.
+    parts = raw && raw.length <= MAX_REASON_LENGTH && !raw.startsWith("<") ? [raw] : [];
+  }
+  if (!parts.length) return undefined;
+  const reason = parts
+    .join(": ")
+    .replace(/\s+/g, " ")
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email]")
+    .replace(/\+?\d[\d\s-]{6,}\d/g, "[number]");
+  return reason.length > MAX_REASON_LENGTH
+    ? `${reason.slice(0, MAX_REASON_LENGTH - 1).trimEnd()}…`
+    : reason;
 }
 function parseRetryAfter(value?: string) {
   if (!value) return undefined;

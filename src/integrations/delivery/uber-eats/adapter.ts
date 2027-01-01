@@ -218,6 +218,12 @@ export function createUberEatsAdapter(
         );
       }),
     normalizeIncomingOrder: async (payload, connection) => normalizeUberOrder(payload, connection),
+    // Uber's order guide: a scheduled order is accepted on orders.scheduled.notification and
+    // again on the orders.notification that follows when it is due to be cooked.
+    isScheduledOrderDueNotice: (webhookPayload) =>
+      Boolean(webhookPayload) &&
+      typeof webhookPayload === "object" &&
+      (webhookPayload as { event_type?: unknown }).event_type === "orders.notification",
     acceptOrder: (externalOrderId, _connection, context, input) =>
       context
         ? execute(context, (accessToken) =>
