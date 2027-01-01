@@ -9,6 +9,7 @@ import {
   type TransactionRepository,
 } from "@/lib/seramet-repository";
 import type { OrderDraft, TransactionState } from "@/lib/transaction-engine";
+import { verifyInvoiceComponents } from "@/payments/invoice-components";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -2069,14 +2070,12 @@ export class GuestExperienceService {
           productionStation: line.stationCode,
           itemNote: line.specialRequest,
         })),
-        financialOverride: {
-          subtotal: majorFromMinor(
-            calculated.totalMinor - calculated.taxMinor,
-            calculated.currency,
-          ),
-          tax: majorFromMinor(calculated.taxMinor, calculated.currency),
-          total: majorFromMinor(calculated.totalMinor, calculated.currency),
-        },
+        financialOverride: guestInvoiceAmounts(
+          calculated.currency,
+          calculated.totalMinor,
+          calculated.taxMinor,
+          calculated.serviceChargeMinor,
+        ),
         guestContext: {
           ...order.guestContext,
           quotedSubtotalMinor: calculated.subtotalMinor,
@@ -3176,17 +3175,13 @@ export class GuestExperienceService {
         ...(line.stationCode ? { productionStation: line.stationCode } : {}),
         ...(line.specialRequest ? { itemNote: line.specialRequest } : {}),
       })),
-      financialOverride: {
-        subtotal: majorFromMinor(input.quote.subtotal_minor, input.quote.currency),
-        tax: majorFromMinor(
-          input.quote.tax_minor + input.quote.service_charge_minor,
-          input.quote.currency,
-        ),
-        total: majorFromMinor(
-          input.quote.total_minor + input.quote.discount_minor,
-          input.quote.currency,
-        ),
-      },
+      // The bill is for the full price; a voucher's discount is settled against it as a payment.
+      financialOverride: guestInvoiceAmounts(
+        input.quote.currency,
+        input.quote.total_minor + input.quote.discount_minor,
+        input.quote.tax_minor,
+        input.quote.service_charge_minor,
+      ),
       guestContext: {
         guestSessionId: input.session.id,
         ...(input.session.table_session_id
@@ -4262,6 +4257,44 @@ function profileFromRow(row: Row): ProfileScope {
     serviceConfiguration: safeJson<Record<string, unknown>>(
       String(row["service_configuration_json"] ?? "{}"),
       {},
+    ),
+  };
+}
+
+/**
+ * A guest order's bill amounts with the parts the books post: sales are the total less VAT and
+ * service charge, and the service charge is not counted as tax. A delivery-zone fee stays in
+ * sales, as before, because a guest delivery carries no separate delivery charge.
+ */
+function guestInvoiceAmounts(
+  currency: string,
+  totalMinor: number,
+  taxMinor: number,
+  serviceChargeMinor: number,
+) {
+  const netSalesMinor = totalMinor - taxMinor - serviceChargeMinor;
+  if (netSalesMinor < 0)
+    throw new GuestDomainError("CONFLICT", 409, "The order total does not cover its tax");
+  const amounts = {
+    subtotal: majorFromMinor(netSalesMinor + serviceChargeMinor, currency),
+    tax: majorFromMinor(taxMinor, currency),
+    total: majorFromMinor(totalMinor, currency),
+  };
+  return {
+    ...amounts,
+    financialComponents: verifyInvoiceComponents(
+      {
+        version: 1,
+        currency,
+        grossSalesMinor: netSalesMinor,
+        discountsMinor: 0,
+        netSalesMinor,
+        serviceChargeMinor,
+        taxMinor,
+        totalMinor,
+      },
+      amounts,
+      currency,
     ),
   };
 }
