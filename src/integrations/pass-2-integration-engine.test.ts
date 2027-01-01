@@ -2312,6 +2312,81 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(f.transactions.state.orders).toHaveLength(1);
   });
 
+  describe("store sweep", () => {
+    const storeMapping = async (f: Fixture) =>
+      (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+        (row) => row.resourceType === "STORE",
+      )!;
+
+    it("imports an order the app holds whose notice never came, but not a brand-new one", async () => {
+      const missed = order({ providerOrderId: "missed-order" });
+      const fresh = order({ providerOrderId: "fresh-order" });
+      const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+      const controls: TestDeliveryControls = {
+        recoverableOrders: [
+          { externalOrderId: missed.providerOrderId, placedAt: minutesAgo(4) },
+          { externalOrderId: fresh.providerOrderId, placedAt: minutesAgo(0.5) },
+        ],
+        ordersById: { [missed.providerOrderId]: missed, [fresh.providerOrderId]: fresh },
+        storeAvailabilityReads: [],
+      };
+      const f = fixture(controls);
+      await f.ready;
+      const [first] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(first).toMatchObject({ imported: 1, online: true, errors: [] });
+      expect(f.transactions.state.orders.map((row) => row.externalSource?.externalOrderId)).toEqual(
+        ["missed-order"],
+      );
+      // The next sweep finds the same order again and changes nothing.
+      const [second] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(second).toMatchObject({ imported: 0 });
+      expect(f.transactions.state.orders).toHaveLength(1);
+      expect(controls.storeAvailabilityReads).toEqual([externalStoreId, externalStoreId]);
+    });
+
+    it("keeps the app's own store status, and when it changed", async () => {
+      const controls: TestDeliveryControls = {
+        storeAvailability: { online: false, reasonCode: "PAUSED_BY_UBER", reason: "Paused by Uber" },
+      };
+      const f = fixture(controls);
+      await f.ready;
+      const first = new Date("2027-01-01T10:00:00.000Z");
+      await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID, first);
+      await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID, new Date("2027-01-01T10:05:00.000Z"));
+      expect((await storeMapping(f)).metadata["providerStoreStatus"]).toEqual({
+        online: false,
+        reasonCode: "PAUSED_BY_UBER",
+        reason: "Paused by Uber",
+        checkedAt: "2027-01-01T10:05:00.000Z",
+        since: first.toISOString(),
+      });
+    });
+
+    it("reads the status again when the app says it changed", async () => {
+      const controls: TestDeliveryControls = { storeAvailability: { online: true } };
+      const f = fixture(controls);
+      await f.ready;
+      await f.runtime.handleWebhook(
+        webhook(order(), "store-status-event", "STORE_STATUS_CHANGED"),
+      );
+      expect((await storeMapping(f)).metadata["providerStoreStatus"]).toMatchObject({
+        online: true,
+      });
+    });
+
+    it("leaves a disabled connection alone", async () => {
+      const controls: TestDeliveryControls = { storeAvailabilityReads: [] };
+      const f = fixture(controls);
+      await f.ready;
+      const connection = f.configuration
+        .listConnections(DEMO_TENANT_ID)
+        .find((row) => row.id === connectionId)!;
+      f.configuration.upsertConnection(DEMO_TENANT_ID, { ...connection, status: "DISABLED" });
+      expect(await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID)).toEqual([]);
+      expect(controls.storeAvailabilityReads).toEqual([]);
+    });
+  });
+
   it("R. exports the configured channel price instead of a provider-name multiplier", async () => {
     const f = fixture();
     await f.ready;

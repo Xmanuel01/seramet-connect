@@ -1,4 +1,8 @@
-import type { NormalizedExternalOrder, ProviderAdapter } from "@/integrations/types";
+import type {
+  NormalizedExternalOrder,
+  ProviderAdapter,
+  ProviderStoreAvailability,
+} from "@/integrations/types";
 import type { ProviderDefinition } from "@/platform/types";
 
 export const testDeliveryDefinition: ProviderDefinition = {
@@ -61,6 +65,9 @@ export type TestDeliveryControls = {
     payload?: unknown;
   }>;
   ordersById?: Record<string, NormalizedExternalOrder>;
+  /** What the app says about the store; unset means online. */
+  storeAvailability?: ProviderStoreAvailability;
+  storeAvailabilityReads?: string[];
 };
 
 export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): ProviderAdapter {
@@ -176,6 +183,10 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
       return { ok: true, value: { synced: true } };
     },
     getStoreStatus: async () => ({ ok: true, value: { status: "OPEN" } }),
+    getStoreAvailability: async (storeId) => {
+      controls.storeAvailabilityReads?.push(storeId);
+      return { ok: true, value: controls.storeAvailability ?? { online: true } };
+    },
     setStoreStatus: async (_id, status) => {
       (controls.storeStatuses ??= []).push(status);
       return { ok: true, value: { status } };

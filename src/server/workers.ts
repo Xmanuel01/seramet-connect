@@ -418,6 +418,7 @@ export const probedSweepJobTypes = [
   "GUEST_LIFECYCLE_MAINTENANCE",
   "GUEST_NOTIFICATION_DISPATCH",
   "DAILY_SUMMARY_DISPATCH",
+  "MARKETPLACE_STORE_SWEEP",
 ] as const;
 type SweepJobType = (typeof probedSweepJobTypes)[number];
 type TenantSet = { has(tenantId: string): boolean };
@@ -478,6 +479,14 @@ export async function findTenantsWithSweepWork(
            AND received_at >= ?
            AND json_extract(payload_json, '$.responseMetadata.replayOf') IS NULL`,
       [now, new Date(at.getTime() - INBOUND_RECOVERY_WINDOW_MS).toISOString()],
+    ),
+    // A linked delivery-app store: missed orders and the app's own store status are checked.
+    MARKETPLACE_STORE_SWEEP: check(
+      `SELECT DISTINCT m.tenant_id FROM provider_mappings m
+         JOIN provider_connections c ON c.tenant_id = m.tenant_id AND c.id = m.connection_id
+         WHERE m.tenant_id IN (SELECT id FROM tenants WHERE active = 1)
+           AND m.resource_type = 'STORE' AND m.status = 'MAPPED'
+           AND c.status NOT IN ('DISABLED','UNCONFIGURED','CREDENTIALS_REQUIRED')`,
     ),
     // M-Pesa prompts the customer hasn't answered yet.
     PAYMENT_PROMPT_STATUS_CHECK: check(
@@ -737,6 +746,11 @@ export async function scheduleDurableWork(env: SerametEnv, at = new Date()) {
     const jobs = [
       { type: "SCHEDULED_ORDER_RELEASE", interval: "minute" },
       { type: "INTEGRATION_OUTBOX_RECOVERY", interval: "minute" },
+      // Every five minutes: well inside the 11.5 minutes Uber gives an order before cancelling.
+      {
+        type: "MARKETPLACE_STORE_SWEEP",
+        interval: at.getUTCMinutes() % 5 === 4 ? "minute" : null,
+      },
       // Unanswered M-Pesa prompts: cancelled or timed out ones are marked failed with a reason.
       { type: "PAYMENT_PROMPT_STATUS_CHECK", interval: "minute" },
       { type: "EOD_AGGREGATION", interval: at.getUTCMinutes() === 5 ? "hour" : null },
@@ -1075,6 +1089,9 @@ async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
       if (waiting) await runtime.checkPendingPrompts(job.tenant_id);
       return;
     }
+    case "MARKETPLACE_STORE_SWEEP":
+      await runtime.sweepMarketplaceStores(job.tenant_id);
+      return;
     case "INTEGRATION_OUTBOX_RECOVERY":
       await requeueDueOutbox(env, job.tenant_id);
       // Marketplace orders whose first attempt failed for a temporary reason.
