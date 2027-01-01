@@ -1158,11 +1158,34 @@ function preservesFinancialOrderStatus(status: OrderStatus) {
   );
 }
 
-/** A bill still in force fixes what the order sold, whatever the order's own status says. */
-function assertNoBillInForce(state: TransactionState, orderId: string) {
-  const bill = state.bills.find(
+const billInForce = (state: TransactionState, orderId: string) =>
+  state.bills.find(
     (row) => row.orderIds.includes(orderId) && !["VOID", "SPLIT", "MERGED"].includes(row.status),
   );
+
+function assertBookedItemsKept(
+  state: TransactionState,
+  order: TransactionOrder,
+  draft: OrderDraft,
+) {
+  const contents = (lines: TransactionLine[]) => {
+    const totals = new Map<string, number>();
+    for (const line of lines)
+      if (line.productionStatus !== "CANCELLED" && line.quantity > 0) {
+        const key = `${line.productId ?? line.name}|${line.unitPrice}`;
+        totals.set(key, (totals.get(key) ?? 0) + line.quantity);
+      }
+    return JSON.stringify([...totals].sort(([a], [b]) => (a < b ? -1 : 1)));
+  };
+  if (billInForce(state, order.id) && contents(order.lines) !== contents(draft.lines))
+    throw new Error(
+      "This delivery-app order is already booked to the app. Ring extra items as a new order.",
+    );
+}
+
+/** A bill still in force fixes what the order sold, whatever the order's own status says. */
+function assertNoBillInForce(state: TransactionState, orderId: string) {
+  const bill = billInForce(state, orderId);
   if (bill)
     throw new Error(`Order ${orderId} is on bill ${bill.id}. Void the bill before changing it.`);
 }
@@ -3213,8 +3236,9 @@ export const TransactionEngine = {
     ) {
       throw new Error(`Order ${orderId} cannot be edited from ${order.status}`);
     }
-    // An app order is billed to the app as it is booked; its own rules fix what it holds.
-    if (!order.externalSource && !options.updatesBill) assertNoBillInForce(next, orderId);
+    // An app order is billed to the app as it is booked, so it may still be sent, but not changed.
+    if (order.externalSource) assertBookedItemsKept(next, order, draft);
+    else if (!options.updatesBill) assertNoBillInForce(next, orderId);
     const before = `${order.lines.length} lines, ${order.total}`;
     const scope = resolveScope(
       draft.branchId ?? draft.branch,

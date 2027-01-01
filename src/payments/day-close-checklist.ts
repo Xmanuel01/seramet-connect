@@ -182,9 +182,15 @@ export function dayMoneyReceived(
   const inDrawer = new Set(
     (operations?.cashMovements ?? []).flatMap((movement) => movement.paymentTransactionId ?? []),
   );
+  // Given back the same day, it was never really kept. Given back later, this day did receive it.
   const givenBack = new Set(
     (operations?.transactions ?? []).flatMap((row) =>
-      row.direction === "REVERSAL" && row.originalTransactionId ? row.originalTransactionId : [],
+      row.direction === "REVERSAL" &&
+      row.originalTransactionId &&
+      businessDateForTimestamp(row.occurredAt, scope.timeZone, scope.businessDayCutoffMinutes) ===
+        scope.businessDate
+        ? row.originalTransactionId
+        : [],
     ),
   );
   for (const payment of state.paymentOperations?.transactions ?? []) {

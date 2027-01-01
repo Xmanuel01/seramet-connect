@@ -282,8 +282,8 @@ function Orders() {
     setCancelOpen(true);
   };
   const moneyTaken = selectedOrder ? appOrderMoneyTaken(state, selectedOrder.id) : undefined;
-  const taken =
-    moneyTaken && formatMoney(majorFromMinor(moneyTaken.amountMinor, moneyTaken.currency));
+  const inMajor = (minor: number) => formatMoney(majorFromMinor(minor, moneyTaken!.currency));
+  const taken = moneyTaken && inMajor(moneyTaken.amountMinor);
   const cancelBlocked =
     moneyTaken &&
     (moneyTaken.blocked ??
@@ -573,9 +573,11 @@ function Orders() {
                 ? `${cancelBlocked}.`
                 : moneyTaken
                   ? `The customer already paid ${taken}. ${
-                      moneyTaken.needsReference
-                        ? "Send it back first, then enter the code."
-                        : "Give it back in cash from the drawer."
+                      !moneyTaken.needsReference
+                        ? "Give it back in cash from the drawer."
+                        : moneyTaken.cashMinor > 0
+                          ? `Give back ${inMajor(moneyTaken.cashMinor)} in cash, send ${inMajor(moneyTaken.amountMinor - moneyTaken.cashMinor)}, then enter its code.`
+                          : "Send it back first, then enter the code."
                     }`
                   : "The kitchen is told to stop, and an unpaid bill is closed. If money was taken, refund it first."}
             </DialogDescription>

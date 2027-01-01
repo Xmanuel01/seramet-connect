@@ -1675,6 +1675,7 @@ export function applyServerMutation(
 
       let next = state;
       let remaining = amountMinor;
+      const byCurrency = new Map<string, number>();
       for (const obligation of obligations) {
         if (remaining <= 0) break;
         const current = next.paymentOperations?.custodyObligations.find(
@@ -1699,13 +1700,18 @@ export function applyServerMutation(
           ...(requested["occurredAt"] ? { occurredAt: String(requested["occurredAt"]) } : {}),
         });
         remaining -= allocated;
+        byCurrency.set(current.currency, (byCurrency.get(current.currency) ?? 0) + allocated);
       }
       if (remaining !== 0) throw new Error("Rider remittance could not be fully allocated");
       if (toHolder !== "CASH_DRAWER" || tender !== "CASH") return next;
-      return cashIntoDrawer(next, actor, obligations[0]!, {
-        amountMinor,
-        reason: `Cash handed in by rider ${riderName}`,
-      });
+      for (const [currency, handedIn] of byCurrency)
+        next = cashIntoDrawer(
+          next,
+          actor,
+          { branchId: actor.branchId, currency },
+          { amountMinor: handedIn, reason: `Cash handed in by rider ${riderName}` },
+        );
+      return next;
     }
     case "recordRiderRemittance": {
       const requested = input["input"] as Record<string, unknown>;

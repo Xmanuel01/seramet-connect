@@ -218,6 +218,27 @@ describe("money received on the day", () => {
     expect(state.paymentOperations!.drawerSessions[0]!.expectedCashMinor).toBe(
       expectedCash + 60_000,
     );
+    // Given back on a later day, this day still received it; given back today, it did not.
+    const returned = applyServerMutation(
+      state,
+      "cancelOrder",
+      {
+        orderId: state.orders[0]!.id,
+        input: { reason: "Customer refused it", returnMoney: true },
+      },
+      supervisor,
+    );
+    expect(dayMoneyReceived(returned, scope, tenders, methods).appOrdersMinor).toBe(0);
+    const operations = returned.paymentOperations!;
+    operations.transactions = operations.transactions.map((row) =>
+      row.direction === "REVERSAL"
+        ? {
+            ...row,
+            occurredAt: new Date(Date.parse(row.occurredAt) + 48 * 3_600_000).toISOString(),
+          }
+        : row,
+    );
+    expect(dayMoneyReceived(returned, scope, tenders, methods).appOrdersMinor).toBe(60_000);
     // Cash taken before drawers were told has no entry in one, and is still pointed out.
     const older = structuredClone(state);
     older.paymentOperations!.cashMovements = [];

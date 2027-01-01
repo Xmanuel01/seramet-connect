@@ -11,7 +11,8 @@ export type AppOrderMoneyTaken = {
   /** Everything handed over, including any extra kept as credit. */
   amountMinor: number;
   currency: string;
-  /** Part that went anywhere but a cash drawer, so sending it back has a code. */
+  /** Part paid in cash; the rest is sent back outside Seramet and has a code. */
+  cashMinor: number;
   needsReference: boolean;
   /** Why the money can't be given back from here. */
   blocked?: string;
@@ -28,9 +29,10 @@ function collections(state: TransactionState, orderId: string) {
   return { operations, obligation, payments };
 }
 
+/** Looks at every method, since one may have been switched off after it took the money. */
 const isCash = (tenantId: string, methodId: string) =>
   getConfigurationRepository()
-    .listPaymentMethods(tenantId, true)
+    .listPaymentMethods(tenantId, false)
     .find((method) => method.id === methodId)?.category === "CASH";
 
 /** Nothing when no money was taken for the order at the restaurant or by a rider. */
@@ -65,6 +67,10 @@ export function appOrderMoneyTaken(
           : undefined;
   return {
     amountMinor: payments.reduce((sum, row) => sum + row.amountMinor, 0),
+    cashMinor: payments.reduce(
+      (sum, row) => sum + (isCash(row.tenantId, row.paymentMethodId) ? row.amountMinor : 0),
+      0,
+    ),
     currency: obligation.currency,
     needsReference: payments.some((row) => !isCash(row.tenantId, row.paymentMethodId)),
     ...(blocked ? { blocked } : {}),
@@ -93,7 +99,9 @@ export function returnAppOrderMoney(
   const reference =
     typeof input.returnReference === "string" ? input.returnReference.trim().toUpperCase() : "";
   if (taken.needsReference && (reference.length < 3 || reference.length > 120))
-    throw new Error(`Send ${amount} back first, then enter its code`);
+    throw new Error(
+      `Send ${formatMinor(taken.amountMinor - taken.cashMinor, taken.currency)} back first, then enter its code`,
+    );
 
   let next = normalizeTransactionState(state);
   const { obligation, payments } = collections(next, input.orderId);

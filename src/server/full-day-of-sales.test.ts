@@ -1683,6 +1683,9 @@ describe("money paid above the bill", () => {
       await expect(cancel(supervisor, second, { returnMoney: true })).rejects.toThrow(/code/);
       state = await cancel(supervisor, second, { returnMoney: true, returnReference: "rev" });
       expect(state.paymentOperations!.overpayments![0]!.status).toBe("REVERSED");
+      expect(
+        state.paymentOperations!.transactions.find((row) => row.direction === "REVERSAL")!.metadata,
+      ).toMatchObject({ returnReference: "REV" });
       await expect(
         cancel(supervisor, second, { returnMoney: true, returnReference: "rev" }),
       ).rejects.toThrow();
