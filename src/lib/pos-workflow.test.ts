@@ -122,6 +122,13 @@ describe("POS active-order channel filter", () => {
     expect(resolvePosOrderChannel({ channel: "take-away" }, channels)?.id).toBe("take");
     expect(resolvePosOrderChannel({ channel: "UberEats" }, channels)?.id).toBe("uber");
     expect(resolvePosOrderChannel({ channel: "Uber Eat" }, channels)).toBeUndefined();
+    // A second store on the same app: the channel links to the first store's connection only.
+    const second = (metadata: object) => ({
+      channel: "Uber Eats",
+      externalSource: { connectionId: "second-uber-store", metadata } as never,
+    });
+    expect(resolvePosOrderChannel(second({ orderChannelId: "uber" }), channels)?.id).toBe("uber");
+    expect(resolvePosOrderChannel(second({}), channels)).toBeUndefined();
   });
 
   it("does not replace an unsaved cart when recalling another order", () => {

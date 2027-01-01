@@ -40,6 +40,10 @@ export function resolvePosOrderChannel<T extends PosOrderChannel>(
   order: PosChannelOrder,
   channels: readonly T[],
 ): T | undefined {
+  const imported = channels.find(
+    (channel) => channel.id === order.externalSource?.metadata?.["orderChannelId"],
+  );
+  if (imported) return imported;
   const connectionId = order.externalSource?.connectionId;
   if (connectionId) {
     const linked = channels.filter(

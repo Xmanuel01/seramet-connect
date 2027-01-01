@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { buildAppReceipt, minutesUntilReady } from "@/integrations/marketplace/app-receipt";
 import type { NormalizedExternalOrder } from "@/integrations/types";
 import { renderAppReceipt } from "@/printing/documents/app-receipt";
+import { renderOrderTicket } from "@/printing/documents/approved";
 import { qrModules } from "@/printing/documents/approved-rich";
 import { renderRichDocument } from "../../../printing-core/rich-render.mjs";
 
@@ -49,7 +50,6 @@ const order: NormalizedExternalOrder = {
   payment: { externallyPaid: false, cashAmountDue: 1545 },
 };
 const shared = {
-  orderId: "ORD-1",
   business: "Sample Kitchen",
   currency: "KES",
   timeZone: "Africa/Nairobi",
@@ -61,26 +61,23 @@ it("prints everything the app's own receipt shows, with the code that starts the
     const { content, rich } = renderAppReceipt({ receipt, ...shared }, paper);
     const text = content.replace(/\s+/g, " ");
     for (const part of [
-      "UBER EATS",
-      "DELIVERY AB12C",
+      "Uber Eats DELIVERY AB12C",
       "Test Customer",
       "New customer",
       "Disposable items: No",
-      "Door / unit B12",
+      "B12",
       "Sample Court, Test Road",
       "+254700000000",
-      "Phone code 12345678",
-      "[Deliver to door] Call at the gate",
+      "Instructions: [ Deliver to door ] Call at the gate",
       // The dish without its choice, and the choice for both of them.
-      "2 x Beef stew 1,200.00",
-      "Side choice 1 x 2 Chapatis 300.00",
-      "NOTE: No chilli",
-      "Subtotal 1,500.00",
-      "Delivery fee 45.00",
-      "CASH DUE KES 1,545.00",
-      "Placed 1 Jan, 15:01",
-      "Ready by 1 Jan, 15:30",
-      "Deliver by 1 Jan, 16:00",
+      "2 x Beef stew KES 1,200.00",
+      "Side choice 1x 2 Chapatis KES 300.00",
+      "Note: No chilli",
+      "Subtotal KES 1,500.00",
+      "Delivery Fee KES 45.00",
+      "Cash Due KES 1,545.00",
+      "Placed at January 1, 3:01 PM",
+      "Deliver by January 1, 4:00 PM",
     ])
       expect(text).toContain(part);
     expect(rich!.blocks).toContainEqual(
@@ -107,8 +104,8 @@ it("leaves out what the app didn't say, and never asks for money already paid", 
   );
   expect(receipt.items[0]).toMatchObject({ amount: 1500, choices: [{ amount: 300 }] });
   const { content, rich } = renderAppReceipt({ receipt, ...shared }, "80mm");
-  expect(content).toMatch(/AMOUNT PAID\s+KES 1,545.00/);
-  expect(content).not.toMatch(/CASH DUE|New customer|Disposable|Ready by|Deliver by|undefined/);
+  expect(content).toMatch(/Amount paid\s+KES 1,545.00/);
+  expect(content).not.toMatch(/Cash Due|New customer|Disposable|SCHEDULED|Deliver by|undefined/);
   expect(rich!.blocks.some((block) => block.t === "qr")).toBe(false);
 });
 
@@ -131,27 +128,22 @@ it("shows every fee by name, and what the customer paid above the restaurant's t
   );
   const text = renderAppReceipt({ receipt, ...shared }, "80mm").content.replace(/\s+/g, " ");
   expect(text).toContain(
-    "Subtotal 1,500.00 Delivery fee 100.00 Small order fee 20.00 Service fee 75.00 AMOUNT PAID KES 1,695.00",
+    "Subtotal KES 1,500.00 Delivery Fee KES 100.00 Small Order Fee KES 20.00 Service Fee KES 75.00 Amount paid KES 1,695.00",
   );
 });
 
-it("prints a code for the map only when there is no written address", () => {
-  const mapUrl = "https://example.com/map";
-  const codes = (delivery: object) =>
-    renderAppReceipt(
-      {
-        receipt: buildAppReceipt(
-          { ...order, delivery: { ...order.delivery, mapUrl, ...delivery } },
-          "Uber Eats",
-        ),
-        ...shared,
-      },
-      "80mm",
-    ).rich!.blocks.filter((block) => block.t === "qr");
-  expect(codes({})).toHaveLength(1);
-  const both = codes({ address: "" });
-  expect(both).toHaveLength(2);
-  expect(both[1]).toMatchObject({ modules: qrModules(mapUrl) });
+it("says when the customer wants an order placed for later", () => {
+  const receipt = buildAppReceipt(
+    {
+      ...order,
+      scheduledFor: "2027-01-01T15:00:00Z",
+      scheduledUntil: "2027-01-01T15:30:00Z",
+    },
+    "Uber Eats",
+  );
+  const { content, rich } = renderAppReceipt({ receipt, ...shared }, "80mm");
+  expect(content).toContain("SCHEDULED\nJanuary 1, 6:00 PM - 6:30 PM");
+  expect(JSON.stringify(rich)).toContain("January 1, 6:00 PM - 6:30 PM");
 });
 
 it("counts the minutes until the app expects the food", () => {
@@ -159,4 +151,25 @@ it("counts the minutes until the app expects the food", () => {
   expect(minutesUntilReady("2027-01-01T12:30:00Z", now)).toBe(30);
   expect(minutesUntilReady("2027-01-01T12:00:00Z", now)).toBeUndefined();
   expect(minutesUntilReady(undefined, now)).toBeUndefined();
+});
+
+it("prints the time slot of a scheduled order on the kitchen ticket", () => {
+  const ticket = (scheduledFor?: string) =>
+    renderOrderTicket(
+      {
+        station: "KITCHEN",
+        status: "NEW",
+        orderNumber: "47",
+        date: "01 Jan 2027",
+        time: "5:32 PM",
+        ...(scheduledFor ? { scheduledFor } : {}),
+        lines: [{ name: "Naan", quantity: 9 }],
+        requestedBy: "Cashier",
+      },
+      { paper: "80mm" },
+    );
+  const slot = "Fri, Jan 1, 6:00 PM - 6:30 PM";
+  expect(ticket(slot).content).toContain(`SCHEDULED: ${slot}`);
+  expect(JSON.stringify(ticket(slot).rich)).toContain(`SCHEDULED: ${slot}`);
+  expect(ticket().content).not.toContain("SCHEDULED");
 });

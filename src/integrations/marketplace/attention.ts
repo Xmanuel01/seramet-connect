@@ -19,6 +19,10 @@ export type WaitingAppOrder = {
   total: number;
   receivedAt: string;
   scheduledFor?: string;
+  scheduledUntil?: string;
+  /** When a scheduled order goes to the till's cart for the kitchen, and must be ready. */
+  scheduledReleaseAt?: string;
+  scheduledReadyAt?: string;
   /** When the app expects the food, which sets the preparation time. */
   readyBy?: string;
   /** Where the restaurant's rider takes it, and until when. */
@@ -131,7 +135,16 @@ export async function waitingAppOrders(
           })),
         total: order.total,
         receivedAt: source.receivedAt ?? order.createdAt,
-        ...(source.scheduledFor ? { scheduledFor: source.scheduledFor } : {}),
+        ...(source.isScheduled
+          ? {
+              scheduledFor: source.scheduledFor ?? source.scheduledReadyAt ?? "",
+              ...(receipt?.scheduledUntil ? { scheduledUntil: receipt.scheduledUntil } : {}),
+              ...(source.scheduledReadyAt ? { scheduledReadyAt: source.scheduledReadyAt } : {}),
+              ...(source.scheduledReleaseAt
+                ? { scheduledReleaseAt: source.scheduledReleaseAt }
+                : {}),
+            }
+          : {}),
         ...(receipt?.readyBy && !source.isScheduled ? { readyBy: receipt.readyBy } : {}),
         ...(deliverTo ? { deliverTo } : {}),
         ...(receipt?.deliverBy ? { deliverBy: receipt.deliverBy } : {}),

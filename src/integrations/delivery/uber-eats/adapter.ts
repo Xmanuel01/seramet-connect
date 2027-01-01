@@ -812,7 +812,10 @@ function normalizeUberOrder(
   const providerPaymentReference = stringAt(order, "payment", "payment_method");
   // Uber's ready-for-pickup estimate is on every order, so it alone does not make one scheduled:
   // only Uber's scheduled delivery time does, or a ready time an hour or more after placement.
-  const deliverAt = stringAt(order, "scheduled_order_info", "deliver_at");
+  const window = recordValue(detailedOrder)["scheduled_order_target_delivery_time_range"];
+  const deliverAt =
+    stringAt(order, "scheduled_order_info", "deliver_at") ?? stringAt(window, "start_time");
+  const deliverUntil = stringAt(window, "end_time");
   const uberReadyAt =
     stringAt(order, "estimated_ready_for_pickup_at") ??
     stringAt(detailedOrder, "preparation_time", "ready_for_pickup_time");
@@ -832,6 +835,7 @@ function normalizeUberOrder(
       orderType: pickup ? "PICKUP" : dineIn ? "DINE_IN" : "DELIVERY",
       createdAt: stringAt(order, "placed_at") ?? new Date().toISOString(),
       ...(scheduled && deliverAt ? { scheduledFor: deliverAt } : {}),
+      ...(scheduled && deliverUntil ? { scheduledUntil: deliverUntil } : {}),
       ...(uberReadyAt
         ? scheduled
           ? { scheduledReadyAt: uberReadyAt }

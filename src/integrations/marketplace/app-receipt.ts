@@ -42,6 +42,9 @@ export type AppReceipt = {
   /** What the rider collects. Zero when the customer paid in the app. */
   cashDue: number;
   placedAt: string;
+  /** The time slot the customer chose, for an order placed for later. */
+  scheduledFor?: string;
+  scheduledUntil?: string;
   readyBy?: string;
   deliverBy?: string;
 };
@@ -100,7 +103,9 @@ export function buildAppReceipt(order: NormalizedExternalOrder, app: string): Ap
       disposableItems: order.disposableItems,
       trackingUrl: delivery.trackingUrl,
       readyBy: order.scheduledReadyAt ?? order.estimatedReadyAt,
-      deliverBy: order.scheduledFor ?? order.deliverBy,
+      deliverBy: order.deliverBy ?? order.scheduledFor,
+      scheduledFor: order.scheduledFor ?? order.scheduledReadyAt,
+      scheduledUntil: order.scheduledUntil,
     }),
     items: order.items.map((item, index) => {
       const choices = item.modifiers.map((choice) => ({

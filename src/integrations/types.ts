@@ -103,6 +103,8 @@ export type NormalizedExternalOrder = {
   createdAt: string;
   /** When the customer wants it: the delivery time, or the pickup time for pickup orders. */
   scheduledFor?: string;
+  /** The end of the time slot the customer chose, where the app gives one. */
+  scheduledUntil?: string;
   /** When the app wants the food ready for its rider, where the app says so. */
   scheduledReadyAt?: string;
   /** When the app expects an order that isn't scheduled to be ready. */

@@ -23,6 +23,8 @@ export const REVIEW_APP_ORDER = "seramet:review-app-order";
 const clock = (time: string) =>
   new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+const dayOnly = { weekday: "short", day: "numeric", month: "short" } as const;
+
 // Each page mounts its own shell, so what was put aside is remembered outside it.
 const putAside = new Set<string>();
 const asideKey = (order: WaitingAppOrder) => `${order.id}:${order.step}`;
@@ -148,7 +150,8 @@ function AppOrderDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Bike aria-hidden className="h-5 w-5 text-primary" />
-            {order.step === "ANSWER" ? "New" : "Accepted"} {order.app} order {order.reference}
+            {order.step === "ANSWER" ? "New" : "Accepted"} {order.scheduledFor && "scheduled "}
+            {order.app} order {order.reference}
           </DialogTitle>
           <DialogDescription>
             {order.customer} ·{" "}
@@ -176,7 +179,19 @@ function AppOrderDialog({
         </ul>
         {order.note && <p className="text-sm">Note: {order.note}</p>}
         {order.scheduledFor && (
-          <p className="text-sm">For {new Date(order.scheduledFor).toLocaleString()}</p>
+          <p className="rounded-md bg-info-soft px-3 py-2 text-sm font-semibold text-info">
+            Scheduled for {new Date(order.scheduledFor).toLocaleDateString([], dayOnly)},{" "}
+            {clock(order.scheduledFor)}
+            {order.scheduledUntil && ` to ${clock(order.scheduledUntil)}`}
+            {order.step === "ANSWER" && (
+              <span className="block font-normal">
+                {order.scheduledReleaseAt && Date.parse(order.scheduledReleaseAt) > now
+                  ? `It comes back here at ${clock(order.scheduledReleaseAt)} to send to the kitchen.`
+                  : "It needs to go to the kitchen now."}
+                {order.scheduledReadyAt && ` Ready by ${clock(order.scheduledReadyAt)}.`}
+              </span>
+            )}
+          </p>
         )}
         {order.deliverTo && <p className="text-sm">Deliver to: {order.deliverTo}</p>}
         {order.deliverBy && !order.scheduledFor && (
@@ -253,25 +268,27 @@ function AppOrderDialog({
           </div>
         ) : (
           <div className="grid gap-3">
-            <label className="flex items-center justify-between gap-3 text-sm font-semibold">
-              <span>
-                Ready in minutes
-                {order.readyBy && (
-                  <span className="block text-xs font-normal text-muted-foreground">
-                    {order.app} expects it at {clock(order.readyBy)}
-                  </span>
-                )}
-              </span>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={order.maximumPrepMinutes}
-                value={minutes}
-                onChange={(event) => setMinutes(Number(event.target.value))}
-                className="h-11 w-24 rounded-md border border-border bg-card px-3 font-normal"
-              />
-            </label>
+            {!order.scheduledFor && (
+              <label className="flex items-center justify-between gap-3 text-sm font-semibold">
+                <span>
+                  Ready in minutes
+                  {order.readyBy && (
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      {order.app} expects it at {clock(order.readyBy)}
+                    </span>
+                  )}
+                </span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={order.maximumPrepMinutes}
+                  value={minutes}
+                  onChange={(event) => setMinutes(Number(event.target.value))}
+                  className="h-11 w-24 rounded-md border border-border bg-card px-3 font-normal"
+                />
+              </label>
+            )}
             <Btn
               variant="primary"
               className="h-11"

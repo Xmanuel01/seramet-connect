@@ -3345,12 +3345,13 @@ export const TransactionEngine = {
     order.branch = scope.branch;
     if (draft.table) order.table = draft.table;
     else delete order.table;
-    order.customer = draft.customer;
+    // An app order belongs to the app and its customer, whatever is chosen on the till.
+    if (!order.externalSource || draft.customerId) order.customer = draft.customer;
     if (draft.customerId) order.customerId = draft.customerId;
     else delete order.customerId;
     if (draft.customerCode) order.customerCode = draft.customerCode;
     else delete order.customerCode;
-    order.channel = draft.channel;
+    if (!order.externalSource) order.channel = draft.channel;
     if (draft.delivery)
       order.delivery = { ...order.delivery, ...draft.delivery, charge: draft.delivery.charge };
     order.cashier = draft.cashier;

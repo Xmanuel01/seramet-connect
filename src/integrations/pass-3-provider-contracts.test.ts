@@ -537,6 +537,33 @@ describe("Pass 3 Uber Eats official contract", () => {
     );
   });
 
+  it("knows an order the customer scheduled, as Uber sends one", async () => {
+    const result = await createUberEatsAdapter().normalizeIncomingOrder!(
+      {
+        ...structuredClone(uberOrderFixture),
+        placed_at: "2027-01-01T17:31:00+03:00",
+        estimated_ready_for_pickup_at: "2027-01-01T17:54:00+03:00",
+        seramet_order_details: {
+          order: {
+            scheduled_order_target_delivery_time_range: {
+              start_time: "2027-01-01T18:00:00+03:00",
+              end_time: "2027-01-01T18:30:00+03:00",
+            },
+          },
+        },
+      },
+      connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" }),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        scheduledFor: "2027-01-01T18:00:00+03:00",
+        scheduledUntil: "2027-01-01T18:30:00+03:00",
+        scheduledReadyAt: "2027-01-01T17:54:00+03:00",
+      },
+    });
+  });
+
   it("keeps each fee by its own name, and what the customer paid on top of the restaurant's total", async () => {
     const store = connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" });
     const money = (amount: number) => ({ amount: amount * 100, currency_code: "KES" });

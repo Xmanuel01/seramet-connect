@@ -4471,6 +4471,8 @@ export class IntegrationRuntime {
                 ...(order.fulfilmentMetadata ?? {}),
                 automaticAcceptance: shouldAutoAccept,
                 estimatedPrepMinutes,
+                // A business can have several stores on one channel, which links to only one.
+                orderChannelId: channel.id,
                 [APP_RECEIPT_KEY]: buildAppReceipt(order, adapter.definition.displayName),
                 ...(invalidScheduledTime
                   ? {
