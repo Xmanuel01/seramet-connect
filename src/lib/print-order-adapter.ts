@@ -1,3 +1,4 @@
+import { appReceiptOf } from "@/integrations/marketplace/app-receipt";
 import type {
   BillingRecord,
   KitchenPrintObligation,
@@ -237,7 +238,11 @@ export function kitchenObligationToPrintOrder(
   requestedBy: string,
   terminalId: string,
 ): OrderForPrint {
+  const source = order.externalSource;
+  const wanted = source?.isScheduled ? (source.scheduledFor ?? source.scheduledReadyAt) : undefined;
+  const until = appReceiptOf(order)?.scheduledUntil;
   return {
+    ...(wanted ? { scheduledFor: { from: wanted, ...(until ? { until } : {}) } } : {}),
     orderId: order.id,
     branch: order.branch,
     terminalId,

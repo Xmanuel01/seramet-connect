@@ -14,6 +14,8 @@ export type AppReceipt = {
   phoneCode?: string;
   address?: string;
   doorNumber?: string;
+  /** Opens the address on a map, where the app sends a place instead of a written address. */
+  mapUrl?: string;
   handover?: string;
   instructions?: string;
   orderNote?: string;
@@ -40,6 +42,9 @@ export type AppReceipt = {
   /** What the rider collects. Zero when the customer paid in the app. */
   cashDue: number;
   placedAt: string;
+  /** The time slot the customer chose, for an order placed for later. */
+  scheduledFor?: string;
+  scheduledUntil?: string;
   readyBy?: string;
   deliverBy?: string;
 };
@@ -91,13 +96,16 @@ export function buildAppReceipt(order: NormalizedExternalOrder, app: string): Ap
       phoneCode: customer.phoneCode,
       address: delivery.address,
       doorNumber: delivery.doorNumber,
+      mapUrl: delivery.mapUrl,
       handover: delivery.handover,
       instructions: delivery.instructions,
       orderNote: order.specialInstructions,
       disposableItems: order.disposableItems,
       trackingUrl: delivery.trackingUrl,
       readyBy: order.scheduledReadyAt ?? order.estimatedReadyAt,
-      deliverBy: order.scheduledFor ?? order.deliverBy,
+      deliverBy: order.deliverBy ?? order.scheduledFor,
+      scheduledFor: order.scheduledFor ?? order.scheduledReadyAt,
+      scheduledUntil: order.scheduledUntil,
     }),
     items: order.items.map((item, index) => {
       const choices = item.modifiers.map((choice) => ({

@@ -29,6 +29,7 @@ import type { NormalizedExternalOrder } from "@/integrations/types";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { TransactionConflictError, type TransactionRepository } from "@/lib/seramet-repository";
 import { appReceiptOf } from "@/integrations/marketplace/app-receipt";
+import { kitchenObligationToPrintOrder } from "@/lib/print-order-adapter";
 import { waitingAppOrders } from "@/integrations/marketplace/attention";
 import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import {
@@ -1723,6 +1724,35 @@ describe("Pass 3 marketplace acceptance", () => {
     ).toEqual({ released: [] });
   });
 
+  it("tells staff and the kitchen when a scheduled order is wanted", async () => {
+    const f = fixture({}, { acceptancePolicy: "MANUAL" });
+    await f.ready;
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+    const [from, until] = [at(180), at(210)];
+    await f.runtime.handleWebhook(webhook(order({ scheduledFor: from, scheduledUntil: until })));
+    const created = f.transactions.state.orders[0]!;
+    const [waiting] = await waitingAppOrders(
+      undefined,
+      f.configuration,
+      f.transactions.state,
+      DEMO_TENANT_ID,
+      DEMO_WESTLANDS_BRANCH_ID,
+    );
+    expect(waiting).toMatchObject({
+      scheduledFor: from,
+      scheduledUntil: until,
+      scheduledReadyAt: created.externalSource!.scheduledReadyAt,
+      scheduledReleaseAt: created.externalSource!.scheduledReleaseAt,
+    });
+    const ticket = kitchenObligationToPrintOrder(
+      { id: "K1", kind: "ORIGINAL", createdAt: at(0), lines: [] } as never,
+      created,
+      "Cashier",
+      "till",
+    );
+    expect(ticket.scheduledFor).toEqual({ from, until });
+  });
+
   it("allows explicit manual availability without enabling stock automation", async () => {
     const f = fixture();
     await f.ready;
@@ -1777,8 +1807,9 @@ describe("Pass 3 marketplace acceptance", () => {
         tenantId: accepted.tenantId,
         branchId: accepted.branchId,
         branch: accepted.branch,
-        customer: accepted.customer,
-        channel: accepted.channel,
+        // Another app was selected on the till when this order was opened.
+        customer: "Bolt Food",
+        channel: "BOLT",
         cashier: "Cashier",
         lines: [{ ...first!, quantity: first!.quantity + 1 }, ...rest],
         ...(accepted.delivery ? { delivery: accepted.delivery } : {}),
@@ -1786,6 +1817,11 @@ describe("Pass 3 marketplace acceptance", () => {
       "Cashier",
     );
     expect(f.transactions.state.orders[0]!.lines[0]!.quantity).toBe(first!.quantity + 1);
+    expect(f.transactions.state.orders[0]).toMatchObject({
+      customer: accepted.customer,
+      channel: accepted.channel,
+    });
+    expect(accepted.externalSource!.metadata["orderChannelId"]).toBe("channel-test-delivery");
     sendFromCart(f);
     expect(f.transactions.state.orders[0]?.status).toBe("SENT_TO_KITCHEN");
     expect(f.transactions.state.bills).toHaveLength(1);

@@ -25,6 +25,7 @@ import {
   PlatformConfigurationError,
 } from "@/platform/repositories/configuration-repository";
 import { appReceiptJobId, appReceiptOf } from "@/integrations/marketplace/app-receipt";
+import { defaultTypography } from "@/printing/receipt-payment";
 import { renderAppReceipt } from "@/printing/documents/app-receipt";
 import { printablePaymentQr, type PrintPaymentQrInput } from "@/server/print-payment-qr";
 import {
@@ -1407,10 +1408,10 @@ export async function handlePrintingApi(
     const document = renderAppReceipt(
       {
         receipt,
-        orderId: order.id,
         business: identity.businessName,
         currency: getConfigurationRepository().getTenant(actor.tenantId).defaultCurrency,
         timeZone: identity.timeZone,
+        font: (identity.receiptContact?.typography ?? defaultTypography).family,
       },
       printer.paperWidth,
       textColumns,

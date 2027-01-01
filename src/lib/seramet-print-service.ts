@@ -183,6 +183,8 @@ export type OrderForPrint = {
   paymentMethod?: string;
   customer?: string;
   customerPhone?: string;
+  /** The time slot of an order placed for later. */
+  scheduledFor?: { from: string; until?: string };
   customerEmail?: string;
   kitchenNote?: string;
   /** Void tickets only: why the items were cancelled and who cancelled and approved it. */
@@ -1427,6 +1429,17 @@ export function ticketCustomer(order: Pick<OrderForPrint, "customer" | "table">)
   return name;
 }
 
+/** "Fri 1 Jan, 6:00 PM - 6:30 PM", in the branch's time. */
+function scheduledSlot(slot: { from: string; until?: string }, timeZone: string) {
+  const show = (value: string, options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-US", { ...options, timeZone }).format(new Date(value));
+  const time = { hour: "numeric", minute: "2-digit" } as const;
+  return (
+    `${show(slot.from, { weekday: "short", month: "short", day: "numeric" })}, ${show(slot.from, time)}` +
+    (slot.until ? ` - ${show(slot.until, time)}` : "")
+  );
+}
+
 function renderApprovedOrderTicket(
   station: "KITCHEN" | "BAR",
   order: OrderForPrint,
@@ -1450,6 +1463,7 @@ function renderApprovedOrderTicket(
       orderType: set(order.orderType),
       date: issued.date,
       time: issued.time,
+      ...(order.scheduledFor ? { scheduledFor: scheduledSlot(order.scheduledFor, timeZone) } : {}),
       customer: ticketCustomer(order),
       ...(set(order.table) ? { table: set(order.table) } : {}),
       lines: lines.map((line) => ({
