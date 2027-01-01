@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getProviderRegistry } from "@/integrations/provider-registry";
 import { uberEatsDefinition } from "@/integrations/delivery/uber-eats/adapter";
+import { createIntegrationRepository } from "@/integrations/runtime/integration-repository";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import type { SerametEnv, ServerActor } from "@/lib/seramet-auth";
 import { OnboardingService, preparationFailureMessage } from "@/onboarding/onboarding-service";
@@ -2282,23 +2283,20 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
         )
         .bind(tenantId, "uber-connection", branchId, uberEatsDefinition.id, stamp, stamp)
         .run();
-      await db
-        .prepare(
-          `INSERT INTO provider_mappings (tenant_id,id,branch_id,connection_id,provider_id,resource_type,internal_id,external_id,status,sync_status,metadata_json,created_at,updated_at)
-           VALUES (?,?,?,?,?,'STORE',?,?,'MAPPED',NULL,'{}',?,?)`,
-        )
-        .bind(
-          tenantId,
-          "uber-store-mapping",
-          branchId,
-          "uber-connection",
-          uberEatsDefinition.id,
-          branchId,
-          uberStoreId,
-          stamp,
-          stamp,
-        )
-        .run();
+      await createIntegrationRepository(db).upsertMapping({
+        id: "uber-store-mapping",
+        tenantId,
+        branchId,
+        connectionId: "uber-connection",
+        providerId: uberEatsDefinition.id,
+        resourceType: "STORE",
+        internalId: branchId,
+        externalId: uberStoreId,
+        status: "MAPPED",
+        metadata: {},
+        createdAt: stamp,
+        updatedAt: stamp,
+      });
     }
 
     async function seedOrder(id: string, status: string) {
