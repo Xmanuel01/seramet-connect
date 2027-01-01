@@ -77,6 +77,7 @@ import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useItemCounts } from "@/item-counts/use-item-counts";
 import { afterOrder, isRunningLow, sellableOf } from "@/item-counts/types";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
+import { ReadyCheckPrompt } from "@/components/app/ReadyCheckPrompt";
 import { useAppContext } from "@/lib/app-context";
 import {
   nextTransactionRecordId,
@@ -1977,6 +1978,7 @@ function POS() {
         userName: currentUser.name,
       }}
     >
+      <ReadyCheckPrompt orders={transactionState.orders} mutate={mutateBackendTransaction} />
       {/* On wide screens the POS fills the space under the top bar exactly, so the order
           panel's buttons stay on screen whatever notices appear above the columns. */}
       <div

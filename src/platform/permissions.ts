@@ -233,6 +233,7 @@ export const mutationPermission: Record<string, PermissionCode> = {
   setProductionStationStatus: permissions.kitchenOperate,
   recallProductionStation: permissions.productionAdjust,
   markOrderServed: permissions.ordersServe,
+  markOrderReady: permissions.ordersServe,
   generatePurchaseOrders: permissions.procurementCreate,
   approvePurchaseOrder: permissions.procurementApprove,
   receivePurchaseOrder: permissions.procurementReceive,

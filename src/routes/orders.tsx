@@ -30,6 +30,7 @@ import { invoiceCandidatesForOrder, orderBusinessDate } from "@/lib/orders-inter
 import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { useSerametPrintQueue } from "@/hooks/use-seramet-print-queue";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
+import { ReadyCheckPrompt } from "@/components/app/ReadyCheckPrompt";
 import { useAppContext } from "@/lib/app-context";
 import { OrderListFilters } from "@/components/app/OrderListFilters";
 import {
@@ -485,6 +486,7 @@ function Orders() {
 
   return (
     <AppShell title="Orders">
+      <ReadyCheckPrompt orders={state.orders} mutate={mutate} />
       <VoidOrderDialog
         key={voidOpen ? selectedOrder?.id : "closed"}
         target={voidOpen && selectedOrder ? { ...selectedOrder, label: "order" } : null}
