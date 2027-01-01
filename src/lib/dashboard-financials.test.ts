@@ -373,5 +373,9 @@ it("counts the food and the app's extra as sales, and the rider's delivery on it
     ["Deliveries", { minor: 10_000 }],
     ["Total billed (gross sales + deliveries)", { minor: 62_500 }],
   ]);
-  expect(day.sections.Summary[2]!.rows).toContainEqual(["Deliveries", "", { minor: 10_000 }]);
+  expect(day.sections.Summary[2]!.totals!.slice(0, 3)).toEqual([
+    ["Gross sales", 0, { minor: 52_500 }],
+    ["Deliveries", "", { minor: 10_000 }],
+    ["Total billed", "", { minor: 62_500 }],
+  ]);
 });

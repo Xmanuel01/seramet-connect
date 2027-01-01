@@ -287,6 +287,21 @@ describe("a delivery order with tax inside its prices", () => {
     expect(text).not.toMatch(/456\.03|556\.03/);
   });
 
+  it("shows the same on an A4 tax invoice", () => {
+    setConfigurationRepositoryForTests(
+      new ConfigurationRepository(createDefaultDemoPlatformState()),
+    );
+    const profile = SerametPrintService.getBranchHardwareProfile(
+      DEMO_WESTLANDS_BRANCH_ID,
+      DEMO_TENANT_ID,
+    );
+    profile.templateSettings.INVOICE.width = "A4";
+    const text = SerametPrintService.createDocumentJob(profile, order, "INVOICE").content;
+    expect(text).toMatch(/Subtotal\s*\|\s*525\.00/);
+    expect(text).toMatch(/VAT \(included\)\s*\|\s*68\.97/);
+    expect(text).not.toContain("456.03");
+  });
+
   it("keeps the recorded subtotal when tax is added on top", () => {
     const text = print("RECEIPT", { subtotal: 525, tax: 84, total: 709, paid: 709 });
     expect(text).toContain("SUBTOTAL 525.00");

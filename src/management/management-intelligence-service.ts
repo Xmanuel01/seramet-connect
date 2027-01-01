@@ -796,13 +796,16 @@ export class ManagementIntelligenceService {
       const tax = pickInteger(payload, ["taxMinor", "taxTotalMinor"]);
       const service = pickInteger(payload, ["serviceChargeMinor", "serviceChargeTotalMinor"]);
       const discount = pickInteger(payload, ["discountMinor", "discountTotalMinor"]);
+      const recordedNet = recordedNetMinor(payload);
       const gross =
-        recordedNetMinor(payload) ??
-        pickInteger(
-          payload,
-          ["grossSalesMinor", "subtotalMinor"],
-          total - tax - service + discount,
-        );
+        // The recorded net already has the discount taken off, and it comes off again below.
+        recordedNet === undefined
+          ? pickInteger(
+              payload,
+              ["grossSalesMinor", "subtotalMinor"],
+              total - tax - service + discount,
+            )
+          : recordedNet + discount;
       grossSalesMinor += gross;
       discountsMinor += discount;
       taxMinor += tax;
@@ -1123,10 +1126,14 @@ export class ManagementIntelligenceService {
       for (const order of orders) {
         const payload = parseJson(order.payload_json);
         const total = integer(order.total_minor);
+        const recordedNet = recordedNetMinor(payload);
+        const discount = pickInteger(payload, ["discountMinor", "discountTotalMinor"]);
+        // The recorded net already has the discount taken off, and it comes off again below.
         grossSalesMinor +=
-          recordedNetMinor(payload) ??
-          pickInteger(payload, ["grossSalesMinor", "subtotalMinor"], total);
-        discountsMinor += pickInteger(payload, ["discountMinor", "discountTotalMinor"]);
+          recordedNet === undefined
+            ? pickInteger(payload, ["grossSalesMinor", "subtotalMinor"], total)
+            : recordedNet + discount;
+        discountsMinor += discount;
         refundsMinor += pickInteger(payload, ["refundMinor", "refundTotalMinor"]);
         if (pickInteger(payload, ["refundMinor", "refundTotalMinor"]) > 0) refundCount += 1;
         if (["CANCELLED", "VOIDED", "REJECTED"].includes(String(order.status))) cancelledCount += 1;

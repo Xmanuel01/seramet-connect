@@ -1871,11 +1871,12 @@ function renderCustomerDocument(
  */
 function renderTableDocument(
   documentType: "BILL" | "RECEIPT" | "INVOICE",
-  order: OrderForPrint,
+  recorded: OrderForPrint,
   template: PrintTemplateSettings,
   profile: BranchHardwareProfile,
   paper: "58mm" | "80mm" | "A4",
 ) {
+  const order = withLineSubtotal(recorded);
   const identity = profile.printIdentity;
   const set = (value: string | undefined) => {
     const trimmed = value?.trim();
@@ -1912,14 +1913,14 @@ function renderTableDocument(
     deliveryCharge: order.deliveryCharge ?? 0,
     serviceCharge: order.serviceCharge ?? 0,
     discount: order.discount ?? 0,
-    ...(tax !== undefined ? { vat: tax } : {}),
+    ...(tax !== undefined ? { vat: tax, vatIncluded: order.taxInPrices } : {}),
     levies: [],
     total: order.total,
   };
   const common = {
     deliveryDetails: order.deliveryDetails,
     business,
-    tax: { vatRegistered: tax !== undefined, pricesIncludeVat: false },
+    tax: { vatRegistered: tax !== undefined, pricesIncludeVat: order.taxInPrices },
     orderNumber: cleanOrderId(order.orderId),
     orderType: order.orderType,
     ...(set(order.table) ? { table: set(order.table) } : {}),

@@ -274,6 +274,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
   const items: ReportCell[][] = [];
   const salesByHour = new Map<string, number>();
   const splitTotals = new Map<string, number>();
+  const splitDeliveries = new Map<string, number>();
   const voidIds = new Set<string>();
   let credit = 0,
     gross = 0,
@@ -302,9 +303,6 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       quantities.set(category, (quantities.get(category) ?? 0) + line.quantity);
       items.push([bill.id, category, line.name, line.quantity, money(value)]);
     }
-    // On its own row: a delivery charge is not something the restaurant sold.
-    const delivery = salesFigures(bill, currency).deliveryMinor;
-    if (delivery) add(categories, "Deliveries", delivery);
   }
   for (const b of bills) {
     if (!within(b.issuedAt, b.businessDate) || ["MERGED", "SPLIT", "DRAFT_BILL"].includes(b.status))
@@ -374,16 +372,24 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       add(tenders, provider ? "Owed by delivery apps" : "Unallocated difference", remainder);
     // Parts split by amount (evenly or not) share the parent's items; parts split by item
     // carry only their own items and count like any bill.
-    if (b.splitFromBillId && b.splitMethod !== "ITEM") add(splitTotals, b.splitFromBillId, value);
-    else lines(b);
+    if (b.splitFromBillId && b.splitMethod !== "ITEM") {
+      add(splitTotals, b.splitFromBillId, value);
+      add(splitDeliveries, b.splitFromBillId, figures.deliveryMinor);
+    } else lines(b);
   }
   // Amount splits copy all parent lines, not a quantity share.
   for (const [id, settled] of splitTotals) {
     const parent = byId.get(id);
     if (parent?.status === "SPLIT" && amount(parent.total) === settled) lines(parent);
-    else add(categories, "Split sales without item allocation", settled);
+    else
+      add(
+        categories,
+        "Split sales without item allocation",
+        sumMinor([settled, -(splitDeliveries.get(id) ?? 0)]),
+      );
   }
-  const adjustment = sumMinor([gross, -total(categories)]);
+  // A delivery charge is not something the restaurant sold, so it follows the categories' total.
+  const adjustment = sumMinor([gross, -deliveryCharged, -total(categories)]);
   const categoryRows: ReportCell[][] = Array.from(categories, ([name, value]) => [
     name,
     quantities.get(name) ?? "",
@@ -495,7 +501,9 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           columns: ["Category", "Quantity", "Amount"],
           rows: categoryRows,
           totals: [
-            ["Total", qty, money(gross)],
+            ["Gross sales", qty, money(sumMinor([gross, -deliveryCharged]))],
+            ["Deliveries", "", money(deliveryCharged)],
+            ["Total billed", "", money(gross)],
             ["After returns", "", money(net)],
           ],
         },

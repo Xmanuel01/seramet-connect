@@ -9,7 +9,7 @@ import {
   parseMajorAmount,
   sumMinor,
 } from "@/payments/money";
-import { salesFigures, summarizeInvoiceComponents } from "@/payments/invoice-components";
+import { summarizeInvoiceComponents } from "@/payments/invoice-components";
 import { mpesaChannelLabels } from "@/payments/mpesa-day-summary";
 import { QUANTITY_SCALE } from "@/inventory/quantity";
 
@@ -502,20 +502,16 @@ export async function renderDailyClosingPdf(snapshot: ClosingSnapshot): Promise<
   // An automatic summary of a day nobody closed must never pass for the signed-off close.
   header(report.provisional ? "Daily Summary (day not closed)" : "Daily End of Day Report");
   heading("Management summary");
-  // Delivery is in neither: it is the rider's, or income of its own, and has its own row below.
-  const invoicedSales = report.invoices.map((i) => salesFigures(i, snapshot.currency));
+  // Settled sales, as on the dashboard. Delivery is in neither: it has its own row below.
+  const sales = [snapshot.grossSalesMinor, snapshot.netSalesMinor];
   metric(
     "Gross sales (with tax)",
-    components.status === "COMPLETE"
-      ? money(sumMinor(invoicedSales.map((row) => row.grossMinor)))
-      : "Not recorded",
+    sales[0] === undefined ? "Not recorded" : money(sales[0]),
     margin,
   );
   metric(
     "Net sales (without tax)",
-    components.status === "COMPLETE"
-      ? money(sumMinor(invoicedSales.map((row) => row.netMinor)))
-      : "Not recorded",
+    sales[1] === undefined ? "Not recorded" : money(sales[1]),
     margin + (usable + 12) / 2,
   );
   y -= 84;

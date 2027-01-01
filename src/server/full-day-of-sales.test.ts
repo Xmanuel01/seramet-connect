@@ -405,7 +405,7 @@ describe("a full day of sales", () => {
       { minor: sold },
     ]);
     expect(summary(persisted, "Sales per category").totals?.[0]).toEqual([
-      "Total",
+      "Gross sales",
       12,
       { minor: sold },
     ]);
@@ -635,7 +635,7 @@ describe("voids, split bills, merged bills and late-night sales", () => {
     expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PARTIALLY_PAID");
     state = await settle(second!.id, "mpesa", second!.total, "QHT4K2LM9Z");
     expect(summary(state, "Sales per category").totals?.[0]).toEqual([
-      "Total",
+      "Gross sales",
       3,
       { minor: minor(invoice.total) },
     ]);
