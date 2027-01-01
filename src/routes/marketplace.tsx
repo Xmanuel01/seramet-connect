@@ -1930,6 +1930,11 @@ function MarketplaceControlCentre() {
                         <div className="text-xs text-muted-foreground">
                           {provider?.displayName ?? "Delivery app"}
                         </div>
+                        <ProviderStoreStatusLine
+                          status={mapping?.metadata["providerStoreStatus"]}
+                          app={provider?.displayName ?? "the app"}
+                          timeZone={timeZone}
+                        />
                       </div>
                       <Status>{label}</Status>
                     </div>
@@ -2014,6 +2019,14 @@ function MarketplaceControlCentre() {
                           {timeZone})
                         </p>
                       )}
+                      <ProviderStoreStatusLine
+                        status={mapping?.metadata["providerStoreStatus"]}
+                        app={
+                          providers.find((row) => row.id === selectedConnection?.providerId)
+                            ?.displayName ?? "the app"
+                        }
+                        timeZone={timeZone}
+                      />
                       {mapping?.lastError && <p className="text-warning">{mapping.lastError}</p>}
                     </>
                   );
@@ -2393,5 +2406,42 @@ function BusyModeControls({
         </Btn>
       </div>
     </div>
+  );
+}
+
+/**
+ * The delivery app's own status for a store, read every few minutes, so staff see when the app
+ * has taken the store offline, whoever did it.
+ */
+function ProviderStoreStatusLine({
+  status,
+  app,
+  timeZone,
+}: {
+  status: unknown;
+  app: string;
+  timeZone: string;
+}) {
+  const read = status as
+    | {
+        online?: boolean;
+        reason?: string;
+        offlineUntil?: string;
+        checkedAt?: string;
+        lastCheckError?: string;
+      }
+    | undefined;
+  if (!read || typeof read.online !== "boolean") return null;
+  const at = (value: string) =>
+    new Date(value).toLocaleString(undefined, { timeZone, hour: "2-digit", minute: "2-digit" });
+  return (
+    <p className={`text-xs ${read.online ? "text-muted-foreground" : "text-warning"}`}>
+      {read.online
+        ? `Online on ${app}`
+        : `Offline on ${app}: ${read.reason ?? "no reason given"}${
+            read.offlineUntil ? `, back at ${at(read.offlineUntil)}` : ""
+          }`}
+      {read.checkedAt ? ` (checked ${at(read.checkedAt)})` : ""}
+    </p>
   );
 }
