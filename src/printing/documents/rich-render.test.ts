@@ -55,12 +55,12 @@ function inkBands(b: RichBitmap) {
  * approved design, then update these hashes.
  */
 const GOLDEN: Record<string, string> = {
-  "kot-80mm": "7c78ce607aa06bd9",
-  "bot-80mm": "6ceb97a37dee6d32",
+  "kot-80mm": "f5174208ee68cd58",
+  "bot-80mm": "a9cfcd1bfe1273ad",
   "invoice-80mm": "d0e198d440ee05c0",
   "receipt-80mm": "baeeec154b2be752",
-  "kot-58mm": "638fca36b69ec1bc",
-  "bot-58mm": "e38ce4303e292fe8",
+  "kot-58mm": "6035fcf5ff11fb5a",
+  "bot-58mm": "317293586a214ca4",
   "invoice-58mm": "083ab860da9daa53",
   "receipt-58mm": "801ac5b694615967",
 };
@@ -199,6 +199,43 @@ describe("approved documents: layout behaviour", () => {
       }
       expect(JSON.stringify(doc)).toContain(long);
     }
+  });
+
+  it("prints kitchen and bar tickets at the branch's chosen size and spacing", () => {
+    for (const paper of PAPERS)
+      for (const station of ["KITCHEN", "BAR"] as const) {
+        const height = (size: "small" | "normal" | "large", spacing: 1 | 1.5 | 2) => {
+          const typography = { family: "Roboto" as const, size, spacing };
+          const rich = renderOrderTicket(
+            {
+              station,
+              status: "NEW",
+              orderNumber: "ORD-41",
+              date: "01 Jan 2027",
+              time: "9:40 AM",
+              table: "7",
+              lines: [
+                { name: "Chicken Biryani", quantity: 2 },
+                { name: "Chapati", quantity: 4, note: "well done" },
+              ],
+              requestedBy: "Brian",
+            },
+            { paper, typography },
+          ).rich!;
+          const styles = RICH_STYLES[paper];
+          const used = rich.blocks.flatMap((block) => (block.t === "text" ? block.runs : []));
+          const details = used.filter((run) => /DATE|9:40/.test(run.text));
+          // Standard is the size of a receipt's own details, not a heading.
+          if (size !== "large")
+            for (const run of details) expect(styles[run.s][1]).toBe(styles.infoValue[1]);
+          const item = used.find((run) => run.text === "Chicken Biryani")!;
+          expect(styles[item.s][1]).toBeGreaterThan(styles.infoValue[1]);
+          return renderRichDocument({ ...rich, typography }, DOTS[paper]).height;
+        };
+        expect(height("small", 1)).toBeLessThan(height("normal", 1));
+        expect(height("normal", 1)).toBeLessThan(height("large", 1) * 0.8);
+        expect(height("normal", 1) * 1.7).toBeLessThan(height("normal", 2));
+      }
   });
 
   it("sizes money columns to their values so names get the room and amounts never break", () => {
