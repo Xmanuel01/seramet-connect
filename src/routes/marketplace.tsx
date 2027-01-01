@@ -100,6 +100,7 @@ const statusTone: Record<string, string> = {
   Done: "bg-success-soft text-success",
   Open: "bg-success-soft text-success",
   Paused: "bg-warning-soft text-warning",
+  Offline: "bg-danger-soft text-danger",
   "Not updated": "bg-warning-soft text-warning",
 };
 const Pill = ({ children }: { children: string }) => (
@@ -930,9 +931,10 @@ function MarketplaceControlCentre() {
                 { label: "Stores", value: stores.length },
                 { label: "Open", value: stores.filter((row) => row.state.label === "Open").length },
                 {
-                  label: "Paused",
-                  value: stores.filter((row) => ["Paused", "Closed"].includes(row.state.label))
-                    .length,
+                  label: "Not open",
+                  value: stores.filter((row) =>
+                    ["Paused", "Closed", "Offline"].includes(row.state.label),
+                  ).length,
                 },
               ]}
               loading={loaded ? false : notice ? "failed" : true}
@@ -954,6 +956,7 @@ function MarketplaceControlCentre() {
                           {[
                             row.app,
                             loaded && `${row.dishes} ${row.dishes === 1 ? "dish" : "dishes"}`,
+                            row.state.label === "Offline" && row.state.error,
                             row.state.note &&
                               `${row.state.note.text.toLowerCase()} ${when(row.state.note.at, timeZone)}`,
                           ]

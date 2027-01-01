@@ -81,6 +81,37 @@ describe("marketplace staff controls", () => {
     expect(store("FAILED", { confirmedStoreStatus: "OPEN", storeOverride: pause }).label).toBe(
       "Not updated",
     );
+    // The app's own answer counts once it is newer than what was sent from here.
+    const offline = {
+      online: false,
+      reason: "Too many missed orders",
+      offlineUntil: "2026-11-14T19:00:00Z",
+      checkedAt: "2026-11-14T17:58:00Z",
+    };
+    expect(store("SYNCED", { confirmedStoreStatus: "OPEN", providerStoreStatus: offline })).toEqual(
+      {
+        label: "Offline",
+        note: { text: "Opens again", at: offline.offlineUntil },
+        error: offline.reason,
+      },
+    );
+    expect(
+      store("SYNCED", {
+        confirmedStoreStatus: "PAUSED",
+        storeOverride: pause,
+        providerStoreStatus: { online: true, checkedAt: offline.checkedAt },
+      }),
+    ).toEqual({ label: "Open" });
+    expect(
+      storeState(
+        {
+          syncStatus: "SYNCED",
+          lastSyncedAt: "2026-11-14T17:59:00Z",
+          metadata: { confirmedStoreStatus: "OPEN", providerStoreStatus: offline },
+        } as unknown as ExternalResourceMapping,
+        now,
+      ),
+    ).toEqual({ label: "Open" });
     // A pause that starts later leaves the store open until then.
     expect(
       store("PENDING", {

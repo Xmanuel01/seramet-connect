@@ -115,7 +115,10 @@ export function restorationTime(
 
 export type StoreState = { label: string; note?: { text: string; at: string }; error?: string };
 
-/** One word for a store on the app, from what the app last confirmed. */
+/**
+ * One word for a store on the app. What the app itself said last counts, whoever changed it;
+ * until it is asked again after a change from here, what it confirmed does.
+ */
 export function storeState(mapping: ExternalResourceMapping | undefined, now: Date): StoreState {
   const wanted = mapping?.metadata["storeOverride"] as
     { status?: string; startsAt?: string; resumeAt?: string } | undefined;
@@ -124,6 +127,12 @@ export function storeState(mapping: ExternalResourceMapping | undefined, now: Da
     ? { text: "Pauses", at: wanted!.startsAt! }
     : wanted?.status !== "OPEN" && later(wanted?.resumeAt)
       ? { text: "Opens again", at: wanted!.resumeAt! }
+      : undefined;
+  const read = mapping?.metadata["providerStoreStatus"] as
+    { online?: boolean; reason?: string; offlineUntil?: string; checkedAt?: string } | undefined;
+  const online =
+    typeof read?.online === "boolean" && (read.checkedAt ?? "") >= (mapping?.lastSyncedAt ?? "")
+      ? read.online
       : undefined;
   const confirmed = {
     OPEN: "Open",
@@ -135,12 +144,20 @@ export function storeState(mapping: ExternalResourceMapping | undefined, now: Da
       ? "Not updated"
       : mapping?.syncStatus === "PENDING" && !later(wanted?.startsAt)
         ? "Updating"
-        : (confirmed ?? "Not checked");
-  return {
-    label,
-    ...(note ? { note } : {}),
-    ...(mapping?.lastError ? { error: mapping.lastError } : {}),
-  };
+        : online === true
+          ? "Open"
+          : online === false && (!confirmed || confirmed === "Open")
+            ? "Offline"
+            : (confirmed ?? "Not checked");
+  const offline = label === "Offline";
+  const back = offline && later(read?.offlineUntil) ? read!.offlineUntil! : undefined;
+  const shownNote = back
+    ? { text: "Opens again", at: back }
+    : label === "Open" && note?.text !== "Pauses"
+      ? undefined
+      : note;
+  const error = mapping?.lastError ?? (offline ? read?.reason : undefined);
+  return { label, ...(shownNote ? { note: shownNote } : {}), ...(error ? { error } : {}) };
 }
 
 /** Whether the app has confirmed the last change to a dish. */
