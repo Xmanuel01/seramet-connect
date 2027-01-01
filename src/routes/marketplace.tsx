@@ -174,6 +174,7 @@ function MarketplaceControlCentre() {
   }, [selectedConnectionId]);
   const [diagnostics, setDiagnostics] = useState<Diagnostics>(emptyDiagnostics);
   const [preview, setPreview] = useState<MarketplaceSyncPreview | null>(null);
+  const [unconfirmedPrices, setUnconfirmedPrices] = useState<string[]>([]);
   const [previewMenu, setPreviewMenu] = useState<NormalizedMarketplaceMenu | null>(null);
   const [notice, setNotice] = useState("");
   const [working, setWorking] = useState(false);
@@ -482,6 +483,7 @@ function MarketplaceControlCentre() {
         message?: string;
         menu?: NormalizedMarketplaceMenu;
         preview?: MarketplaceSyncPreview;
+        unconfirmedPrices?: string[];
       };
       if (!response.ok || !payload.menu || !payload.preview)
         throw new Error(payload.message ?? "Menu preview failed");
@@ -489,6 +491,7 @@ function MarketplaceControlCentre() {
         return;
       setPreview(payload.preview);
       setPreviewMenu(payload.menu);
+      setUnconfirmedPrices(payload.unconfirmedPrices ?? []);
       setNotice("Preview ready.");
     } catch (error) {
       if (currentScope.current === scope && currentConnection.current === selectedConnectionId)
@@ -515,21 +518,40 @@ function MarketplaceControlCentre() {
     if (!previewMenu?.items.length || !selectedConnectionId)
       return setNotice("Preview the menu first.");
     if (kind === "availability") {
-      if (!selectedConnection) return;
-      return submitAvailability(
-        previewMenu.items.map((item) => ({
-          internalItemId: item.internalId,
-          available: item.available,
-          quantityAvailable: item.quantityAvailable,
-        })),
-        "ITEM",
-        [selectedConnection],
-        "MANUAL",
-      );
+      setWorking(true);
+      try {
+        const response = await fetch("/api/seramet/integrations/marketplace/availability-sync", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ connectionId: selectedConnectionId }),
+        });
+        const payload = (await response.json()) as {
+          ok?: boolean;
+          message?: string;
+          queued?: number;
+        };
+        if (!response.ok || payload.ok !== true)
+          throw new Error(payload.message ?? "Availability update failed");
+        if (currentScope.current !== scope || currentConnection.current !== selectedConnectionId)
+          return;
+        setNotice(
+          payload.queued
+            ? `${payload.queued} changed ${payload.queued === 1 ? "dish" : "dishes"} queued.`
+            : "Availability is already up to date.",
+        );
+        await loadDiagnostics();
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Availability update failed");
+      } finally {
+        setWorking(false);
+      }
+      return;
     }
+    const changed = previewMenu.items.filter((item) => unconfirmedPrices.includes(item.internalId));
+    if (!changed.length) return setNotice("Prices are already up to date.");
     setWorking(true);
     try {
-      for (const item of previewMenu.items) {
+      for (const item of changed) {
         if (currentScope.current !== scope || currentConnection.current !== selectedConnectionId)
           return;
         const endpoint = `/api/seramet/integrations/marketplace/${kind}`;

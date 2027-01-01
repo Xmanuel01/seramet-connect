@@ -1,5 +1,24 @@
 # Known issues and evidence
 
+## KI-488-ORDERS-BEHIND-DISHES: Hundreds of dish updates held up app order answers
+
+- 2027-01-01, P1, fixed in [#488](https://github.com/Xmanuel01/seramet-connect/pull/488), not released. Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.
+- Seen read-only in production: "Update availability" queued one message per dish (about 340) for Test Store 01. Uber refused part of them as too many requests. At 12:25 EAT, 41 had failed and about 200 were waiting. The refusal of an order received at 12:14 on Test Store 03, and three "Open" requests from 12:18, had still not been sent. Uber cancels an order left unanswered for 11.5 minutes.
+- Cause, read in the source: one queue carries everything in order. A dish refused for speed slept inside the worker and was then failed, and the next dish was sent straight after it. The button also sent dishes that had not changed and marked each one as set by hand, so it stopped following stock.
+- Fix: order answers, ready times and store opening are sent before the next message in a batch and lead the minute sweep (`outbox-priority.ts`, `workers.ts`). A speed limit pauses that store's dish updates for the time the provider gives (one minute if none) without using up attempts, for at most a day. An order answer refused for speed is sent again; before, it was marked uncertain. "Update availability" and "Update prices" send only dishes the provider has not confirmed, and availability no longer marks dishes as set by hand.
+- Also fixed: opening a store could fail with "Store settings changed" while dishes were being updated.
+- Open: dishes already marked by hand on Test Store 01 stay so until released on the Menu tab. Messages still run one at a time in a batch, so an order answer can wait for the one being sent.
+- Evidence: `urgent-outbox.test.ts`, and "menu updates and the provider's speed limit" in `pass-2-integration-engine.test.ts`. Acceptance: in an Uber test store, an order is accepted within a minute while dishes are updating.
+
+## KI-488-APP-ORDER-UNSEEN: An app order with an unknown dish never reached staff
+
+- 2027-01-01, P1, fixed in [#488](https://github.com/Xmanuel01/seramet-connect/pull/488), not released. Owner: integrations. Found on `main` at `8f2c2937`.
+- Verified read-only in production: order `84df5f65` (Test Store 03, 12:14 EAT) was received and read, then refused automatically because its dishes were not recognised. That store has never been sent the Seramet menu. Nothing appeared on the till.
+- Cause: a store with no setting for unknown dishes refused such orders, although held orders for staff to decide already existed.
+- Fix: the default is now to hold the order for staff. Restaurants can still choose automatic refusal in the store's settings, and a saved choice is unchanged. A held order with an unknown dish can't be accepted; the message says to reject it and publish the menu.
+- Also fixed: choices such as a size, published by Seramet, had no saved match, so an order with one was refused. They are now recognised by the Seramet id the app sends back, as dishes are. Not proven with a real Uber order.
+- Evidence: `pass-2-integration-engine.test.ts`. Acceptance: after publishing the menu to the store, a test order appears on the till and is accepted, marked ready and cancelled.
+
 ## KI-462-REFUND-APPROVAL-TEST: The refund approval browser test failed on main
 
 - 2026-12-30, low, fixed in the implementing PR, not released. Owner: payments. Seen on `main` at `3fc7493e`.

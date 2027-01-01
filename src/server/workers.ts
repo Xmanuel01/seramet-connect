@@ -1,6 +1,7 @@
 import { pruneSyncEventHistory } from "@/server/hybrid-sync-store";
 import { syncRuntimePolicy } from "@/hybrid/sync-protocol";
 import { createIntegrationRuntime } from "@/integrations/runtime/create-runtime";
+import { URGENT_OUTBOX_EVENTS } from "@/integrations/runtime/outbox-priority";
 import { INBOUND_RECOVERY_WINDOW_MS } from "@/integrations/runtime/integration-runtime";
 import type { SerametEnv } from "@/lib/seramet-auth";
 import type { DurableQueueBatch, DurableQueueMessage } from "@/server/environment";
@@ -64,6 +65,7 @@ export async function handleWorkerQueue(
 ) {
   if (!env.SERAMET_DB) throw new Error("Durable worker requires authoritative database");
   for (const message of batch.messages) {
+    if (batch.messages.length > 1) await sendUrgentOutboxFirst(env);
     try {
       // Jobs act on payments and messages: they load their restaurant's configuration, using
       // the cached copy only while the shared configuration revision confirms it is current.
@@ -99,6 +101,57 @@ export async function handleWorkerQueue(
       }
       if (retry) message.retry({ delaySeconds: retryDelay(message.attempts) });
       else message.ack();
+    }
+  }
+}
+
+const urgentEvents = URGENT_OUTBOX_EVENTS.map(() => "?").join(",");
+
+/**
+ * Order decisions are sent before the next message in the batch, whichever restaurant they
+ * belong to, so hundreds of waiting menu updates can't make an app cancel an order.
+ */
+async function sendUrgentOutboxFirst(env: SerametEnv) {
+  let due: { tenant_id: string; id: string; correlation_id: string }[] = [];
+  try {
+    const now = new Date().toISOString();
+    due =
+      (
+        await env
+          .SERAMET_DB!.prepare(
+            `SELECT tenant_id,id,correlation_id FROM integration_outbox
+             WHERE status IN ('PENDING','RETRY_PENDING') AND next_attempt_at<=?
+               AND (lease_expires_at IS NULL OR lease_expires_at<?)
+               AND event_type IN (${urgentEvents})
+             ORDER BY next_attempt_at LIMIT 10`,
+          )
+          .bind(now, now, ...URGENT_OUTBOX_EVENTS)
+          .all<{ tenant_id: string; id: string; correlation_id: string }>()
+      ).results ?? [];
+  } catch {
+    return; // The batch itself reports a database outage, message by message.
+  }
+  for (const row of due) {
+    const body = {
+      kind: "integration-outbox" as const,
+      tenantId: row.tenant_id,
+      recordId: row.id,
+      correlationId: row.correlation_id,
+    };
+    try {
+      await hydrateTenantConfiguration(env.SERAMET_DB!, env, row.tenant_id);
+      if ((await claimOutbox(env, body)) !== true) continue;
+      await createIntegrationRuntime(env).processOutboxRecord(row.tenant_id, row.id);
+    } catch (error) {
+      // Its own queue message retries it with the usual backoff.
+      structuredServerLog({
+        environment: env.SERAMET_ENVIRONMENT ?? "production",
+        operation: "worker:urgent-outbox",
+        result: "failed",
+        correlationId: row.correlation_id,
+        tenantId: row.tenant_id,
+        metadata: { error: error instanceof Error ? error.message : String(error) },
+      });
     }
   }
 }
@@ -850,8 +903,14 @@ async function processMessage(message: DurableQueueMessage<SerametWorkerMessage>
       body.tenantId,
       body.recordId,
     );
-    if (record.status === "PROCESSED" || record.status === "DEAD_LETTER") message.ack();
-    else message.retry({ delaySeconds: retryDelay(message.attempts) });
+    const waitSeconds =
+      record.status === "RETRY_PENDING" && record.nextAttemptAt
+        ? Math.ceil((Date.parse(record.nextAttemptAt) - Date.now()) / 1000)
+        : 0;
+    // A record waiting for a later time is picked up by the minute sweep.
+    if (record.status === "PROCESSED" || record.status === "DEAD_LETTER" || waitSeconds >= 30)
+      message.ack();
+    else message.retry({ delaySeconds: Math.max(waitSeconds, retryDelay(message.attempts)) });
   } else {
     const job = await claimWorkerJob(env, body);
     if (job === "done") return message.ack();
@@ -2663,9 +2722,10 @@ async function requeueDueOutbox(env: SerametEnv, tenantId: string) {
     .SERAMET_DB!.prepare(
       `SELECT id, correlation_id FROM integration_outbox
        WHERE tenant_id = ? AND status IN ('PENDING', 'RETRY_PENDING') AND next_attempt_at <= ?
-       ORDER BY next_attempt_at LIMIT 100`,
+       ORDER BY CASE WHEN event_type IN (${urgentEvents}) THEN 0 ELSE 1 END, next_attempt_at
+       LIMIT 100`,
     )
-    .bind(tenantId, new Date().toISOString())
+    .bind(tenantId, new Date().toISOString(), ...URGENT_OUTBOX_EVENTS)
     .all<{ id: string; correlation_id: string }>();
   for (const row of due.results ?? []) {
     await env.SERAMET_WORK_QUEUE!.send(

@@ -42,12 +42,15 @@ export type TestDeliveryControls = {
   failureCode?:
     "PROVIDER_UNAVAILABLE" | "AUTHENTICATION" | "AUTHORIZATION" | "VALIDATION" | "RATE_LIMITED";
   retryAfterMs?: number;
+  /** Dish updates are refused as too many, as a real provider does; orders are not. */
+  dishesRateLimited?: boolean;
   acceptedOrders?: string[];
   rejectedOrders?: string[];
   readyOrders?: string[];
   cancelledOrders?: string[];
   menuSyncs?: unknown[];
   availabilitySyncs?: unknown[];
+  dishCalls?: string[];
   priceSyncs?: unknown[];
   storeStatuses?: string[];
   readyTimes?: string[];
@@ -162,6 +165,9 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
       return { ok: true, value: { synced: true } };
     },
     syncAvailability: async (availability) => {
+      (controls.dishCalls ??= []).push(availability.externalItemId);
+      if (controls.dishesRateLimited)
+        return { ok: false, code: "RATE_LIMITED", message: "Too many requests", retryable: true };
       (controls.availabilitySyncs ??= []).push(availability);
       return { ok: true, value: { synced: true } };
     },

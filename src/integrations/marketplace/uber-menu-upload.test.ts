@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { serializeUberMenu, uberMenuProblem } from "@/integrations/delivery/uber-eats/adapter";
-import { buildMarketplaceMenu } from "@/integrations/marketplace/marketplace-service";
+import {
+  buildMarketplaceMenu,
+  unconfirmedDishes,
+} from "@/integrations/marketplace/marketplace-service";
+import type { ExternalResourceMapping } from "@/integrations/runtime/models";
 import { storeHours } from "@/integrations/marketplace/store-facts";
 import type { Product } from "@/lib/menu-product";
 import type { VatRule } from "@/lib/vat-rules";
@@ -44,6 +48,25 @@ function build(saved: unknown, catalog = [dish("pilau")], taxRules = [vat("vat",
     facts: { hours: storeHours(saved), taxRules },
   });
 }
+
+it("counts a changed stock quantity as not yet confirmed", async () => {
+  const menu = await build({});
+  const item = { ...menu.items[0]!, quantityAvailable: 2 };
+  const changed = (quantityAvailable: number) =>
+    unconfirmedDishes({ ...menu, items: [item] }, [
+      {
+        resourceType: "ITEM",
+        internalId: item.internalId,
+        status: "MAPPED",
+        metadata: {
+          lastSyncedSnapshot: { price: item.price, quantityAvailable: 10 },
+          lastAvailabilitySync: { available: item.available, quantityAvailable },
+        },
+      } as unknown as ExternalResourceMapping,
+    ]).availability.length;
+  expect(changed(10)).toBe(1);
+  expect(changed(2)).toBe(0);
+});
 
 describe("the menu sent to Uber", () => {
   it("carries the branch's opening hours, and leaves out days it is closed", async () => {
