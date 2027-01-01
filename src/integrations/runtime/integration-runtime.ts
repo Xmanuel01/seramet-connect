@@ -85,7 +85,11 @@ import {
   type TransactionRepository,
 } from "@/lib/seramet-repository";
 import { commitOnLatest, isRevisionConflict } from "@/lib/commit-on-latest";
-import { TransactionEngine, type TransactionLine } from "@/lib/transaction-engine";
+import {
+  TransactionEngine,
+  type TransactionLine,
+  type TransactionOrder,
+} from "@/lib/transaction-engine";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { allPermissionCodes } from "@/platform/permissions";
 import type { IntegrationHealthService } from "@/integrations/runtime/health-service";
@@ -4186,6 +4190,64 @@ export class IntegrationRuntime {
     };
   }
 
+  /**
+   * Notes that the app sent a scheduled order for cooking, and gives it the second acceptance
+   * the app expects once the first one is confirmed. Repeats of the notice change nothing.
+   */
+  private async notePreparationNotice(tenantId: string, connectionId: string, orderId: string) {
+    const state = await this.dependencies.transactions.loadState(tenantId);
+    const found = state.orders.find((row) => row.id === orderId);
+    if (!found?.branchId || !found.externalSource || found.status === "CANCELLED") return;
+    const order = await commitOnLatest(
+      this.dependencies.transactions,
+      tenantId,
+      (latest) => {
+        const current = latest.orders.find((row) => row.id === orderId);
+        const source = current?.externalSource;
+        if (!current || !source || current.status === "CANCELLED") return { value: undefined };
+        if (source.metadata["preparationNoticeAt"]) return { value: current };
+        source.metadata["preparationNoticeAt"] = new Date().toISOString();
+        return { state: latest, value: current };
+      },
+      systemActor(tenantId, found.branchId, found.branch),
+      "The app sent a scheduled order for cooking",
+    );
+    if (order?.externalSource?.metadata["acceptanceConfirmedAt"])
+      await this.queuePreparationAcceptance(tenantId, connectionId, order);
+  }
+
+  private async queuePreparationAcceptance(
+    tenantId: string,
+    connectionId: string,
+    order: TransactionOrder,
+  ) {
+    const source = order.externalSource;
+    if (
+      !order.branchId ||
+      !source?.externalOrderId ||
+      source.metadata["preparationAcceptanceConfirmedAt"]
+    )
+      return;
+    const key = `marketplace-preparation-acceptance:${connectionId}:${source.externalOrderId}`;
+    const readyAt = source.scheduledReadyAt ?? source.estimatedReadyAt;
+    return this.enqueueOutbound({
+      tenantId,
+      branchId: order.branchId,
+      connectionId,
+      eventType: "ORDER_ACCEPTED",
+      resourceType: "ORDER",
+      resourceId: source.externalOrderId,
+      payload: {
+        orderId: order.id,
+        actorId: "system:scheduled-order-due",
+        decisionKey: key,
+        repeatAcceptance: true,
+        ...(readyAt ? { estimatedReadyAt: readyAt } : {}),
+      },
+      idempotencyKey: key,
+    });
+  }
+
   private async processIncomingOrder(
     event: IntegrationEvent,
     parsed: ParsedProviderEvent,
@@ -4284,6 +4346,8 @@ export class IntegrationRuntime {
             Number(local.externalSource.metadata["estimatedPrepMinutes"]),
         });
       }
+      if (local?.externalSource?.isScheduled && adapter.isScheduledOrderDueNotice?.(parsed.payload))
+        await this.notePreparationNotice(event.tenantId, connection.id, local.id);
       return {
         ...(cancelledBeforeCreate ? {} : { orderId: existingOrder.internalId }),
         accepted: Boolean(local?.externalSource?.metadata["acceptanceConfirmedAt"]),
@@ -5229,12 +5293,14 @@ export class IntegrationRuntime {
         this.requireTenantConnection(record.tenantId, record.connectionId).branchId;
       if (!branchId) throw new MappingError("Confirmed marketplace order has no branch");
       // A till may save while the app answers, so the answer goes onto the newest records.
-      await commitOnLatest(
+      const answered = await commitOnLatest(
         this.dependencies.transactions,
         record.tenantId,
         (state) => {
           const next = this.withConfirmedDecision(state, record, stamp);
-          return { ...(next ? { state: next } : {}), value: undefined };
+          return next
+            ? { state: next, value: next.orders.find((row) => answers(row, record)) }
+            : { value: undefined };
         },
         systemActor(
           record.tenantId,
@@ -5243,6 +5309,15 @@ export class IntegrationRuntime {
         ),
         `Confirmed marketplace ${record.eventType}`,
       );
+      // The app's "cook it now" notice came before staff accepted, so it is answered now.
+      const source = answered?.externalSource;
+      if (
+        record.eventType === "ORDER_ACCEPTED" &&
+        !repeatsAcceptance(record) &&
+        source?.isScheduled &&
+        source.metadata["preparationNoticeAt"]
+      )
+        await this.queuePreparationAcceptance(record.tenantId, record.connectionId, answered!);
       return;
     }
     if (record.eventType === "MENU_SYNC") {
@@ -5342,11 +5417,7 @@ export class IntegrationRuntime {
     record: IntegrationOutbox,
     stamp: string,
   ): TransactionState | undefined {
-    const order = state.orders.find(
-      (row) =>
-        row.externalSource?.connectionId === record.connectionId &&
-        row.externalSource.externalOrderId === record.resourceId,
-    );
+    const order = state.orders.find((row) => answers(row, record));
     if (!order?.externalSource) {
       if (
         record.eventType === "ORDER_REJECTED" ||
@@ -5354,6 +5425,12 @@ export class IntegrationRuntime {
       )
         return undefined;
       throw new IntegrationValidationError("Confirmed marketplace order is missing locally");
+    }
+    if (record.eventType === "ORDER_ACCEPTED" && repeatsAcceptance(record)) {
+      // The second acceptance of a scheduled order: the order itself was settled by the first.
+      if (order.externalSource.metadata["preparationAcceptanceConfirmedAt"]) return undefined;
+      order.externalSource.metadata["preparationAcceptanceConfirmedAt"] = stamp;
+      return state;
     }
     const payload = record.payload as Record<string, unknown>;
     let next = state;
@@ -5748,6 +5825,12 @@ function asExternalOrderItems(value: unknown) {
       : [];
   });
 }
+const answers = (order: TransactionOrder, record: IntegrationOutbox) =>
+  order.externalSource?.connectionId === record.connectionId &&
+  order.externalSource.externalOrderId === record.resourceId;
+const repeatsAcceptance = (record: IntegrationOutbox) =>
+  (record.payload as { repeatAcceptance?: unknown } | undefined)?.repeatAcceptance === true;
+
 function systemActor(tenantId: string, branchId: string, branch: string) {
   return {
     id: "integration-runtime",

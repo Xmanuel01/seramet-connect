@@ -135,6 +135,9 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
         ? { ok: true, value }
         : { ok: false, code: "VALIDATION", message: `No test order ${id}`, retryable: false };
     },
+    // A test order marked `dueNotice` stands for Uber's orders.notification of a scheduled order.
+    isScheduledOrderDueNotice: (payload) =>
+      (payload as { dueNotice?: unknown } | undefined)?.dueNotice === true,
     recoverActiveOrders: async () => ({ ok: true, value: controls.recoverableOrders ?? [] }),
     acceptOrder: async (id) => {
       const failure = maybeFail();
