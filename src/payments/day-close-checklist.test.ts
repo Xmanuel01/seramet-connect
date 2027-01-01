@@ -212,11 +212,16 @@ describe("money received on the day", () => {
       rows: [{ method: cash.code, billsMinor: 0, appOrdersMinor: 60_000 }],
       billsMinor: 0,
       appOrdersMinor: 60_000,
-      appCashMinor: 60_000,
+      appCashMinor: 0,
     });
-    // KI-435-APP-CASH-DRAWER: the drawer is not told about this cash. When that is fixed, drop
-    // the note Period Close shows beside the expected figure.
-    expect(state.paymentOperations!.drawerSessions[0]!.expectedCashMinor).toBe(expectedCash);
+    // KI-435-APP-CASH-DRAWER: the drawer expects this cash, so the count needs no explaining.
+    expect(state.paymentOperations!.drawerSessions[0]!.expectedCashMinor).toBe(
+      expectedCash + 60_000,
+    );
+    // Cash taken before drawers were told has no entry in one, and is still pointed out.
+    const older = structuredClone(state);
+    older.paymentOperations!.cashMovements = [];
+    expect(dayMoneyReceived(older, scope, tenders, methods).appCashMinor).toBe(60_000);
     expect(
       dayMoneyReceived(state, { ...scope, businessDate: "2026-10-14" }, [], methods).rows,
     ).toEqual([]);

@@ -10,6 +10,7 @@ import {
 import { withRiderDelivery } from "@/delivery/delivery-charge";
 import { deliveryRows } from "@/delivery/delivery-list";
 import { appOrderBalance } from "@/payments/app-order-balance";
+import { similarAppOrder } from "@/payments/manual-app-order";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { financialCloseReadiness } from "@/lib/financial-lifecycle";
 import {
@@ -18,6 +19,7 @@ import {
   DEMO_WESTLANDS_BRANCH_ID,
 } from "@/platform/demo/default-demo-data";
 import { allPermissionCodes } from "@/platform/permissions";
+import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import {
   ConfigurationRepository,
   setConfigurationRepositoryForTests,
@@ -25,6 +27,16 @@ import {
 
 const tenantId = DEMO_TENANT_ID;
 const branchId = DEMO_WESTLANDS_BRANCH_ID;
+
+const withDrawer = (state: TransactionState) =>
+  paymentOrchestrator.openDrawer(state, {
+    tenantId,
+    branchId,
+    employeeId: "drawer-holder",
+    openingFloatMinor: 0,
+    currency: "KES",
+    actor: "drawer-holder",
+  });
 
 beforeEach(() =>
   setConfigurationRepositoryForTests(new ConfigurationRepository(createDefaultDemoPlatformState())),
@@ -84,6 +96,23 @@ describe("a delivery-app order typed into the POS", () => {
   it("refuses the same app order number twice", () => {
     const first = send({ externalOrderId: "G-1003" });
     expect(() => send({ externalOrderId: "g-1003" }, first)).toThrow(/already ORD-/);
+  });
+
+  it("notices the same food typed moments ago under another number", () => {
+    const first = send({ externalOrderId: "94E1A", dueOnDeliveryMinor: 104_000 });
+    const order = first.orders[0]!;
+    const typed = {
+      branchId,
+      channel: order.channel,
+      externalOrderId: "94E1b",
+      lines: draft().lines,
+    };
+    const at = Date.parse(order.createdAt);
+    expect(similarAppOrder(first.orders, typed, at + 60_000)?.id).toBe(order.id);
+    expect(similarAppOrder(first.orders, typed, at + 31 * 60_000)).toBeUndefined();
+    const other = typed.lines.map((line) => ({ ...line, quantity: line.quantity + 1 }));
+    expect(similarAppOrder(first.orders, { ...typed, lines: other }, at)).toBeUndefined();
+    expect(similarAppOrder(first.orders, { ...typed, channel: "OTHER" }, at)).toBeUndefined();
   });
 
   it("records cash due above the order total as the app's extra, owed to nobody", () => {
@@ -149,7 +178,7 @@ describe("a delivery-app order typed into the POS", () => {
     glovo.metadata = { ...glovo.metadata, deliverySettings: withRiderDelivery(undefined, true) };
     setConfigurationRepositoryForTests(new ConfigurationRepository(platform));
     let state = applyServerMutation(
-      createEmptyTransactionState(tenantId),
+      withDrawer(createEmptyTransactionState(tenantId)),
       "addRider",
       { name: "Test Rider", branchId, branch: branchId, shift: "09:30-22:00" },
       cashier(),
@@ -207,7 +236,7 @@ describe("a delivery-app order typed into the POS", () => {
 
   it("leaves other channels as ordinary sales", () => {
     const next = applyServerMutation(
-      createEmptyTransactionState(tenantId),
+      withDrawer(createEmptyTransactionState(tenantId)),
       "upsertAndSendKitchen",
       { draft: { ...draft(), channel: "Dine-In", table: "04" } },
       cashier(),
@@ -273,7 +302,7 @@ describe("a scheduled delivery-app order typed into the POS", () => {
 
 function send(
   appOrder: { externalOrderId: string; dueOnDeliveryMinor?: number; readyBy?: string } | undefined,
-  state: TransactionState = createEmptyTransactionState(tenantId),
+  state: TransactionState = withDrawer(createEmptyTransactionState(tenantId)),
 ) {
   return applyServerMutation(
     state,

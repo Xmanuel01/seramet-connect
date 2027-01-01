@@ -14,14 +14,22 @@ test("automatic release input requires current core checks from GitHub Actions",
       { context: "validate", app_id: 15368 },
       { context: "postgres-crm", app_id: 15368 },
       { context: "postgres-recovery-fixture", app_id: 15368 },
+      { context: "pos-concurrency", app_id: 15368 },
+      { context: "two-terminal", app_id: 15368 },
+      { context: "mobile-all-pages", app_id: 15368 },
+      { context: "offline-sales", app_id: 15368 },
     ],
   );
-  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const workflow = (name) =>
+    readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+  const ci = workflow("ci.yml");
+  // These two also start on every pull request (scripts/changed-paths.test.mjs).
+  const mandatory = [ci, workflow("pos-postgres.yml"), workflow("pilot-browser.yml")];
   for (const { context } of policy.required_status_checks.checks.filter(
     (check) => check.app_id === 15368,
   )) {
     assert.ok(
-      ci.includes(`\n  ${context}:`),
+      mandatory.some((text) => text.includes(`\n  ${context}:`)),
       `${context} must remain an existing mandatory CI job`,
     );
   }

@@ -733,6 +733,58 @@ describe("voids, split bills, merged bills and late-night sales", () => {
     });
   });
 
+  it("keeps a billed order closed to changes when its food is marked served", async () => {
+    await openDrawer();
+    const order = await placeOrder("DINE_IN", [line("Pilau", 800, 1)]);
+    const billed = await bill(order.id);
+    const state = await run(cashier, "markOrderServed", { orderId: order.id });
+    const served = state.orders.find((row) => row.id === order.id)!;
+    expect(served.lines[0]!.productionStatus).toBe("SERVED");
+    expect(served.status).toBe(
+      (await repo.loadState(tenantId)).orders.find((row) => row.id === order.id)!.status,
+    );
+    expect(served.status).not.toBe("SERVED");
+    const more = { ...draft("DINE_IN", [...served.lines, line("Soda", 80, 1, "BAR")]) };
+    for (const action of ["updateOrderDraft", "upsertAndSendKitchen", "amendKitchenOrder"])
+      await expect(run(supervisor, action, { orderId: order.id, draft: more })).rejects.toThrow();
+    const paid = await settle(billed.id, "cash", billed.total);
+    expect(paid.orders.find((row) => row.id === order.id)).toMatchObject({
+      status: "PAID",
+      total: 800,
+    });
+  });
+
+  it("removes sent food only with permission and a reason, and never serves what was not sent", async () => {
+    const order = await placeOrder("DINE_IN", [line("Pilau", 800, 2)]);
+    const change = (quantity: number, extra = {}) => ({
+      orderId: order.id,
+      draft: draft("DINE_IN", [{ ...order.lines[0]!, quantity }]),
+      ...extra,
+    });
+    await expect(
+      run(cashier, "amendKitchenOrder", change(1, { reason: "Guest changed mind" })),
+    ).rejects.toThrow(/Only someone who can cancel/);
+    await expect(run(supervisor, "amendKitchenOrder", change(1))).rejects.toThrow(/Say why/);
+    // Adding is part of serving a table.
+    await run(cashier, "amendKitchenOrder", change(3));
+    const state = await run(
+      supervisor,
+      "amendKitchenOrder",
+      change(1, { reason: "Guest changed mind" }),
+    );
+    expect(state.productionAmendments[0]).toMatchObject({
+      type: "CANCEL_ITEM",
+      reason: "Guest changed mind",
+    });
+    const held = await run(cashier, "holdOrder", {
+      draft: draft("DINE_IN", [line("Chips", 300, 1)]),
+    });
+    const waiting = held.orders.find((row) => row.status === "HELD")!;
+    await expect(run(supervisor, "markOrderServed", { orderId: waiting.id })).rejects.toThrow(
+      /to the kitchen/,
+    );
+  });
+
   it("cancelling a billed order closes its bill, and is refused once money was taken", async () => {
     await openDrawer();
     const cancel = (orderId: string) =>
@@ -1571,6 +1623,96 @@ describe("money paid above the bill", () => {
       ]);
       // Paid in full: nothing more can be collected.
       await expect(collect(order.id, "mpesa", 1_000, "QHT4K2LMBB")).rejects.toThrow();
+    });
+
+    it("puts cash in the collector's drawer and hands it back when the order is cancelled", async () => {
+      const first = await appOrder("APP_ONE", "4F2A3", "Achieng");
+      await expect(collect(first.id, "cash", 112_000, "")).rejects.toThrow(/Open a cash drawer/);
+      let state = await openDrawer();
+      const float = drawerOf(state).expectedCashMinor;
+      const payload = {
+        input: { obligationId: first.id, paymentMethodId: "cash", amountMinor: 112_000 },
+      };
+      // The same request twice, as after a lost connection, is one collection.
+      for (let attempt = 0; attempt < 2; attempt += 1)
+        state = (
+          await repo.commitMutation({
+            actor: cashier,
+            action: "recordDirectCompanyCollection",
+            payload,
+            idempotencyKey: "app-cash-once",
+            requestHash: "app-cash-once",
+            correlationId: "app-cash-once",
+          })
+        ).state;
+      state = await repo.loadState(tenantId);
+      expect(drawerOf(state).expectedCashMinor).toBe(float + 112_000);
+      const received = () =>
+        Object.fromEntries(
+          summary(state, "Payments received (money in)").rows.map((row) => [
+            String(row[0]),
+            row[2],
+          ]),
+        );
+      expect(received()).toMatchObject({ Cash: { minor: 112_000 } });
+
+      const cancel = (actor: ServerActor, obligation: { orderId: string }, more = {}) =>
+        run(actor, "cancelOrder", {
+          orderId: obligation.orderId,
+          input: { reason: "Customer refused it", ...more },
+        });
+      await expect(cancel(supervisor, first)).rejects.toThrow(/already paid.*1,120/);
+      const limited = {
+        ...cashier,
+        permissions: [...cashier.permissions, permissions.ordersCancel],
+      };
+      await expect(cancel(limited, first, { returnMoney: true })).rejects.toThrow(
+        /approve refunds/,
+      );
+      expect(drawerOf(await repo.loadState(tenantId)).expectedCashMinor).toBe(float + 112_000);
+      state = await cancel(supervisor, first, { returnMoney: true });
+      expect(state.orders.find((row) => row.id === first.orderId)!.status).toBe("CANCELLED");
+      expect(drawerOf(state).expectedCashMinor).toBe(float);
+      expect(
+        state.paymentOperations!.custodyObligations.find((row) => row.id === first.id),
+      ).toMatchObject({ status: "CANCELLED", collectedMinor: 0 });
+
+      // M-Pesa with something extra: all of it goes back, against the code of the return.
+      const second = await appOrder("APP_ONE", "4F2A4", "Wanjiru");
+      await collect(second.id, "mpesa", 120_000, "QHT4K2LMAA");
+      await expect(cancel(supervisor, second, { returnMoney: true })).rejects.toThrow(/code/);
+      state = await cancel(supervisor, second, { returnMoney: true, returnReference: "rev" });
+      expect(state.paymentOperations!.overpayments![0]!.status).toBe("REVERSED");
+      await expect(
+        cancel(supervisor, second, { returnMoney: true, returnReference: "rev" }),
+      ).rejects.toThrow();
+
+      // Nothing was sold, kept or owed, and the drawer counts true.
+      const report = await statement();
+      const byCode = new Map(report.lines.map((row) => [row.code, row.closingSignedMinor]));
+      expect(report.incomeStatement.incomeMinor).toBe(0);
+      for (const code of ["2400", "clearing", "receivable"]) expect(byCode.get(code) ?? 0).toBe(0);
+      expect(report.trial.balanced).toBe(true);
+      expect(report.balanceSheet.differenceMinor).toBe(0);
+      expect(
+        dayMoneyReceived(
+          state,
+          {
+            tenantId,
+            branchId,
+            businessDate,
+            timeZone: "Africa/Nairobi",
+            businessDayCutoffMinutes: 240,
+            currency: "KES",
+          },
+          [],
+          getConfigurationRepository().listPaymentMethods(tenantId, false),
+        ),
+      ).toMatchObject({ appOrdersMinor: 0, appCashMinor: 0 });
+      const paidOut = summary(state, "Payments made (money out)");
+      expect(Object.fromEntries(paidOut.rows.map((row) => [String(row[0]), row[2]]))).toMatchObject(
+        { Cash: { minor: 112_000 }, "M-Pesa": { minor: 120_000 } },
+      );
     });
   });
 

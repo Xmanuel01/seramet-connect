@@ -86,6 +86,7 @@ import {
   type TransactionOrder,
 } from "@/lib/transaction-engine";
 import { payoutApproverLabel } from "@/payments/cash-controls";
+import { similarAppOrder } from "@/payments/manual-app-order";
 import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import { posInvoicePricing } from "@/payments/pos-invoice-components";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
@@ -279,6 +280,8 @@ function POS() {
   );
   const hydratedOrderIdRef = useRef<string | null>(null);
   const orderActionRef = useRef(false);
+  /** The look-alike app order the cashier was already asked about. */
+  const similarAskedRef = useRef("");
   // Desktop panel widths: the category rail and the order panel can be dragged wider or narrower.
   const categoryPanel = usePanelWidth("seramet.pos.categoryWidth", 132, 96, 320);
   const orderPanel = usePanelWidth("seramet.pos.orderWidth", 360, 300, 640);
@@ -1435,6 +1438,20 @@ function POS() {
         dueOnDeliveryMinor: parseMajorAmount(due, tenant.defaultCurrency),
         ...(readyBy ? { readyBy: readyBy.toISOString() } : {}),
       };
+      // One app order typed twice sells it twice. It may be real, so placing it again goes on.
+      const twin = similarAppOrder(transactionState.orders, {
+        branchId,
+        channel: draft.channel,
+        externalOrderId: appOrder.externalOrderId,
+        lines: draft.lines,
+      });
+      const asked = twin ? `${twin.id}/${appOrder.externalOrderId}` : "";
+      if (twin && similarAskedRef.current !== asked) {
+        similarAskedRef.current = asked;
+        throw new Error(
+          `Same food as ${selectedChannel?.displayName} ${twin.externalSource!.externalOrderId}, just entered. If it's a new order, place it again.`,
+        );
+      }
     }
     const previewLines = items.flatMap((line) => {
       const unsentQuantity = line.qty - (sentQuantities[line.p.id] ?? 0);

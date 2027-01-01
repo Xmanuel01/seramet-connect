@@ -1020,7 +1020,6 @@ export class ReconciliationEngine {
       ),
     });
     operations.journals.unshift(reversal);
-    journal.status = "REVERSED";
     batch.status = "REVERSED";
     batch.reversalJournalId = reversal.id;
     batch.updatedAt = new Date().toISOString();

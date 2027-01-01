@@ -177,6 +177,9 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     const method = methodKey(tx.paymentMethodId);
     if (tx.direction === "REFUND" && !mirroredRefunds.has(tx.id))
       flow(stamp, tx.id, method, tx.amountMinor, "Return");
+    // A cancelled app order's money handed back. The cancelled sale is already out of sales.
+    if (tx.direction === "REVERSAL" && receivesMoney(methods.get(tx.paymentMethodId)?.category))
+      flow(stamp, tx.id, method, tx.amountMinor, "Paid out");
     // Gift card, voucher and loyalty redemptions settle a bill from stored value: no money comes in.
     if (
       tx.direction === "COLLECTION" &&

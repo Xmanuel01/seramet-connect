@@ -24,6 +24,7 @@ import {
   DEMO_WESTLANDS_BRANCH_ID,
 } from "@/platform/demo/default-demo-data";
 import { allPermissionCodes } from "@/platform/permissions";
+import { paymentOrchestrator } from "@/payments/payment-orchestrator";
 import {
   ConfigurationRepository,
   setConfigurationRepositoryForTests,
@@ -31,6 +32,16 @@ import {
 
 const tenantId = DEMO_TENANT_ID;
 const branchId = DEMO_WESTLANDS_BRANCH_ID;
+
+const withDrawer = (state: TransactionState) =>
+  paymentOrchestrator.openDrawer(state, {
+    tenantId,
+    branchId,
+    employeeId: "drawer-holder",
+    openingFloatMinor: 0,
+    currency: "KES",
+    actor: "drawer-holder",
+  });
 
 beforeEach(() => configure());
 afterEach(() => setConfigurationRepositoryForTests(undefined));
@@ -74,6 +85,13 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
       collectionState: "IN_HAND",
       accountId: "account-demo-cash",
       amountMinor: 60_000,
+    });
+    // KI-435-APP-CASH-DRAWER: the drawer it went into expects it, once.
+    expect(next.paymentOperations!.drawerSessions[0]!.expectedCashMinor).toBe(60_000);
+    expect(next.paymentOperations!.cashMovements[0]).toMatchObject({
+      type: "SALE",
+      amountMinor: 60_000,
+      paymentTransactionId: next.paymentOperations!.transactions[0]!.id,
     });
     expect(invoiceCollectionStatus(next.bills[0]!, next)).toBe("paid");
     expect(next.bills[0]!.paymentStatus).toBe("PROVIDER_RECEIVABLE");
@@ -208,6 +226,8 @@ describe("a delivery-app order that is part prepaid, part pay-on-delivery", () =
     expect(riderRemittedForOrder(state, state.orders[0]!)).toBe(400);
     expect(state.paymentOperations!.transactions.length).toBe(before);
     expect(appOrderBalance(state, invoiceId)).toMatchObject({ appOwes: 350, toCollect: 0 });
+    // The drawer holds what the customer paid here and what the rider brought back.
+    expect(state.paymentOperations!.drawerSessions[0]!.expectedCashMinor).toBe(60_000);
     // Everything the rider held is handed over, so any further handover is refused.
     expect(() => handover(1)).toThrow();
   });
@@ -289,7 +309,7 @@ function configure(cashHandledBy?: "COUNTER" | "RIDER") {
 
 function appOrder(input: { total: number; paidInApp: number; payOnDelivery: number }) {
   let state: TransactionState = TransactionEngine.createOrder(
-    createEmptyTransactionState(tenantId),
+    withDrawer(createEmptyTransactionState(tenantId)),
     {
       tenantId,
       branchId,

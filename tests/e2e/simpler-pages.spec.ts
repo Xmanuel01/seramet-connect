@@ -1072,4 +1072,47 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
     `Test Eats ${appNumber}`,
   );
   await shot("app-credit");
+
+  // The customer refuses the order: cancelling it sends the money back in the same step.
+  await page.goto("/orders");
+  await page.getByRole("button", { name: new RegExp(appCustomer) }).click();
+  await page
+    .getByRole("dialog", { name: appCustomer })
+    .getByRole("button", { name: "Cancel order" })
+    .click();
+  const cancel = page.getByRole("dialog", { name: /^Cancel ORD-/ });
+  await expect(cancel).toContainText(/already paid .*1,200.* Send it back first/);
+  await cancel.getByLabel("Reason").fill("Customer refused it");
+  const giveBack = cancel.getByRole("button", { name: /^Give back .*1,200.* and cancel$/ });
+  await expect(giveBack).toBeDisabled();
+  await cancel.getByLabel("Code of the money sent back").fill("RV9");
+  await shot("app-cancel");
+  await giveBack.click();
+  await expect(cancel).toBeHidden();
+  await expect(page.getByText(/cancelled\. .*1,200.* given back to the customer/)).toBeVisible();
+
+  // The same food typed again under a slightly different number is asked about once.
+  await page.setViewportSize(computer);
+  const place = async (number: string) => {
+    await page.goto("/pos");
+    await page.getByRole("button", { name: "Test Eats", exact: true }).click();
+    await page.getByPlaceholder("Search dishes or scan barcode").fill("Pilot meal");
+    await page.getByRole("button", { name: "Add Pilot meal to order", exact: true }).click();
+    await page.getByLabel("Test Eats order number").fill(number);
+    await page.getByRole("button", { name: "Place Order", exact: true }).click();
+  };
+  const typed = randomUUID().slice(0, 4).toUpperCase();
+  const numberBox = page.getByLabel("Test Eats order number");
+  await place(`${typed}1`);
+  await expect(numberBox).toHaveValue("");
+  await place(`${typed}2`);
+  const question = page.getByText(new RegExp(`Same food as Test Eats ${typed}1`)).first();
+  await expect(question).toBeVisible();
+  await shot("app-similar");
+  await page.setViewportSize(phone);
+  await shot("app-similar-phone");
+  await page.setViewportSize(computer);
+  await expect(numberBox).toHaveValue(`${typed}2`);
+  await page.getByRole("button", { name: "Place Order", exact: true }).click();
+  await expect(numberBox).toHaveValue("");
 });

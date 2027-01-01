@@ -45,6 +45,7 @@ import { custodyLedger } from "@/payments/custody-ledger";
 import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { SettlementService } from "@/payments/settlement-service";
 import { drawerForCashSale, prepareDrawerCashMovement } from "@/payments/cash-drawer-selection";
+import { returnAppOrderMoney } from "@/payments/app-order-return";
 import {
   cancelPayout,
   decidePayout,
@@ -374,6 +375,29 @@ export function mutationOrderId(
   return created.length === 1 ? created[0]!.id : undefined;
 }
 
+/** Cash kept outside a till bill still lands in a drawer, so that drawer must expect it. */
+function cashIntoDrawer(
+  state: TransactionState,
+  actor: ServerActor,
+  source: { branchId: string; currency: string },
+  input: { amountMinor: number; reason: string; paymentTransactionId?: string },
+) {
+  const drawer = drawerForCashSale(state, {
+    tenantId: actor.tenantId,
+    branchId: source.branchId,
+    cashierId: actor.id,
+  });
+  return paymentOrchestrator.addCashMovement(state, {
+    tenantId: actor.tenantId,
+    branchId: source.branchId,
+    drawerSessionId: drawer.id,
+    type: "SALE",
+    currency: source.currency,
+    actor: actor.name,
+    ...input,
+  });
+}
+
 export function applyServerMutation(
   state: TransactionState,
   action: string,
@@ -592,7 +616,28 @@ export function applyServerMutation(
     case "amendKitchenOrder": {
       const orderId = String(input["orderId"]);
       const draft = input["draft"] as Parameters<typeof TransactionEngine.amendKitchenOrder>[2];
-      return TransactionEngine.amendKitchenOrder(state, orderId, draft, actor.name);
+      // The app fixes what its order holds and costs.
+      if (state.orders.find((order) => order.id === orderId)?.externalSource)
+        throw new Error("Change a delivery-app order in the app, not here");
+      const reason = typeof input["reason"] === "string" ? input["reason"].trim() : "";
+      const amended = TransactionEngine.amendKitchenOrder(
+        state,
+        orderId,
+        draft,
+        actor.name,
+        reason.slice(0, 300),
+      );
+      // Adding food is part of serving a table. Taking off what the kitchen already has is a
+      // cancellation, with the same permission and reason as any other.
+      const known = new Set(state.productionAmendments.map((row) => row.id));
+      if (
+        amended.productionAmendments.some((row) => !known.has(row.id) && row.type === "CANCEL_ITEM")
+      ) {
+        if (!actor.permissions.includes(permissions.ordersCancel))
+          throw new Error("Only someone who can cancel orders can remove items already sent");
+        if (reason.length < 3) throw new Error("Say why the sent items are being removed");
+      }
+      return amended;
     }
     // No public mutationPermission entry: only the authenticated, server-priced review route may call this.
     case "commitGuestOrderReview":
@@ -943,7 +988,8 @@ export function applyServerMutation(
         actor.id !== `guest:${order.guestContext!.guestSessionId}`
       )
         throw new Error("Cashier review permission is required to reject this guest order");
-      const cancellation = input["input"] as { reason?: unknown } | undefined;
+      const cancellation = input["input"] as
+        { reason?: unknown; returnMoney?: unknown; returnReference?: unknown } | undefined;
       const reason = typeof cancellation?.reason === "string" ? cancellation.reason.trim() : "";
       if (!reason) throw new Error("Order cancellation requires a reason");
       const openBill = state.bills.some(
@@ -954,7 +1000,15 @@ export function applyServerMutation(
       // cover split and shared bills, and refuse once money has been taken.
       if (openBill && !order.externalSource && !pendingGuestReview(order))
         return voidOrder(state, { orderId, reason }, actor);
-      const cancelled = TransactionEngine.cancelOrder(state, orderId, {
+      const settled = order.externalSource
+        ? returnAppOrderMoney(state, actor, {
+            orderId,
+            reason,
+            returnMoney: cancellation?.returnMoney,
+            returnReference: cancellation?.returnReference,
+          })
+        : state;
+      const cancelled = TransactionEngine.cancelOrder(settled, orderId, {
         user: actor.name,
         reason,
         affectedItems: order.lines
@@ -1514,6 +1568,12 @@ export function applyServerMutation(
           (transaction) => !before.has(transaction.id),
         )?.id;
       }
+      if (receivedInCash)
+        next = cashIntoDrawer(next, actor, obligation, {
+          amountMinor,
+          reason: `Cash for app order ${obligation.externalOrderId ?? obligation.orderId}`,
+          ...(paymentTransactionId ? { paymentTransactionId } : {}),
+        });
 
       return custodyLedger.recordDirectCompanyCollection(next, {
         tenantId: actor.tenantId,
@@ -1641,7 +1701,11 @@ export function applyServerMutation(
         remaining -= allocated;
       }
       if (remaining !== 0) throw new Error("Rider remittance could not be fully allocated");
-      return next;
+      if (toHolder !== "CASH_DRAWER" || tender !== "CASH") return next;
+      return cashIntoDrawer(next, actor, obligations[0]!, {
+        amountMinor,
+        reason: `Cash handed in by rider ${riderName}`,
+      });
     }
     case "recordRiderRemittance": {
       const requested = input["input"] as Record<string, unknown>;
@@ -1688,7 +1752,7 @@ export function applyServerMutation(
         throw new Error("Select a valid receiving account for this rider and branch");
       if (tender !== "CASH" && !String(requested["reference"] ?? "").trim())
         throw new Error("A transaction reference is required for non-cash handover");
-      return custodyLedger.recordRemittance(state, {
+      const handedIn = custodyLedger.recordRemittance(state, {
         tenantId: actor.tenantId,
         obligationId: String(requested["obligationId"] ?? ""),
         amountMinor: Number(requested["amountMinor"]),
@@ -1699,6 +1763,11 @@ export function applyServerMutation(
         actor: actor.name,
         ...(requested["reference"] ? { reference: String(requested["reference"]) } : {}),
         ...(requested["occurredAt"] ? { occurredAt: String(requested["occurredAt"]) } : {}),
+      });
+      if (toHolder !== "CASH_DRAWER") return handedIn;
+      return cashIntoDrawer(handedIn, actor, obligation, {
+        amountMinor: Number(requested["amountMinor"]),
+        reason: `Cash for ${obligation.orderId} handed in by rider ${obligation.riderName ?? obligation.riderId}`,
       });
     }
     case "automaticPaymentMatching":

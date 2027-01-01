@@ -4,6 +4,8 @@ import { permissions } from "@/platform/permissions";
 import { useChannelNames } from "@/hooks/use-channel-names";
 import { paymentStatusLabel } from "@/lib/channel-names";
 import { awaitingRiderHandover } from "@/lib/app-order-handover";
+import { appOrderMoneyTaken } from "@/payments/app-order-return";
+import { majorFromMinor } from "@/payments/money";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
@@ -98,6 +100,8 @@ function Orders() {
   const [view, setView] = useState<OrderView>("all");
   const [allTotals, setAllTotals] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
+  const [returnCode, setReturnCode] = useState("");
+  const [cancelError, setCancelError] = useState("");
   const [operationNotice, setOperationNotice] = useState("");
   const [operationBusy, setOperationBusy] = useState(false);
   const { state, loading, mutate } = useTransactionEngine();
@@ -273,24 +277,44 @@ function Orders() {
       return;
     }
     setCancelReason("");
+    setReturnCode("");
+    setCancelError("");
     setCancelOpen(true);
   };
+  const moneyTaken = selectedOrder ? appOrderMoneyTaken(state, selectedOrder.id) : undefined;
+  const taken =
+    moneyTaken && formatMoney(majorFromMinor(moneyTaken.amountMinor, moneyTaken.currency));
+  const cancelBlocked =
+    moneyTaken &&
+    (moneyTaken.blocked ??
+      (hasPermission(permissions.paymentsRefundApprove)
+        ? undefined
+        : `The customer already paid ${taken}. Ask someone who can approve refunds to cancel it`));
 
   const confirmCancellation = async () => {
     if (!selectedOrder || !cancelReason.trim()) return;
     setOperationBusy(true);
+    setCancelError("");
     try {
       await mutate("cancelOrder", {
         orderId: selectedOrder.id,
-        input: { reason: cancelReason.trim() },
+        input: {
+          reason: cancelReason.trim(),
+          ...(moneyTaken
+            ? {
+                returnMoney: true,
+                ...(moneyTaken.needsReference ? { returnReference: returnCode.trim() } : {}),
+              }
+            : {}),
+        },
       });
       setCancelOpen(false);
       clearChoice();
-      setOperationNotice(`${selectedOrder.id} cancelled.`);
-    } catch (error) {
       setOperationNotice(
-        error instanceof Error ? error.message : "The order could not be cancelled.",
+        `${selectedOrder.id} cancelled.${taken ? ` ${taken} given back to the customer.` : ""}`,
       );
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : "The order could not be cancelled.");
     } finally {
       setOperationBusy(false);
     }
@@ -545,10 +569,29 @@ function Orders() {
           <DialogHeader>
             <DialogTitle>Cancel {selectedOrder?.id ?? "order"}</DialogTitle>
             <DialogDescription>
-              The kitchen is told to stop, and an unpaid bill is closed. If money was taken, refund
-              it first.
+              {cancelBlocked
+                ? `${cancelBlocked}.`
+                : moneyTaken
+                  ? `The customer already paid ${taken}. ${
+                      moneyTaken.needsReference
+                        ? "Send it back first, then enter the code."
+                        : "Give it back in cash from the drawer."
+                    }`
+                  : "The kitchen is told to stop, and an unpaid bill is closed. If money was taken, refund it first."}
             </DialogDescription>
           </DialogHeader>
+          {moneyTaken?.needsReference && !cancelBlocked && (
+            <label className="grid gap-1 text-[13px] font-semibold">
+              Code of the money sent back
+              <input
+                value={returnCode}
+                onChange={(event) => setReturnCode(event.target.value)}
+                maxLength={120}
+                autoComplete="off"
+                className="h-10 w-full rounded-md border border-border bg-background px-3 text-[13px] uppercase outline-none focus:border-primary"
+              />
+            </label>
+          )}
           <label className="text-[13px] font-semibold" htmlFor="order-cancel-reason">
             Reason
           </label>
@@ -560,6 +603,11 @@ function Orders() {
             rows={4}
             className="w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-[13px] outline-none focus:border-primary"
           />
+          {cancelError && (
+            <p role="alert" className="text-[13px] text-destructive">
+              {cancelError}
+            </p>
+          )}
           <DialogFooter>
             <Btn onClick={() => setCancelOpen(false)} disabled={operationBusy}>
               Keep order
@@ -567,9 +615,18 @@ function Orders() {
             <Btn
               variant="primary"
               onClick={() => void confirmCancellation()}
-              disabled={operationBusy || !cancelReason.trim()}
+              disabled={
+                operationBusy ||
+                !cancelReason.trim() ||
+                Boolean(cancelBlocked) ||
+                Boolean(moneyTaken?.needsReference && returnCode.trim().length < 3)
+              }
             >
-              {operationBusy ? "Cancelling..." : "Confirm cancellation"}
+              {operationBusy
+                ? "Cancelling..."
+                : moneyTaken && !cancelBlocked
+                  ? `Give back ${taken} and cancel`
+                  : "Confirm cancellation"}
             </Btn>
           </DialogFooter>
         </DialogContent>
