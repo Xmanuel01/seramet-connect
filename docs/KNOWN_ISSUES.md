@@ -94,7 +94,7 @@
 
 ## KI-505-MENU-NOT-RESENT: A store could not be given a menu it had before
 
-- 2027-01-01, P2, fix in [#505](https://github.com/Xmanuel01/seramet-connect/pull/505), not released. Owner: integrations. Found on `main` at `5272c965` while building the shorter store menu.
+- 2027-01-01, P2, fixed in [#505](https://github.com/Xmanuel01/seramet-connect/pull/505), released 2027-01-01 21:11 EAT as `092461a6`; not yet confirmed on a live store. Owner: integrations. Found on `main` at `5272c965` while building the shorter store menu.
 - Verified in `queueMenuSync` (`src/integrations/runtime/integration-runtime.ts`): the message key was only the store and the menu's fingerprint. A dish taken off and put back gives the earlier fingerprint, so the finished message was found again and nothing was sent, while the page said it was queued. A menu that had failed for good could not be sent again either. Whether this happened in production was not checked.
 - Fix: the key also names the last finished menu message. Pressing twice while one is on its way still sends one.
 - Evidence: "sends a menu the store had before, and a failed one, again" in `src/integrations/pass-2-integration-engine.test.ts`. Acceptance: one dish taken off and put back in a live store shows in the app both times.
