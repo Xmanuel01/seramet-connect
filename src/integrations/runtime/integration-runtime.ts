@@ -2618,7 +2618,12 @@ export class IntegrationRuntime {
       eventType: "STORE_STATUS",
       resourceType: "STORE",
       resourceId: context.externalStoreId,
-      payload: { status, storeVersion: version, startsAt: options.startsAt },
+      payload: {
+        status,
+        storeVersion: version,
+        startsAt: options.startsAt,
+        resumeAt: options.resumeAt,
+      },
       ...(options.startsAt ? { nextAttemptAt: options.startsAt } : {}),
       idempotencyKey: `store:${connectionId}:${version}`,
     });
@@ -2651,6 +2656,7 @@ export class IntegrationRuntime {
             status: desired.status,
             storeVersion: desired.version,
             startsAt: desired.startsAt,
+            resumeAt: desired.resumeAt,
           },
           ...(desired.startsAt ? { nextAttemptAt: desired.startsAt } : {}),
           idempotencyKey: `store:${mapping.connectionId}:${desired.version}`,
@@ -4932,6 +4938,7 @@ export class IntegrationRuntime {
                 resourceId,
                 (payload as { status: MarketplaceStoreStatus }).status,
                 context,
+                { resumeAt: (payload as { resumeAt?: string }).resumeAt },
               )
           : undefined,
       },
