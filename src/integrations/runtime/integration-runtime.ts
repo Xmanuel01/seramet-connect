@@ -60,6 +60,7 @@ import type {
   ProviderAdapter,
   ProviderExecutionContext,
   ProviderOperationResult,
+  StorePrepDelay,
 } from "@/integrations/types";
 import {
   buildMarketplaceMenu,
@@ -2764,6 +2765,87 @@ export class IntegrationRuntime {
       ...(options.startsAt ? { nextAttemptAt: options.startsAt } : {}),
       idempotencyKey: `store:${connectionId}:${version}`,
     });
+  }
+
+  /**
+   * Busy mode: asks the app to add preparation time for a while, keeping the store online.
+   * It is sent at once so staff see the app's answer; the app ends it by itself when the time is
+   * up, and `delay: null` ends it early.
+   */
+  async setMarketplaceStoreBusy(
+    tenantId: string,
+    connectionId: string,
+    delay: StorePrepDelay | null,
+    actorId: string,
+    at = new Date(),
+  ) {
+    const connection = this.requireTenantConnection(tenantId, connectionId);
+    this.assertConnectionEnabled(connection);
+    this.assertMarketplaceProviderEnabled(connection);
+    const adapter = this.dependencies.registry.resolve(connection, "UPDATE_STORE_STATUS");
+    if (!adapter.setStorePrepDelay)
+      throw new UnsupportedCapabilityError(
+        `${adapter.definition.displayName} busy mode is not available from Seramet`,
+      );
+    if (
+      delay &&
+      (!Number.isInteger(delay.extraMinutes) ||
+        delay.extraMinutes < 1 ||
+        delay.extraMinutes > BUSY_MODE_MAX_EXTRA_MINUTES ||
+        !Number.isInteger(delay.durationMinutes) ||
+        delay.durationMinutes < 1 ||
+        delay.durationMinutes > BUSY_MODE_MAX_DURATION_MINUTES)
+    )
+      throw new IntegrationValidationError(
+        `Choose up to ${BUSY_MODE_MAX_EXTRA_MINUTES} extra minutes for up to ${BUSY_MODE_MAX_DURATION_MINUTES} minutes`,
+      );
+    const mapping = (await this.dependencies.repository.listMappings(tenantId, connectionId)).find(
+      (row) =>
+        row.resourceType === "STORE" &&
+        row.status === "MAPPED" &&
+        (!connection.branchId || row.branchId === connection.branchId),
+    );
+    if (!mapping) throw new MappingError("Store mapping is required");
+    const sent = await adapter.setStorePrepDelay(mapping.externalId, delay, {
+      connection: {
+        ...connection,
+        configuration: { ...connection.configuration, externalStoreId: mapping.externalId },
+      },
+      credentials: await this.resolveCredentials(connection),
+      correlationId: crypto.randomUUID(),
+    });
+    if (!sent.ok) throw resultToError(sent);
+    const stamp = at.toISOString();
+    const busyMode = delay
+      ? {
+          extraMinutes: delay.extraMinutes,
+          until: new Date(at.getTime() + delay.durationMinutes * 60_000).toISOString(),
+          actorId,
+          setAt: stamp,
+        }
+      : undefined;
+    // The app has the delay now, so the record is written even if the row moved meanwhile.
+    for (let tries = 0, latest = mapping; tries < 8; tries += 1) {
+      const { busyMode: _previous, ...rest } = latest.metadata;
+      if (
+        await this.dependencies.repository.replaceMapping(latest, {
+          ...latest,
+          metadata: {
+            ...rest,
+            ...(busyMode ? { busyMode } : {}),
+            lastBusyModeChange: { on: Boolean(delay), actorId, at: stamp },
+          },
+          updatedAt: stamp,
+        })
+      )
+        break;
+      const current = (
+        await this.dependencies.repository.listMappings(tenantId, connectionId)
+      ).find((row) => row.id === mapping.id);
+      if (!current) break;
+      latest = current;
+    }
+    return { busyMode: busyMode ?? null };
   }
 
   async recoverMarketplaceStores(tenantId: string, at = new Date()) {
@@ -5549,6 +5631,10 @@ function storedOrderEvent(event: IntegrationEvent, adapter: ProviderAdapter): Pa
     ...(requiresOrderFetch ? { requiresOrderFetch: true } : {}),
   };
 }
+
+/** Limits on a busy-mode request Seramet sends; the app may allow less. */
+export const BUSY_MODE_MAX_EXTRA_MINUTES = 120;
+export const BUSY_MODE_MAX_DURATION_MINUTES = 12 * 60;
 
 /** Order states that mean no food is wanted. Uber spells it with one L. */
 const DECLINED = ["REJECTED", "DENIED", "CANCELLED", "CANCELED"];

@@ -176,6 +176,8 @@ function MarketplaceControlCentre() {
     selectedPolicy.defaultPauseDuration,
   );
   const [pauseDelay, setPauseDelay] = useState(String(selectedPolicy.defaultPauseDelayMinutes));
+  const [busyExtra, setBusyExtra] = useState("15");
+  const [busyFor, setBusyFor] = useState("60");
   const currentConnection = useRef(selectedConnectionId);
   useEffect(() => {
     currentConnection.current = selectedConnectionId;
@@ -647,6 +649,21 @@ function MarketplaceControlCentre() {
       attempt,
     );
   };
+
+  const setBusyMode = (on: boolean) =>
+    postAction(
+      "/api/seramet/integrations/marketplace/store-busy",
+      on
+        ? {
+            connectionId: selectedConnectionId,
+            extraMinutes: Number(busyExtra),
+            durationMinutes: Number(busyFor),
+          }
+        : { connectionId: selectedConnectionId, end: true },
+      on
+        ? `Busy mode is on: ${busyExtra} extra minutes for the next ${busyFor} minutes.`
+        : "Busy mode is off.",
+    );
 
   const recoverOrders = () =>
     postAction(
@@ -2092,6 +2109,18 @@ function MarketplaceControlCentre() {
                   Store availability updates are disabled or unsupported on this connection.
                 </p>
               )}
+              {canUpdateStore && hasPermission(permissions.integrationsStoreManage) && (
+                <BusyModeControls
+                  mapping={selectedMappings.find((row) => row.resourceType === "STORE")}
+                  extra={busyExtra}
+                  onExtra={setBusyExtra}
+                  duration={busyFor}
+                  onDuration={setBusyFor}
+                  disabled={!selectedConnectionId || working}
+                  onSet={(on) => void setBusyMode(on)}
+                  timeZone={timeZone}
+                />
+              )}
               {supports("RECOVER_ACTIVE_ORDERS") &&
                 hasPermission(permissions.integrationsOrdersManage) && (
                   <Btn
@@ -2285,6 +2314,71 @@ function AppReceiptDetails({
         ))}
       </dl>
       {receipt.mapUrl && <MapLink url={receipt.mapUrl} />}
+    </div>
+  );
+}
+
+/**
+ * Busy mode: the app adds preparation time for a while and the store stays online. The app
+ * ends it by itself when the time is up.
+ */
+function BusyModeControls({
+  mapping,
+  extra,
+  onExtra,
+  duration,
+  onDuration,
+  disabled,
+  onSet,
+  timeZone,
+}: {
+  mapping: { metadata: Record<string, unknown> } | undefined;
+  extra: string;
+  onExtra: (value: string) => void;
+  duration: string;
+  onDuration: (value: string) => void;
+  disabled: boolean;
+  onSet: (on: boolean) => void;
+  timeZone: string;
+}) {
+  const busy = mapping?.metadata["busyMode"] as
+    { extraMinutes?: number; until?: string } | undefined;
+  const active = Boolean(busy?.until && Date.parse(busy.until) > Date.now());
+  const until = busy?.until
+    ? new Date(busy.until).toLocaleTimeString(undefined, {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+  const minutes = (values: number[]) =>
+    values.map((value) => ({ value: String(value), label: `${value} minutes` }));
+  return (
+    <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="text-sm font-semibold">Busy mode</div>
+      <p className="text-xs text-muted-foreground">
+        {active
+          ? `On: ${busy?.extraMinutes ?? "?"} extra minutes until ${until}.`
+          : "Adds preparation time on the app for a while. The store stays online."}
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="grid gap-1 text-xs">
+          Extra time
+          <Select value={extra} onChange={onExtra} options={minutes([10, 15, 20, 30, 45])} />
+        </label>
+        <label className="grid gap-1 text-xs">
+          For
+          <Select value={duration} onChange={onDuration} options={minutes([30, 60, 90, 120])} />
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Btn onClick={() => onSet(true)} disabled={disabled}>
+          {active ? "Change busy mode" : "Turn on busy mode"}
+        </Btn>
+        <Btn onClick={() => onSet(false)} disabled={disabled || !active}>
+          End busy mode
+        </Btn>
+      </div>
     </div>
   );
 }

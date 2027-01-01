@@ -2312,6 +2312,52 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(f.transactions.state.orders).toHaveLength(1);
   });
 
+  describe("busy mode", () => {
+    const storeMapping = async (f: Fixture) =>
+      (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+        (row) => row.resourceType === "STORE",
+      )!;
+
+    it("asks the app for extra preparation time and records until when", async () => {
+      const controls: TestDeliveryControls = {};
+      const f = fixture(controls);
+      await f.ready;
+      const at = new Date("2027-01-01T12:00:00.000Z");
+      const delay = { extraMinutes: 15, durationMinutes: 60 };
+      await f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, delay, "manager", at);
+      expect(controls.prepDelays).toEqual([delay]);
+      expect((await storeMapping(f)).metadata["busyMode"]).toEqual({
+        extraMinutes: 15,
+        until: "2027-01-01T13:00:00.000Z",
+        actorId: "manager",
+        setAt: at.toISOString(),
+      });
+      await f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, null, "manager", at);
+      expect(controls.prepDelays).toEqual([delay, null]);
+      expect((await storeMapping(f)).metadata["busyMode"]).toBeUndefined();
+    });
+
+    it("records nothing when the app refuses, and refuses silly times itself", async () => {
+      const controls: TestDeliveryControls = { failuresRemaining: 1, failureCode: "VALIDATION" };
+      const f = fixture(controls);
+      await f.ready;
+      const delay = { extraMinutes: 15, durationMinutes: 60 };
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, delay, "manager"),
+      ).rejects.toMatchObject({ code: "VALIDATION" });
+      expect((await storeMapping(f)).metadata["busyMode"]).toBeUndefined();
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(
+          DEMO_TENANT_ID,
+          connectionId,
+          { extraMinutes: 0, durationMinutes: 60 },
+          "manager",
+        ),
+      ).rejects.toThrow("extra minutes");
+      expect(controls.prepDelays).toBeUndefined();
+    });
+  });
+
   it("R. exports the configured channel price instead of a provider-name multiplier", async () => {
     const f = fixture();
     await f.ready;

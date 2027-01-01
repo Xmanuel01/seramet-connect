@@ -240,6 +240,9 @@ export type RecoverableExternalOrder = {
   payload?: unknown;
 };
 
+/** Busy mode: this much extra preparation time, for this long. */
+export type StorePrepDelay = { extraMinutes: number; durationMinutes: number };
+
 export type ProviderAdapter = {
   definition: ProviderDefinition;
   healthCheck: (
@@ -304,6 +307,15 @@ export type ProviderAdapter = {
   getStores?: (context: ProviderExecutionContext) => Promise<ProviderOperationResult<unknown[]>>;
   getStoreStatus?: (
     externalStoreId: string,
+    context: ProviderExecutionContext,
+  ) => Promise<ProviderOperationResult>;
+  /**
+   * Busy mode: extra preparation time on the app for a while, without taking the store offline.
+   * `null` ends it early.
+   */
+  setStorePrepDelay?: (
+    externalStoreId: string,
+    delay: StorePrepDelay | null,
     context: ProviderExecutionContext,
   ) => Promise<ProviderOperationResult>;
   setStoreStatus?: (

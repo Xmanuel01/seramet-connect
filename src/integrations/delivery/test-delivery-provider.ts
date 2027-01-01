@@ -1,4 +1,8 @@
-import type { NormalizedExternalOrder, ProviderAdapter } from "@/integrations/types";
+import type {
+  NormalizedExternalOrder,
+  ProviderAdapter,
+  StorePrepDelay,
+} from "@/integrations/types";
 import type { ProviderDefinition } from "@/platform/types";
 
 export const testDeliveryDefinition: ProviderDefinition = {
@@ -61,6 +65,8 @@ export type TestDeliveryControls = {
     payload?: unknown;
   }>;
   ordersById?: Record<string, NormalizedExternalOrder>;
+  /** Busy-mode requests the app received; `null` ended one. */
+  prepDelays?: Array<StorePrepDelay | null>;
 };
 
 export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): ProviderAdapter {
@@ -176,6 +182,12 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
       return { ok: true, value: { synced: true } };
     },
     getStoreStatus: async () => ({ ok: true, value: { status: "OPEN" } }),
+    setStorePrepDelay: async (_id, delay) => {
+      const failure = maybeFail();
+      if (failure) return failure;
+      (controls.prepDelays ??= []).push(delay);
+      return { ok: true, value: { delayed: Boolean(delay) } };
+    },
     setStoreStatus: async (_id, status) => {
       (controls.storeStatuses ??= []).push(status);
       return { ok: true, value: { status } };

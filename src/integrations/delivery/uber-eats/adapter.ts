@@ -12,6 +12,7 @@ import type {
   ProviderExecutionContext,
   ProviderOperationResult,
   ProviderWebhookRequest,
+  StorePrepDelay,
 } from "@/integrations/types";
 import type { IntegrationConnection, ProviderDefinition } from "@/platform/types";
 import { minorDigits } from "@/payments/money";
@@ -319,6 +320,22 @@ export function createUberEatsAdapter(
           "store-status",
           `/v1/delivery/store/${encodeURIComponent(externalStoreId)}/status`,
           accessToken,
+        ),
+      ),
+    // Uber's store guide: update-store-prep-time with `delay_config` keeps the store online and
+    // adds preparation time for a bounded window. The field names inside `delay_config` and their
+    // units come from that guide's wording only; Uber's reference page could not be read
+    // (KI-BUSY-MODE-BODY). A refusal shows Uber's own reason.
+    setStorePrepDelay: (externalStoreId, delay, context) =>
+      execute(context, (accessToken) =>
+        requestUber(
+          runtime,
+          context,
+          "update-store-prep-time",
+          `/v1/delivery/store/${encodeURIComponent(externalStoreId)}/update-store-prep-time`,
+          accessToken,
+          "POST",
+          uberPrepDelayBody(delay),
         ),
       ),
     setStoreStatus: (externalStoreId, status, context, options) =>
@@ -1159,6 +1176,15 @@ function uberRejectionReason(
       OTHER: { type: "OTHER", info: "Order rejected", client_error_code: "SERAMET_OTHER" },
     };
   return mapping[reason];
+}
+
+export function uberPrepDelayBody(delay: StorePrepDelay | null) {
+  return {
+    delay_config: {
+      delay_duration: (delay?.durationMinutes ?? 0) * 60,
+      additional_prep_time: (delay?.extraMinutes ?? 0) * 60,
+    },
+  };
 }
 
 function uberEventType(value: string) {
