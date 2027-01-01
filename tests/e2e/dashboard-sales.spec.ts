@@ -51,17 +51,15 @@ test("the dashboard counts an app order's delivery on its own, not in sales", as
   await page.setViewportSize({ width: 390, height: 844 });
   const figures = async () => {
     await page.goto("/");
-    await expect(page.locator("main [data-figure-loading]")).toHaveCount(0);
-    const read = async (label: string) =>
-      Number(
-        (
-          await page
-            .locator("main .seramet-metric")
-            .filter({ has: page.getByText(label, { exact: true }) })
-            .locator(".seramet-metric-value")
-            .innerText()
-        ).replace(/[^\d.]/g, ""),
-      );
+    const read = async (label: string) => {
+      const value = page
+        .locator("main .seramet-metric")
+        .filter({ has: page.getByText(label, { exact: true }) })
+        .locator(".seramet-metric-value");
+      // Until the records arrive it says Loading, which is not a figure.
+      await expect(value).toContainText(/\d/);
+      return Number((await value.innerText()).replace(/[^\d.]/g, ""));
+    };
     return { gross: await read("Gross Sales"), deliveries: await read("Deliveries") };
   };
   const before = await figures();
