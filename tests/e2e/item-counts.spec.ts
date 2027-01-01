@@ -118,7 +118,7 @@ test("portions are counted, sold down, warned about and stopped at zero", async 
   await page.getByRole("button", { name: /notification/i }).click();
   await page.getByRole("menuitem", { name: `${pot} is sold out` }).click();
   await expect(sheet.getByRole("region", { name: "Portions" })).toContainText(pot);
-  await expect(sheet.getByRole("link", { name: "Open Portions" })).toBeVisible();
+  await expect(sheet.getByRole("link", { name: "Open Portions" })).toBeInViewport();
   await shot("numbers-left");
   await page.keyboard.press("Escape");
 

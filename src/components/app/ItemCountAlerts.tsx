@@ -16,7 +16,8 @@ import { useAppContext } from "@/lib/app-context";
 import { canAccessPath } from "@/platform/module-access-registry";
 import { cn } from "@/lib/utils";
 
-const SHOWN_MS = 10_000;
+/** Longer than the till's own order message, which sits on top while it shows. */
+const SHOWN_MS = 15_000;
 
 /**
  * One small message in the top bar when items run low or sell out, once on each device. Taps go
