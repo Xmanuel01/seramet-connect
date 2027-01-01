@@ -76,6 +76,26 @@ describe("the menu sent to Uber", () => {
     ]);
   });
 
+  it("keeps a short stretch after midnight that runs into the next opening", async () => {
+    const menu = await build({
+      friday: open("10:00", "00:30"),
+      saturday: [{ opensAt: "00:15", closesAt: "22:00" }],
+    });
+    expect(serializeUberMenu(menu).menus[0]).toMatchObject({
+      service_availability: [
+        { day_of_week: "friday" },
+        { day_of_week: "saturday", time_periods: [{ start_time: "00:00", end_time: "22:00" }] },
+      ],
+    });
+  });
+
+  it("states no VAT for a business without a VAT rule", async () => {
+    const menu = await build({ monday: open("09:30", "22:00") }, [dish("pilau")], []);
+    expect(serializeUberMenu(menu).items[0]).toMatchObject({
+      tax_info: { vat_rate_percentage: 0 },
+    });
+  });
+
   it("states VAT as included or added, per dish, and lists option groups as Uber asks", async () => {
     const menu = await build(
       { monday: open("09:30", "22:00") },

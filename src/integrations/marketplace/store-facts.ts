@@ -18,6 +18,28 @@ const weekDays = [
 ] as const;
 const timeOfDay = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** One day as Setup saves it, as the guest profile does ([open, close]), or as a template does. */
+function dayPeriods(entry: unknown) {
+  const entries: unknown[] =
+    Array.isArray(entry) && typeof entry[0] === "string"
+      ? [{ open: entry[0], close: entry[1] }]
+      : Array.isArray(entry)
+        ? entry
+        : [entry];
+  return entries.flatMap((value) => {
+    const period = (value ?? {}) as Record<string, unknown>;
+    const open = period["open"] ?? period["opensAt"];
+    const close = period["close"] ?? period["closesAt"];
+    return period["closed"] !== true &&
+      typeof open === "string" &&
+      typeof close === "string" &&
+      timeOfDay.test(open) &&
+      timeOfDay.test(close)
+      ? [{ open, close }]
+      : [];
+  });
+}
+
 /**
  * A branch's saved opening hours as one day's periods each. Closing at or before the opening
  * time means trading past midnight, so the rest belongs to the next day.
@@ -26,23 +48,19 @@ export function storeHours(saved: unknown): StoreHours[] {
   const days = saved && typeof saved === "object" ? (saved as Record<string, unknown>) : {};
   const hours: StoreHours[] = [];
   weekDays.forEach((day, index) => {
-    const entry = days[day];
-    const { open, close, closed } = (
-      Array.isArray(entry) ? { open: entry[0], close: entry[1] } : (entry ?? {})
-    ) as { open?: unknown; close?: unknown; closed?: unknown };
-    if (closed === true || typeof open !== "string" || typeof close !== "string") return;
-    if (!timeOfDay.test(open) || !timeOfDay.test(close)) return;
-    if (close > open) {
-      hours.push({ dayOfWeek: day, startTime: open, endTime: close });
-      return;
+    for (const { open, close } of dayPeriods(days[day])) {
+      if (close > open) {
+        hours.push({ dayOfWeek: day, startTime: open, endTime: close });
+        continue;
+      }
+      hours.push({ dayOfWeek: day, startTime: open, endTime: "23:59" });
+      if (close > "00:00")
+        hours.push({
+          dayOfWeek: weekDays[(index + 1) % weekDays.length]!,
+          startTime: "00:00",
+          endTime: close,
+        });
     }
-    hours.push({ dayOfWeek: day, startTime: open, endTime: "23:59" });
-    if (close > "00:00")
-      hours.push({
-        dayOfWeek: weekDays[(index + 1) % weekDays.length]!,
-        startTime: "00:00",
-        endTime: close,
-      });
   });
   return hours;
 }

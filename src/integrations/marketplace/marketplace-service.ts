@@ -263,6 +263,7 @@ export function snapshot(item: MarketplaceMenuItem) {
     categoryIds: [...item.categoryIds].sort(),
     modifierGroupIds: [...item.modifierGroupIds].sort(),
     imageUrl: item.imageUrl ?? null,
+    vat: item.vat ?? null,
   };
 }
 
