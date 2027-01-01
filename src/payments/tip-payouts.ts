@@ -57,6 +57,12 @@ function tipsOf(state: TransactionState, scope: Scope) {
       .flatMap((row) => row.settlements)
       .filter((use) => use.type === "TIP" && use.status === "COMPLETED"),
     paid: (state.paymentOperations?.tipPayouts ?? []).filter(here),
+    /** Pay-outs taken back, by the day that happened. */
+    undone: (state.paymentOperations?.tipPayouts ?? [])
+      .filter(here)
+      .flatMap((row) =>
+        row.undone ? [{ amountMinor: row.amountMinor, businessDate: row.undone.businessDate }] : [],
+      ),
   };
 }
 
@@ -65,8 +71,8 @@ const total = (rows: readonly { amountMinor: number }[]) =>
 
 /** What a branch still owes its staff in tips. */
 export function tipsOwedMinor(state: TransactionState, scope: Scope) {
-  const { left, paid } = tipsOf(state, scope);
-  return total(left) - total(paid);
+  const { left, paid, undone } = tipsOf(state, scope);
+  return total(left) - total(paid) + total(undone);
 }
 
 /** Active staff of a branch, as set up in Employees. */
@@ -184,6 +190,7 @@ export function payOutTips(
     if (
       (next.paymentOperations!.tipPayouts ?? []).some(
         (row) =>
+          !row.undone &&
           row.paymentMethodId === method.id &&
           normalizedCode(row.reference) === code &&
           codeStillTaken(method, code, row.createdAt, stamp),
@@ -195,8 +202,123 @@ export function payOutTips(
     credit = collection(method);
   }
 
-  const operations = next.paymentOperations!;
-  (operations.tipPayouts ??= []).unshift(payout);
+  (next.paymentOperations!.tipPayouts ??= []).unshift(payout);
+  post(next, actor, payout, {
+    sourceType: "TIP_PAYOUT",
+    description: "Tips paid to staff",
+    action: "TIPS_PAID_OUT",
+    businessDate,
+    stamp,
+    debit: TIPS_LIABILITY,
+    credit,
+    detail: [
+      payout.reference ?? "",
+      ...lines.map((line) => `${line.employeeName} ${formatMinor(line.amountMinor, currency)}`),
+    ],
+  });
+  return next;
+}
+
+/**
+ * Takes back a pay-out recorded by mistake, whole: the tips are owed to staff again and the money
+ * is back where it came from. Cash goes into an open drawer today, as the day it left may be
+ * closed; the original entries stay as they were.
+ */
+export function undoTipPayout(
+  state: TransactionState,
+  actor: Actor,
+  input: Record<string, unknown>,
+): TransactionState {
+  if (!actor.permissions.includes(permissions.cashPayoutApprove))
+    throw new Error("Only someone who can approve till pay-outs can undo this");
+  let next = normalizeTransactionState(state);
+  const find = () =>
+    (next.paymentOperations!.tipPayouts ?? []).find(
+      (row) =>
+        row.id === input["tipPayoutId"] &&
+        row.tenantId === actor.tenantId &&
+        row.branchId === actor.branchId,
+    );
+  const payout = find();
+  if (!payout) throw new Error("Tip pay-out was not found in this branch");
+  if (payout.undone) throw new Error("This pay-out was already undone");
+  const reason = text(input["reason"], 300);
+  if (reason.length < 3) throw new Error("Say why this is undone");
+  const stamp = new Date().toISOString();
+  const businessDate = currentBusinessDate(actor.tenantId, actor.branchId, new Date(stamp));
+  const undone: NonNullable<TipPayout["undone"]> = {
+    businessDate,
+    at: stamp,
+    byId: actor.id,
+    by: actor.name,
+    reason,
+  };
+  let debit: string;
+  if (payout.type === "CASH") {
+    const original = next.paymentOperations!.drawerSessions.find(
+      (row) => row.id === payout.drawerSessionId && row.status === "OPEN",
+    );
+    const drawer = cashDrawer(
+      next,
+      actor,
+      payout.currency,
+      0,
+      input["drawerSessionId"] ?? original?.id,
+    );
+    next = paymentOrchestrator.addCashMovement(next, {
+      tenantId: actor.tenantId,
+      branchId: actor.branchId,
+      drawerSessionId: drawer.id,
+      tipPayoutId: payout.id,
+      type: "PAID_IN",
+      amountMinor: payout.amountMinor,
+      currency: payout.currency,
+      reason: `Tip pay-out undone: ${reason}`,
+      actor: actor.name,
+    });
+    undone.drawerSessionId = drawer.id;
+    undone.cashMovementId = next.paymentOperations!.cashMovements[0]!.id;
+    debit = cashAccount(actor.tenantId);
+  } else {
+    const method = getConfigurationRepository()
+      .listPaymentMethods(actor.tenantId, false)
+      .find((row) => row.id === payout.paymentMethodId);
+    if (!method) throw new Error("The payment method is no longer set up");
+    debit = collection(method);
+  }
+  const row = find()!;
+  row.undone = undone;
+  post(next, actor, row, {
+    sourceType: "TIP_PAYOUT_UNDONE",
+    description: "Tip pay-out undone",
+    action: "TIP_PAYOUT_UNDONE",
+    businessDate,
+    stamp,
+    debit,
+    credit: TIPS_LIABILITY,
+    detail: [payout.reference ?? "", reason],
+  });
+  return next;
+}
+
+/** The ledger entry and audit record of a pay-out, or of undoing it. */
+function post(
+  state: TransactionState,
+  actor: Actor,
+  payout: TipPayout,
+  input: {
+    sourceType: "TIP_PAYOUT" | "TIP_PAYOUT_UNDONE";
+    description: string;
+    action: string;
+    businessDate: string;
+    stamp: string;
+    debit: string;
+    credit: string;
+    detail: string[];
+  },
+) {
+  const { amountMinor, currency } = payout;
+  const operations = state.paymentOperations!;
   const entry = (accountId: string, debitMinor: number, creditMinor: number): JournalLine =>
     Object.freeze({
       accountId,
@@ -210,12 +332,12 @@ export function payOutTips(
       id: nextOperationId("JRN4", operations.journals),
       tenantId: actor.tenantId,
       branchId: actor.branchId,
-      sourceType: "TIP_PAYOUT",
+      sourceType: input.sourceType,
       sourceId: payout.id,
-      businessDate,
-      description: "Tips paid to staff",
+      businessDate: input.businessDate,
+      description: input.description,
       postedBy: actor.name,
-      lines: [entry(TIPS_LIABILITY, amountMinor, 0), entry(credit, 0, amountMinor)],
+      lines: [entry(input.debit, amountMinor, 0), entry(input.credit, 0, amountMinor)],
     }),
   );
   operations.auditEvents.unshift(
@@ -224,20 +346,13 @@ export function payOutTips(
       tenantId: actor.tenantId,
       branchId: actor.branchId,
       actor: actor.name,
-      action: "TIPS_PAID_OUT",
+      action: input.action,
       recordType: "TipPayout",
       recordId: payout.id,
-      detail: [
-        formatMinor(amountMinor, currency),
-        payout.reference ?? "",
-        ...lines.map((line) => `${line.employeeName} ${formatMinor(line.amountMinor, currency)}`),
-      ]
-        .filter(Boolean)
-        .join("; "),
-      createdAt: stamp,
+      detail: [formatMinor(amountMinor, currency), ...input.detail].filter(Boolean).join("; "),
+      createdAt: input.stamp,
     }),
   );
-  return next;
 }
 
 export type TipDaySummary = {
@@ -245,29 +360,33 @@ export type TipDaySummary = {
   openingMinor: number;
   leftMinor: number;
   paidMinor: number;
+  /** Pay-outs taken back that day. Absent on days closed before this existed. */
+  undoneMinor?: number;
   closingMinor: number;
 };
 
-/** The day's movement of tips; opening + left - paid = closing. Absent when there is none. */
+/** The day's movement of tips; opening + left - paid + undone = closing. Absent when there is none. */
 export function tipDaySummary(
   state: TransactionState,
   scope: Scope & { businessDate: string },
 ): TipDaySummary | undefined {
-  const { left, paid } = tipsOf(state, scope);
+  const { left, paid, undone } = tipsOf(state, scope);
   const before = <T extends { businessDate?: string }>(rows: T[]) =>
     rows.filter((row) => row.businessDate! < scope.businessDate);
   const today = <T extends { businessDate?: string }>(rows: T[]) =>
     rows.filter((row) => row.businessDate === scope.businessDate);
-  const openingMinor = total(before(left)) - total(before(paid));
+  const openingMinor = total(before(left)) - total(before(paid)) + total(before(undone));
   const leftMinor = total(today(left));
   const paidMinor = total(today(paid));
-  if (!openingMinor && !leftMinor && !paidMinor) return undefined;
+  const undoneMinor = total(today(undone));
+  if (!openingMinor && !leftMinor && !paidMinor && !undoneMinor) return undefined;
   return {
     currency: scope.currency,
     openingMinor,
     leftMinor,
     paidMinor,
-    closingMinor: openingMinor + leftMinor - paidMinor,
+    ...(undoneMinor ? { undoneMinor } : {}),
+    closingMinor: openingMinor + leftMinor - paidMinor + undoneMinor,
   };
 }
 
@@ -278,6 +397,7 @@ export function tipRows(day: TipDaySummary): Array<[string, string]> {
     ["Owed at the start of the day", money(day.openingMinor)],
     ["Left by customers", money(day.leftMinor)],
     ["Paid to staff", day.paidMinor ? `-${money(day.paidMinor)}` : money(0)],
+    ...(day.undoneMinor ? [["Pay-outs undone", money(day.undoneMinor)] as [string, string]] : []),
     ["Still owed to staff", money(day.closingMinor)],
   ];
 }

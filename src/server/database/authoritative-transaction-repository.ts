@@ -5476,6 +5476,7 @@ const financiallyLockedActions = new Set([
   "finishOverpaymentRefund",
   "holdOverpayment",
   "payOutTips",
+  "undoTipPayout",
   "collectCashPayment",
   "holdOrder",
   "createOrder",

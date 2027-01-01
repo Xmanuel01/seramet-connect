@@ -27,6 +27,7 @@ import { AuthorityError, type AuthorityService } from "@/local-runtime/authority
 import type { RuntimeConfig } from "@/local-runtime/config";
 import { freeDiskBytes, type LocalSqliteDatabase } from "@/local-runtime/database";
 import {
+  hubChangedEntities,
   localCommandPolicies,
   referencedRecords,
   sensitiveAuthorisationHours,
@@ -102,10 +103,19 @@ export type CommandDelegator = (command: {
   fencingToken: string;
 }) => Promise<{ revision: number; duplicate: boolean; orderId?: string }>;
 
+const overpaymentIn = (payload: unknown, state: TransactionState) => {
+  const id = (payload as { overpaymentId?: unknown } | null | undefined)?.overpaymentId;
+  return typeof id === "string"
+    ? state.paymentOperations?.overpayments?.find((row) => row.id === id)
+    : undefined;
+};
+
 export class LocalTransactionService {
   readonly repository: D1AuthoritativeTransactionRepository;
   /** Set by the runtime when the till can reach the cloud (Phase 4 delegation). */
   delegator: CommandDelegator | undefined;
+  /** Extra money changed in the cloud whose change has not come back: its last known version. */
+  private readonly delegatedOverpayments = new Map<string, string>();
 
   constructor(
     private readonly database: LocalSqliteDatabase,
@@ -243,6 +253,7 @@ export class LocalTransactionService {
       } catch (error) {
         throw this.translate(error);
       }
+      this.assertOverpaymentCurrent(input.payload, current, Boolean(cloudOwned));
       if (cloudOwned) {
         let delegated: { revision: number; duplicate: boolean; orderId?: string };
         try {
@@ -266,6 +277,7 @@ export class LocalTransactionService {
             cloudOwned.details,
           );
         }
+        if (!delegated.duplicate) this.rememberDelegatedOverpayment(input.payload, current);
         this.logger.info("command.delegated", {
           action: input.action,
           revision: delegated.revision,
@@ -569,6 +581,7 @@ export class LocalTransactionService {
   private assertOwnership(payload: unknown, current: TransactionState) {
     const existing = collections(current);
     for (const ref of referencedRecords(payload)) {
+      if (hubChangedEntities.has(ref.entityType)) continue;
       if (!existing.get(ref.entityType)?.has(ref.entityId)) continue;
       const owned = this.database.get<{ n: number }>(
         "SELECT 1 AS n FROM local_owned_records WHERE entity_type=? AND entity_id=?",
@@ -583,6 +596,38 @@ export class LocalTransactionService {
           { entityType: ref.entityType, entityId: ref.entityId },
         );
     }
+  }
+
+  /**
+   * The same extra money must not be used here and online at once. Paying a bill the cloud owns
+   * with it is done in the cloud, so that waits until this till's own work has reached the cloud,
+   * and the next use waits until the cloud's has come back. Both take seconds while connected.
+   */
+  private assertOverpaymentCurrent(
+    payload: unknown,
+    current: TransactionState,
+    delegating: boolean,
+  ) {
+    const row = overpaymentIn(payload, current);
+    if (!row) return;
+    const stillHere = this.delegatedOverpayments.get(row.id) === row.updatedAt;
+    if (!stillHere) this.delegatedOverpayments.delete(row.id);
+    const unsent =
+      delegating &&
+      this.database.get<{ n: number }>(
+        "SELECT 1 AS n FROM local_outbound_commands WHERE upload_status='HELD' LIMIT 1",
+      );
+    if (unsent || (stillHere && !delegating))
+      throw new LocalCommandError(
+        409,
+        "OVERPAYMENT_STILL_SYNCING",
+        "The last change is still being sent online. Wait a few seconds and try again",
+      );
+  }
+
+  private rememberDelegatedOverpayment(payload: unknown, current: TransactionState) {
+    const row = overpaymentIn(payload, current);
+    if (row) this.delegatedOverpayments.set(row.id, row.updatedAt);
   }
 
   private async commitStatements(

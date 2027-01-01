@@ -1,3 +1,4 @@
+import type { TipPayout } from "@/payments/types";
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
 import type { OrderChannelDefinition, PaymentMethodDefinition } from "@/platform/types";
@@ -256,12 +257,14 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
 
   // Tips handed to staff leave the business too. They were never sales, and are no expense.
   for (const row of ops?.tipPayouts ?? []) {
-    if (!scoped(row) || row.currency !== currency || !within(row.createdAt, row.businessDate))
-      continue;
+    if (!scoped(row) || row.currency !== currency) continue;
+    const { paid, undone } = tipPayoutIn(row, within);
+    if (!paid && !undone) continue;
     const method = row.paymentMethodId
       ? methodKey(row.paymentMethodId)
       : ([...methods.values()].find((item) => item.category === "CASH")?.id ?? "Cash");
-    flow(row.createdAt, row.id, method, row.amountMinor, "Paid out");
+    if (paid) flow(row.createdAt, row.id, method, row.amountMinor, "Paid out");
+    else flow(row.undone!.at, row.id, method, row.amountMinor, "Received");
   }
 
   const bills = state.bills.filter(scoped);
@@ -660,7 +663,17 @@ function extraMoneyTable(
   ];
 }
 
-/** Tips handed to each member of staff in these hours. */
+/** What a pay-out did in these hours. Paid and undone within them, it was nothing. */
+function tipPayoutIn(
+  row: TipPayout,
+  within: (timestamp: string, businessDate?: string) => boolean,
+) {
+  const paid = within(row.createdAt, row.businessDate);
+  const undone = Boolean(row.undone && within(row.undone.at, row.undone.businessDate));
+  return { paid: paid && !undone, undone: undone && !paid };
+}
+
+/** Tips handed to each member of staff in these hours, less pay-outs undone in them. */
 function tipsPaidTable(
   state: TransactionState,
   scope: {
@@ -670,13 +683,12 @@ function tipsPaidTable(
   },
 ) {
   const lines = (state.paymentOperations?.tipPayouts ?? [])
-    .filter(
-      (row) =>
-        scope.scoped(row) &&
-        row.currency === scope.currency &&
-        scope.within(row.createdAt, row.businessDate),
-    )
-    .flatMap((row) => row.lines);
+    .filter((row) => scope.scoped(row) && row.currency === scope.currency)
+    .flatMap((row) => {
+      const { paid, undone } = tipPayoutIn(row, scope.within);
+      if (paid) return row.lines;
+      return undone ? row.lines.map((line) => ({ ...line, amountMinor: -line.amountMinor })) : [];
+    });
   if (!lines.length) return [];
   const people = new Map<string, { name: string; count: number; minor: number }>();
   for (const line of lines) {

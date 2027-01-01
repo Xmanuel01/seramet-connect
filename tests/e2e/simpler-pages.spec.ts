@@ -955,6 +955,7 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
   const held = await heldNow();
   await payButton.click();
   await expect(tips).toBeHidden();
+  await expect(page.getByText("KES 300.00 paid.", { exact: true })).toBeVisible();
   expect(await heldNow()).toBe(held - 30_000);
   const payout = (await read()).paymentOperations!.tipPayouts![0]!;
   expect(payout).toMatchObject({ amountMinor: 30_000, type: "CASH" });
@@ -966,6 +967,19 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
     page.getByRole("dialog", { name: /in tips/ }).getByRole("list", { name: "Who got it" }),
   ).toBeVisible();
   await shot("tips-detail");
+  // Recorded by mistake: undone with a reason, the cash is back and the tips are owed again.
+  const beforeUndo = await heldNow();
+  const paidSheet = page.getByRole("dialog", { name: /in tips/ });
+  await paidSheet.getByRole("button", { name: "Undo this pay-out", exact: true }).click();
+  const undo = paidSheet.getByRole("button", { name: /^Undo .*300/ });
+  await expect(undo).toBeDisabled();
+  await paidSheet.getByLabel("Reason", { exact: true }).fill("Paid the wrong people");
+  await shot("tips-undo");
+  await undo.click();
+  await expect(page.getByText(/300.* is owed to staff again/).first()).toBeVisible();
+  expect(await heldNow()).toBe(beforeUndo + 30_000);
+  await shot("tips-undone");
+  await expect(page.getByRole("button", { name: "Pay tips to staff", exact: true })).toBeVisible();
   await page.setViewportSize(computer);
   await page.keyboard.press("Escape");
   await shot("tips-computer");

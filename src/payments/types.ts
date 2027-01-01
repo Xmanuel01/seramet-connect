@@ -554,7 +554,8 @@ export type FinancialJournal = {
     | "PROVIDER_DISBURSEMENT"
     | "OVERPAYMENT_HELD"
     | "OVERPAYMENT_SETTLEMENT"
-    | "TIP_PAYOUT";
+    | "TIP_PAYOUT"
+    | "TIP_PAYOUT_UNDONE";
   sourceId: string;
   businessDate: string;
   description: string;
@@ -710,7 +711,7 @@ export type OverpaymentSettlement = {
   failureReason?: string;
 };
 
-/** Tips handed over to staff (see `payments/tip-payouts.ts`). Written once, never changed. */
+/** Tips handed over to staff (see `payments/tip-payouts.ts`). Changed only to undo a mistake. */
 export type TipPayout = {
   id: string;
   tenantId: string;
@@ -729,6 +730,17 @@ export type TipPayout = {
   paidById: string;
   paidBy: string;
   createdAt: string;
+  /** Recorded by mistake: the whole pay-out was taken back, on its own business day. */
+  undone?: {
+    businessDate: string;
+    at: string;
+    byId: string;
+    by: string;
+    reason: string;
+    /** Cash: the drawer it went back into. */
+    drawerSessionId?: string;
+    cashMovementId?: string;
+  };
 };
 
 export type Overpayment = {
