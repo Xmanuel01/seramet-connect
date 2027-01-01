@@ -4180,18 +4180,23 @@ export class IntegrationRuntime {
    */
   private async notePreparationNotice(tenantId: string, connectionId: string, orderId: string) {
     const state = await this.dependencies.transactions.loadState(tenantId);
-    const order = state.orders.find((row) => row.id === orderId);
-    const source = order?.externalSource;
-    if (!order?.branchId || !source || order.status === "CANCELLED") return;
-    if (!source.metadata["preparationNoticeAt"]) {
-      source.metadata["preparationNoticeAt"] = new Date().toISOString();
-      await this.dependencies.transactions.saveState(
-        state,
-        systemActor(tenantId, order.branchId, order.branch),
-        "The app sent a scheduled order for cooking",
-      );
-    }
-    if (source.metadata["acceptanceConfirmedAt"])
+    const found = state.orders.find((row) => row.id === orderId);
+    if (!found?.branchId || !found.externalSource || found.status === "CANCELLED") return;
+    const order = await commitOnLatest(
+      this.dependencies.transactions,
+      tenantId,
+      (latest) => {
+        const current = latest.orders.find((row) => row.id === orderId);
+        const source = current?.externalSource;
+        if (!current || !source || current.status === "CANCELLED") return { value: undefined };
+        if (source.metadata["preparationNoticeAt"]) return { value: current };
+        source.metadata["preparationNoticeAt"] = new Date().toISOString();
+        return { state: latest, value: current };
+      },
+      systemActor(tenantId, found.branchId, found.branch),
+      "The app sent a scheduled order for cooking",
+    );
+    if (order?.externalSource?.metadata["acceptanceConfirmedAt"])
       await this.queuePreparationAcceptance(tenantId, connectionId, order);
   }
 
@@ -5284,14 +5289,19 @@ export class IntegrationRuntime {
       const payload = record.payload as Record<string, unknown>;
       if (record.eventType === "ORDER_ACCEPTED" && payload["repeatAcceptance"] === true) {
         // The second acceptance of a scheduled order: the order itself was settled by the first.
-        if (!order.externalSource.metadata["preparationAcceptanceConfirmedAt"]) {
-          order.externalSource.metadata["preparationAcceptanceConfirmedAt"] = stamp;
-          await this.dependencies.transactions.saveState(
-            state,
-            systemActor(record.tenantId, order.branchId!, order.branch),
-            "Confirmed the app's second acceptance of a scheduled order",
-          );
-        }
+        await commitOnLatest(
+          this.dependencies.transactions,
+          record.tenantId,
+          (latest) => {
+            const source = latest.orders.find((row) => row.id === order.id)?.externalSource;
+            if (!source || source.metadata["preparationAcceptanceConfirmedAt"])
+              return { value: undefined };
+            source.metadata["preparationAcceptanceConfirmedAt"] = stamp;
+            return { state: latest, value: undefined };
+          },
+          systemActor(record.tenantId, order.branchId!, order.branch),
+          "Confirmed the app's second acceptance of a scheduled order",
+        );
         return;
       }
       const dueNoticeWaiting =
