@@ -2897,8 +2897,7 @@ export class IntegrationRuntime {
       ) ?? mapping;
     const checkedAt = at.toISOString();
     const previous = current.metadata["providerStoreStatus"] as
-      | (ProviderStoreAvailability & { since?: string; checkedAt?: string })
-      | undefined;
+      (ProviderStoreAvailability & { since?: string; checkedAt?: string }) | undefined;
     const providerStoreStatus = read.ok
       ? {
           ...read.value,

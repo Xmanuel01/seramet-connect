@@ -2346,7 +2346,11 @@ describe("Pass 3 marketplace acceptance", () => {
 
     it("keeps the app's own store status, and when it changed", async () => {
       const controls: TestDeliveryControls = {
-        storeAvailability: { online: false, reasonCode: "PAUSED_BY_UBER", reason: "Paused by Uber" },
+        storeAvailability: {
+          online: false,
+          reasonCode: "PAUSED_BY_UBER",
+          reason: "Paused by Uber",
+        },
       };
       const f = fixture(controls);
       await f.ready;
@@ -2366,9 +2370,7 @@ describe("Pass 3 marketplace acceptance", () => {
       const controls: TestDeliveryControls = { storeAvailability: { online: true } };
       const f = fixture(controls);
       await f.ready;
-      await f.runtime.handleWebhook(
-        webhook(order(), "store-status-event", "STORE_STATUS_CHANGED"),
-      );
+      await f.runtime.handleWebhook(webhook(order(), "store-status-event", "STORE_STATUS_CHANGED"));
       expect((await storeMapping(f)).metadata["providerStoreStatus"]).toMatchObject({
         online: true,
       });
