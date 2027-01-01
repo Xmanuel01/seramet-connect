@@ -41,15 +41,12 @@ test("a table QR order waits for the cashier, preserves the current sale, and se
   await add.getByRole("button", { name: "Create table", exact: true }).click();
   await expect(add).toBeHidden();
   await page.goto("/qr-management");
-  const tables = page.getByRole("combobox", { name: "Table", exact: true });
-  const option = tables.locator("option").filter({ hasText: "QR-REVIEW" });
-  await expect(option).toHaveCount(1);
-  await tables.selectOption((await option.getAttribute("value"))!);
+  await page.getByRole("button", { name: "QR-REVIEW", exact: true }).click();
   const issued = page.waitForResponse(
     (response) =>
       response.url().endsWith("/guest-admin/qr/rotate") && response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Generate or rotate" }).click();
+  await page.getByRole("button", { name: "Make code" }).click();
   const { qr } = await (await issued).json();
   await page.goto("/pos");
   await expect(page.getByLabel("Connection: Online")).toBeVisible();

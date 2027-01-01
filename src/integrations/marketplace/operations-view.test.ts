@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   restorationTime,
-  availabilityLabel,
+  dishUpdate,
   prepCountdown,
+  storeState,
   orderStage,
   matchesMarketplaceReceiptDate,
   marketplacePreparationLabel,
@@ -36,13 +37,11 @@ describe("marketplace staff controls", () => {
     } as unknown as TransactionState["orders"][number];
     const now = new Date("2026-12-15T12:00:00Z");
     expect(marketplacePreparationLabel(order, now, "Africa/Nairobi", false)).toBe(
-      "Unresolved from earlier day",
+      "From an earlier day",
     );
     expect(marketplacePreparationLabel(order, now, "Africa/Nairobi", true)).toBe("Closed");
     order.externalSource!.scheduledFor = "2026-12-15T12:30:00Z";
-    expect(marketplacePreparationLabel(order, now, "Africa/Nairobi", false)).toBe(
-      "30 min remaining",
-    );
+    expect(marketplacePreparationLabel(order, now, "Africa/Nairobi", false)).toBe("30 min left");
   });
 
   it("restores at branch midnight rather than the browser's midnight", () => {
@@ -57,21 +56,38 @@ describe("marketplace staff controls", () => {
     );
     expect(restorationTime("MANUAL", new Date(), "Africa/Nairobi")).toBeUndefined();
   });
-  it("does not confuse a requested availability change with provider confirmation", () => {
-    const mapping = {
-      syncStatus: "PENDING",
-      metadata: {
-        availabilityOverride: { available: false },
-        lastIncrementalSync: { available: true },
-      },
-    } as unknown as ExternalResourceMapping;
-    expect(availabilityLabel(mapping)).toBe("Updating");
-    mapping.syncStatus = "SYNCED";
-    expect(availabilityLabel(mapping)).toBe("Not verified");
-    mapping.metadata["lastIncrementalSync"] = { available: false };
-    expect(availabilityLabel(mapping)).toBe("Confirmed unavailable");
-    mapping.syncStatus = "FAILED";
-    expect(availabilityLabel(mapping)).toBe("Update failed");
+  it("says a dish change is on its way or failed until the app confirms it", () => {
+    const mapping = (syncStatus?: string) => ({ syncStatus }) as unknown as ExternalResourceMapping;
+    expect(dishUpdate(mapping("PENDING"))).toBe("SENDING");
+    expect(dishUpdate(mapping("SYNCING"))).toBe("SENDING");
+    expect(dishUpdate(mapping("FAILED"))).toBe("FAILED");
+    expect(dishUpdate(mapping("SYNCED"))).toBe("DONE");
+    expect(dishUpdate()).toBe("DONE");
+  });
+  it("calls a store open or paused only once the app confirmed it", () => {
+    const now = new Date("2026-11-14T18:00:00Z");
+    const store = (syncStatus: string, metadata: Record<string, unknown>) =>
+      storeState({ syncStatus, metadata } as unknown as ExternalResourceMapping, now);
+    expect(storeState(undefined, now)).toEqual({ label: "Not checked" });
+    expect(store("SYNCED", { confirmedStoreStatus: "OPEN" })).toEqual({ label: "Open" });
+    const pause = { status: "PAUSED", resumeAt: "2026-11-14T18:30:00Z" };
+    expect(store("PENDING", { confirmedStoreStatus: "OPEN", storeOverride: pause }).label).toBe(
+      "Updating",
+    );
+    expect(store("SYNCED", { confirmedStoreStatus: "PAUSED", storeOverride: pause })).toEqual({
+      label: "Paused",
+      note: { text: "Opens again", at: pause.resumeAt },
+    });
+    expect(store("FAILED", { confirmedStoreStatus: "OPEN", storeOverride: pause }).label).toBe(
+      "Not updated",
+    );
+    // A pause that starts later leaves the store open until then.
+    expect(
+      store("PENDING", {
+        confirmedStoreStatus: "OPEN",
+        storeOverride: { ...pause, startsAt: "2026-11-14T18:10:00Z" },
+      }),
+    ).toEqual({ label: "Open", note: { text: "Pauses", at: "2026-11-14T18:10:00Z" } });
   });
   it("keeps payment independent from collection and shows the confirmed preparation deadline", () => {
     const order = {
@@ -82,8 +98,8 @@ describe("marketplace staff controls", () => {
       },
     } as unknown as TransactionState["orders"][number];
     expect(orderStage(order, [])).toBe("Preparing");
-    expect(prepCountdown(order, new Date("2026-11-14T18:20:00Z"))).toBe("5 min remaining");
-    expect(prepCountdown(order, new Date("2026-11-14T18:30:00Z"))).toBe("5 min overdue");
+    expect(prepCountdown(order, new Date("2026-11-14T18:20:00Z"))).toBe("5 min left");
+    expect(prepCountdown(order, new Date("2026-11-14T18:30:00Z"))).toBe("5 min late");
     order.externalSource!.pickedUpAt = "2026-11-14T18:26:00Z";
     expect(orderStage(order, [])).toBe("Collected");
   });

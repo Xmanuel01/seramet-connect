@@ -66,6 +66,7 @@ import {
   itemSyncHash,
   previewMarketplaceMenuSync,
   snapshot as marketplaceItemSnapshot,
+  storeMenuChanges,
   unconfirmedDishes,
 } from "@/integrations/marketplace/marketplace-service";
 import {
@@ -1752,9 +1753,17 @@ export class IntegrationRuntime {
     const problem = adapter.menuProblem?.(menu);
     if (problem) throw new IntegrationValidationError(problem);
     const preview = await previewMarketplaceMenuSync(connection, menu, context.mappings);
+    const [sent] = (await this.dependencies.repository.listOutbox(tenantId, connectionId))
+      .filter((record) => record.eventType === "MENU_SYNC" && record.status !== "DEAD_LETTER")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return {
       menu,
       preview,
+      changes: storeMenuChanges(
+        menu,
+        context.mappings,
+        (sent?.payload as { menu?: typeof menu } | undefined)?.menu,
+      ),
       unconfirmedPrices: unconfirmedDishes(menu, context.mappings).price.map(
         ({ item }) => item.internalId,
       ),
@@ -3667,7 +3676,7 @@ export class IntegrationRuntime {
         mapping.branchId === connection.branchId &&
         mapping.status === "MAPPED",
     );
-    if (!store) throw new MappingError("Connection has no mapped external store");
+    if (!store) throw new MappingError("Link this store to the delivery app in Settings first");
     return {
       tenant: this.dependencies.configuration.getTenant(tenantId),
       branch: this.dependencies.configuration.getBranch(tenantId, connection.branchId),

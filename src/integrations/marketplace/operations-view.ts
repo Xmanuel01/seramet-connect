@@ -53,7 +53,7 @@ export function marketplacePreparationLabel(
     scheduled &&
     Number.isFinite(Date.parse(scheduled)) &&
     businessDateForTimestamp(scheduled, timeZone) >= businessDateForTimestamp(now, timeZone);
-  if (fromPriorDay && !scheduledForTodayOrLater) return "Unresolved from earlier day";
+  if (fromPriorDay && !scheduledForTodayOrLater) return "From an earlier day";
   return prepCountdown(order, now);
 }
 
@@ -88,7 +88,7 @@ export function prepCountdown(order: TransactionState["orders"][number], now: Da
   const target = order.externalSource.scheduledFor ?? order.externalSource.estimatedReadyAt;
   if (!target || !Number.isFinite(Date.parse(target))) return "Ready time not set";
   const minutes = Math.ceil((Date.parse(target) - now.getTime()) / 60_000);
-  return minutes >= 0 ? `${minutes} min remaining` : `${Math.abs(minutes)} min overdue`;
+  return minutes >= 0 ? `${minutes} min left` : `${Math.abs(minutes)} min late`;
 }
 
 export function restorationTime(
@@ -113,20 +113,38 @@ export function restorationTime(
   return new Date(high * 1000).toISOString();
 }
 
-export function availabilityLabel(mapping?: ExternalResourceMapping) {
-  if (!mapping) return "Not linked";
-  if (mapping.syncStatus === "FAILED") return "Update failed";
-  if (["PENDING", "SYNCING"].includes(mapping.syncStatus ?? "")) return "Updating";
-  const desired = mapping.metadata["availabilityOverride"] as { available?: boolean } | undefined;
-  if (mapping.syncStatus !== "SYNCED") return "Not verified";
-  const actual = (mapping.metadata["lastAvailabilitySync"] ??
-    mapping.metadata["lastIncrementalSync"]) as { available?: boolean } | undefined;
-  const snapshot = mapping.metadata["lastSyncedSnapshot"] as { available?: boolean } | undefined;
-  const available = actual?.available ?? snapshot?.available;
-  if (desired && available !== desired.available) return "Not verified";
-  return available === true
-    ? "Confirmed available"
-    : available === false
-      ? "Confirmed unavailable"
-      : "Menu published";
+export type StoreState = { label: string; note?: { text: string; at: string }; error?: string };
+
+/** One word for a store on the app, from what the app last confirmed. */
+export function storeState(mapping: ExternalResourceMapping | undefined, now: Date): StoreState {
+  const wanted = mapping?.metadata["storeOverride"] as
+    { status?: string; startsAt?: string; resumeAt?: string } | undefined;
+  const later = (at?: string) => at !== undefined && Date.parse(at) > now.getTime();
+  const note = later(wanted?.startsAt)
+    ? { text: "Pauses", at: wanted!.startsAt! }
+    : wanted?.status !== "OPEN" && later(wanted?.resumeAt)
+      ? { text: "Opens again", at: wanted!.resumeAt! }
+      : undefined;
+  const confirmed = {
+    OPEN: "Open",
+    PAUSED: "Paused",
+    CLOSED_TEMPORARILY: "Closed",
+  }[String(mapping?.metadata["confirmedStoreStatus"])];
+  const label =
+    mapping?.syncStatus === "FAILED"
+      ? "Not updated"
+      : mapping?.syncStatus === "PENDING" && !later(wanted?.startsAt)
+        ? "Updating"
+        : (confirmed ?? "Not checked");
+  return {
+    label,
+    ...(note ? { note } : {}),
+    ...(mapping?.lastError ? { error: mapping.lastError } : {}),
+  };
+}
+
+/** Whether the app has confirmed the last change to a dish. */
+export function dishUpdate(mapping?: ExternalResourceMapping) {
+  if (mapping?.syncStatus === "FAILED") return "FAILED";
+  return ["PENDING", "SYNCING"].includes(mapping?.syncStatus ?? "") ? "SENDING" : "DONE";
 }

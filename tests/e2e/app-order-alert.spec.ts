@@ -293,7 +293,7 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
 
     // The order shows the delivery, and its receipt prints again when asked.
     await page.goto("/marketplace");
-    await page.getByRole("button", { name: "View" }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "7731", exact: true }).click();
     await expect(page.getByText("Deliver to door · Call at the gate")).toBeVisible();
     await expect(page.getByText("Amount paid")).toBeVisible();
     await shot("order-details");
