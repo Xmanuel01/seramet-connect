@@ -973,4 +973,89 @@ test("extra M-Pesa money is kept, given back and shown in Overpayments", async (
   await page.goto("/period-close?tab=daily");
   await expect(page.getByText("Tips for staff", { exact: true })).toBeVisible();
   await shot("tips-closing");
+
+  // A delivery app asks 1,120 for food of 1,000; the customer sends 1,200. Any app, by its name.
+  const appCode = `APP_${randomUUID().slice(0, 6).toUpperCase()}`;
+  await api("configuration/order-channels", {
+    code: appCode,
+    displayName: "Test Eats",
+    channelType: "MARKETPLACE",
+    useOnlinePrice: false,
+    reason: "Browser test channel",
+  });
+  const appCustomer = `Achieng ${randomUUID().slice(0, 6)}`;
+  const appNumber = randomUUID().slice(0, 5).toUpperCase();
+  await mutate("upsertAndSendKitchen", {
+    draft: {
+      tenantId: fixture.tenantId,
+      branchId: fixture.firstBranchId,
+      branch: fixture.firstBranchId,
+      customer: appCustomer,
+      channel: appCode,
+      cashier: fixture.userId,
+      lines: [
+        {
+          id: `line-${appNumber}`,
+          productId: fixture.menuItemId,
+          name: "Pilot meal",
+          category: "MAIN MEALS",
+          quantity: 1,
+          unitPrice: 1000,
+          productionStation: "MAIN",
+        },
+      ],
+    },
+    appOrder: { externalOrderId: appNumber, dueOnDeliveryMinor: 112_000 },
+  });
+  await page.goto("/invoices");
+  const stillToCollect = async () =>
+    Number(
+      (
+        await page
+          .locator("dl > div")
+          .filter({ has: page.getByText("Still to collect", { exact: true }) })
+          .innerText()
+      ).replace(/\D/g, ""),
+    );
+  await page.getByRole("button", { name: new RegExp(appCustomer) }).waitFor();
+  await expect.poll(stillToCollect).toBeGreaterThanOrEqual(1120);
+  const toCollectBefore = await stillToCollect();
+  await page.getByRole("button", { name: new RegExp(appCustomer) }).click();
+  await page
+    .getByRole("dialog", { name: appCustomer })
+    .getByRole("button", { name: "Collect", exact: true })
+    .click();
+  const collect = page.getByRole("dialog", { name: "Collect payment", exact: true });
+  // A slip of the finger is refused in words, not a broken page.
+  await collect.getByRole("button", { name: "M-Pesa", exact: true }).click();
+  await collect.getByLabel("Amount received", { exact: true }).fill("1200.001");
+  await collect.getByRole("button", { name: "Record payment", exact: true }).click();
+  await expect(collect.getByRole("alert")).toContainText("Enter the amount received");
+  await collect.getByLabel("Amount received", { exact: true }).fill("1200");
+  await collect.getByRole("button", { name: "Cash", exact: true }).click();
+  await collect.getByRole("button", { name: "Record payment", exact: true }).click();
+  await expect(collect.getByRole("alert")).toContainText(/Give .*80.* change/);
+  await collect.getByRole("button", { name: "M-Pesa", exact: true }).click();
+  await expect(collect.getByRole("alert")).toBeHidden();
+  await expect(collect.getByRole("status")).toContainText(/80.* more than Test Eats asked for/);
+  await collect.getByLabel("Transaction reference", { exact: true }).fill("QX7");
+  await shot("app-collect");
+  await collect.getByRole("button", { name: "Record payment", exact: true }).click();
+  await expect(collect).toBeHidden();
+  await expect(
+    page
+      .getByText(new RegExp(`80.* is credit for ${appCustomer} .Test Eats ${appNumber}.`))
+      .first(),
+  ).toBeVisible();
+  await expect.poll(stillToCollect).toBe(toCollectBefore - 1120);
+  await shot("app-done");
+  await page.goto("/payment-control?tab=overpayments");
+  await page.getByRole("button", { name: "Customer credit", exact: true }).click();
+  const appCredit = page.getByRole("button", { name: new RegExp(appCustomer) });
+  await expect(appCredit).toContainText(`Test Eats ${appNumber}`);
+  await appCredit.click();
+  await expect(page.getByRole("dialog", { name: /still owed/ })).toContainText(
+    `Test Eats ${appNumber}`,
+  );
+  await shot("app-credit");
 });

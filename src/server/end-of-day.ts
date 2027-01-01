@@ -331,7 +331,8 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     if (provider)
       for (const id of collectedHere(b)) {
         const tx = transactions.get(id)!;
-        const paid = Math.min(tx.amountMinor, Math.max(0, value - assigned));
+        const forOrder = tx.amountMinor - Number(tx.metadata["overpaymentMinor"] ?? 0);
+        const paid = Math.min(forOrder, Math.max(0, value - assigned));
         if (!paid) continue;
         assigned = sumMinor([assigned, paid]);
         tender(methodKey(tx.paymentMethodId), paid, "tx:" + id);

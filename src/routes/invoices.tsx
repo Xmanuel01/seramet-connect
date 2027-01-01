@@ -383,6 +383,7 @@ function Invoices() {
       <AppOrderCollect
         invoice={row}
         invoiceName={invoiceDisplayName(row.id)}
+        appName={appNameFor(row) || "the app"}
         balance={balance}
         tenantId={activeTenantId}
         canCollect={canCollect}

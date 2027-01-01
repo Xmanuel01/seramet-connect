@@ -142,6 +142,9 @@ export function newOverpayment(input: {
   amountMinor: number;
   invoiceId?: string;
   customer?: string;
+  appOrder?: NonNullable<Overpayment["appOrder"]>;
+  /** Kept for the customer straight away, not left for someone to decide. */
+  asCredit?: boolean;
   businessDate: string;
   actor: string;
 }): Overpayment {
@@ -154,12 +157,13 @@ export function newOverpayment(input: {
     paymentTransactionId: transaction.id,
     paymentMethodId: transaction.paymentMethodId,
     ...(input.invoiceId ? { invoiceId: input.invoiceId } : {}),
+    ...(input.appOrder ? { appOrder: input.appOrder } : {}),
     ...(transaction.customerReference ? { reference: transaction.customerReference } : {}),
     ...(input.customer ? { customerName: input.customer } : {}),
     currency: transaction.currency,
     amountMinor: input.amountMinor,
     status: "OPEN",
-    heldAs: "UNRESOLVED",
+    heldAs: input.asCredit ? "CUSTOMER_CREDIT" : "UNRESOLVED",
     businessDate: input.businessDate,
     settlements: [],
     createdBy: input.actor,
@@ -167,6 +171,11 @@ export function newOverpayment(input: {
     updatedAt: transaction.createdAt,
   };
 }
+
+/** Whose money it is: the customer, else the delivery app's order it was paid on. */
+export const overpaymentName = (row: Pick<Overpayment, "customerName" | "appOrder">) =>
+  row.customerName ||
+  (row.appOrder ? `${row.appOrder.app} order ${row.appOrder.orderNumber}` : "Walk-in");
 
 const text = (value: unknown, limit: number) =>
   typeof value === "string" ? value.trim().slice(0, limit) : "";

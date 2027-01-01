@@ -195,8 +195,10 @@ export function dayMoneyReceived(
       continue;
     const method = methods.find((item) => item.id === payment.paymentMethodId);
     const target = row(method?.code ?? payment.paymentMethodId);
-    target.appOrdersMinor = sumMinor([target.appOrdersMinor, payment.amountMinor]);
-    if (method?.category === "CASH") appCashMinor = sumMinor([appCashMinor, payment.amountMinor]);
+    // What the customer paid above the app's amount is owed to them, as on any other bill.
+    const forOrder = payment.amountMinor - Number(payment.metadata["overpaymentMinor"] ?? 0);
+    target.appOrdersMinor = sumMinor([target.appOrdersMinor, forOrder]);
+    if (method?.category === "CASH") appCashMinor = sumMinor([appCashMinor, forOrder]);
   }
   const list = [...rows.values()];
   return {
