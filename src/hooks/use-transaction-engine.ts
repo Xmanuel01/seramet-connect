@@ -132,6 +132,14 @@ function followHub(hub: HubClient, scope: HubScope) {
 }
 
 /**
+ * How often a command refused because something else in the restaurant changed is sent again by
+ * itself. Each time only when nothing it names changed; the same key lets it apply once.
+ */
+const MAX_BUSY_RESENDS = 6;
+/** Every send of an approver's PIN counts toward its limit of tries, so only a few. */
+const MAX_PIN_RESENDS = 2;
+
+/**
  * The empty state a screen starts with. Its zeros are not figures, and neither are the records
  * saved from the last visit, which know nothing of today. `loading` lasts until the first answer
  * for this branch; when that fails, the saved records are the best there is and are shown.
@@ -855,45 +863,49 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
             expectedRevision: revisionToCheck,
           });
         try {
-          let body: HubResult;
-          try {
-            body = await send(tracked?.pending.revision ?? expectedRevision ?? revisionRef.current);
-          } catch (error) {
-            // Same rule as the cloud: when only the revision moved and nothing this command
-            // names changed, send it once more on the new revision with the same key.
-            if (
-              !(error instanceof HubRequestError) ||
-              error.httpStatus !== 409 ||
-              error.code !== "CONFLICT" ||
-              expectedRevision !== undefined ||
-              closingMutationActions.has(action)
-            )
-              throw error;
-            const latest = await hub.request<{ state?: TransactionState; revision?: number }>(
-              hubScope,
-              "GET",
-              "transactions",
-            );
-            if (
-              !latest.state ||
-              latest.revision === undefined ||
-              scopeRef.current !== requestScope ||
-              !commandTargetsUnchanged(state, latest.state, payload)
-            ) {
-              if (latest.state && scopeRef.current === requestScope) {
-                setState(latest.state);
-                setRevision(latest.revision ?? revisionRef.current);
-                revisionRef.current = latest.revision ?? revisionRef.current;
-                setBackendStatus("conflict");
+          let body: HubResult | undefined;
+          let sendOn = tracked?.pending.revision ?? expectedRevision ?? revisionRef.current;
+          for (let resends = 0; !body; resends += 1) {
+            try {
+              body = await send(sendOn);
+            } catch (error) {
+              // Same rule as the cloud: while only the revision moved and nothing this command
+              // names changed, send it again on the new revision with the same key.
+              if (
+                resends >= MAX_BUSY_RESENDS ||
+                !(error instanceof HubRequestError) ||
+                error.httpStatus !== 409 ||
+                error.code !== "CONFLICT" ||
+                expectedRevision !== undefined ||
+                closingMutationActions.has(action)
+              )
+                throw error;
+              const latest = await hub.request<{ state?: TransactionState; revision?: number }>(
+                hubScope,
+                "GET",
+                "transactions",
+              );
+              if (
+                !latest.state ||
+                latest.revision === undefined ||
+                scopeRef.current !== requestScope ||
+                !commandTargetsUnchanged(state, latest.state, payload)
+              ) {
+                if (latest.state && scopeRef.current === requestScope) {
+                  setState(latest.state);
+                  setRevision(latest.revision ?? revisionRef.current);
+                  revisionRef.current = latest.revision ?? revisionRef.current;
+                  setBackendStatus("conflict");
+                }
+                throw error;
               }
-              throw error;
+              setState(latest.state);
+              setRevision(latest.revision);
+              revisionRef.current = latest.revision;
+              if (tracked)
+                updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
+              sendOn = latest.revision;
             }
-            setState(latest.state);
-            setRevision(latest.revision);
-            revisionRef.current = latest.revision;
-            if (tracked)
-              updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
-            body = await send(latest.revision);
           }
           if (!body.state || (tracked && !body.orderId))
             throw new UserFacingError(
@@ -1025,13 +1037,17 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
         );
         receivedServerResponse = true;
         // Revisions are restaurant-wide, so any change elsewhere (another table, the kitchen,
-        // another till) refuses this command. When nothing it names changed, send it once
-        // more on the new revision, with the same idempotency key so it can only apply once.
+        // another till) refuses this command. While nothing it names changed, send it
+        // again on the new revision, with the same idempotency key so it can only apply once.
+        // A busy restaurant can move on again before the next send, so one is not enough.
         // Not for a caller that pinned its own revision, nor for closing.
-        if (
+        for (
+          let resends = 0;
+          resends < MAX_BUSY_RESENDS &&
           response.status === 409 &&
           expectedRevision === undefined &&
-          !closingMutationActions.has(action)
+          !closingMutationActions.has(action);
+          resends += 1
         ) {
           const refused = (await response
             .clone()
@@ -1045,23 +1061,25 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
           const latest = refused.current;
           const latestState = receiveState(requestScope, held, latest);
           if (
-            latest &&
-            latestState &&
-            latest.revision !== undefined &&
-            (!tracked?.resumed ||
-              (refused.code === "CONFLICT" &&
+            !latest ||
+            !latestState ||
+            latest.revision === undefined ||
+            (tracked?.resumed &&
+              !(
+                refused.code === "CONFLICT" &&
                 Number.isSafeInteger(latest.revision) &&
-                latest.revision > tracked.pending.revision)) &&
-            scopeRef.current === requestScope &&
-            commandTargetsUnchanged(state, latestState, payload)
-          ) {
-            setState(latestState);
-            setRevision(latest.revision);
-            revisionRef.current = latest.revision;
-            if (tracked)
-              updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
-            response = await send(latest.revision);
-          }
+                latest.revision > tracked.pending.revision
+              )) ||
+            scopeRef.current !== requestScope ||
+            !commandTargetsUnchanged(state, latestState, payload)
+          )
+            break;
+          setState(latestState);
+          setRevision(latest.revision);
+          revisionRef.current = latest.revision;
+          if (tracked)
+            updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
+          response = await send(latest.revision);
         }
         if (closingMutationActions.has(action) && scopeRef.current !== mutationScope) {
           const result = (await response.json()) as StateAnswer & { message?: string };
@@ -1345,7 +1363,13 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
       type Answer = StateAnswer & { message?: string; current?: { revision?: number } };
       let body = (await response.json().catch(() => ({}))) as Answer;
       // Another till changed something meanwhile: the request is checked again on the new revision.
-      if (response.status === 409 && typeof body.current?.revision === "number") {
+      for (
+        let resends = 0;
+        resends < MAX_PIN_RESENDS &&
+        response.status === 409 &&
+        typeof body.current?.revision === "number";
+        resends += 1
+      ) {
         response = await send(body.current.revision);
         body = (await response.json().catch(() => ({}))) as Answer;
       }
