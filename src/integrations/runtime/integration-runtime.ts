@@ -69,6 +69,7 @@ import {
   TransactionConflictError,
   type TransactionRepository,
 } from "@/lib/seramet-repository";
+import { commitOnLatest, isRevisionConflict } from "@/lib/commit-on-latest";
 import { TransactionEngine, type TransactionLine } from "@/lib/transaction-engine";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { allPermissionCodes } from "@/platform/permissions";
@@ -177,64 +178,73 @@ export class IntegrationRuntime {
       correlationId: crypto.randomUUID(),
     };
     const orchestrator = new PaymentOrchestrator(this.dependencies.configuration);
-    const current = await this.dependencies.transactions.loadState(input.tenantId);
-    const invoice = current.bills.find(
-      (candidate) =>
-        candidate.id === input.invoiceId &&
-        candidate.tenantId === input.tenantId &&
-        candidate.branchId === input.branchId,
-    );
-    if (!invoice) throw new MappingError("Tenant-scoped invoice was not found");
-    if (connection.providerId === "provider-daraja" && input.operation === "PAYMENT_PROMPT") {
-      if (
-        input.amountMinor > invoiceBalanceMinor(invoice, input.currency) ||
-        !["OPEN", "PARTIAL", "PENDING"].includes(invoice.status)
-      )
-        throw new IntegrationValidationError("This prompt exceeds the available invoice balance");
-      const waiting = current.paymentOperations?.intents.some(
-        (row) =>
-          row.tenantId === input.tenantId &&
-          row.branchId === input.branchId &&
-          row.invoiceIds.includes(input.invoiceId) &&
-          row.providerConnectionId === connection.id &&
-          row.metadata["operation"] === "PAYMENT_PROMPT" &&
-          ["CREATED", "PENDING", "AWAITING_CUSTOMER", "PROCESSING"].includes(row.status) &&
-          row.idempotencyKey !== input.idempotencyKey,
-      );
-      if (waiting)
-        throw new IntegrationValidationError(
-          "An M-Pesa prompt is already outstanding on this bill",
+    const branchName = this.dependencies.configuration.getBranch(
+      input.tenantId,
+      input.branchId,
+    ).name;
+    const created = await commitOnLatest(
+      this.dependencies.transactions,
+      input.tenantId,
+      (current) => {
+        const invoice = current.bills.find(
+          (candidate) =>
+            candidate.id === input.invoiceId &&
+            candidate.tenantId === input.tenantId &&
+            candidate.branchId === input.branchId,
         );
-    }
-    const created = orchestrator.createIntent(current, {
-      tenantId: input.tenantId,
-      branchId: input.branchId,
-      ...(invoice.orderIds[0] ? { orderId: invoice.orderIds[0] } : {}),
-      invoiceIds: [invoice.id],
-      paymentMethodId: method.id,
-      amountRequestedMinor: input.amountMinor,
-      currency: input.currency,
-      createdBy: input.actor,
-      ...(input.deviceId ? { deviceId: input.deviceId } : {}),
-      idempotencyKey: input.idempotencyKey,
-      metadata: { operation: input.operation },
-    });
-    if (
-      created.replayed &&
-      (!created.intent.providerReference ||
-        created.intent.paymentMethodId !== method.id ||
-        created.intent.branchId !== input.branchId ||
-        !created.intent.invoiceIds.includes(input.invoiceId) ||
-        created.intent.amountRequestedMinor !== input.amountMinor ||
-        created.intent.currency !== input.currency ||
-        ["FAILED", "CANCELLED", "EXPIRED"].includes(created.intent.status))
-    )
-      throw new IntegrationValidationError(
-        "Check the previous payment request before trying again",
-      );
-    await this.dependencies.transactions.saveState(
-      created.state,
-      systemActor(input.tenantId, input.branchId, invoice.branch),
+        if (!invoice) throw new MappingError("Tenant-scoped invoice was not found");
+        if (connection.providerId === "provider-daraja" && input.operation === "PAYMENT_PROMPT") {
+          if (
+            input.amountMinor > invoiceBalanceMinor(invoice, input.currency) ||
+            !["OPEN", "PARTIAL", "PENDING"].includes(invoice.status)
+          )
+            throw new IntegrationValidationError(
+              "This prompt exceeds the available invoice balance",
+            );
+          const waiting = current.paymentOperations?.intents.some(
+            (row) =>
+              row.tenantId === input.tenantId &&
+              row.branchId === input.branchId &&
+              row.invoiceIds.includes(input.invoiceId) &&
+              row.providerConnectionId === connection.id &&
+              row.metadata["operation"] === "PAYMENT_PROMPT" &&
+              ["CREATED", "PENDING", "AWAITING_CUSTOMER", "PROCESSING"].includes(row.status) &&
+              row.idempotencyKey !== input.idempotencyKey,
+          );
+          if (waiting)
+            throw new IntegrationValidationError(
+              "An M-Pesa prompt is already outstanding on this bill",
+            );
+        }
+        const created = orchestrator.createIntent(current, {
+          tenantId: input.tenantId,
+          branchId: input.branchId,
+          ...(invoice.orderIds[0] ? { orderId: invoice.orderIds[0] } : {}),
+          invoiceIds: [invoice.id],
+          paymentMethodId: method.id,
+          amountRequestedMinor: input.amountMinor,
+          currency: input.currency,
+          createdBy: input.actor,
+          ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+          idempotencyKey: input.idempotencyKey,
+          metadata: { operation: input.operation },
+        });
+        if (
+          created.replayed &&
+          (!created.intent.providerReference ||
+            created.intent.paymentMethodId !== method.id ||
+            created.intent.branchId !== input.branchId ||
+            !created.intent.invoiceIds.includes(input.invoiceId) ||
+            created.intent.amountRequestedMinor !== input.amountMinor ||
+            created.intent.currency !== input.currency ||
+            ["FAILED", "CANCELLED", "EXPIRED"].includes(created.intent.status))
+        )
+          throw new IntegrationValidationError(
+            "Check the previous payment request before trying again",
+          );
+        return { state: created.state, value: created };
+      },
+      systemActor(input.tenantId, input.branchId, branchName),
       `Created ${method.displayName} payment intent`,
     );
     if (created.replayed && created.intent.providerReference) {
@@ -257,41 +267,43 @@ export class IntegrationRuntime {
       );
     } catch (error) {
       // The intent is already saved. Leaving it open would block every retry on this bill.
-      await this.dependencies.transactions.saveState(
-        orchestrator.failIntent(created.state, {
-          tenantId: input.tenantId,
-          intentId: created.intent.id,
-          actor: input.actor,
-          reason: "Provider request did not complete",
-        }),
-        systemActor(input.tenantId, input.branchId, invoice.branch),
-        `Failed ${method.displayName} payment`,
-      );
+      await this.finishIntent(input.tenantId, created.intent.id, {
+        change: (state) =>
+          orchestrator.failIntent(state, {
+            tenantId: input.tenantId,
+            intentId: created.intent.id,
+            actor: input.actor,
+            reason: "Provider request did not complete",
+          }),
+        actor: systemActor(input.tenantId, input.branchId, branchName),
+        reason: `Failed ${method.displayName} payment`,
+      });
       throw error;
     }
-    const next = result.ok
-      ? orchestrator.markIntentInitiated(created.state, {
-          tenantId: input.tenantId,
-          intentId: created.intent.id,
-          providerReference: result.providerReference ?? created.intent.id,
-          status: input.operation === "PAYMENT_PROMPT" ? "AWAITING_CUSTOMER" : "PROCESSING",
-          actor: input.actor,
-        })
-      : orchestrator.failIntent(created.state, {
-          tenantId: input.tenantId,
-          intentId: created.intent.id,
-          actor: input.actor,
-          reason: result.message,
-        });
-    await this.dependencies.transactions.saveState(
-      next,
-      systemActor(input.tenantId, input.branchId, invoice.branch),
-      result.ok
+    // The provider may take seconds to answer, so the outcome goes onto the newest records.
+    const intent = await this.finishIntent(input.tenantId, created.intent.id, {
+      change: (state) =>
+        result.ok
+          ? orchestrator.markIntentInitiated(state, {
+              tenantId: input.tenantId,
+              intentId: created.intent.id,
+              providerReference: result.providerReference ?? created.intent.id,
+              status: input.operation === "PAYMENT_PROMPT" ? "AWAITING_CUSTOMER" : "PROCESSING",
+              actor: input.actor,
+            })
+          : orchestrator.failIntent(state, {
+              tenantId: input.tenantId,
+              intentId: created.intent.id,
+              actor: input.actor,
+              reason: result.message,
+            }),
+      actor: systemActor(input.tenantId, input.branchId, branchName),
+      reason: result.ok
         ? `Initiated ${method.displayName} payment`
         : `Failed ${method.displayName} payment`,
-    );
+    });
     return {
-      intent: next.paymentOperations?.intents.find((item) => item.id === created.intent.id),
+      intent,
       provider: result,
       replayed: false,
     };
@@ -341,27 +353,30 @@ export class IntegrationRuntime {
       correlationId: crypto.randomUUID(),
     };
     const orchestrator = new PaymentOrchestrator(this.dependencies.configuration);
-    const current = await this.dependencies.transactions.loadState(input.tenantId);
     const branch = this.dependencies.configuration.getBranch(input.tenantId, input.branchId);
-    const created = orchestrator.createIntent(current, {
-      tenantId: input.tenantId,
-      branchId: input.branchId,
-      invoiceIds: [],
-      paymentMethodId: method.id,
-      amountRequestedMinor: input.amountMinor,
-      currency: input.currency,
-      createdBy: input.actor,
-      ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
-      idempotencyKey: input.idempotencyKey,
-      metadata: {
-        operation: input.operation,
-        merchantReference: input.merchantReference,
-        collectionCreditAccountId: input.collectionCreditAccountId,
-        collectionPurpose: input.collectionPurpose,
+    const created = await commitOnLatest(
+      this.dependencies.transactions,
+      input.tenantId,
+      (current) => {
+        const made = orchestrator.createIntent(current, {
+          tenantId: input.tenantId,
+          branchId: input.branchId,
+          invoiceIds: [],
+          paymentMethodId: method.id,
+          amountRequestedMinor: input.amountMinor,
+          currency: input.currency,
+          createdBy: input.actor,
+          ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+          idempotencyKey: input.idempotencyKey,
+          metadata: {
+            operation: input.operation,
+            merchantReference: input.merchantReference,
+            collectionCreditAccountId: input.collectionCreditAccountId,
+            collectionPurpose: input.collectionPurpose,
+          },
+        });
+        return { state: made.state, value: made };
       },
-    });
-    await this.dependencies.transactions.saveState(
-      created.state,
       systemActor(input.tenantId, input.branchId, branch.name),
       `Created ${input.collectionPurpose.toLowerCase()} payment intent`,
     );
@@ -377,32 +392,58 @@ export class IntegrationRuntime {
       connection,
       context,
     );
-    const next = result.ok
-      ? orchestrator.markIntentInitiated(created.state, {
-          tenantId: input.tenantId,
-          intentId: created.intent.id,
-          providerReference: result.providerReference ?? created.intent.id,
-          status: input.operation === "PAYMENT_PROMPT" ? "AWAITING_CUSTOMER" : "PROCESSING",
-          actor: input.actor,
-        })
-      : orchestrator.failIntent(created.state, {
-          tenantId: input.tenantId,
-          intentId: created.intent.id,
-          actor: input.actor,
-          reason: result.message,
-        });
-    await this.dependencies.transactions.saveState(
-      next,
-      systemActor(input.tenantId, input.branchId, branch.name),
-      result.ok
+    // The provider may take seconds to answer, so the outcome goes onto the newest records.
+    const intent = await this.finishIntent(input.tenantId, created.intent.id, {
+      change: (state) =>
+        result.ok
+          ? orchestrator.markIntentInitiated(state, {
+              tenantId: input.tenantId,
+              intentId: created.intent.id,
+              providerReference: result.providerReference ?? created.intent.id,
+              status: input.operation === "PAYMENT_PROMPT" ? "AWAITING_CUSTOMER" : "PROCESSING",
+              actor: input.actor,
+            })
+          : orchestrator.failIntent(state, {
+              tenantId: input.tenantId,
+              intentId: created.intent.id,
+              actor: input.actor,
+              reason: result.message,
+            }),
+      actor: systemActor(input.tenantId, input.branchId, branch.name),
+      reason: result.ok
         ? `Initiated ${input.collectionPurpose.toLowerCase()} payment`
         : `Failed ${input.collectionPurpose.toLowerCase()} payment`,
-    );
+    });
     return {
-      intent: next.paymentOperations?.intents.find((item) => item.id === created.intent.id),
+      intent,
       provider: result,
       replayed: false,
     };
+  }
+
+  /** Saves a provider's answer about one payment request and returns the request as saved. */
+  private finishIntent(
+    tenantId: string,
+    intentId: string,
+    outcome: {
+      change: (state: TransactionState) => TransactionState;
+      actor: ReturnType<typeof systemActor>;
+      reason: string;
+    },
+  ) {
+    return commitOnLatest(
+      this.dependencies.transactions,
+      tenantId,
+      (state) => {
+        const next = outcome.change(state);
+        return {
+          state: next,
+          value: next.paymentOperations?.intents.find((item) => item.id === intentId),
+        };
+      },
+      outcome.actor,
+      outcome.reason,
+    );
   }
 
   async handleWebhook(envelope: WebhookEnvelope) {
@@ -840,13 +881,12 @@ export class IntegrationRuntime {
         .slice(0, options.limit ?? 10);
     // Unanswered prompts are open records, so the working set shows whether there is anything
     // to ask the provider about. Usually there is not, and the history is never read. When
-    // there is, the full state is loaded, because the outcome is saved back as a whole state.
+    // there is, the outcomes are collected first and then applied to the newest full state.
     const live = await loadLiveState(this.dependencies.transactions, tenantId);
     if (unanswered(live).length === 0) return { checked: 0, results: [] };
-    let state = await this.dependencies.transactions.loadState(tenantId);
-    const candidates = unanswered(state);
+    const candidates = unanswered(await this.dependencies.transactions.loadState(tenantId));
     const results: Array<{ intentId: string; outcome: string; reason?: string }> = [];
-    let changed = false;
+    const outcomes: Array<(state: TransactionState) => TransactionState> = [];
     for (const intent of candidates) {
       const connection = this.dependencies.configuration
         .listConnections(tenantId)
@@ -874,29 +914,40 @@ export class IntegrationRuntime {
       }
       if (queried.value.status === "FAILED") {
         const reason = queried.value.failureReason ?? "The payment was not completed";
-        state = new PaymentOrchestrator(this.dependencies.configuration).failIntent(state, {
-          tenantId,
-          intentId: intent.id,
-          actor: `${connection.displayName} status check`,
-          reason,
-        });
-        changed = true;
+        outcomes.push((state) =>
+          // The customer's payment may have arrived while the provider was being asked.
+          state.paymentOperations?.intents.find((item) => item.id === intent.id)?.status ===
+          intent.status
+            ? new PaymentOrchestrator(this.dependencies.configuration).failIntent(state, {
+                tenantId,
+                intentId: intent.id,
+                actor: `${connection.displayName} status check`,
+                reason,
+              })
+            : state,
+        );
         results.push({ intentId: intent.id, outcome: "FAILED", reason });
       } else if (queried.value.status === "CONFIRMED") {
-        const record = state.paymentOperations?.intents.find((item) => item.id === intent.id);
-        if (record && record.metadata["providerReportsPaid"] !== true) {
-          record.metadata = { ...record.metadata, providerReportsPaid: true };
-          changed = true;
-        }
+        if (intent.metadata["providerReportsPaid"] !== true)
+          outcomes.push((state) => {
+            const record = state.paymentOperations?.intents.find((item) => item.id === intent.id);
+            if (record) record.metadata = { ...record.metadata, providerReportsPaid: true };
+            return state;
+          });
         results.push({ intentId: intent.id, outcome: "PAID_AWAITING_RECEIPT" });
       } else {
         results.push({ intentId: intent.id, outcome: "WAITING" });
       }
     }
-    if (changed) {
+    if (outcomes.length) {
       const branch = this.dependencies.configuration.getBranch(tenantId, candidates[0]!.branchId);
-      await this.dependencies.transactions.saveState(
-        state,
+      await commitOnLatest(
+        this.dependencies.transactions,
+        tenantId,
+        (latest) => ({
+          state: outcomes.reduce((state, apply) => apply(state), latest),
+          value: undefined,
+        }),
         systemActor(tenantId, branch.id, branch.name),
         "Checked unanswered payment prompts",
       );
@@ -1910,8 +1961,6 @@ export class IntegrationRuntime {
       throw new IntegrationValidationError(
         `${providerName} can be told about rejections; reject it from Seramet instead`,
       );
-    if (order.status !== "HELD" || order.externalSource?.metadata["acceptanceConfirmedAt"])
-      throw new IntegrationValidationError("Only unaccepted held orders can be reviewed");
     if (!input.reason?.trim() || input.reason.length > 500)
       throw new IntegrationValidationError(
         "A rejection reason of up to 500 characters is required",
@@ -1920,21 +1969,28 @@ export class IntegrationRuntime {
       throw new IntegrationValidationError(
         `${providerName} cannot be told about a rejection from Seramet. Reject it on the ${providerName} tablet first, then confirm here.`,
       );
-    const next = TransactionEngine.cancelOrder(state, order.id, {
-      user: input.actorId,
-      reason: `Rejected on ${providerName}: ${input.reason.trim()}`,
-      affectedItems: order.lines.map((line) => line.id),
-    });
-    const saved = next.orders.find((row) => row.id === order.id);
-    if (saved?.externalSource) {
-      saved.externalSource.metadata["rejectedInProviderAppAt"] = new Date().toISOString();
-      saved.externalSource.metadata["rejectedInProviderAppBy"] = input.actorId;
-      delete saved.externalSource.metadata["pendingMarketplaceFinancials"];
-    }
-    await this.dependencies.transactions.saveState(
-      next,
+    await commitOnLatest(
+      this.dependencies.transactions,
+      input.tenantId,
+      (latest) => {
+        const held = latest.orders.find((row) => row.id === order.id);
+        if (held?.status !== "HELD" || held.externalSource?.metadata["acceptanceConfirmedAt"])
+          throw new IntegrationValidationError("Only unaccepted held orders can be reviewed");
+        const next = TransactionEngine.cancelOrder(latest, held.id, {
+          user: input.actorId,
+          reason: `Rejected on ${providerName}: ${input.reason!.trim()}`,
+          affectedItems: held.lines.map((line) => line.id),
+        });
+        const saved = next.orders.find((row) => row.id === held.id);
+        if (saved?.externalSource) {
+          saved.externalSource.metadata["rejectedInProviderAppAt"] = new Date().toISOString();
+          saved.externalSource.metadata["rejectedInProviderAppBy"] = input.actorId;
+          delete saved.externalSource.metadata["pendingMarketplaceFinancials"];
+        }
+        return { state: next, value: undefined };
+      },
       systemActor(input.tenantId, input.branchId, order.branch),
-      `Rejected ${providerName} order ${order.externalSource?.externalOrderId ?? order.id} on the app`,
+      `Rejected ${providerName} order ${order.externalSource.externalOrderId ?? order.id} on the app`,
     );
     return { localOnly: true as const, orderId: order.id };
   }
@@ -3348,10 +3404,7 @@ export class IntegrationRuntime {
       try {
         return await this.releaseDueScheduledOrdersOnce(tenantId, at);
       } catch (error) {
-        const conflict =
-          error instanceof TransactionConflictError ||
-          (error as { code?: string } | null)?.code === "CONFLICT";
-        if (!conflict || attempt >= 3) throw error;
+        if (!isRevisionConflict(error) || attempt >= 8) throw error;
       }
     }
   }
@@ -4087,7 +4140,6 @@ export class IntegrationRuntime {
       connection.status !== "RATE_LIMITED";
     // An order that cannot be accepted automatically is held for staff to decide, never dropped.
     const automaticAcceptanceBlocked = acceptancePolicy !== "MANUAL" && !validForAcceptance;
-    const state = await this.dependencies.transactions.loadState(event.tenantId);
     const menu = await this.menuRouting(event.tenantId, store.branchId);
     const lines: TransactionLine[] = mappedItems.map((item, index) => {
       const routing = marketplaceLineRouting(
@@ -4178,94 +4230,106 @@ export class IntegrationRuntime {
       0,
       cashAmountDue - merchantCashPortion - marketplaceFeeDue,
     );
-    const next = TransactionEngine.createOrder(
-      state,
-      {
-        tenantId: event.tenantId,
-        branchId: branch.id,
-        branch: branch.name,
-        customer: order.customer.name ?? "External customer",
-        channel: channel.displayName,
-        cashier: adapter.definition.displayName,
-        ...(order.specialInstructions ? { kitchenNote: order.specialInstructions } : {}),
-        financialOverride: financials,
-        lines,
-        externalSource: {
-          connectionId: connection.id,
-          providerId: connection.providerId,
-          externalStoreId: order.externalStoreId,
-          externalOrderId: order.providerOrderId,
-          ...(order.rawExternalReference
-            ? { providerDisplayReference: order.rawExternalReference }
-            : {}),
-          ...(order.providerStatus ? { providerStatus: order.providerStatus } : {}),
-          externallyPaid: order.payment.externallyPaid,
-          ...(order.payment.amountPaid === undefined
-            ? {}
-            : { externallyCollectedAmount: order.payment.amountPaid }),
-          ...(order.payment.platformCollectedAmount === undefined
-            ? {}
-            : { platformCollectedAmount: order.payment.platformCollectedAmount }),
-          ...(order.payment.collectionMode ? { collectionMode: order.payment.collectionMode } : {}),
-          ...(order.payment.cashAmountDue === undefined
-            ? {}
-            : { cashAmountDue: order.payment.cashAmountDue }),
-          ...(order.payment.marketplaceFeeDueToProvider === undefined
-            ? {}
-            : { marketplaceFeeDueToProvider: order.payment.marketplaceFeeDueToProvider }),
-          fulfilmentType,
-          isScheduled: Boolean(schedule),
-          ...(order.scheduledFor ? { scheduledFor: order.scheduledFor } : {}),
-          ...(schedule ? { scheduledReadyAt: schedule.scheduledReadyAt } : {}),
-          ...(scheduledReleaseAt ? { scheduledReleaseAt } : {}),
-          estimatedReadyAt,
-          receivedAt: order.createdAt,
-          metadata: {
-            ...(order.fulfilmentMetadata ?? {}),
-            automaticAcceptance: shouldAutoAccept,
-            estimatedPrepMinutes,
-            ...(invalidScheduledTime
-              ? {
-                  invalidScheduledTime: order.scheduledFor ?? order.scheduledReadyAt ?? "",
-                }
-              : {}),
-            ...{
-              pendingMarketplaceFinancials: {
-                platformExpectedAmount,
-                cashAmountDue,
-                merchantCashPortion,
-                marketplaceFeeDue,
-                unclassifiedCashDue,
-                collectionMode: order.payment.collectionMode ?? "PLATFORM_PREPAID",
-                providerPaymentReference: order.payment.providerPaymentReference,
-                externallyPaid: order.payment.externallyPaid,
-                charges: order.charges ?? [],
+    const created = await commitOnLatest(
+      this.dependencies.transactions,
+      event.tenantId,
+      (latest) => {
+        // Another delivery of the same order may have saved it meanwhile.
+        const imported = latest.orders.find(
+          (row) =>
+            row.externalSource?.connectionId === connection.id &&
+            row.externalSource.externalOrderId === order.providerOrderId,
+        );
+        if (imported) return { value: imported };
+        const next = TransactionEngine.createOrder(
+          latest,
+          {
+            tenantId: event.tenantId,
+            branchId: branch.id,
+            branch: branch.name,
+            customer: order.customer.name ?? "External customer",
+            channel: channel.displayName,
+            cashier: adapter.definition.displayName,
+            ...(order.specialInstructions ? { kitchenNote: order.specialInstructions } : {}),
+            financialOverride: financials,
+            lines,
+            externalSource: {
+              connectionId: connection.id,
+              providerId: connection.providerId,
+              externalStoreId: order.externalStoreId,
+              externalOrderId: order.providerOrderId,
+              ...(order.rawExternalReference
+                ? { providerDisplayReference: order.rawExternalReference }
+                : {}),
+              ...(order.providerStatus ? { providerStatus: order.providerStatus } : {}),
+              externallyPaid: order.payment.externallyPaid,
+              ...(order.payment.amountPaid === undefined
+                ? {}
+                : { externallyCollectedAmount: order.payment.amountPaid }),
+              ...(order.payment.platformCollectedAmount === undefined
+                ? {}
+                : { platformCollectedAmount: order.payment.platformCollectedAmount }),
+              ...(order.payment.collectionMode
+                ? { collectionMode: order.payment.collectionMode }
+                : {}),
+              ...(order.payment.cashAmountDue === undefined
+                ? {}
+                : { cashAmountDue: order.payment.cashAmountDue }),
+              ...(order.payment.marketplaceFeeDueToProvider === undefined
+                ? {}
+                : { marketplaceFeeDueToProvider: order.payment.marketplaceFeeDueToProvider }),
+              fulfilmentType,
+              isScheduled: Boolean(schedule),
+              ...(order.scheduledFor ? { scheduledFor: order.scheduledFor } : {}),
+              ...(schedule ? { scheduledReadyAt: schedule.scheduledReadyAt } : {}),
+              ...(scheduledReleaseAt ? { scheduledReleaseAt } : {}),
+              estimatedReadyAt,
+              receivedAt: order.createdAt,
+              metadata: {
+                ...(order.fulfilmentMetadata ?? {}),
+                automaticAcceptance: shouldAutoAccept,
+                estimatedPrepMinutes,
+                ...(invalidScheduledTime
+                  ? {
+                      invalidScheduledTime: order.scheduledFor ?? order.scheduledReadyAt ?? "",
+                    }
+                  : {}),
+                ...{
+                  pendingMarketplaceFinancials: {
+                    platformExpectedAmount,
+                    cashAmountDue,
+                    merchantCashPortion,
+                    marketplaceFeeDue,
+                    unclassifiedCashDue,
+                    collectionMode: order.payment.collectionMode ?? "PLATFORM_PREPAID",
+                    providerPaymentReference: order.payment.providerPaymentReference,
+                    externallyPaid: order.payment.externallyPaid,
+                    charges: order.charges ?? [],
+                  },
+                },
+                externalCustomerId: order.customer.externalCustomerId,
+                deliveryAddress: order.delivery.address,
+                deliveryInstructions: order.delivery.instructions,
+                rider: order.delivery.rider,
               },
             },
-            externalCustomerId: order.customer.externalCustomerId,
-            deliveryAddress: order.delivery.address,
-            deliveryInstructions: order.delivery.instructions,
-            rider: order.delivery.rider,
+            delivery: {
+              status: "UNASSIGNED",
+              recipientName: order.customer.name ?? "External customer",
+              ...(order.customer.phone ? { phone: order.customer.phone } : {}),
+              ...(order.customer.phoneCode ? { phoneCode: order.customer.phoneCode } : {}),
+              ...(order.delivery.doorNumber ? { doorNumber: order.delivery.doorNumber } : {}),
+              ...(charge ? { charge } : {}),
+              ...(order.delivery.address ? { address: order.delivery.address } : {}),
+              ...(fulfilmentType === "PROVIDER_DELIVERY" && order.delivery.rider?.name
+                ? { rider: order.delivery.rider.name }
+                : {}),
+            },
           },
-        },
-        delivery: {
-          status: "UNASSIGNED",
-          recipientName: order.customer.name ?? "External customer",
-          ...(order.customer.phone ? { phone: order.customer.phone } : {}),
-          ...(order.customer.phoneCode ? { phoneCode: order.customer.phoneCode } : {}),
-          ...(order.delivery.doorNumber ? { doorNumber: order.delivery.doorNumber } : {}),
-          ...(charge ? { charge } : {}),
-          ...(order.delivery.address ? { address: order.delivery.address } : {}),
-          ...(fulfilmentType === "PROVIDER_DELIVERY" && order.delivery.rider?.name
-            ? { rider: order.delivery.rider.name }
-            : {}),
-        },
+          "HELD",
+        );
+        return { state: next, value: next.orders[0]! };
       },
-      "HELD",
-    );
-    const created = next.orders[0]!;
-    await this.dependencies.transactions.saveState(
-      next,
       systemActor(event.tenantId, branch.id, branch.name),
       `Imported ${adapter.definition.displayName} order ${order.providerOrderId}`,
     );
@@ -4438,96 +4502,107 @@ export class IntegrationRuntime {
       throw new MappingError("Updated order contains unmapped items or modifiers");
     }
     validateOrderTotals(normalized.value);
-    const state = await this.dependencies.transactions.loadState(event.tenantId);
-    const localOrder = state.orders.find((order) => order.id === mapping.internalId);
-    const menuBranchId = mapping.branchId ?? localOrder?.branchId ?? connection.branchId;
+    const menuBranchId = mapping.branchId ?? connection.branchId ?? store.branchId;
     const menu = menuBranchId
       ? await this.menuRouting(event.tenantId, menuBranchId)
       : new Map<string, MenuRouting>();
     const fallbackStationId = parseMarketplaceConnectionConfig(
       connection.configuration,
     ).fallbackStationId;
-    const lines: TransactionLine[] = mappedItems.map((item, index) => {
-      const existing = localOrder?.lines.find(
-        (line) => line.productId === item.internalItemId && line.name === item.name,
-      );
-      // A line added by the update goes where the menu sends that item, like a new order's.
-      const routing = marketplaceLineRouting(menu.get(item.internalItemId!), fallbackStationId);
-      return {
-        id: existing?.id ?? `EXT-${event.id}-${index + 1}`,
-        productId: item.internalItemId!,
-        name: item.name,
-        category: existing?.category ?? routing.category,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        productionStation: existing?.productionStation ?? routing.productionStation,
-        ...(existing?.productionStatus ? { productionStatus: existing.productionStatus } : {}),
-        ...([item.notes, ...item.modifiers.map((modifier) => modifier.name)].filter(Boolean).length
-          ? {
-              itemNote: [item.notes, ...item.modifiers.map((modifier) => modifier.name)]
-                .filter(Boolean)
-                .join("; "),
-            }
-          : {}),
-      };
-    });
-    const next = TransactionEngine.applyMarketplaceOrderModification(state, mapping.internalId, {
-      lines,
-      reason: "Provider order update",
-      requestedBy: adapter.definition.displayName,
-      financialOverride: marketplaceFinancials(normalized.value),
-      ...(normalized.value.providerStatus
-        ? { providerStatus: normalized.value.providerStatus }
-        : {}),
-    });
-    const changedOrder = next.orders.find((row) => row.id === mapping.internalId);
-    // An app that moves a still-held scheduled order moves its ready and kitchen times too.
-    if (changedOrder?.externalSource && isScheduledHold(changedOrder)) {
-      const prep = Number(changedOrder.externalSource.metadata["estimatedPrepMinutes"]);
-      const updated = this.orderSchedule(
-        normalized.value,
-        this.resolveChannel(event.tenantId, connection, normalized.value.channelId),
-        Number.isFinite(prep) && prep > 0
-          ? prep
-          : parseMarketplaceConnectionConfig(connection.configuration).defaultPrepMinutes,
-        parseMarketplaceConnectionConfig(connection.configuration),
-      );
-      if (updated) {
-        const source = changedOrder.externalSource;
-        if (normalized.value.scheduledFor) source.scheduledFor = normalized.value.scheduledFor;
-        source.scheduledReadyAt = updated.scheduledReadyAt;
-        source.scheduledReleaseAt = updated.scheduledReleaseAt;
-        source.estimatedReadyAt = updated.scheduledReadyAt;
-      }
-    }
-    if (changedOrder?.externalSource?.metadata["pendingMarketplaceFinancials"]) {
-      const incoming = normalized.value;
-      const cashAmountDue = Math.max(0, incoming.payment.cashAmountDue ?? 0);
-      const marketplaceFeeDue = Math.max(0, incoming.payment.marketplaceFeeDueToProvider ?? 0);
-      const merchantCashPortion = Math.min(
-        changedOrder.total,
-        Math.max(0, cashAmountDue - marketplaceFeeDue),
-      );
-      changedOrder.externalSource.metadata["pendingMarketplaceFinancials"] = {
-        platformExpectedAmount: incoming.payment.externallyPaid
-          ? (incoming.payment.platformCollectedAmount ??
-            incoming.payment.amountPaid ??
-            changedOrder.total)
-          : Math.max(0, changedOrder.total - merchantCashPortion),
-        cashAmountDue,
-        marketplaceFeeDue,
-        merchantCashPortion,
-        unclassifiedCashDue: Math.max(0, cashAmountDue - merchantCashPortion - marketplaceFeeDue),
-        collectionMode: incoming.payment.collectionMode ?? "PLATFORM_PREPAID",
-        providerPaymentReference: incoming.payment.providerPaymentReference,
-        externallyPaid: incoming.payment.externallyPaid,
-        charges: incoming.charges ?? [],
-      };
-    }
     const branchId = mapping.branchId ?? connection.branchId;
     if (!branchId) throw new MappingError("Mapped provider order has no branch assignment");
-    await this.dependencies.transactions.saveState(
-      next,
+    const next = await commitOnLatest(
+      this.dependencies.transactions,
+      event.tenantId,
+      (latest) => {
+        const localOrder = latest.orders.find((order) => order.id === mapping.internalId);
+        const lines: TransactionLine[] = mappedItems.map((item, index) => {
+          const existing = localOrder?.lines.find(
+            (line) => line.productId === item.internalItemId && line.name === item.name,
+          );
+          // A line added by the update goes where the menu sends that item, like a new order's.
+          const routing = marketplaceLineRouting(menu.get(item.internalItemId!), fallbackStationId);
+          return {
+            id: existing?.id ?? `EXT-${event.id}-${index + 1}`,
+            productId: item.internalItemId!,
+            name: item.name,
+            category: existing?.category ?? routing.category,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            productionStation: existing?.productionStation ?? routing.productionStation,
+            ...(existing?.productionStatus ? { productionStatus: existing.productionStatus } : {}),
+            ...([item.notes, ...item.modifiers.map((modifier) => modifier.name)].filter(Boolean)
+              .length
+              ? {
+                  itemNote: [item.notes, ...item.modifiers.map((modifier) => modifier.name)]
+                    .filter(Boolean)
+                    .join("; "),
+                }
+              : {}),
+          };
+        });
+        const next = TransactionEngine.applyMarketplaceOrderModification(
+          latest,
+          mapping.internalId,
+          {
+            lines,
+            reason: "Provider order update",
+            requestedBy: adapter.definition.displayName,
+            financialOverride: marketplaceFinancials(normalized.value),
+            ...(normalized.value.providerStatus
+              ? { providerStatus: normalized.value.providerStatus }
+              : {}),
+          },
+        );
+        const changedOrder = next.orders.find((row) => row.id === mapping.internalId);
+        // An app that moves a still-held scheduled order moves its ready and kitchen times too.
+        if (changedOrder?.externalSource && isScheduledHold(changedOrder)) {
+          const prep = Number(changedOrder.externalSource.metadata["estimatedPrepMinutes"]);
+          const updated = this.orderSchedule(
+            normalized.value,
+            this.resolveChannel(event.tenantId, connection, normalized.value.channelId),
+            Number.isFinite(prep) && prep > 0
+              ? prep
+              : parseMarketplaceConnectionConfig(connection.configuration).defaultPrepMinutes,
+            parseMarketplaceConnectionConfig(connection.configuration),
+          );
+          if (updated) {
+            const source = changedOrder.externalSource;
+            if (normalized.value.scheduledFor) source.scheduledFor = normalized.value.scheduledFor;
+            source.scheduledReadyAt = updated.scheduledReadyAt;
+            source.scheduledReleaseAt = updated.scheduledReleaseAt;
+            source.estimatedReadyAt = updated.scheduledReadyAt;
+          }
+        }
+        if (changedOrder?.externalSource?.metadata["pendingMarketplaceFinancials"]) {
+          const incoming = normalized.value;
+          const cashAmountDue = Math.max(0, incoming.payment.cashAmountDue ?? 0);
+          const marketplaceFeeDue = Math.max(0, incoming.payment.marketplaceFeeDueToProvider ?? 0);
+          const merchantCashPortion = Math.min(
+            changedOrder.total,
+            Math.max(0, cashAmountDue - marketplaceFeeDue),
+          );
+          changedOrder.externalSource.metadata["pendingMarketplaceFinancials"] = {
+            platformExpectedAmount: incoming.payment.externallyPaid
+              ? (incoming.payment.platformCollectedAmount ??
+                incoming.payment.amountPaid ??
+                changedOrder.total)
+              : Math.max(0, changedOrder.total - merchantCashPortion),
+            cashAmountDue,
+            marketplaceFeeDue,
+            merchantCashPortion,
+            unclassifiedCashDue: Math.max(
+              0,
+              cashAmountDue - merchantCashPortion - marketplaceFeeDue,
+            ),
+            collectionMode: incoming.payment.collectionMode ?? "PLATFORM_PREPAID",
+            providerPaymentReference: incoming.payment.providerPaymentReference,
+            externallyPaid: incoming.payment.externallyPaid,
+            charges: incoming.charges ?? [],
+          };
+        }
+        return { state: next, value: next };
+      },
       systemActor(event.tenantId, branchId, adapter.definition.displayName),
       `Applied ${adapter.definition.displayName} order update ${normalized.value.providerOrderId}`,
     );
@@ -4648,20 +4723,23 @@ export class IntegrationRuntime {
       });
       return { orderId: null, status: "CANCELLED", outOfOrder: true, cancellationTicket: false };
     }
-    const state = await this.dependencies.transactions.loadState(event.tenantId);
     const reason = extractCancellationReason(parsed.payload);
-    const next = TransactionEngine.cancelOrder(state, mapping.internalId, {
-      user: connection.displayName,
-      reason,
-      affectedItems:
-        state.orders
-          .find((order) => order.id === mapping.internalId)
-          ?.lines.map((line) => line.id) ?? [],
-    });
     const branchId = mapping.branchId ?? connection.branchId;
     if (!branchId) throw new MappingError("Mapped provider order has no branch assignment");
-    await this.dependencies.transactions.saveState(
-      next,
+    await commitOnLatest(
+      this.dependencies.transactions,
+      event.tenantId,
+      (latest) => ({
+        state: TransactionEngine.cancelOrder(latest, mapping.internalId, {
+          user: connection.displayName,
+          reason,
+          affectedItems:
+            latest.orders
+              .find((order) => order.id === mapping.internalId)
+              ?.lines.map((line) => line.id) ?? [],
+        }),
+        value: undefined,
+      }),
       systemActor(event.tenantId, branchId, connection.displayName),
       `Applied provider cancellation ${externalOrderId}`,
     );
