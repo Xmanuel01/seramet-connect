@@ -1714,6 +1714,79 @@ describe("Pass 3 marketplace acceptance", () => {
     ).toEqual({ released: [] });
   });
 
+  describe("second acceptance of a scheduled order", () => {
+    const scheduled = (extra: Record<string, unknown> = {}) =>
+      ({
+        ...order({ scheduledFor: new Date(Date.now() + 3_600_000).toISOString() }),
+        ...extra,
+      }) as NormalizedExternalOrder;
+    const acceptances = async (f: Fixture) =>
+      (await f.repository.listOutbox(DEMO_TENANT_ID)).filter(
+        (record) => record.eventType === "ORDER_ACCEPTED",
+      );
+
+    it("accepts again when the app sends the order for cooking", async () => {
+      const controls: TestDeliveryControls = { acceptedOrders: [] };
+      const f = fixture(controls);
+      await f.ready;
+      await f.runtime.handleWebhook(webhook(scheduled()));
+      const [first] = await acceptances(f);
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first!.id);
+      expect(controls.acceptedOrders).toEqual(["external-order-001"]);
+
+      await f.runtime.handleWebhook(webhook(scheduled({ dueNotice: true }), "event-due"));
+      const second = (await acceptances(f)).find((record) => record.id !== first!.id);
+      expect(second?.payload).toMatchObject({ repeatAcceptance: true });
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, second!.id);
+      expect(controls.acceptedOrders).toEqual(["external-order-001", "external-order-001"]);
+      const source = f.transactions.state.orders[0]!.externalSource!;
+      expect(source.metadata["preparationAcceptanceConfirmedAt"]).toBeTruthy();
+
+      // Uber repeats a notice it thinks went unanswered: nothing more is sent.
+      await f.runtime.handleWebhook(webhook(scheduled({ dueNotice: true }), "event-due-again"));
+      expect(await acceptances(f)).toHaveLength(2);
+    });
+
+    it("sends the second acceptance after staff accept when the notice came first", async () => {
+      const controls: TestDeliveryControls = { acceptedOrders: [] };
+      const f = fixture(controls, { acceptancePolicy: "MANUAL" });
+      await f.ready;
+      await f.runtime.handleWebhook(webhook(scheduled()));
+      await f.runtime.handleWebhook(webhook(scheduled({ dueNotice: true }), "event-due"));
+      expect(await acceptances(f)).toHaveLength(0);
+      const local = f.transactions.state.orders[0]!;
+      expect(local.externalSource!.metadata["preparationNoticeAt"]).toBeTruthy();
+      await f.runtime.decideMarketplaceOrder({
+        tenantId: DEMO_TENANT_ID,
+        branchId: DEMO_WESTLANDS_BRANCH_ID,
+        orderId: local.id,
+        actorId: "manager",
+        decision: "ACCEPT",
+        prepMinutes: 20,
+      });
+      const [first] = await acceptances(f);
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first!.id);
+      const second = (await acceptances(f)).find((record) => record.id !== first!.id);
+      expect(second?.payload).toMatchObject({ repeatAcceptance: true });
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, second!.id);
+      expect(controls.acceptedOrders).toEqual(["external-order-001", "external-order-001"]);
+    });
+
+    it("does not accept an ordinary order twice", async () => {
+      const controls: TestDeliveryControls = { acceptedOrders: [] };
+      const f = fixture(controls);
+      await f.ready;
+      await f.runtime.handleWebhook(webhook());
+      const [first] = await acceptances(f);
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first!.id);
+      await f.runtime.handleWebhook(
+        webhook({ ...order(), dueNotice: true } as NormalizedExternalOrder, "event-repeat"),
+      );
+      expect(await acceptances(f)).toHaveLength(1);
+      expect(controls.acceptedOrders).toEqual(["external-order-001"]);
+    });
+  });
+
   it("tells staff and the kitchen when a scheduled order is wanted", async () => {
     const f = fixture({}, { acceptancePolicy: "MANUAL" });
     await f.ready;

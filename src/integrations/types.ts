@@ -269,6 +269,11 @@ export type ProviderAdapter = {
     externalOrderId: string,
     context: ProviderExecutionContext,
   ) => Promise<ProviderOperationResult<unknown>>;
+  /**
+   * True when this order webhook is the provider's "now cook it" notice for an order that was
+   * first sent as a scheduled order. Uber wants such an order accepted on both notices.
+   */
+  isScheduledOrderDueNotice?: (webhookPayload: unknown) => boolean;
   recoverActiveOrders?: (
     externalStoreId: string,
     context: ProviderExecutionContext,
