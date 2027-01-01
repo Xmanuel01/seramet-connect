@@ -93,6 +93,8 @@ export function commitGuestOrderReview(
       order.id,
       { ...input.draft, guestContext: context },
       actor.name,
+      // A guest may be billed as they order; the bill is brought up to date just below.
+      { updatesBill: true },
     );
     const updated = next.orders.find((row) => row.id === order.id)!;
     next.bills

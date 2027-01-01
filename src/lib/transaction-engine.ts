@@ -3189,7 +3189,14 @@ export const TransactionEngine = {
     return next;
   },
 
-  updateOrderDraft(state: TransactionState, orderId: string, draft: OrderDraft, user: string) {
+  updateOrderDraft(
+    state: TransactionState,
+    orderId: string,
+    draft: OrderDraft,
+    user: string,
+    /** The caller brings the order's bill up to date in the same change. */
+    options: { updatesBill?: boolean } = {},
+  ) {
     const next = clone(state);
     const order = next.orders.find((item) => item.id === orderId);
     if (!order) throw new Error(`Order ${orderId} was not found`);
@@ -3207,7 +3214,7 @@ export const TransactionEngine = {
       throw new Error(`Order ${orderId} cannot be edited from ${order.status}`);
     }
     // An app order is billed to the app as it is booked; its own rules fix what it holds.
-    if (!order.externalSource) assertNoBillInForce(next, orderId);
+    if (!order.externalSource && !options.updatesBill) assertNoBillInForce(next, orderId);
     const before = `${order.lines.length} lines, ${order.total}`;
     const scope = resolveScope(
       draft.branchId ?? draft.branch,
