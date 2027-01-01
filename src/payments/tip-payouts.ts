@@ -156,6 +156,7 @@ export function payOutTips(
     amountMinor,
     lines,
     type,
+    accountId: "",
     businessDate,
     paidById: actor.id,
     paidBy: actor.name,
@@ -202,6 +203,7 @@ export function payOutTips(
     credit = collection(method);
   }
 
+  payout.accountId = credit;
   (next.paymentOperations!.tipPayouts ??= []).unshift(payout);
   post(next, actor, payout, {
     sourceType: "TIP_PAYOUT",
@@ -253,7 +255,6 @@ export function undoTipPayout(
     by: actor.name,
     reason,
   };
-  let debit: string;
   if (payout.type === "CASH") {
     const original = next.paymentOperations!.drawerSessions.find(
       (row) => row.id === payout.drawerSessionId && row.status === "OPEN",
@@ -278,13 +279,6 @@ export function undoTipPayout(
     });
     undone.drawerSessionId = drawer.id;
     undone.cashMovementId = next.paymentOperations!.cashMovements[0]!.id;
-    debit = cashAccount(actor.tenantId);
-  } else {
-    const method = getConfigurationRepository()
-      .listPaymentMethods(actor.tenantId, false)
-      .find((row) => row.id === payout.paymentMethodId);
-    if (!method) throw new Error("The payment method is no longer set up");
-    debit = collection(method);
   }
   const row = find()!;
   row.undone = undone;
@@ -294,7 +288,7 @@ export function undoTipPayout(
     action: "TIP_PAYOUT_UNDONE",
     businessDate,
     stamp,
-    debit,
+    debit: row.accountId,
     credit: TIPS_LIABILITY,
     detail: [payout.reference ?? "", reason],
   });

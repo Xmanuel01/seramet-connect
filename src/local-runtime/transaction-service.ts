@@ -114,8 +114,6 @@ export class LocalTransactionService {
   readonly repository: D1AuthoritativeTransactionRepository;
   /** Set by the runtime when the till can reach the cloud (Phase 4 delegation). */
   delegator: CommandDelegator | undefined;
-  /** Extra money changed in the cloud whose change has not come back: its last known version. */
-  private readonly delegatedOverpayments = new Map<string, string>();
 
   constructor(
     private readonly database: LocalSqliteDatabase,
@@ -256,6 +254,12 @@ export class LocalTransactionService {
       this.assertOverpaymentCurrent(input.payload, current, Boolean(cloudOwned));
       if (cloudOwned) {
         let delegated: { revision: number; duplicate: boolean; orderId?: string };
+        // With no answer the cloud may still be at work on it, so the guard outlasts the request.
+        this.markDelegatedOverpayment(
+          input.payload,
+          current,
+          Date.now() + 2 * this.config.sync.requestTimeoutMs,
+        );
         try {
           delegated = await this.delegator!({
             action: input.action,
@@ -277,7 +281,7 @@ export class LocalTransactionService {
             cloudOwned.details,
           );
         }
-        if (!delegated.duplicate) this.rememberDelegatedOverpayment(input.payload, current);
+        this.markDelegatedOverpayment(input.payload, current, Date.now());
         this.logger.info("command.delegated", {
           action: input.action,
           revision: delegated.revision,
@@ -610,24 +614,63 @@ export class LocalTransactionService {
   ) {
     const row = overpaymentIn(payload, current);
     if (!row) return;
-    const stillHere = this.delegatedOverpayments.get(row.id) === row.updatedAt;
-    if (!stillHere) this.delegatedOverpayments.delete(row.id);
-    const unsent =
-      delegating &&
-      this.database.get<{ n: number }>(
-        "SELECT 1 AS n FROM local_outbound_commands WHERE upload_status='HELD' LIMIT 1",
-      );
-    if (unsent || (stillHere && !delegating))
-      throw new LocalCommandError(
-        409,
-        "OVERPAYMENT_STILL_SYNCING",
-        "The last change is still being sent online. Wait a few seconds and try again",
-      );
+    if (delegating) {
+      if (
+        this.database.get(
+          `SELECT 1 AS n FROM local_outbound_commands
+           WHERE cloud_outcome IN ('QUARANTINED','BLOCKED') AND upload_status='REJECTED'
+             AND (instr(COALESCE(changes_json,''), ?) > 0 OR instr(payload_json, ?) > 0) LIMIT 1`,
+          row.id,
+          row.id,
+        )
+      )
+        throw new LocalCommandError(
+          409,
+          "OVERPAYMENT_UNDER_REVIEW",
+          "An earlier change to this money is waiting for review online",
+        );
+      if (
+        !this.database.get(
+          "SELECT 1 AS n FROM local_outbound_commands WHERE upload_status='HELD' LIMIT 1",
+        )
+      )
+        return;
+    } else if (
+      !this.database.get(
+        `SELECT 1 AS n FROM local_delegated_records
+         WHERE entity_type='payments:overpayments' AND entity_id=? AND version=?`,
+        row.id,
+        row.updatedAt,
+      )
+    )
+      return;
+    throw new LocalCommandError(
+      409,
+      "OVERPAYMENT_STILL_SYNCING",
+      "The last change is still being sent online. Wait a few seconds and try again",
+    );
   }
 
-  private rememberDelegatedOverpayment(payload: unknown, current: TransactionState) {
+  /**
+   * Written before the cloud is asked, so a lost answer or a restart keeps the guard. An inbound
+   * pass begun after `clearAfter` removes it, as does the record itself changing.
+   */
+  private markDelegatedOverpayment(
+    payload: unknown,
+    current: TransactionState,
+    clearAfter: number,
+  ) {
     const row = overpaymentIn(payload, current);
-    if (row) this.delegatedOverpayments.set(row.id, row.updatedAt);
+    if (row)
+      this.database.run(
+        `INSERT INTO local_delegated_records (entity_type, entity_id, version, clear_after)
+         VALUES ('payments:overpayments', ?, ?, ?)
+         ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+           version=excluded.version, clear_after=excluded.clear_after`,
+        row.id,
+        row.updatedAt,
+        new Date(clearAfter).toISOString(),
+      );
   }
 
   private async commitStatements(

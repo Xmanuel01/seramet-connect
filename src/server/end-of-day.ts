@@ -693,7 +693,8 @@ function tipsPaidTable(
   const people = new Map<string, { name: string; count: number; minor: number }>();
   for (const line of lines) {
     const known = people.get(line.employeeId) ?? { name: line.employeeName, count: 0, minor: 0 };
-    known.count += 1;
+    // A pay-out undone after its own day takes back one.
+    known.count += Math.sign(line.amountMinor);
     known.minor += line.amountMinor;
     people.set(line.employeeId, known);
   }
@@ -705,7 +706,11 @@ function tipsPaidTable(
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((row) => [row.name, row.count, money(row.minor)]) as ReportCell[][],
       totals: [
-        ["Total", lines.length, money(sumMinor(lines.map((line) => line.amountMinor)))],
+        [
+          "Total",
+          lines.reduce((count, line) => count + Math.sign(line.amountMinor), 0),
+          money(sumMinor(lines.map((line) => line.amountMinor))),
+        ],
       ] as ReportCell[][],
     },
   ];

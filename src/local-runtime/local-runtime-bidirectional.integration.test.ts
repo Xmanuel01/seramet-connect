@@ -1737,7 +1737,17 @@ describe("money paid above the bill, taken in the cloud", () => {
     await cashIn();
     await expect(onBill()).rejects.toMatchObject({ code: "OVERPAYMENT_STILL_SYNCING" });
     await agreed();
-    await onBill();
+    // The cloud does it but the answer is lost: the hub still waits for the change to come back.
+    const online = core.transactions.delegator!;
+    core.transactions.delegator = async (input) => {
+      await online(input);
+      throw new Error("connection lost");
+    };
+    await expect(onBill()).rejects.toMatchObject({ code: "CLOUD_RECORD_NEEDS_CONNECTION" });
+    core.transactions.delegator = online;
+    expect(core.database.get("SELECT entity_id FROM local_delegated_records")).toEqual({
+      entity_id: id,
+    });
     await expect(
       command("settleOverpayment", { overpaymentId: id, type: "CASH", amountMinor: 20_000 }),
     ).rejects.toMatchObject({ code: "OVERPAYMENT_STILL_SYNCING" });

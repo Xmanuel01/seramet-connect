@@ -1697,6 +1697,14 @@ describe("money paid above the bill", () => {
       // Undone the same day, neither side shows as money in or out.
       const table = summary(state, "Tips paid to staff (not sales or expenses)");
       expect(table.rows).toEqual([[cashier.name, 1, { minor: 15_000 }]]);
+      // Undone on a later day, it takes one pay-out and its money back that day.
+      const later = structuredClone(state);
+      const moved = later.paymentOperations!.tipPayouts!.find((row) => row.id === inCash!.id)!;
+      moved.businessDate = "2020-01-01";
+      moved.createdAt = "2020-01-01T09:00:00.000Z";
+      expect(summary(later, "Tips paid to staff (not sales or expenses)").rows).toEqual([
+        [cashier.name, 0, { minor: -5_000 }],
+      ]);
       const out = summary(state, "Payments made (money out)");
       expect(out.rows.map((row) => [row[0], row[2]])).toEqual([["M-Pesa", { minor: 15_000 }]]);
 

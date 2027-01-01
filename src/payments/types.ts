@@ -726,6 +726,8 @@ export type TipPayout = {
   /** Sent: how, and its code. */
   paymentMethodId?: string;
   reference?: string;
+  /** The account the money left, which undoing it puts back. */
+  accountId: string;
   businessDate: string;
   paidById: string;
   paidBy: string;
