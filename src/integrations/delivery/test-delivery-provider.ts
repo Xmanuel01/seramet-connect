@@ -65,6 +65,8 @@ export type TestDeliveryControls = {
     payload?: unknown;
   }>;
   ordersById?: Record<string, NormalizedExternalOrder>;
+  /** Makes the app's list of held orders fail for a passing reason. */
+  recoverableOrdersUnavailable?: boolean;
   /** What the app says about the store; unset means online. */
   storeAvailability?: ProviderStoreAvailability;
   storeAvailabilityReads?: string[];
@@ -142,7 +144,15 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
         ? { ok: true, value }
         : { ok: false, code: "VALIDATION", message: `No test order ${id}`, retryable: false };
     },
-    recoverActiveOrders: async () => ({ ok: true, value: controls.recoverableOrders ?? [] }),
+    recoverActiveOrders: async () =>
+      controls.recoverableOrdersUnavailable
+        ? {
+            ok: false,
+            code: "PROVIDER_UNAVAILABLE",
+            message: "Order list unavailable",
+            retryable: true,
+          }
+        : { ok: true, value: controls.recoverableOrders ?? [] },
     acceptOrder: async (id) => {
       const failure = maybeFail();
       if (failure) return failure;

@@ -1089,9 +1089,17 @@ async function executeWorkerJob(env: SerametEnv, job: WorkerJobRow) {
       if (waiting) await runtime.checkPendingPrompts(job.tenant_id);
       return;
     }
-    case "MARKETPLACE_STORE_SWEEP":
-      await runtime.sweepMarketplaceStores(job.tenant_id);
+    case "MARKETPLACE_STORE_SWEEP": {
+      const swept = await runtime.sweepMarketplaceStores(job.tenant_id);
+      // Every store was swept; a passing failure to read or import orders is retried soon
+      // rather than left to the next sweep, which may come after the app cancels the order.
+      const retry = swept.filter((store) => store.retryOrders);
+      if (retry.length)
+        throw new Error(
+          `Marketplace order check will be retried for ${retry.length} store(s): ${retry[0]!.errors[0] ?? "temporary failure"}`,
+        );
       return;
+    }
     case "INTEGRATION_OUTBOX_RECOVERY":
       await requeueDueOutbox(env, job.tenant_id);
       // Marketplace orders whose first attempt failed for a temporary reason.
@@ -2815,6 +2823,7 @@ export const scheduledMaintenanceJobTypes = [
   "CRM_LOYALTY_MAINTENANCE",
   "CRM_STORED_VALUE_EXPIRY",
   "INVENTORY_EXPIRY_ALERTS",
+  "MARKETPLACE_STORE_SWEEP",
 ] as const;
 
 const pruneBatchSize = 20_000;

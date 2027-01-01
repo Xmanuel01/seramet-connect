@@ -2816,6 +2816,8 @@ export class IntegrationRuntime {
       imported: number;
       online?: boolean;
       errors: string[];
+      /** Reading or importing orders failed for a passing reason, so the sweep runs again soon. */
+      retryOrders: boolean;
     }> = [];
     for (const mapping of await this.dependencies.repository.listMappings(tenantId)) {
       if (mapping.resourceType !== "STORE" || mapping.status !== "MAPPED") continue;
@@ -2841,6 +2843,7 @@ export class IntegrationRuntime {
         externalStoreId: mapping.externalId,
         imported: 0,
         errors: [],
+        retryOrders: false,
       };
       results.push(result);
       let credentials: Record<string, string>;
@@ -2853,8 +2856,10 @@ export class IntegrationRuntime {
       const context = storeExecutionContext(connection, mapping.externalId, credentials);
       if (canRecover) {
         const found = await adapter.recoverActiveOrders!(mapping.externalId, context);
-        if (!found.ok) result.errors.push(found.message);
-        else
+        if (!found.ok) {
+          result.errors.push(found.message);
+          if (found.retryable) result.retryOrders = true;
+        } else
           for (const candidate of found.value) {
             const placedAt = candidate.placedAt ? Date.parse(candidate.placedAt) : Number.NaN;
             // A new order's own notice is usually moments away: it gets the first chance.
@@ -2869,7 +2874,9 @@ export class IntegrationRuntime {
               );
               if (ingested.orderId && !ingested.duplicate) result.imported += 1;
             } catch (error) {
-              result.errors.push(normalizeIntegrationError(error).message);
+              const failure = normalizeIntegrationError(error);
+              result.errors.push(failure.message);
+              if (failure.retryable) result.retryOrders = true;
             }
           }
       }

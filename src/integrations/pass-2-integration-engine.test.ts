@@ -2376,6 +2376,17 @@ describe("Pass 3 marketplace acceptance", () => {
       });
     });
 
+    it("asks to run again soon when the app's order list fails for a passing reason", async () => {
+      const controls: TestDeliveryControls = { recoverableOrdersUnavailable: true };
+      const f = fixture(controls);
+      await f.ready;
+      const [result] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(result).toMatchObject({ retryOrders: true, online: true });
+      controls.recoverableOrdersUnavailable = false;
+      const [next] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(next).toMatchObject({ retryOrders: false, errors: [] });
+    });
+
     it("leaves a disabled connection alone", async () => {
       const controls: TestDeliveryControls = { storeAvailabilityReads: [] };
       const f = fixture(controls);
