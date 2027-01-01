@@ -5247,6 +5247,7 @@ export class IntegrationRuntime {
             lastSyncedSnapshot: marketplaceItemSnapshot(item),
             lastAvailabilitySync: {
               available: item.available,
+              quantityAvailable: item.quantityAvailable,
               availabilityVersion: availabilityMatches ? availability?.version : undefined,
             },
             confirmedPriceVersion: priceMatches

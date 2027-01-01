@@ -284,15 +284,18 @@ export function unconfirmedDishes(
     );
     if (!mapping) return [];
     const { metadata } = mapping;
-    const published = metadata["lastSyncedSnapshot"] as { price?: number } | undefined;
+    const published = metadata["lastSyncedSnapshot"] as
+      { price?: number; quantityAvailable?: number | null } | undefined;
     if (!published && metadata["pendingSnapshot"]) return [];
+    const confirmed = metadata["lastAvailabilitySync"] as
+      { available?: boolean; quantityAvailable?: number } | undefined;
     const price = metadata["priceOverride"] as { version: string; price: number } | undefined;
     return [
       {
         item,
         mapping,
-        available: (metadata["lastAvailabilitySync"] as { available?: boolean } | undefined)
-          ?.available,
+        available: confirmed?.available,
+        quantity: confirmed?.quantityAvailable ?? published?.quantityAvailable ?? undefined,
         price:
           price && metadata["confirmedPriceVersion"] === price.version
             ? price.price
@@ -301,7 +304,11 @@ export function unconfirmedDishes(
     ];
   });
   return {
-    availability: rows.filter((row) => row.available !== row.item.available),
+    availability: rows.filter(
+      (row) =>
+        row.available !== row.item.available ||
+        (row.item.quantityAvailable !== undefined && row.quantity !== row.item.quantityAvailable),
+    ),
     price: rows.filter((row) => row.price !== row.item.price),
   };
 }
