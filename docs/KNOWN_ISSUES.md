@@ -1,6 +1,14 @@
 # Known issues and evidence
 
 
+## KI-496-PASS8-LOAD-INVENTORY-FIXTURE — 2027-01-01
+
+- **Status:** open; medium; owner: onboarding/QA. [#496](https://github.com/Xmanuel01/seramet-connect/issues/496).
+- **Inspected:** exact main `27a6deea01c4b2cbd66bcb020afc0797a0bf564f`; `npx vitest run --config vitest.load.config.ts` on isolated disposable test DBs: 6/7 passed. `src/onboarding/pass-8-load.test.ts:139` expected 1,000 rows and zero errors, got 1,000 errors and `canCommit: false`.
+- **Cause:** the inventory CSV and fixture omit active tenant category and branch warehouse fields; the application intentionally validates both (`src/onboarding/onboarding-service.ts:5877–5912`). A diagnostic-only test copy seeding an active category and including the category code and `warehouse-0` passed, with 1,000-row preview in ~2.5 s. No application validation change or production transactions. This is an outdated certification fixture, not proof of a production import defect.
+- **Impact:** the opt-in full load gate cannot be called green on unmodified main; inventory scaling certification lacks a valid input fixture.
+- **Acceptance:** update fixture and CSV only, retain invalid/cross-branch warehouse and invalid category rejection coverage; all seven unmodified load suites green on the resulting exact candidate with timing evidence. Do not skip tests or relax validation.
+
 ## KI-493-GUEST-INVOICE-PARTS — 2027-01-01
 
 - **Status:** high; fixed in the candidate for PR #493, not released. Owner: guest ordering.
