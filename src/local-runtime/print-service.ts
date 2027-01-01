@@ -71,6 +71,8 @@ function defaultTransport(
 
 export class LocalPrintService {
   private running = false;
+  /** A job queued while a cycle is sending waits for that cycle, not for the slow timer. */
+  private again = false;
   private timer: NodeJS.Timeout | undefined;
   readonly stats = { sent: 0, failed: 0, uncertain: 0 };
   private readonly transport: PrintTransport;
@@ -381,9 +383,13 @@ export class LocalPrintService {
   }
 
   /** Sends due jobs one at a time. */
-  async processDue(now = new Date()) {
-    if (this.running) return 0;
+  async processDue(now?: Date): Promise<number> {
+    if (this.running) {
+      this.again = true;
+      return 0;
+    }
     this.running = true;
+    this.again = false;
     let processed = 0;
     try {
       const due = this.core.database.all<{
@@ -396,7 +402,7 @@ export class LocalPrintService {
         attempts: number;
       }>(
         "SELECT id, kind, source_id, dedupe_key, printer_id, document_json, attempts FROM local_print_jobs WHERE status='PENDING' AND next_attempt_at<=? ORDER BY created_at LIMIT 20",
-        now.toISOString(),
+        (now ?? new Date()).toISOString(),
       );
       for (const job of due) {
         const printer = this.printers().find((row) => row.id === job.printer_id);
@@ -457,6 +463,8 @@ export class LocalPrintService {
     } finally {
       this.running = false;
     }
+    // Something was queued while this cycle was sending (a bill during a kitchen ticket, say).
+    if (this.again) processed += await this.processDue();
     return processed;
   }
 

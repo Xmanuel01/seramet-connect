@@ -16,7 +16,7 @@ import { createRawSpooler } from "./raw-spooler.mjs";
 import { createReserveClient } from "./reserve-client.mjs";
 import { createPrinterDiscovery } from "./printer-discovery.mjs";
 
-export const BRIDGE_VERSION = "3.11.0";
+export const BRIDGE_VERSION = "3.12.0";
 /**
  * Optional abilities the Seramet server may use, reported on /health so the
  * POS can tell the server what this bridge accepts. RICH_LOGO: the receipt
@@ -72,7 +72,15 @@ export async function createBridge(
     store,
     async (job) => {
       const verified = verifyPrintAuthorization(job.authorization, config);
-      await consume(job.authorization);
+      try {
+        await consume(job.authorization);
+      } catch (error) {
+        // Seramet never answered, so nothing went to the printer. A refusal stays uncertain:
+        // the slip was released before, maybe to another PC.
+        if (error?.message === "RELEASE_UNAVAILABLE")
+          return { stage: "NOT_SENT", code: "RELEASE_UNAVAILABLE" };
+        throw error;
+      }
       return (
         deliver ??
         ((job) =>
@@ -192,6 +200,7 @@ export async function createBridge(
         accepted: true,
         bridgeJobId: row.id,
         stage: current.stage,
+        outcome: current.outcome,
         history: store.history(row.id),
         message: "Durable bridge acceptance; physical output is unconfirmed",
       });

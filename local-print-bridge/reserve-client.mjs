@@ -2,12 +2,17 @@ import http from "node:http";
 import https from "node:https";
 
 const IDLE_MS = 5 * 60_000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const unavailable = (cause) => Object.assign(new Error("RELEASE_UNAVAILABLE"), { cause });
 
 /**
  * Asks Seramet to release each print, over one connection that stays open between slips. A new
  * secure connection costs several trips to the server, on a slow line most of the wait.
  */
-export function createReserveClient(endpoint, { timeoutMs = 10_000 } = {}) {
+export function createReserveClient(
+  endpoint,
+  { timeoutMs = 8_000, releaseBudgetMs = 15_000, retryDelays = [300, 1_000, 2_500] } = {},
+) {
   const transport = endpoint.protocol === "http:" ? http : https;
   const agent = new transport.Agent({ keepAlive: true, maxSockets: 4, maxFreeSockets: 2 });
   let lastUsed = 0;
@@ -43,25 +48,45 @@ export function createReserveClient(endpoint, { timeoutMs = 10_000 } = {}) {
     });
 
   return {
+    /**
+     * Resolves once Seramet releases the slip. A clear refusal throws
+     * DELIVERY_REQUIRES_RECONCILIATION: the slip was released before, perhaps to another PC, so
+     * it may be on paper. No answer at all (the line dropped, a timeout, a server error) throws
+     * RELEASE_UNAVAILABLE: nothing was sent to the printer.
+     *
+     * Asking again is always safe: Seramet releases a slip once, so if an earlier request did
+     * arrive, a later one is refused and the slip is not printed twice.
+     */
     async reserve(authorization) {
       const body = JSON.stringify({ authorization });
-      const signal = AbortSignal.timeout(timeoutMs);
-      let answer;
-      try {
-        answer = await send(endpoint, "POST", body, signal);
-      } catch (error) {
-        // An idle connection may have been closed at the other end. Asking again is safe: Seramet
-        // releases a print once, so if the first request did arrive this one is refused.
-        if (!error.reusedSocket || signal.aborted) throw error;
-        answer = await send(endpoint, "POST", body, signal);
+      const deadline = Date.now() + releaseBudgetMs;
+      for (let attempt = 0; ; attempt += 1) {
+        const signal = AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, deadline - Date.now())));
+        let answer;
+        try {
+          answer = await send(endpoint, "POST", body, signal);
+        } catch (error) {
+          // An idle connection closed at the other end fails at once: ask again straight away.
+          const wait = error.reusedSocket && attempt === 0 ? 0 : retryDelays[attempt];
+          if (wait === undefined || Date.now() + wait >= deadline) throw unavailable(error);
+          await sleep(wait);
+          continue;
+        }
+        if (answer.status >= 500 || answer.status === 429) {
+          const wait = retryDelays[attempt];
+          if (wait === undefined || Date.now() + wait >= deadline) throw unavailable();
+          await sleep(wait);
+          continue;
+        }
+        let reserved = false;
+        try {
+          reserved = answer.status === 200 && JSON.parse(answer.text).reserved === true;
+        } catch {
+          reserved = false;
+        }
+        if (!reserved) throw new Error("DELIVERY_REQUIRES_RECONCILIATION");
+        return;
       }
-      let reserved = false;
-      try {
-        reserved = answer.status === 200 && JSON.parse(answer.text).reserved === true;
-      } catch {
-        reserved = false;
-      }
-      if (!reserved) throw new Error("DELIVERY_REQUIRES_RECONCILIATION");
     },
     /** Opens the connection ahead of a print the till is about to send. */
     warm() {
