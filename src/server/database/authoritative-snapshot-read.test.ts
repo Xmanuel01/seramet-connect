@@ -75,6 +75,85 @@ describe("authoritative snapshot read", () => {
     );
   });
 
+  it("rejects a stale selective command before reading any transaction history", async () => {
+    await db
+      .prepare(
+        "INSERT INTO tenant_state_read_models (tenant_id,schema_version,revision,payload_json,updated_by,updated_at) VALUES (?,3,5,?,?,?)",
+      )
+      .bind(
+        tenantId,
+        JSON.stringify({ revision: 5, lastNumbers: {}, unusualCodes: {} }),
+        "test",
+        new Date().toISOString(),
+      )
+      .run();
+    const repo = new D1AuthoritativeTransactionRepository(db);
+    const queries = recordQueries();
+    await expect(
+      repo.commitMutation({
+        actor: {
+          tenantId,
+          id: "test-user",
+          name: "Test cashier",
+          role: "Cashier",
+          branchId: "main",
+          branch: "main",
+          branchScope: { type: "BRANCH", branchId: "main" },
+          roleIds: [],
+          assignedBranchIds: ["main"],
+          assignedBranches: [{ id: "main", name: "Main" }],
+          permissions: ["orders.create"],
+        },
+        action: "upsertOrderDraft",
+        payload: {},
+        idempotencyKey: "stale-candidate",
+        requestHash: "stale-hash",
+        correlationId: "stale-correlation",
+        expectedRevision: 4,
+        changesOnly: true,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT", status: 409 });
+    expect(queries.some((query) => query.includes("FROM authoritative_records"))).toBe(false);
+    expect(await repo.revision(tenantId)).toBe(5);
+  });
+
+  it("does not search recent records for shared branch, tenant or payment method identifiers", async () => {
+    await db
+      .prepare(
+        "INSERT INTO tenant_state_read_models (tenant_id,schema_version,revision,payload_json,updated_by,updated_at) VALUES (?,3,5,?,?,?)",
+      )
+      .bind(
+        tenantId,
+        JSON.stringify({ revision: 5, lastNumbers: {}, unusualCodes: {} }),
+        "test",
+        new Date().toISOString(),
+      )
+      .run();
+    const repo = new D1AuthoritativeTransactionRepository(db);
+    const patterns: unknown[] = [];
+    const prepare = db.prepare.bind(db);
+    vi.spyOn(db, "prepare").mockImplementation((query) => {
+      const statement = prepare(query);
+      const bind = statement.bind.bind(statement);
+      if (query.includes("payload_json LIKE ? ESCAPE '!'"))
+        statement.bind = (...values) => {
+          patterns.push(
+            ...values.filter((value) => typeof value === "string" && value.startsWith("%")),
+          );
+          return bind(...values);
+        };
+      return statement;
+    });
+    const selected = await repo.loadStateForCommand(tenantId, "updateOrderDraft", {
+      orderId: "order-1",
+      tenantId,
+      branchId: "main",
+      paymentMethodId: "CASH-METHOD",
+    });
+    expect(selected.orders.map((order) => order.id)).toEqual(["order-1"]);
+    expect(new Set(patterns)).toEqual(new Set(['%"order-1"%']));
+  });
+
   it("reads only snapshot rows from the database", async () => {
     const repo = new D1AuthoritativeTransactionRepository(db);
     const all = vi.fn();

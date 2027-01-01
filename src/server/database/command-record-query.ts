@@ -18,9 +18,11 @@ export type CommandRecordQuery = {
   tenantId: string;
   /** Records named by the command or by a record it reaches. */
   ids: readonly string[];
+  /** Exact quoted record identifiers whose incoming links must be read. */
+  links: readonly string[];
   /** Payment codes and app order numbers, capital letters and digits only. */
   codes: readonly string[];
-  /** Read everything written from this moment on; undefined when the command names nothing. */
+  /** Earliest possible incoming link; undefined when no linked record has been found. */
   since: string | undefined;
   /** Closed days from this date on. */
   closesFrom: string;
@@ -80,7 +82,16 @@ export function commandRecordQuery(query: CommandRecordQuery, columns: string) {
   );
   if (query.ids.length)
     add(`entity_type IN (${list(NAMEABLE)}) AND entity_id IN (${marks(query.ids)})`, ...query.ids);
-  if (query.since) add(`${STATE} AND updated_at >= ?`, query.since);
+  // LIKE is only a candidate filter: the selector checks exact JSON string mentions.
+  // Escape SQL wildcard characters, including the escape character itself.
+  if (query.since && query.links.length)
+    add(
+      `${STATE} AND updated_at >= ? AND (${query.links
+        .map(() => "payload_json LIKE ? ESCAPE '!'")
+        .join(" OR ")})`,
+      query.since,
+      ...query.links.map((id) => `%${JSON.stringify(id).replace(/[!%_]/g, "!$&")}%`),
+    );
   if (query.codes.length)
     for (const { entityType, path } of CODE_FIELDS)
       add(

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { D1AuthoritativeTransactionRepository } from "../src/server/database/authoritative-transaction-repository";
+import { commandRecordsCheck } from "../src/server/database/command-records";
 import { hydrateTenantConfiguration } from "../src/server/database/authoritative-configuration";
 import { PostgresD1Database } from "../src/server/database/postgres-database";
 import type { ServerActor } from "../src/lib/seramet-auth";
@@ -41,6 +42,16 @@ const cashMethodId = `cash-${randomUUID()}`;
 try {
   await seed(firstDb);
   await hydrateTenantConfiguration(firstDb, {}, tenantId, true);
+  if (process.env.SERAMET_POS_ENDURANCE === "1") {
+    await verifyEndurance();
+  } else {
+    await verifyPos();
+  }
+} finally {
+  await Promise.all([firstDb.close(), secondDb.close()]);
+}
+
+async function verifyPos() {
   const first = new D1AuthoritativeTransactionRepository(firstDb);
   const second = new D1AuthoritativeTransactionRepository(secondDb);
 
@@ -426,8 +437,6 @@ try {
   await verifyTransactionClosingRace();
   await verifyPrintingReservations(true);
   console.log("POS PostgreSQL two-connection atomicity and idempotency: PASS");
-} finally {
-  await Promise.all([firstDb.close(), secondDb.close()]);
 }
 
 async function verifyTransactionClosingRace() {
@@ -914,4 +923,310 @@ function isCommandError(error: unknown, status: number, code: string) {
 async function assertCounts(expected: Record<string, number>) {
   for (const [table, value] of Object.entries(expected))
     assert.equal(await count(table), value, table);
+}
+
+/** Four independent pools, one restaurant and four cash drawers. Only the guarded local CI DB. */
+async function verifyEndurance() {
+  const orderCount = Number(process.env.SERAMET_POS_ENDURANCE_ORDERS ?? "1000");
+  assert(Number.isSafeInteger(orderCount) && orderCount >= 4 && orderCount % 4 === 0);
+  const pools = [
+    firstDb,
+    secondDb,
+    PostgresD1Database.fromHyperdrive({ connectionString: connectionString! }),
+    PostgresD1Database.fromHyperdrive({ connectionString: connectionString! }),
+  ];
+  const terminals = pools.map((pool, index) => ({
+    repo: new D1AuthoritativeTransactionRepository(pool),
+    actor: {
+      ...actor(),
+      id: index === 0 ? userId : `${userId}-terminal-${index}`,
+      name: `Endurance cashier ${index + 1}`,
+      deviceId: `endurance-terminal-${index + 1}`,
+      permissions: [...actor().permissions, "cash.close"],
+    },
+    timings: [] as Array<{
+      sequence: number;
+      order: number;
+      action: string;
+      ms: number;
+      partial: boolean;
+    }>,
+    conflicts: 0,
+    orders: 0,
+    replays: 0,
+  }));
+  const openingFloat = 5000;
+  const perOrder = 109400;
+  const started = performance.now();
+  let completedCommands = 0;
+  const fallbacks: Record<string, number> = {};
+  const priorFallback = commandRecordsCheck.fellBack;
+  commandRecordsCheck.fellBack = (action, error) => {
+    const code = (error as { code?: string } | undefined)?.code ?? "UNCLASSIFIED";
+    const key = `${action}:${code}`;
+    fallbacks[key] = (fallbacks[key] ?? 0) + 1;
+  };
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  try {
+    const stamp = new Date().toISOString();
+    for (const terminal of terminals.slice(1)) {
+      await firstDb
+        .prepare(
+          "INSERT INTO users (tenant_id,id,email,name,password_version,active,payload_json,created_at,updated_at) VALUES (?,?,?,?,1,1,'{}',?,?)",
+        )
+        .bind(
+          tenantId,
+          terminal.actor.id,
+          `${terminal.actor.id}@test.local`,
+          terminal.actor.name,
+          stamp,
+          stamp,
+        )
+        .run();
+      await firstDb
+        .prepare("INSERT INTO user_roles VALUES (?,?,?)")
+        .bind(tenantId, terminal.actor.id, `role-${tenantId}`)
+        .run();
+      await firstDb
+        .prepare("INSERT INTO user_branches VALUES (?,?,?)")
+        .bind(tenantId, terminal.actor.id, branchId)
+        .run();
+    }
+    await hydrateTenantConfiguration(firstDb, {}, tenantId, true);
+    type Terminal = (typeof terminals)[number];
+    async function run(
+      terminal: Terminal,
+      action: string,
+      payload: unknown,
+      key: string,
+      order: number,
+    ) {
+      const start = performance.now();
+      for (let attempt = 0; attempt < 100; attempt++) {
+        try {
+          const result = await terminal.repo.commitMutation({
+            actor: terminal.actor,
+            action,
+            payload,
+            idempotencyKey: key,
+            requestHash: JSON.stringify(payload),
+            correlationId: key,
+            deviceId: terminal.actor.deviceId,
+            changesOnly: true,
+          });
+          if (order >= 0)
+            terminal.timings.push({
+              sequence: ++completedCommands,
+              order,
+              action,
+              ms: performance.now() - start,
+              partial: result.partial === true,
+            });
+          return result;
+        } catch (error) {
+          if (!isCommandError(error, 409, "CONFLICT")) throw error;
+          terminal.conflicts++;
+          await pause(Math.min(100, 5 + attempt * 3) + Math.random() * 25);
+        }
+      }
+      throw new Error(`Conflict retry budget exceeded for ${key}`);
+    }
+    for (const [index, terminal] of terminals.entries()) {
+      await run(
+        terminal,
+        "openPaymentDrawer",
+        {
+          input: {
+            tenantId,
+            branchId,
+            employeeId: terminal.actor.id,
+            openingFloatMinor: openingFloat,
+            currency: "KES",
+            deviceId: terminal.actor.deviceId,
+            actor: terminal.actor.id,
+          },
+        },
+        `open-${index}`,
+        -1,
+      );
+    }
+    const businessDate = (await terminals[0]!.repo.loadState(tenantId)).paymentOperations!
+      .drawerSessions[0]!.businessDate;
+    let completed = 0;
+    // All workers have their own repository and connection pool, and submit requests concurrently.
+    const workers = await Promise.allSettled(
+      terminals.map(async (terminal, index) => {
+        for (let n = index; n < orderCount; n += terminals.length) {
+          const draft = {
+            ...orderDraft(`Endurance ${n}`),
+            cashier: terminal.actor.name,
+            businessDate,
+            lines: [{ ...orderDraft("").lines[0]!, id: `line-${n}` }],
+          };
+          const created = await run(terminal, "upsertAndSendKitchen", { draft }, `order-${n}`, n);
+          const orderId = created.orderId;
+          assert(orderId, `Missing order ID at ${n}`);
+          const invoice = await run(
+            terminal,
+            "prepareInvoiceForPayment",
+            { orderId },
+            `invoice-${n}`,
+            n,
+          );
+          const bill = (invoice.changes?.state ?? invoice.state).bills.find((row) =>
+            row.orderIds.includes(orderId),
+          );
+          assert(bill);
+          assert.equal(Math.round(bill.total * 100), perOrder);
+          const payload = {
+            invoiceId: bill.id,
+            paymentMethodId: cashMethodId,
+            amountMinor: perOrder,
+            tenderedAmountMinor: perOrder,
+            terminalId: terminal.actor.deviceId,
+          };
+          const paid = await run(terminal, "applyConfiguredPayment", payload, `payment-${n}`, n);
+          assert(!paid.duplicate);
+          if (n % 25 === 0) {
+            const duplicate = await run(
+              terminal,
+              "applyConfiguredPayment",
+              payload,
+              `payment-${n}`,
+              -1,
+            );
+            assert(duplicate.duplicate);
+            terminal.replays++;
+          }
+          terminal.orders++;
+          if (++completed % 100 === 0 || completed === orderCount)
+            console.log(
+              `ENDURANCE_PROGRESS ${completed}/${orderCount} elapsed=${Math.round((performance.now() - started) / 1000)}s`,
+            );
+        }
+      }),
+    );
+    const failure = workers.find((worker) => worker.status === "rejected");
+    if (failure?.status === "rejected") throw failure.reason;
+    const state = await terminals[0]!.repo.loadState(tenantId);
+    const payments = state.paymentOperations!;
+    assert.equal(state.orders.length, orderCount);
+    assert.equal(state.bills.length, orderCount);
+    assert.equal(state.bills.filter((bill) => bill.status === "PAID").length, orderCount);
+    assert.equal(state.receipts.length, orderCount);
+    assert.equal(new Set(state.receipts.map((receipt) => receipt.id)).size, orderCount);
+    assert.equal(payments.transactions.length, orderCount);
+    assert.equal(payments.allocations.length, orderCount);
+    assert.equal(payments.collections.length, orderCount);
+    assert.equal(
+      state.bills.reduce((sum, bill) => sum + Math.round(bill.total * 100), 0),
+      orderCount * perOrder,
+    );
+    const drawerCounts = terminals.map((terminal) => {
+      const drawer = payments.drawerSessions.find(
+        (row) => row.employeeId === terminal.actor.id && row.status === "OPEN",
+      );
+      assert(drawer);
+      const expectedMinor = openingFloat + terminal.orders * perOrder;
+      assert.equal(drawer.expectedCashMinor, expectedMinor);
+      return { drawerSessionId: drawer.id, countedByCurrency: { KES: expectedMinor } };
+    });
+    // Follow the supervisor-led closing policy: count three shifts individually and
+    // close the business day with the final drawer.
+    for (const [index, drawer] of drawerCounts.slice(1).entries())
+      await run(terminals[0]!, "closeCashierShift", drawer, `close-shift-${index}`, -1);
+    await run(
+      terminals[0]!,
+      "closeBusinessDay",
+      { businessDate, drawerCounts: [drawerCounts[0]!], confirmed: true },
+      "close-endurance",
+      -1,
+    );
+    const closed = await terminals[0]!.repo.loadState(tenantId);
+    const day = closed.paymentOperations!.dayCloses.find(
+      (row) => row.businessDate === businessDate,
+    );
+    assert.equal(day?.status, "CLOSED");
+    assert.equal(day?.snapshot?.invoicedMinor, orderCount * perOrder);
+    assert.equal(day?.snapshot?.collectedMinor, orderCount * perOrder);
+    for (const drawer of closed.paymentOperations!.drawerSessions) {
+      assert.equal(drawer.status, "CLOSED");
+      assert.equal(drawer.currencyBalances.KES?.varianceMinor, 0);
+    }
+    const invoiceLedger = await firstDb
+      .prepare(
+        "SELECT COUNT(*) count, COUNT(DISTINCT invoice_number) unique_count, CAST(SUM(total_minor) AS BIGINT) total, CAST(SUM(paid_minor) AS BIGINT) paid FROM invoices WHERE tenant_id=? AND status='PAID'",
+      )
+      .bind(tenantId)
+      .first<{ count: number; unique_count: number; total: number; paid: number }>();
+    assert.deepEqual(invoiceLedger, {
+      count: orderCount,
+      unique_count: orderCount,
+      total: orderCount * perOrder,
+      paid: orderCount * perOrder,
+    });
+    const allocations = await firstDb
+      .prepare(
+        "SELECT COUNT(*) count, CAST(SUM(amount_minor) AS BIGINT) total FROM payment_allocations WHERE tenant_id=?",
+      )
+      .bind(tenantId)
+      .first<{ count: number; total: number }>();
+    assert.deepEqual(allocations, { count: orderCount, total: orderCount * perOrder });
+    const receiptLedger = await firstDb
+      .prepare(
+        "SELECT COUNT(*) count, COUNT(DISTINCT receipt_number) unique_count FROM receipts WHERE tenant_id=?",
+      )
+      .bind(tenantId)
+      .first<{ count: number; unique_count: number }>();
+    assert.deepEqual(receiptLedger, { count: orderCount, unique_count: orderCount });
+    assert.equal(await count("mutation_commits"), orderCount * 3 + terminals.length * 2);
+    assert.equal(await count("realtime_events"), await count("mutation_commits"));
+    const allTimings = terminals
+      .flatMap((terminal) => terminal.timings)
+      .sort((a, b) => a.sequence - b.sequence);
+    const quantile = (values: number[], pct: number) => {
+      const sorted = values.sort((a, b) => a - b);
+      return Math.round(sorted[Math.floor((sorted.length - 1) * pct)]! * 100) / 100;
+    };
+    const sample = Math.min(168 * 3, Math.floor(allTimings.length / 2));
+    const early = allTimings.slice(0, sample);
+    const late = allTimings.slice(-sample);
+    const summarize = (timings: typeof allTimings) => ({
+      count: timings.length,
+      medianMs: quantile(
+        timings.map((t) => t.ms),
+        0.5,
+      ),
+      p95Ms: quantile(
+        timings.map((t) => t.ms),
+        0.95,
+      ),
+      partial: timings.filter((t) => t.partial).length,
+    });
+    console.log(
+      "ENDURANCE_RESULT " +
+        JSON.stringify({
+          orders: orderCount,
+          terminals: terminals.map(({ orders, conflicts, replays }) => ({
+            orders,
+            conflicts,
+            replays,
+          })),
+          fallbacks,
+          invoicedMinor: orderCount * perOrder,
+          countedDrawerMinor: drawerCounts.reduce((sum, d) => sum + d.countedByCurrency.KES, 0),
+          elapsedMs: Math.round(performance.now() - started),
+          early: summarize(early),
+          late: summarize(late),
+          actions: Object.fromEntries(
+            ["upsertAndSendKitchen", "prepareInvoiceForPayment", "applyConfiguredPayment"].map(
+              (action) => [action, summarize(allTimings.filter((t) => t.action === action))],
+            ),
+          ),
+        }),
+    );
+  } finally {
+    commandRecordsCheck.fellBack = priorFallback;
+    await Promise.all(pools.slice(2).map((pool) => pool.close()));
+  }
 }
