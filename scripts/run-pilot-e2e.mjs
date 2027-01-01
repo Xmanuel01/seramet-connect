@@ -62,6 +62,8 @@ const allowed = new Set([
 const tillCash = "tests/e2e/till-cash.spec.ts";
 // Leaves app sales on the day, which other suites' closing totals would count.
 const dayCloseHandover = "tests/e2e/day-close-handover.spec.ts";
+// Leaves an app order and its invoice, which other suites would count.
+const appOrderAlert = "tests/e2e/app-order-alert.spec.ts";
 // Needs today still open: a sale made after an earlier suite closes the day counts tomorrow.
 const dashboardSales = "tests/e2e/dashboard-sales.spec.ts";
 if (
@@ -76,6 +78,7 @@ if (
       suite !== operational &&
       suite !== tillCash &&
       suite !== dayCloseHandover &&
+      suite !== appOrderAlert &&
       suite !== dashboardSales &&
       suite !== "tests/e2e/pos-session-soak.spec.ts",
   )
@@ -109,6 +112,8 @@ else {
   run(["exec", "playwright", "test", tillCash], env);
   run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
   run(["exec", "playwright", "test", dayCloseHandover], env);
+  run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
+  run(["exec", "playwright", "test", appOrderAlert], env);
   run(["exec", "vite-node", "scripts/seed-pilot-e2e.ts"], env);
   run(["exec", "playwright", "test", dashboardSales], env);
 }

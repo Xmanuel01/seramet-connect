@@ -1,8 +1,26 @@
 # Known issues and evidence
 
+## KI-490-UBER-SIGN-INS: An accepted Uber order never reached Uber
+
+- 2027-01-01, P0, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), not released. Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.
+- Verified read-only in production: order `adddf70c` arrived at 13:36 EAT and was accepted at 13:37. The answer failed four times with "Provider rate limit reached" and was given up at 13:37:30. Opening the store has failed the same way since 13:32.
+- Cause, read in the source: `src/integrations/runtime/create-runtime.ts:67` built a new token cache for every background message, so nearly every message signed in to Uber again. Uber's documentation allows 100 sign-ins an hour and says each lasts 30 days. That this morning's dish updates used the allowance is inferred: the log does not say which request was refused.
+- Fix: one sign-in per app registration is reused in memory and, encrypted with the restaurant credential key, in object storage shared by all servers (`token-service.ts`). A sign-in Uber refuses is replaced once. Without that key it is kept in memory only. Supersedes item (e) of the 2026-12-15 Uber follow-ups.
+- Also fixed: an unconfirmed answer could never be given again. Staff can now try again. Seramet first asks the app, and sends only if the order is still waiting. It never sends twice.
+- Open: accept, ready and cancel are still unproven against Uber. Whether the credential key is set in production could not be checked from here.
+- Evidence: `token-service.test.ts`, "lets staff answer again" in `pass-2-integration-engine.test.ts`. Acceptance: in a test store, an order is accepted and Uber shows it accepted.
+
+## KI-490-APP-ORDER-ALERT: New app orders gave no pop-up or sound, and stopped after acceptance
+
+- 2027-01-01, P1, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), not released. Owner: POS. Found on `main` at `98fb2b8a`. Reported by the owner with a photo.
+- Cause (`src/hooks/use-marketplace-attention.ts:22`, `src/components/app/AppShell.tsx:1206`): a new order only added a line to the bell menu. Sound was off until someone turned it on, and again after every reload. An accepted order waited in the till's order list with nothing to say so.
+- Fix: a pop-up on every page with the items, total and waiting time, to accept or reject (`AppOrderAlert.tsx`). Sound is on by default and repeats until the order is answered; browsers allow it only after the first tap on the page. After the app confirms, "Send to kitchen" opens the till and sends it, which creates the invoice as before; "Change items first" opens it unsent. Orders offers "Accept or reject" instead of "Resume held", which could release an order the app had not confirmed; the server refuses that too.
+- Access: the alert needs the order permission. It was bundled with menus and stores, so it is now its own line, "Delivery app orders", in Settings, Users and access. New restaurants' Cashier role has it. Existing roles are unchanged: read-only in production, only Account Owner has it at Ngong and The Location Rooftop, so their cashiers see no alert until the owner turns it on.
+- Evidence: `tests/e2e/app-order-alert.spec.ts`. Acceptance: on the live till, a test order pops up and sounds on a page other than Point of sale.
+
 ## KI-488-ORDERS-BEHIND-DISHES: Hundreds of dish updates held up app order answers
 
-- 2027-01-01, P1, fixed in [#488](https://github.com/Xmanuel01/seramet-connect/pull/488), not released. Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.
+- 2027-01-01, P1, fixed in [#488](https://github.com/Xmanuel01/seramet-connect/pull/488), live since 2027-01-01 13:24 EAT (approved `bc1565d1`, merge `98fb2b8a`). Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.
 - Seen read-only in production: "Update availability" queued one message per dish (about 340) for Test Store 01. Uber refused part of them as too many requests. At 12:25 EAT, 41 had failed and about 200 were waiting. The refusal of an order received at 12:14 on Test Store 03, and three "Open" requests from 12:18, had still not been sent. Uber cancels an order left unanswered for 11.5 minutes.
 - Cause, read in the source: one queue carries everything in order. A dish refused for speed slept inside the worker and was then failed, and the next dish was sent straight after it. The button also sent dishes that had not changed and marked each one as set by hand, so it stopped following stock.
 - Fix: order answers, ready times and store opening are sent before the next message in a batch and lead the minute sweep (`outbox-priority.ts`, `workers.ts`). A speed limit pauses that store's dish updates for the time the provider gives (one minute if none) without using up attempts, for at most a day. An order answer refused for speed is sent again; before, it was marked uncertain. "Update availability" and "Update prices" send only dishes the provider has not confirmed, and availability no longer marks dishes as set by hand.
@@ -12,7 +30,7 @@
 
 ## KI-488-APP-ORDER-UNSEEN: An app order with an unknown dish never reached staff
 
-- 2027-01-01, P1, fixed in [#488](https://github.com/Xmanuel01/seramet-connect/pull/488), not released. Owner: integrations. Found on `main` at `8f2c2937`.
+- 2027-01-01, P1, fixed in [#488](https://github.com/Xmanuel01/seramet-connect/pull/488), live since 2027-01-01 13:24 EAT (approved `bc1565d1`, merge `98fb2b8a`). Owner: integrations. Found on `main` at `8f2c2937`.
 - Verified read-only in production: order `84df5f65` (Test Store 03, 12:14 EAT) was received and read, then refused automatically because its dishes were not recognised. That store has never been sent the Seramet menu. Nothing appeared on the till.
 - Cause: a store with no setting for unknown dishes refused such orders, although held orders for staff to decide already existed.
 - Fix: the default is now to hold the order for staff. Restaurants can still choose automatic refusal in the store's settings, and a saved choice is unchanged. A held order with an unknown dish can't be accepted; the message says to reject it and publish the menu.

@@ -1,0 +1,215 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { expect, test } from "./fixtures";
+import { createLocalDevelopmentDatabase } from "../../src/server/database/local-development-database";
+
+const fixture = JSON.parse(readFileSync(".seramet/e2e-fixture.json", "utf8"));
+
+// Owner report, 1 Jan 2027: an accepted Uber order stayed waiting, with no pop-up and no sound.
+test("an app order pops up on any page, sounds, and goes to the kitchen and an invoice", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  const { tenantId, firstBranchId: branchId } = fixture;
+  expect(tenantId).toMatch(/^e2e-/);
+  const headers = {
+    authorization: `Bearer ${fixture.managerAccessToken}`,
+    "x-seramet-tenant-id": tenantId,
+    "x-seramet-user-id": fixture.userId,
+    "x-seramet-branch-id": branchId,
+  };
+  const api = async (path: string, data?: unknown) => {
+    const key = randomUUID();
+    const response = await request.fetch(`/api/seramet/${path}`, {
+      headers: { ...headers, "idempotency-key": key },
+      method: data ? "POST" : "GET",
+      ...(data
+        ? {
+            data: path.endsWith("/mutate") ? { ...(data as object), idempotencyKey: key } : data,
+          }
+        : {}),
+    });
+    expect(response.ok(), `${path}: ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const code = `APP_${randomUUID().slice(0, 6).toUpperCase()}`;
+  await api("configuration/order-channels", {
+    code,
+    displayName: "Test Eats",
+    channelType: "MARKETPLACE",
+    useOnlinePrice: false,
+    reason: "Browser test channel",
+  });
+  const { revision } = await api("transactions");
+  const { state } = await api("transactions/mutate", {
+    action: "upsertOrderDraft",
+    expectedRevision: revision,
+    payload: {
+      targetStatus: "HELD",
+      draft: {
+        tenantId,
+        branchId,
+        branch: branchId,
+        customer: `Guest ${code}`,
+        channel: code,
+        cashier: "Test Eats",
+        lines: [
+          {
+            id: "L1",
+            productId: fixture.menuItemId,
+            name: "Pilot meal",
+            category: "Main",
+            quantity: 2,
+            unitPrice: 1000,
+          },
+        ],
+      },
+    },
+  });
+  const order = state.orders.find((row: { channel: string }) => row.channel === code);
+  const db = createLocalDevelopmentDatabase();
+  const connectionId = `app-alert-${code}`;
+  const change = async (next: object) => {
+    const row = await db
+      .prepare(
+        "SELECT payload_json FROM authoritative_records WHERE tenant_id=? AND entity_type='state:orders' AND entity_id=?",
+      )
+      .bind(tenantId, order.id)
+      .first<{ payload_json: string }>();
+    const payload = { ...JSON.parse(row!.payload_json), ...next };
+    await db
+      .prepare(
+        "UPDATE authoritative_records SET payload_json=?,status=? WHERE tenant_id=? AND entity_type='state:orders' AND entity_id=?",
+      )
+      .bind(JSON.stringify(payload), payload.status, tenantId, order.id)
+      .run();
+  };
+  const source = {
+    providerId: "provider-delivery-uber-eats",
+    connectionId,
+    externalStoreId: "test-store",
+    externalOrderId: code,
+    providerDisplayReference: "7731",
+    externallyPaid: true,
+    receivedAt: new Date().toISOString(),
+  };
+  const pending = {
+    platformExpectedAmount: order.total,
+    cashAmountDue: 0,
+    merchantCashPortion: 0,
+    marketplaceFeeDue: 0,
+    unclassifiedCashDue: 0,
+    collectionMode: "PLATFORM_PREPAID",
+    externallyPaid: true,
+    charges: [],
+  };
+  try {
+    await change({
+      externalSource: { ...source, metadata: { pendingMarketplaceFinancials: pending } },
+    });
+    // No delivery app is connected here: the test answers for it, refusing the first time.
+    const answers: unknown[] = [];
+    await page.route("**/api/seramet/**", (route) =>
+      route.continue({ headers: { ...route.request().headers(), ...headers } }),
+    );
+    await page.route("**/marketplace/decision", async (route) => {
+      answers.push(route.request().postDataJSON());
+      if (answers.length === 1)
+        return route.fulfill({ status: 400, json: { message: "Couldn't reach Uber Eats." } });
+      await change({
+        status: "OPEN",
+        externalSource: {
+          ...source,
+          metadata: {
+            pendingMarketplaceFinancials: pending,
+            acceptanceConfirmedAt: new Date().toISOString(),
+            marketplaceBooking: {
+              connectionId,
+              providerId: source.providerId,
+              externalOrderId: code,
+              currency: "KES",
+              receivableAccount: "1100",
+              cashDueAccounts: {},
+            },
+          },
+        },
+      });
+      return route.fulfill({ status: 202, json: { ok: true } });
+    });
+    await page.addInitScript(() => {
+      const start = OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start = function (...args) {
+        (window as unknown as { notes: number }).notes =
+          ((window as unknown as { notes?: number }).notes ?? 0) + 1;
+        return start.apply(this, args);
+      };
+    });
+    await page.goto("/login?account=1");
+    await page.evaluate((f) => {
+      sessionStorage.setItem("seramet.session.interactive-sign-in", "1");
+      localStorage.setItem("seramet.session.tenant-id", f.tenantId);
+      localStorage.setItem("seramet.session.user-id", f.userId);
+      localStorage.setItem(
+        "seramet.session.branch-scope.v2",
+        JSON.stringify({ type: "BRANCH", branchId: f.firstBranchId }),
+      );
+    }, fixture);
+    await mkdir(".seramet/app-order-alert", { recursive: true });
+    const shot = async (name: string) => {
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `.seramet/app-order-alert/${name}.png` });
+    };
+
+    // A page that has nothing to do with orders.
+    await page.goto("/customers");
+    const alert = page.getByRole("dialog", { name: /Uber Eats order 7731/ });
+    await expect(alert).toContainText("2 × Pilot meal");
+    await shot("new-order");
+    await alert.getByText("Ready in minutes").click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { notes?: number }).notes ?? 0), {
+        timeout: 20_000,
+      })
+      .toBeGreaterThan(0);
+
+    // Put aside, it stays one tap away on every page.
+    await alert.getByRole("button", { name: "Later" }).click();
+    await page.getByRole("button", { name: "1 app order waiting" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(alert).toBeVisible();
+    await shot("new-order-phone");
+    await page.setViewportSize({ width: 1366, height: 900 });
+
+    await alert.getByRole("button", { name: "Accept order" }).click();
+    await expect(alert.getByRole("alert")).toContainText("Couldn't reach Uber Eats");
+    await alert.getByRole("button", { name: "Accept order" }).click();
+    await expect(alert).toContainText("Not in the kitchen yet");
+    expect(answers).toHaveLength(2);
+    await shot("accepted");
+
+    await alert.getByRole("button", { name: "Send to kitchen" }).click();
+    await expect(page).toHaveURL(/\/pos/);
+    await expect
+      .poll(
+        async () => {
+          const now = (await api("transactions")).state;
+          return {
+            order: now.orders.find((row: { id: string }) => row.id === order.id)?.status,
+            invoices: now.bills.filter((bill: { orderIds: string[] }) =>
+              bill.orderIds.includes(order.id),
+            ).length,
+          };
+        },
+        { timeout: 30_000 },
+      )
+      .toEqual({ order: "SENT_TO_KITCHEN", invoices: 1 });
+    await shot("sent");
+    await page.goto("/orders");
+    await expect(page.getByText(order.id).filter({ visible: true }).first()).toBeVisible();
+    await expect(alert).toHaveCount(0);
+  } finally {
+    db.close();
+  }
+});

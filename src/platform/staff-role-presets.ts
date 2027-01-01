@@ -51,6 +51,9 @@ export const staffRolePresets: Record<string, { label: string; permissions: Perm
       p.ordersCreate,
       p.ordersUpdate,
       p.ordersServe,
+      // Delivery app orders: the alert at the till, and accepting or rejecting them.
+      p.integrationsOrdersView,
+      p.integrationsOrdersManage,
       p.invoicesView,
       p.invoicesManage,
       p.invoicesCreate,

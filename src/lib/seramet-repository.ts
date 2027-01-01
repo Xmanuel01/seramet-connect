@@ -1,5 +1,6 @@
 import type { RecordKeys } from "@/lib/transaction-state-changes";
 import { clearTable } from "@/lib/clear-table";
+import { awaitsAppAnswer } from "@/integrations/marketplace/attention";
 import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import { payOutRefund } from "@/payments/refund-payout";
 import { riderOnDuty } from "@/delivery/rider-duty";
@@ -925,8 +926,12 @@ export function applyServerMutation(
         actor.name,
       );
     }
-    case "releaseHeldOrder":
+    case "releaseHeldOrder": {
+      const held = state.orders.find((order) => order.id === input["orderId"]);
+      if (held && awaitsAppAnswer(held))
+        throw new Error("The delivery app is still waiting. Accept or reject the order first");
       return TransactionEngine.releaseHeldOrder(state, String(input["orderId"]), actor.name);
+    }
     case "createOpenBill":
       return TransactionEngine.createOpenBill(state, String(input["orderId"]));
     case "confirmPaymentIntent":

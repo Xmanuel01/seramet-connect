@@ -3,6 +3,7 @@ import {
   type MarketplaceAdapterRuntime,
 } from "@/integrations/delivery/adapter-runtime";
 import { normalizeIntegrationError } from "@/integrations/runtime/integration-errors";
+import { signInKey } from "@/integrations/runtime/token-service";
 import type {
   NormalizedExternalOrder,
   ProviderAdapter,
@@ -286,7 +287,13 @@ export function createGlovoAdapter(
 }
 
 async function glovoToken(runtime: MarketplaceAdapterRuntime, context: ProviderExecutionContext) {
-  return runtime.tokens.getValidToken(context.connection.id, async () => {
+  const key = await signInKey([
+    context.connection.providerId,
+    context.connection.environment,
+    context.credentials["clientId"] ?? "",
+    context.credentials["clientSecret"] ?? "",
+  ]);
+  return runtime.tokens.getValidToken(key, async () => {
     const clientId = context.credentials["clientId"];
     const clientSecret = context.credentials["clientSecret"];
     if (!clientId || !clientSecret) throw new Error("Glovo client credentials are missing");
@@ -314,7 +321,7 @@ async function glovoToken(runtime: MarketplaceAdapterRuntime, context: ProviderE
       }).toString(),
     });
     return {
-      connectionId: context.connection.id,
+      connectionId: key,
       accessToken: response.data.access_token,
       expiresAt: new Date(Date.now() + Math.max(60, response.data.expires_in) * 1000).toISOString(),
       ...(response.data.token_type ? { tokenType: response.data.token_type } : {}),

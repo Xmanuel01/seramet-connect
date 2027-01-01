@@ -37,6 +37,7 @@ import type { IntegrationRepository } from "@/integrations/runtime/integration-r
 import { IdempotencyService, stableHash } from "@/integrations/runtime/idempotency-service";
 import { ExternalMappingService } from "@/integrations/runtime/mapping-service";
 import type {
+  IntegrationOutbox,
   ExternalResourceMapping,
   IntegrationDeadLetter,
   IntegrationEvent,
@@ -1792,7 +1793,7 @@ export class IntegrationRuntime {
     const confirmed =
       record.eventType === "ORDER_ACCEPTED"
         ? status === "ACCEPTED"
-        : ["REJECTED", "DENIED", "CANCELLED"].includes(status ?? "");
+        : DECLINED.includes(status ?? "");
     if (!confirmed)
       throw new IntegrationValidationError(
         "Provider has not confirmed this decision. No action was replayed.",
@@ -1868,7 +1869,20 @@ export class IntegrationRuntime {
       connection,
       input.decision === "ACCEPT" ? "ACCEPT_ORDER" : "REJECT_ORDER",
     );
-    const key = `order-decision:${connection.id}:${source.externalOrderId}`;
+    const baseKey = `order-decision:${connection.id}:${source.externalOrderId}`;
+    // An answer the app never confirmed can be given again, once the app says it is still waiting.
+    let key = baseKey;
+    let unconfirmed: IntegrationOutbox | undefined;
+    for (let attempt = 2; ; attempt += 1) {
+      const last = await this.dependencies.repository.getOutboxByKey(input.tenantId, key);
+      if (last?.status !== "DEAD_LETTER") break;
+      unconfirmed = last;
+      key = `${baseKey}:${attempt}`;
+    }
+    if (unconfirmed) {
+      const confirmed = await this.recheckDecision(input, connection, providerAdapter, unconfirmed);
+      if (confirmed) return { created: false, record: confirmed };
+    }
     const existing = await this.dependencies.repository.getIdempotency(
       input.tenantId,
       connection.id,
@@ -1945,6 +1959,54 @@ export class IntegrationRuntime {
       },
       idempotencyKey: key,
     });
+  }
+
+  /**
+   * What the app says about an order whose answer it never confirmed. Returns the record when
+   * that answer did arrive, nothing when the order still waits for one, and throws otherwise.
+   */
+  private async recheckDecision(
+    input: { tenantId: string; branchId: string; actorId: string },
+    connection: IntegrationConnection,
+    adapter: ProviderAdapter,
+    record: IntegrationOutbox,
+  ) {
+    const app = adapter.definition.displayName;
+    if (!adapter.getOrder || !adapter.normalizeIncomingOrder)
+      throw new IntegrationValidationError(
+        `Seramet can't ask ${app} what happened to this order. Answer it on the ${app} tablet.`,
+      );
+    const context: ProviderExecutionContext = {
+      connection,
+      credentials: await this.resolveCredentials(connection),
+      correlationId: crypto.randomUUID(),
+    };
+    const fetched = await adapter.getOrder(record.resourceId, context);
+    if (!fetched.ok)
+      throw new IntegrationValidationError(
+        `Couldn't reach ${app}. Try again, or answer on the ${app} tablet.`,
+      );
+    const order = await adapter.normalizeIncomingOrder(fetched.value, connection, {
+      ...context,
+      tenantCurrency: this.dependencies.configuration.getTenant(input.tenantId).defaultCurrency,
+    });
+    if (!order.ok) throw resultToError(order);
+    const status = order.value.providerStatus?.toUpperCase() ?? "";
+    if (["CREATED", "RECEIVED", "OFFERED", "PENDING"].includes(status)) return undefined;
+    const arrived =
+      record.eventType === "ORDER_ACCEPTED" ? status === "ACCEPTED" : DECLINED.includes(status);
+    if (arrived)
+      return this.recoverMarketplaceDecision(
+        input.tenantId,
+        input.branchId,
+        record.id,
+        input.actorId,
+      );
+    throw new IntegrationValidationError(
+      DECLINED.includes(status)
+        ? `${app} has already cancelled this order.`
+        : `${app} says this order is ${status.toLowerCase() || "in an unknown state"}. Answer it on the ${app} tablet.`,
+    );
   }
 
   /**
@@ -5461,6 +5523,9 @@ function storedOrderEvent(event: IntegrationEvent, adapter: ProviderAdapter): Pa
     ...(requiresOrderFetch ? { requiresOrderFetch: true } : {}),
   };
 }
+
+/** Order states that mean no food is wanted. Uber spells it with one L. */
+const DECLINED = ["REJECTED", "DENIED", "CANCELLED", "CANCELED"];
 
 function resultToError(result: Exclude<ProviderOperationResult, { ok: true }>) {
   return new IntegrationError(

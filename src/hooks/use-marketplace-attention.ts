@@ -1,56 +1,38 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { watchMarketplaceAttention } from "@/hooks/marketplace-attention-watch";
+import { playOrderAlert, readMuted, saveMuted, unlockSound } from "@/hooks/order-alert-sound";
+import type { WaitingAppOrder } from "@/integrations/marketplace/attention";
 
-// Keep the user-enabled audio context across page navigation, never across identities.
-let sharedAudio: {
-  key: string;
-  context: AudioContext;
-  enabled: boolean;
-  lastSound: number;
-} | null = null;
+/** How often the alert sounds while an app order still has no answer. */
+const SOUND_EVERY_MS = 8_000;
+/** While the app is confirming an answer, its result is checked this often. */
+const CONFIRM_EVERY_MS = 3_000;
 
 export function useMarketplaceAttention() {
-  const { activeTenantId, branchId, currentUser, hasPermission } = useAppContext();
-  const [orders, setOrders] = useState<{ id: string; reference: string }[]>([]);
+  const { activeTenantId, branchId, currentUser, hasPermission, isAllBranches, salesTerminal } =
+    useAppContext();
+  const [orders, setOrders] = useState<WaitingAppOrder[]>([]);
   const [ordersScope, setOrdersScope] = useState("");
-  const [sound, setSound] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
-  const audio = useRef<AudioContext | null>(null);
-  const enabled = hasPermission(permissions.integrationsOrdersManage);
+  const loader = useRef<() => void>(() => undefined);
+  const enabled = hasPermission(permissions.integrationsOrdersManage) && !isAllBranches;
   const key = `seramet-marketplace-sound:${activeTenantId}:${branchId}:${currentUser.id}`;
-  const enableSound = async () => {
-    if (sound) {
-      if (sharedAudio?.key === key) sharedAudio.enabled = false;
-      setSound(false);
-      return;
-    }
-    try {
-      audio.current ??= new AudioContext();
-      await audio.current.resume();
-      sharedAudio = {
-        key,
-        context: audio.current,
-        enabled: true,
-        lastSound: sharedAudio?.key === key ? sharedAudio.lastSound : 0,
-      };
-      setSound(true);
-    } catch {
-      setSound(false);
-    }
-  };
+  const [muted, setMuted] = useState(() => readMuted(key));
+  useEffect(() => setMuted(readMuted(key)), [key]);
+
   useEffect(() => {
-    if (sharedAudio && (sharedAudio.key !== key || !enabled)) {
-      void sharedAudio.context.close();
-      sharedAudio = null;
-    }
-    audio.current = sharedAudio?.context ?? null;
-    setSound(sharedAudio?.enabled ?? false);
+    if (!enabled) return;
+    return unlockSound();
+  }, [enabled]);
+
+  useEffect(() => {
     setOrders([]);
     setUnavailable(false);
   }, [key, enabled]);
+
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false,
@@ -74,52 +56,57 @@ export function useMarketplaceAttention() {
           },
         );
         if (!response.ok) throw new Error("Order alerts unavailable");
-        const payload = (await response.json()) as { orders: { id: string; reference: string }[] };
+        const payload = (await response.json()) as { orders: WaitingAppOrder[] };
         if (cancelled) return;
         setOrders(payload.orders);
         setOrdersScope(key);
         setUnavailable(false);
-        if (
-          payload.orders.length &&
-          sound &&
-          audio.current?.state === "running" &&
-          sharedAudio?.key === key &&
-          Date.now() - sharedAudio.lastSound >= 30_000
-        ) {
-          const context = audio.current;
-          const oscillator = context.createOscillator(),
-            gain = context.createGain();
-          oscillator.connect(gain);
-          gain.connect(context.destination);
-          oscillator.frequency.value = 740;
-          gain.gain.setValueAtTime(0.08, context.currentTime);
-          gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.4);
-          oscillator.start();
-          oscillator.stop(context.currentTime + 0.4);
-          oscillator.onended = () => {
-            oscillator.disconnect();
-            gain.disconnect();
-          };
-          sharedAudio.lastSound = Date.now();
-        }
       } catch {
         if (!cancelled) setUnavailable(true);
       } finally {
         busy = false;
       }
     };
-    const stop = watchMarketplaceAttention(load);
+    loader.current = () => void load();
+    // A till that is minimised still hears a new order.
+    const stop = watchMarketplaceAttention(load, undefined, { liveWhileHidden: salesTerminal });
     return () => {
       cancelled = true;
       controller.abort();
       stop();
     };
-  }, [activeTenantId, branchId, currentUser.id, enabled, sound, key]);
+  }, [activeTenantId, branchId, currentUser.id, enabled, key, salesTerminal]);
+
+  const waiting = enabled && ordersScope === key ? orders : [];
+  const confirming = waiting.some((order) => order.answer?.state === "SENDING");
+  const unanswered = waiting.some(
+    (order) => order.step === "ANSWER" && order.answer?.state !== "SENDING",
+  );
+  // Joins a read already running instead of restarting it, so a slow one still finishes.
+  const refresh = useCallback(() => loader.current(), []);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = window.setInterval(refresh, CONFIRM_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [confirming, refresh]);
+
+  useEffect(() => {
+    if (!unanswered || muted) return;
+    playOrderAlert();
+    const timer = window.setInterval(playOrderAlert, SOUND_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [unanswered, muted]);
+
   return {
-    orders: enabled && ordersScope === key ? orders : [],
-    sound,
-    enableSound,
+    orders: waiting,
+    sound: !muted,
+    toggleSound: () => {
+      saveMuted(key, !muted);
+      setMuted(!muted);
+    },
     enabled,
     unavailable,
+    refresh,
   };
 }

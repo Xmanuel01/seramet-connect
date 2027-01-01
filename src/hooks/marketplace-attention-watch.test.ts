@@ -68,6 +68,16 @@ describe("marketplace order alerts", () => {
     expect(reads).toBe(2);
   });
 
+  it("still hears live events on a minimised till", () => {
+    stop();
+    page.visibilityState = "hidden";
+    const load = vi.fn();
+    stop = watchMarketplaceAttention(load, { events, page }, { liveWhileHidden: true });
+    live("transactions");
+    vi.advanceTimersByTime(1_000);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it("defers initial reads when mounted in the background", () => {
     stop();
     page.visibilityState = "hidden";
