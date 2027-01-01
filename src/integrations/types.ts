@@ -105,19 +105,31 @@ export type NormalizedExternalOrder = {
   scheduledFor?: string;
   /** When the app wants the food ready for its rider, where the app says so. */
   scheduledReadyAt?: string;
+  /** When the app expects an order that isn't scheduled to be ready. */
+  estimatedReadyAt?: string;
+  /** When the app expects it at the customer's door, where the app says so. */
+  deliverBy?: string;
+  /** Whether the customer wants cutlery and the like; absent when the app doesn't say. */
+  disposableItems?: boolean;
   currency: string;
   customer: {
     externalCustomerId?: string;
     name?: string;
     phone?: string;
     phoneCode?: string;
+    /** Their first order, where the app says so. */
+    isNew?: boolean;
     notes?: string;
   };
   delivery: {
     type: "PROVIDER" | "RESTAURANT" | "PICKUP" | "NONE";
     address?: string;
     doorNumber?: string;
+    /** How the customer wants to receive it, such as "Deliver to door". */
+    handover?: string;
     instructions?: string;
+    /** Opens this delivery in the app on the restaurant's rider's phone. */
+    trackingUrl?: string;
     coordinates?: { latitude: number; longitude: number };
     providerManaged: boolean;
     rider?: { externalId?: string; name?: string; phone?: string };
@@ -140,6 +152,8 @@ export type NormalizedExternalOrder = {
       internalModifierId?: string;
       /** The choice's Seramet id, echoed back like the item's. */
       publishedInternalId?: string;
+      /** What was being chosen, such as "Side choice". */
+      groupName?: string;
       name: string;
       quantity: number;
       unitPrice: number;
@@ -151,7 +165,12 @@ export type NormalizedExternalOrder = {
     discounts: number;
     taxes: number;
     deliveryFee?: number;
+    /** Every fee that isn't for the delivery, added up. */
     serviceFee?: number;
+    /** Each fee the customer was charged, by the app's own name for it. */
+    fees?: Array<{ label: string; amount: number }>;
+    /** Everything the customer paid, with fees the app keeps for itself. */
+    customerPaid?: number;
     tip?: number;
     total: number;
   };

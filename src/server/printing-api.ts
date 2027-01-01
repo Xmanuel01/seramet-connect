@@ -20,7 +20,12 @@ import {
 import { runStandalone } from "@/server/database/d1";
 import { loadStateRecords, type TransactionRepository } from "@/lib/seramet-repository";
 import { SerametPrintService, type OrderForPrint } from "@/lib/seramet-print-service";
-import { PlatformConfigurationError } from "@/platform/repositories/configuration-repository";
+import {
+  getConfigurationRepository,
+  PlatformConfigurationError,
+} from "@/platform/repositories/configuration-repository";
+import { appReceiptJobId, appReceiptOf } from "@/integrations/marketplace/app-receipt";
+import { renderAppReceipt } from "@/printing/documents/app-receipt";
 import { printablePaymentQr, type PrintPaymentQrInput } from "@/server/print-payment-qr";
 import {
   EtimsError,
@@ -87,6 +92,7 @@ const authorizationSchema = z
       "BILL",
       "RECEIPT",
       "INVOICE",
+      "APP_ORDER",
       "TEST",
     ]),
     recordId: z.string().min(1).max(240),
@@ -302,6 +308,10 @@ const deliverySchema = z
   })
   .passthrough();
 type Delivery = z.infer<typeof deliverySchema>;
+/** The audit entry that says a printer has taken a document, so it is never printed twice. */
+export async function printReservationId(tenantId: string, branchId: string, jobId: string) {
+  return `PRINT-DELIVERY:${await digest([tenantId, branchId, jobId])}:0`;
+}
 async function deliveryIdentity(job: Record<string, unknown>) {
   // The logo is branding, not the document: changing it must not block a retry.
   const {
@@ -1256,7 +1266,7 @@ export async function handlePrintingApi(
   const input = parsed.data;
   if (
     isPreview &&
-    (!["BILL", "INVOICE", "RECEIPT", "TEST"].includes(input.documentType) ||
+    (!["BILL", "INVOICE", "RECEIPT", "APP_ORDER", "TEST"].includes(input.documentType) ||
       input.claimToken ||
       input.reprintId ||
       input.reprintReason ||
@@ -1269,7 +1279,9 @@ export async function handlePrintingApi(
     ? "kitchenPrintObligations"
     : input.documentType === "RECEIPT"
       ? "receipts"
-      : "bills";
+      : input.documentType === "APP_ORDER"
+        ? "orders"
+        : "bills";
   const [row, state] = await Promise.all([
     db
       .prepare(
@@ -1310,9 +1322,10 @@ export async function handlePrintingApi(
     throw new SerametHttpError(400, "Printer copy limit exceeded");
   const logoKind = input.documentType === "TEST" ? (input.testKind ?? "BILL") : input.documentType;
   const mode = input.testRenderingMode ?? printer.renderingMode;
-  const textColumns = LOGO_DOCUMENT_TYPES.includes(logoKind)
-    ? financialTextColumns(printer, fallback, mode, input.bridgeFeatures)
-    : undefined;
+  const textColumns =
+    input.documentType === "APP_ORDER" || LOGO_DOCUMENT_TYPES.includes(logoKind)
+      ? financialTextColumns(printer, fallback, mode, input.bridgeFeatures)
+      : undefined;
   let content: string;
   // The typeset approved document, printed by raster (image) printers.
   let rich: RichDocument | undefined;
@@ -1376,6 +1389,41 @@ export async function handlePrintingApi(
     ).rich;
     if (sample) rich = bannerRich(sample, "PRINTER TEST - NOT A SALE");
     id = `TEST:${actor.id}:${input.recordId}:${input.copyIndex}`;
+  } else if (input.documentType === "APP_ORDER") {
+    requirePermission(actor, permissions.integrationsOrdersManage);
+    const order = state.orders.find(
+      (item) => item.id === input.recordId && item.branchId === actor.branchId,
+    );
+    const receipt = order && appReceiptOf(order);
+    if (!receipt) throw new SerametHttpError(404, "Authoritative document unavailable");
+    if (!order.externalSource!.metadata["acceptanceConfirmedAt"])
+      throw new SerametHttpError(409, "The app has not confirmed this order yet");
+    if (!printer.roles.includes("RECEIPT"))
+      throw new SerametHttpError(403, "Printer is not assigned to this document");
+    const identity = SerametPrintService.getBranchHardwareProfile(
+      actor.branchId,
+      actor.tenantId,
+    ).printIdentity;
+    const document = renderAppReceipt(
+      {
+        receipt,
+        orderId: order.id,
+        business: identity.businessName,
+        currency: getConfigurationRepository().getTenant(actor.tenantId).defaultCurrency,
+        timeZone: identity.timeZone,
+      },
+      printer.paperWidth,
+      textColumns,
+    );
+    content = document.content;
+    rich = document.rich;
+    id = appReceiptJobId(order.id, input.copyIndex);
+    if (input.reprintId) {
+      if (!input.reprintReason)
+        throw new SerametHttpError(400, "A specific reprint reason is required");
+      id += `:REPRINT:${input.reprintId}`;
+      await auditStatement(db, actor, id, "PRINT_REPRINT_AUTHORIZED", input.reprintReason).run();
+    }
   } else {
     requirePermission(actor, permissions.invoicesManage);
     const profile = SerametPrintService.getBranchHardwareProfile(actor.branchId, actor.tenantId);
@@ -1620,7 +1668,8 @@ export async function handlePrintingApi(
     claimToken: input.claimToken ?? null,
     reprintReason: input.reprintReason ?? null,
     reprintId: input.reprintId ?? null,
-    documentType: input.documentType,
+    // Installed print bridges refuse a type they don't know; this one only needs plain printing.
+    documentType: input.documentType === "APP_ORDER" ? "RECEIPT" : input.documentType,
     content,
     ...(document ? { document } : {}),
     ...(typeset ? { rich: typeset } : {}),
