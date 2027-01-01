@@ -1,5 +1,13 @@
 # Known issues and evidence
 
+## KI-502-MISSED-ORDERS-AND-STORE-STATUS: Missed Uber orders waited for a button, and Uber's own store status was unseen
+
+- 2027-01-01, P1, fixed in [#502](https://github.com/Xmanuel01/seramet-connect/pull/502), not released. Owner: integrations. Found on `main` at `5272c96`.
+- Verified in code: `recoverActiveOrders` ran only from the "Check for missing orders" button; `store.status.changed` (3 received, read-only in production) reached `processEvent` and was ignored; Stores showed only `confirmedStoreStatus`, what Seramet last sent (KI-487-STORE-STATUS-OFF).
+- Fix: worker job `MARKETPLACE_STORE_SWEEP`, every five minutes for tenants with a mapped store, runs `sweepMarketplaceStores`: it imports orders the app lists that Seramet never received (placed more than two minutes ago, through `ingestRecoveredOrder`, so each is imported once) and reads the app's own status with the new adapter call `getStoreAvailability` (Uber `GET /v1/delivery/store/{id}/status`). The status notice now reads it at once. Stores shows "Offline on Uber Eats: Paused by Uber" and when it was checked.
+- Open: whether Uber's `/v1/eats/stores/{id}/created-orders` answers for the new order API is unconfirmed; the first sweep's result on a test store settles it. The status notice needs the `eats.store.status.notification` scope; the five-minute read does not.
+- Evidence: "store sweep" tests in `src/integrations/pass-2-integration-engine.test.ts`. Acceptance: an order whose webhook is blocked on a test store is imported within five minutes, and pausing the store in Uber Manager shows on Stores within five minutes.
+
 ## KI-495-READY-WITHOUT-SCREEN: Riders could not take orders from a kitchen without a screen
 
 - 2027-01-01, P1, fixed in [#495](https://github.com/Xmanuel01/seramet-connect/pull/495), not released. Owner: POS and delivery. Found on `main` at `f16d9f02`. Reported by the owner with a photo of `ORD-00044` (Uber Eats, own rider, The Location Rooftop): "The kitchen hasn't marked this order ready yet, so it can't be picked up."
