@@ -2914,6 +2914,14 @@ export class IntegrationRuntime {
       alreadyConfirmed = claim.record.status === "COMPLETED";
       if (!claim.claimed && !alreadyConfirmed) {
         if (record.status === "DEAD_LETTER") return record;
+        // Whoever was sending it stopped part-way. The app may have heard it, so it is not sent
+        // again by itself: staff answer again, and the app is first asked what it knows.
+        if (Date.now() - Date.parse(claim.record.createdAt) > ABANDONED_ANSWER_MS)
+          return this.dependencies.repository.updateOutbox(tenantId, record.id, {
+            status: "DEAD_LETTER",
+            lastError: "The app's confirmation never arrived",
+            nextAttemptAt: undefined,
+          });
         return { ...record, status: "PROCESSING" as const };
       }
     }
@@ -5491,6 +5499,8 @@ export class IntegrationRuntime {
   }
 }
 
+/** Longer than every attempt at sending one answer takes, with its pauses. */
+const ABANDONED_ANSWER_MS = 3 * 60_000;
 /** Attempts for one inbound event before a temporary failure is dead-lettered. */
 export const INBOUND_MAX_ATTEMPTS = 5;
 /**

@@ -699,8 +699,8 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         ...(input.prepMinutes !== undefined ? { prepMinutes: input.prepMinutes } : {}),
         ...(input.reason ? { reason: input.reason } : {}),
       });
-      // Someone at the till and the customer are both waiting for the app to hear this. Cloudflare
-      // finishes the work even if the till closes the page meanwhile.
+      // Someone at the till and the customer are both waiting for the app to hear this. Nitro's
+      // Cloudflare handler puts waitUntil on the request: it finishes even if the till closes.
       const sending = sendOutboxNow(env, queued.record);
       (request as Request & { waitUntil?: (work: Promise<unknown>) => void }).waitUntil?.(sending);
       const sent = await sending;

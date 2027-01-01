@@ -16,6 +16,7 @@
 - Verified read-only in production, from saved times: ORD-00044, ORD-00046 and ORD-00047 took 17.2, 16.3 and 19.6 seconds from saving the cashier's answer to finishing it. For ORD-00047, 10.7 seconds passed before the queue started on it, 3.7 until Uber had answered, and the rest saving the result. In the queue's worker one database write took about 0.4 seconds; in the cashier's own request about 0.05.
 - Fix: the request that saves the answer also sends it (`sendOutboxNow`, `src/server/workers.ts`). The same claim as before lets only the request or the queue send it, and the queue still does if the request can't. Before sending, only that order is read instead of the whole history.
 - Also fixed: the confirmed answer was saved over whatever a till had saved meanwhile (`recordOutboundSuccess`). It now goes onto the newest records.
+- Also fixed: a send that stopped part-way left the order waiting for good. After 3 minutes staff can answer again, and the app is first asked what it already knows.
 - Evidence: `src/server/urgent-outbox.test.ts`; "keeps every till sale saved while an app order arrives" in the integration tests. The time itself is not yet measured live.
 
 | ID                    | Severity | Finding                                                                                           | Next step and acceptance                                                               |

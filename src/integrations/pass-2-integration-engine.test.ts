@@ -1632,6 +1632,41 @@ describe("Pass 3 marketplace acceptance", () => {
     }
   });
 
+  it("lets staff answer again when a send stopped part-way, without sending twice by itself", async () => {
+    const controls: TestDeliveryControls = { acceptedOrders: [], ordersById: {} };
+    const f = fixture(controls, { acceptancePolicy: "MANUAL" });
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    const { record } = await f.runtime.decideMarketplaceOrder({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      orderId: f.transactions.state.orders[0]!.id,
+      actorId: "manager",
+      decision: "ACCEPT",
+      prepMinutes: 20,
+    });
+    // The server that claimed the send was stopped before the app answered.
+    const claim = (at: number) => ({
+      id: "claim",
+      tenantId: DEMO_TENANT_ID,
+      connectionId,
+      key: `outbound-confirmation:${record.id}`,
+      eventId: record.id,
+      status: "PROCESSING" as const,
+      createdAt: new Date(at).toISOString(),
+      updatedAt: new Date(at).toISOString(),
+    });
+    const claimed = await f.repository.claimIdempotency(claim(Date.now()));
+    const again = () => f.runtime.processOutboxRecord(DEMO_TENANT_ID, record.id);
+    expect((await again()).status).toBe("PROCESSING");
+    await f.repository.replaceIdempotency(claimed.record, {
+      ...claimed.record,
+      createdAt: new Date(Date.now() - 4 * 60_000).toISOString(),
+    });
+    expect((await again()).status).toBe("DEAD_LETTER");
+    expect(controls.acceptedOrders).toEqual([]);
+  });
+
   it("holds uncertain staff decisions instead of blindly repeating acceptance", async () => {
     const controls: TestDeliveryControls = {};
     const f = fixture(controls, { acceptancePolicy: "MANUAL" });
