@@ -583,13 +583,20 @@ describe("Pass 2 acceptance A-V", () => {
       for (const row of await f.repository.listMappings(DEMO_TENANT_ID, connectionId))
         if (row.resourceType.startsWith("MODIFIER"))
           await f.repository.deleteMapping(DEMO_TENANT_ID, row.id);
-      const { menu, preview } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+      const first = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+      const { menu, preview } = first;
+      expect(first.changes.length).toBeGreaterThan(0);
       await f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
         confirmedMenuHash: preview.menuHash,
         allowDestructive: true,
       });
+      const changes = async () =>
+        (await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId)).changes;
+      // On its way, then confirmed: nothing is left to send, also for dishes taken off.
+      expect(await changes()).toEqual([]);
       await f.runtime.processDueOutbox(DEMO_TENANT_ID);
       expect(controls.menuSyncs).toHaveLength(1);
+      expect(await changes()).toEqual([]);
       expect(await f.runtime.queueAvailabilityDifferences(DEMO_TENANT_ID, connectionId)).toEqual({
         queued: 0,
         total: menu.items.length,
@@ -608,6 +615,9 @@ describe("Pass 2 acceptance A-V", () => {
           lastAvailabilitySync: { available: !menu.items[0]!.available },
         },
       });
+      expect(await changes()).toEqual([
+        { internalId: menu.items[0]!.internalId, name: menu.items[0]!.name, kind: "STOCK" },
+      ]);
       expect(
         (await f.runtime.queueAvailabilityDifferences(DEMO_TENANT_ID, connectionId)).queued,
       ).toBe(1);
@@ -1414,6 +1424,30 @@ describe("Pass 3 marketplace acceptance", () => {
       }),
     ).rejects.toThrow("disabled");
     expect(controls.priceSyncs).toEqual([]);
+  });
+
+  it("sends a menu the store had before, and a failed one, again", async () => {
+    const controls: TestDeliveryControls = {};
+    const f = fixture(controls);
+    await f.ready;
+    await f.repository.deleteMapping(DEMO_TENANT_ID, "mapping-modifier");
+    const send = async () => {
+      const { preview } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+      return f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
+        confirmedMenuHash: preview.menuHash,
+        allowDestructive: true,
+      });
+    };
+    await send();
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    const first = await send();
+    // Pressed twice before it left: still one message.
+    expect((await send()).queued.record.id).toBe(first.queued.record.id);
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.menuSyncs).toHaveLength(2);
+    await send();
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.menuSyncs).toHaveLength(3);
   });
 
   it("does not confirm newer edits when an older menu upload finishes", async () => {

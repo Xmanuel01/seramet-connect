@@ -68,6 +68,7 @@ import {
   itemSyncHash,
   previewMarketplaceMenuSync,
   snapshot as marketplaceItemSnapshot,
+  storeMenuChanges,
   unconfirmedDishes,
 } from "@/integrations/marketplace/marketplace-service";
 import {
@@ -1759,9 +1760,17 @@ export class IntegrationRuntime {
     const problem = adapter.menuProblem?.(menu);
     if (problem) throw new IntegrationValidationError(problem);
     const preview = await previewMarketplaceMenuSync(connection, menu, context.mappings);
+    const [sent] = (await this.dependencies.repository.listOutbox(tenantId, connectionId))
+      .filter((record) => record.eventType === "MENU_SYNC" && record.status !== "DEAD_LETTER")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return {
       menu,
       preview,
+      changes: storeMenuChanges(
+        menu,
+        context.mappings,
+        (sent?.payload as { menu?: typeof menu } | undefined)?.menu,
+      ),
       unconfirmedPrices: unconfirmedDishes(menu, context.mappings).price.map(
         ({ item }) => item.internalId,
       ),
@@ -2140,6 +2149,14 @@ export class IntegrationRuntime {
       throw new IntegrationValidationError("Removed items require explicit confirmation");
     const branchId = connection.branchId;
     if (!branchId) throw new MappingError("Connection has no branch assignment");
+    // A second press while this menu is on its way changes nothing, but a menu the store had
+    // before (a dish taken off and put back), or one that failed, has to go out again.
+    const finished = (await this.dependencies.repository.listOutbox(tenantId, connectionId))
+      .filter(
+        (record) =>
+          record.eventType === "MENU_SYNC" && ["PROCESSED", "DEAD_LETTER"].includes(record.status),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const queued = await this.enqueueOutbound({
       tenantId,
       branchId,
@@ -2148,7 +2165,7 @@ export class IntegrationRuntime {
       resourceType: "MENU",
       resourceId: menu.storeId,
       payload: { menu, preview },
-      idempotencyKey: `menu:${connectionId}:${preview.menuHash}`,
+      idempotencyKey: `menu:${connectionId}:${preview.menuHash}${finished[0] ? `:${finished.length}:${finished[0].id}` : ""}`,
       coalescingKey: `menu:${connectionId}`,
     });
     const stamp = new Date().toISOString();
@@ -3963,7 +3980,7 @@ export class IntegrationRuntime {
         mapping.branchId === connection.branchId &&
         mapping.status === "MAPPED",
     );
-    if (!store) throw new MappingError("Connection has no mapped external store");
+    if (!store) throw new MappingError("Link this store to the delivery app in Settings first");
     return {
       tenant: this.dependencies.configuration.getTenant(tenantId),
       branch: this.dependencies.configuration.getBranch(tenantId, connection.branchId),

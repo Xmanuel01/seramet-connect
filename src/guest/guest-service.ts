@@ -2763,7 +2763,8 @@ export class GuestExperienceService {
         `SELECT q.id,q.table_id,t.code AS table_code,q.token_last_four,q.version,q.mode,q.status,
               q.expires_at,q.last_used_at,q.created_at
        FROM table_qr_tokens q JOIN restaurant_tables t ON t.tenant_id=q.tenant_id AND t.id=q.table_id
-       WHERE q.tenant_id=? AND q.branch_id=? ORDER BY t.code,q.version DESC LIMIT 500`,
+       WHERE q.tenant_id=? AND q.branch_id=? ORDER BY CASE WHEN q.status='ACTIVE' THEN 0 ELSE 1 END,t.code,q.version DESC
+       LIMIT 500`,
       )
       .bind(actor.tenantId, branchId)
       .all<Row>();

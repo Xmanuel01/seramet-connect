@@ -276,17 +276,13 @@ test("table setup feeds QR selection; generated QR opens a real guest session an
   await dialog.getByRole("button", { name: "Create table", exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.goto("/qr-management");
-  const tables = page.getByRole("combobox", { name: "Table", exact: true });
-  await expect(tables.locator("option").filter({ hasText: "QR-ACCEPTANCE" })).toHaveCount(1);
-  await tables.selectOption(
-    (await tables.locator("option").filter({ hasText: "QR-ACCEPTANCE" }).getAttribute("value"))!,
-  );
-  await page.getByRole("combobox", { name: "Mode", exact: true }).selectOption("MENU_ONLY");
+  await page.getByRole("button", { name: "QR-ACCEPTANCE", exact: true }).click();
+  await page.getByRole("combobox", { name: "Guests can", exact: true }).selectOption("MENU_ONLY");
   const response = page.waitForResponse(
     (result) =>
       result.url().endsWith("/guest-admin/qr/rotate") && result.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Generate or rotate", exact: true }).click();
+  await page.getByRole("button", { name: "Make code", exact: true }).click();
   const issuedResponse = await response;
   expect(issuedResponse.status()).toBe(201);
   const { qr } = await issuedResponse.json();
@@ -307,10 +303,10 @@ test("table setup feeds QR selection; generated QR opens a real guest session an
     const body = await opened.json();
     expect(opened.status(), body.message ?? "QR guest session").toBe(201);
     expect(body.session.qrMode).toBe("MENU_ONLY");
-    await page.getByRole("button", { name: "Disable", exact: true }).click();
-    await expect(
-      page.getByText("QR disabled. Scans of that code no longer open a guest session."),
-    ).toBeVisible();
+    page.once("dialog", (question) => void question.accept());
+    await page.getByRole("button", { name: "Turn off", exact: true }).click();
+    await expect(page.getByText("Code turned off.")).toBeVisible();
+    await expect(image).toHaveCount(0);
     expect(
       (
         await guest.request.post(sessionPath, {

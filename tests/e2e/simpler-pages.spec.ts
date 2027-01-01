@@ -246,8 +246,8 @@ test("Orders, Delivery, Marketplace, Printers and Users and access work on a pho
           externalSource: {
             providerId: "glovo",
             connectionId: "not-connected",
-            externalOrderId: "7731",
-            providerDisplayReference: "7731",
+            externalOrderId: "7748",
+            providerDisplayReference: "7748",
             receivedAt: received,
             externallyPaid: true,
             metadata: {},
@@ -258,12 +258,13 @@ test("Orders, Delivery, Marketplace, Printers and Users and access work on a pho
     await page.setViewportSize(phone);
     await page.goto("/marketplace");
     await expect(button("Orders")).toBeVisible();
-    const card = page.getByRole("article").filter({ hasText: "7731" });
-    await expect(card).toContainText("1 Pilot meal");
-    await expect(page.getByRole("button", { name: /^1\s*New$/ })).toBeVisible();
+    const card = page.getByRole("listitem").filter({ hasText: "7748" });
+    await expect(card).toContainText("New");
     await fits();
     await shot("marketplace-phone");
-    await card.getByRole("button", { name: "Reject or change" }).click();
+    await card.getByRole("button", { name: /^7748/ }).click();
+    await expect(page.getByRole("dialog").getByText("1 × Pilot meal")).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Reject", exact: true }).click();
     await expect(page.getByRole("dialog").getByLabel("Rejection reason")).toBeVisible();
     await shot("marketplace-phone-open");
   });

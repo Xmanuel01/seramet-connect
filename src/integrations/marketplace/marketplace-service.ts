@@ -313,6 +313,91 @@ export function unconfirmedDishes(
   };
 }
 
+/** One dish the app does not have as Seramet has it now. */
+export type StoreMenuChange = {
+  internalId: string;
+  name: string;
+  /** Only PRICE and STOCK can go out dish by dish; the others need the whole menu sent. */
+  kind: "NEW" | "OFF" | "DETAILS" | "PRICE" | "STOCK";
+};
+
+/**
+ * What still has to be sent to the app, one line a dish. `sent` is the last whole menu that was
+ * queued and did not fail: what it carries, or what is already on its way, is not a change.
+ */
+export function storeMenuChanges(
+  menu: NormalizedMarketplaceMenu,
+  mappings: ExternalResourceMapping[],
+  sent?: Pick<NormalizedMarketplaceMenu, "items" | "modifierGroups">,
+): StoreMenuChange[] {
+  const unconfirmed = unconfirmedDishes(menu, mappings);
+  const prices = new Set(unconfirmed.price.map(({ item }) => item.internalId));
+  const stock = new Set(unconfirmed.availability.map(({ item }) => item.internalId));
+  // Price and stock also travel on their own, so they are compared on their own.
+  const details = (row: Record<string, unknown>) =>
+    JSON.stringify({ ...row, price: 0, available: true, quantityAvailable: null });
+  const choices = (group: MarketplaceModifierGroup) =>
+    JSON.stringify([
+      group.name,
+      group.minSelections,
+      group.maxSelections,
+      group.modifiers.map((option) => [
+        option.internalId,
+        option.name,
+        option.price,
+        option.available,
+      ]),
+    ]);
+  const sentChoices = new Map(
+    sent?.modifierGroups.map((group) => [group.internalId, choices(group)]),
+  );
+  const changedGroups = new Set(
+    menu.modifierGroups
+      .filter((group) => sent && sentChoices.get(group.internalId) !== choices(group))
+      .map((group) => group.internalId),
+  );
+  const changes = menu.items.flatMap((item): StoreMenuChange[] => {
+    const change = (kind: StoreMenuChange["kind"]) => [
+      { internalId: item.internalId, name: item.name, kind },
+    ];
+    const mapping = findMapping(mappings, "ITEM", item.internalId);
+    const last = sent?.items.find((row) => row.internalId === item.internalId);
+    const before = last ? snapshot(last) : objectValue(mapping?.metadata["lastSyncedSnapshot"]);
+    // A dish the last sent menu left out is off the app, whatever it once confirmed.
+    if (!mapping || (sent && !last) || !Object.keys(before).length) return change("NEW");
+    if (item.modifierGroupIds.some((id) => changedGroups.has(id))) return change("DETAILS");
+    const now = snapshot(item);
+    const known = Object.fromEntries(
+      Object.keys(now).map((key) => [key, (before as Record<string, unknown>)[key] ?? null]),
+    );
+    if (details(known) !== details(now)) return change("DETAILS");
+    const onItsWay = ["PENDING", "SYNCING"].includes(mapping.syncStatus ?? "");
+    const price = objectValue(mapping.metadata["priceOverride"])["price"] ?? last?.price;
+    if (prices.has(item.internalId) && !(onItsWay && price === item.price)) return change("PRICE");
+    const available =
+      objectValue(mapping.metadata["availabilityOverride"])["available"] ?? last?.available;
+    if (stock.has(item.internalId) && !(onItsWay && available === item.available))
+      return change("STOCK");
+    return [];
+  });
+  const current = new Set(menu.items.map((item) => item.internalId));
+  const gone = mappings.filter(
+    (mapping) =>
+      mapping.resourceType === "ITEM" &&
+      mapping.status !== "DISABLED" &&
+      !current.has(mapping.internalId) &&
+      (!sent || sent.items.some((item) => item.internalId === mapping.internalId)),
+  );
+  return [
+    ...changes,
+    ...gone.map((mapping) => ({
+      internalId: mapping.internalId,
+      name: String(mapping.metadata["displayName"] ?? mapping.internalId),
+      kind: "OFF" as const,
+    })),
+  ];
+}
+
 function findMapping(
   mappings: ExternalResourceMapping[],
   type: ExternalResourceMapping["resourceType"],
