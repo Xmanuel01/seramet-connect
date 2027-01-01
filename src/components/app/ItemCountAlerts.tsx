@@ -31,7 +31,7 @@ export function ItemCountAlerts() {
     if (!loaded) return;
     const warnings = newWarnings(lowCounts(counts), readSeenWarnings(branchId));
     saveSeenWarnings(branchId, warnings.now);
-    if (warnings.fresh.length) setFresh(warnings.fresh);
+    if (warnings.fresh.length) setFresh((showing) => [...new Set([...showing, ...warnings.fresh])]);
   }, [branchId, counts, loaded]);
 
   useEffect(() => {
@@ -79,7 +79,7 @@ const groups = [
   { kind: "GOODS", title: "Drinks & goods", change: "Open Items" },
 ] as const;
 
-/** Every number, for all staff, wherever they are. Only those who may open its page get a link. */
+/** Every number, for all staff, wherever they are. Only those who may change them get a link. */
 export function ItemNumbersSheet({
   open,
   onOpenChange,
@@ -87,7 +87,7 @@ export function ItemNumbersSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { counts } = useItemCounts();
+  const { counts, may } = useItemCounts();
   const { moduleAccess } = useAppContext();
   return (
     <SideSheet open={open} onOpenChange={onOpenChange} title="Portions and drinks left">
@@ -98,11 +98,12 @@ export function ItemNumbersSheet({
             .sort((a, b) => a.quantity - b.quantity || a.name.localeCompare(b.name));
           if (!rows.length) return null;
           const page = countPage({ kind });
+          const mayChange = may.manage || (kind === "FOOD" ? may.recordFood : may.recordGoods);
           return (
             <section key={kind} aria-label={title}>
               <div className="flex min-h-9 items-center justify-between gap-3">
                 <h3 className="text-[13px] font-bold">{title}</h3>
-                {canAccessPath(moduleAccess, page) && (
+                {mayChange && canAccessPath(moduleAccess, page) && (
                   <Link
                     to={page}
                     onClick={() => onOpenChange(false)}

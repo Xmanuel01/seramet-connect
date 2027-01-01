@@ -135,8 +135,10 @@ export function directCompanyCollectedAmount(state: TransactionState, order: Tra
 
 /** The delivery app took the whole payment, so there is nothing to record when it arrives. */
 export function paidInTheApp(state: TransactionState, order: TransactionOrder) {
+  const mode = order.externalSource?.collectionMode;
   return (
     !custodyObligationForOrder(state, order) &&
+    (!mode || mode === "PLATFORM_PREPAID") &&
     (order.externalSource?.externallyPaid === true || order.paymentStatus === "PROVIDER_RECEIVABLE")
   );
 }

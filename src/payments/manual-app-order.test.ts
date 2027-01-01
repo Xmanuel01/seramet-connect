@@ -59,6 +59,14 @@ describe("a delivery-app order typed into the POS", () => {
       toCollect: 600,
     });
     expect(next.orders[0]!.externalSource?.collectionMode).toBe("MIXED");
+    // Still to be recorded, even if the record of who holds the cash is missing.
+    expect(customerPaymentMissing(next, next.orders[0]!)).toBe(true);
+    const unlinked = {
+      ...next,
+      paymentOperations: { ...next.paymentOperations!, custodyObligations: [] },
+    };
+    expect(paidInTheApp(unlinked, next.orders[0]!)).toBe(false);
+    expect(customerPaymentMissing(unlinked, next.orders[0]!)).toBe(true);
     const collected = applyServerMutation(
       next,
       "recordDirectCompanyCollection",
