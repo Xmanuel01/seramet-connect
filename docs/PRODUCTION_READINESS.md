@@ -2,6 +2,18 @@
 
 ## Current disposition: promotion blocked
 
+### PRR-496 full-suite simulation — 2027-01-01
+
+Inspected and executed against exact main `27a6deea01c4b2cbd66bcb020afc0797a0bf564f` (tree `66ca0d92ef31a2d15b2124159f0bbc7429415d5b`); PR #493 head has the identical tree. No production writes or release actions. Both public production health checks returned HTTP 200, build ID matched, schema 52, authoritative DB, queue available, zero reported runtime issues. This is runtime health, not provider/hardware acceptance.
+
+- [Post-merge CI](https://github.com/Xmanuel01/seramet-connect/actions/runs/53144861136): validate, PostgreSQL CRM and encrypted backup/restore fixture all passed; 305 Vitest files passed, three skipped; 2,945 tests passed, six skipped; typecheck, lint, dependency audit, compiled public runtime, queue/cron and bundle checks passed.
+- [Identical-tree browser CI](https://github.com/Xmanuel01/seramet-connect/actions/runs/53142638222): 119 passed, one optional live photo provider test skipped; mobile static/public routes passed; build-based offline test sold three orders online/offline/after restart and reconciled KES 3,000 once each. Fresh local guest QR review E2E plus two ledger-enabled guest tests passed. Local browser initially blocked by missing system Chromium; retried successfully using standalone Chromium 153 in the disposable environment.
+- Fresh local `node --test scripts/*.test.mjs`: 183/183; certification contract passed (122 route files, 37 API modules, 7 load files). The duplicate local full Vitest run was stopped once the exact-commit CI concluded; CI counts are authoritative, not doubled.
+- Independent PostgreSQL 17.12, three disposable loopback DBs: full migration chain through 0052; POS atomicity, simultaneous tills, close race, rollback/replay/printing; finance isolation, ledger immutability, source-linked collection and approval guards; menu catalogue/import, CRM schema/runtime, attendance races, staff pilot, fiscal periods, RLS and guarded public-schema lockdown all passed. No credentials or records from real tenants used.
+- Seven opt-in load tests: 6 passed, 1 failed (KI-496-PASS8-LOAD-INVENTORY-FIXTURE; [#496](https://github.com/Xmanuel01/seramet-connect/issues/496)). Diagnostic copy with valid category/warehouse passed; unmodified suite remains red. Fix the test fixture, not validator.
+- Accelerated 300-order mixed-payment shift (`SERAMET_ENDURANCE_ORDERS=300`, existing full-day test): 300 orders, 300 paid bills, 300 unique receipts, 330 payment legs, 30 idempotency retries; KES 389,400 invoiced and collected, opening float KES 5,000, expected and counted drawer KES 139,675, zero variance or unpaid bills. Repository close passed (493.56 s overall, 648 ms close). First 25 orders 4.74 s, final 25 60.07 s (~12.7x), with concurrent QA workload and command-record comparison enabled, not a production latency benchmark. TD-370-WORKING-SET remains open; profile before multi-site rollout.
+- Certification remains incomplete for real Safaricom/Uber or other marketplace provider calls, physical printers/Windows/Android and real-device acceptance, production worker consumption and resource cost, long-duration four-terminal 1,000+ sale PostgreSQL acceptance (PRR-289-mixed-shift), and complete per-route/API business-action coverage. The manifest is an inventory, not proof of exhaustive E2E coverage. Prior open gates PRR-404-MPESA-CERTIFICATION, PR-367, PRR-P6-HYBRID-RELEASE and TD-370-WORKING-SET remain open. Owner/QA to run approved provider, device and full-day drills with exact-build evidence. Existing promotion policy applies.
+
 ### PRR-289-mixed-shift
 
 2026-12-21, [#289](https://github.com/Xmanuel01/seramet-connect/issues/289), base
