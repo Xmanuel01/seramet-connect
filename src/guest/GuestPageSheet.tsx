@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Btn, Panel, PanelHead } from "@/components/app/ui";
+import { Btn } from "@/components/app/ui";
+import { filterFieldClass, filterLabelClass, SideSheet, Toggle } from "@/components/app/page-parts";
 import { useCrmApi, useCrmQuery } from "@/crm/use-crm";
 import type { GuestServiceMode, PublicProfileSettings, PublicProfileSetup } from "@/guest/types";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
@@ -69,9 +70,27 @@ function draftFrom(setup: PublicProfileSetup): Draft {
 
 /**
  * Sets up the branch's public guest page. Table QR codes, online ordering and reservations all
- * open this page, so a branch needs it, switched on, before staff can issue a table QR.
+ * open this page, so a branch needs it, switched on, before staff can make a table QR code.
  */
-export function PublicProfileSetupPanel({
+export function GuestPageSheet({
+  branchId,
+  open,
+  onOpenChange,
+  onSaved,
+}: {
+  branchId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void | Promise<unknown>;
+}) {
+  return (
+    <SideSheet open={open} onOpenChange={onOpenChange} title="Guest page">
+      <GuestPage branchId={branchId} onSaved={onSaved} />
+    </SideSheet>
+  );
+}
+
+function GuestPage({
   branchId,
   onSaved,
 }: {
@@ -82,20 +101,16 @@ export function PublicProfileSetupPanel({
     `/api/seramet/guest-admin/public-profile?branchId=${encodeURIComponent(branchId)}`,
   );
   const setup = setupQuery.data?.setup;
-  if (setupQuery.status === "error") {
+  if (setupQuery.status === "error")
     return (
-      <Panel className="mb-4">
-        <PanelHead title="Guest page" />
-        <div role="alert" className="p-4 text-[13px]">
-          <p>The guest page settings could not be loaded: {setupQuery.error}</p>
-          <Btn className="mt-3" onClick={() => void setupQuery.refresh()}>
-            Retry
-          </Btn>
-        </div>
-      </Panel>
+      <div role="alert" className="text-[13px]">
+        <p>The guest page could not be loaded: {setupQuery.error}</p>
+        <Btn className="mt-3" onClick={() => void setupQuery.refresh()}>
+          Retry
+        </Btn>
+      </div>
     );
-  }
-  if (!setup) return null;
+  if (!setup) return <p className="text-[13px] text-muted-foreground">Loading…</p>;
   return <PublicProfileForm branchId={branchId} initial={setup} onSaved={onSaved} />;
 }
 
@@ -110,7 +125,8 @@ function PublicProfileForm({
 }) {
   const { command } = useCrmApi();
   const [setup, setSetup] = useState(initial);
-  const [open, setOpen] = useState(!setup.profile?.publiclyEnabled);
+  // A page can't be saved without an address, so the fields that hold it start open until it has one.
+  const [more, setMore] = useState(!setup.profile?.address);
   const [draft, setDraft] = useState<Draft>(() => draftFrom(setup));
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -139,8 +155,8 @@ function PublicProfileForm({
       await onSaved();
       setNotice(
         response.setup.profile?.publiclyEnabled
-          ? "Guest page saved and switched on."
-          : "Guest page saved. It stays hidden from guests until you switch it on.",
+          ? "Saved. The page is on."
+          : "Saved. Guests can't see it until you switch it on.",
       );
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : "The guest page could not be saved");
@@ -149,86 +165,76 @@ function PublicProfileForm({
     }
   };
 
-  const guestLink = `/guest/${draft.restaurantSlug}/menu?branch=${draft.branchSlug}`;
+  const saved = setup.profile;
 
   return (
-    <Panel className="mb-4">
-      <PanelHead
-        title="Guest page"
-        sub={
-          setup.profile
-            ? setup.profile.publiclyEnabled
-              ? `On · ${guestLink}`
-              : "Set up, but switched off"
-            : `Not set up for ${setup.branchName}`
-        }
-        right={
-          setup.profile?.publiclyEnabled ? (
-            <Btn onClick={() => setOpen((current) => !current)}>{open ? "Close" : "Edit"}</Btn>
-          ) : undefined
-        }
-      />
-      {open && (
-        <div className="grid gap-4 p-4">
-          <p className="text-[13px] text-muted-foreground">
-            Guests who scan a table QR open this page. With it switched on, anyone with the link can
-            see the menu, and can order or book when those are allowed below.
-          </p>
-          <div className="grid gap-3 md:grid-cols-2">
-            <Field
-              label="Public name"
-              value={draft.publicName}
-              onChange={(value) => set("publicName", value)}
-            />
-            <Field
-              label="Address"
-              value={draft.address}
-              onChange={(value) => set("address", value)}
-            />
-            <Field
-              label="Restaurant web name"
-              value={draft.restaurantSlug}
-              onChange={(value) => set("restaurantSlug", value.toLowerCase())}
-            />
-            <Field
-              label="Branch web name"
-              value={draft.branchSlug}
-              onChange={(value) => set("branchSlug", value.toLowerCase())}
-            />
-            <Field label="Phone" value={draft.phone} onChange={(value) => set("phone", value)} />
-            <Field label="Email" value={draft.email} onChange={(value) => set("email", value)} />
-            <Field
-              label="Description"
-              value={draft.description}
-              onChange={(value) => set("description", value)}
-            />
-            <Field
-              label={`Minimum order (${setup.currency})`}
-              value={draft.minimumOrder}
-              onChange={(value) => set("minimumOrder", value)}
-              inputMode="decimal"
-            />
-            <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
-              Status
-              <select
-                value={draft.status}
-                onChange={(event) =>
-                  set("status", event.target.value as PublicProfileSettings["status"])
-                }
-                className="h-9 rounded-md border border-border bg-card px-3 text-[13px] text-foreground"
-              >
-                {Object.entries(statusLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+    <div className="grid gap-4">
+      <div className="divide-y divide-border">
+        {(
+          [
+            ["Page on", "publiclyEnabled"],
+            ["Ordering", "orderingEnabled"],
+            ["Bookings", "reservationsEnabled"],
+          ] as const
+        ).map(([label, key]) => (
+          <div key={key} className="flex items-center justify-between gap-3 py-1 text-[14px]">
+            <span className="font-semibold">{label}</span>
+            <Toggle label={label} on={draft[key]} onChange={(on) => set(key, on)} />
           </div>
+        ))}
+      </div>
+      <Field label="Name" value={draft.publicName} onChange={(value) => set("publicName", value)} />
+      <Field label="Phone" value={draft.phone} onChange={(value) => set("phone", value)} />
+      <Btn aria-expanded={more} onClick={() => setMore((current) => !current)}>
+        Hours, address and more
+      </Btn>
+      {more && (
+        <>
+          <Field
+            label="Address"
+            value={draft.address}
+            onChange={(value) => set("address", value)}
+          />
+          <Field
+            label="Restaurant web name"
+            value={draft.restaurantSlug}
+            onChange={(value) => set("restaurantSlug", value.toLowerCase())}
+          />
+          <Field
+            label="Branch web name"
+            value={draft.branchSlug}
+            onChange={(value) => set("branchSlug", value.toLowerCase())}
+          />
+          <Field label="Email" value={draft.email} onChange={(value) => set("email", value)} />
+          <Field
+            label="Description"
+            value={draft.description}
+            onChange={(value) => set("description", value)}
+          />
+          <Field
+            label={`Minimum order (${setup.currency})`}
+            value={draft.minimumOrder}
+            onChange={(value) => set("minimumOrder", value)}
+            inputMode="decimal"
+          />
+          <label className={filterLabelClass}>
+            Status
+            <select
+              value={draft.status}
+              onChange={(event) =>
+                set("status", event.target.value as PublicProfileSettings["status"])
+              }
+              className={filterFieldClass}
+            >
+              {Object.entries(statusLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
           <fieldset className="grid gap-2">
-            <legend className="text-[12px] font-semibold text-muted-foreground">
-              How guests can order
-            </legend>
+            <legend className="text-[12px] font-semibold">How guests can order</legend>
             <div className="flex flex-wrap gap-2">
               {(Object.keys(serviceModeLabels) as GuestServiceMode[]).map((mode) => (
                 <Check
@@ -248,10 +254,10 @@ function PublicProfileForm({
             </div>
           </fieldset>
           <fieldset className="grid gap-2">
-            <legend className="text-[12px] font-semibold text-muted-foreground">
-              Opening hours for online orders and bookings (table orders are not limited)
+            <legend className="text-[12px] font-semibold">
+              Hours for online orders and bookings
             </legend>
-            <div className="grid gap-2 md:grid-cols-2">
+            <div className="grid gap-2">
               {weekdays.map((day) => {
                 const hours = draft.operatingHours[day];
                 return (
@@ -278,7 +284,7 @@ function PublicProfileForm({
                               [day]: [event.target.value, hours[1]],
                             })
                           }
-                          className="h-9 rounded-md border border-border bg-card px-2"
+                          className="h-10 rounded-md border border-border bg-card px-2"
                         />
                         <span>to</span>
                         <input
@@ -291,7 +297,7 @@ function PublicProfileForm({
                               [day]: [hours[0], event.target.value],
                             })
                           }
-                          className="h-9 rounded-md border border-border bg-card px-2"
+                          className="h-10 rounded-md border border-border bg-card px-2"
                         />
                       </>
                     )}
@@ -300,41 +306,27 @@ function PublicProfileForm({
               })}
             </div>
           </fieldset>
-          <div className="flex flex-wrap gap-2">
-            <Check
-              label="Allow ordering"
-              checked={draft.orderingEnabled}
-              onChange={(checked) => set("orderingEnabled", checked)}
-            />
-            <Check
-              label="Allow reservations"
-              checked={draft.reservationsEnabled}
-              onChange={(checked) => set("reservationsEnabled", checked)}
-            />
-            <Check
-              label="Guest page switched on"
-              checked={draft.publiclyEnabled}
-              onChange={(checked) => set("publiclyEnabled", checked)}
-            />
-          </div>
-          {notice && (
-            <p role="status" className="text-[13px]">
-              {notice}
-            </p>
-          )}
-          <div>
-            <Btn variant="primary" onClick={() => void save()} disabled={saving}>
-              {saving ? "Saving" : "Save guest page"}
-            </Btn>
-          </div>
-        </div>
+        </>
       )}
-      {!open && notice && (
-        <p role="status" className="px-4 pb-4 text-[13px]">
+      {notice && (
+        <p role="status" className="text-[13px] font-medium">
           {notice}
         </p>
       )}
-    </Panel>
+      <Btn variant="primary" onClick={() => void save()} disabled={saving}>
+        {saving ? "Saving" : "Save"}
+      </Btn>
+      {saved?.publiclyEnabled && (
+        <a
+          href={`/guest/${saved.restaurantSlug}/menu?branch=${saved.branchSlug}`}
+          target="_blank"
+          rel="noreferrer"
+          className="text-center text-[13px] font-semibold underline underline-offset-2"
+        >
+          See the page
+        </a>
+      )}
+    </div>
   );
 }
 
@@ -350,13 +342,13 @@ function Field({
   inputMode?: "decimal";
 }) {
   return (
-    <label className="grid gap-1 text-[12px] font-semibold text-muted-foreground">
+    <label className={filterLabelClass}>
       {label}
       <input
         value={value}
         inputMode={inputMode}
         onChange={(event) => onChange(event.target.value)}
-        className="h-9 rounded-md border border-border bg-card px-3 text-[13px] text-foreground outline-none focus:border-primary"
+        className={filterFieldClass}
       />
     </label>
   );

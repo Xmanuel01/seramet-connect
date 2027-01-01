@@ -33,6 +33,7 @@ export function RecordList<T extends { id: string }>({
   columns,
   trailing,
   phone,
+  phoneExtra,
   heading,
   details,
   actions,
@@ -57,6 +58,8 @@ export function RecordList<T extends { id: string }>({
   /** The one action worth a button in the table row. */
   trailing?: ((row: T) => ReactNode) | undefined;
   phone: (row: T) => { title: string; sub: string; amount: string; status: ReactNode };
+  /** Beside the phone row, or under it when full width: a control worth using without opening. */
+  phoneExtra?: ((row: T) => ReactNode) | undefined;
   heading: (row: T) => { title: string; description: string };
   details: (row: T) => ReactNode;
   actions: (row: T) => ReactNode;
@@ -93,7 +96,7 @@ export function RecordList<T extends { id: string }>({
             {rows.map((row) => {
               const line = phone(row);
               return (
-                <li key={row.id}>
+                <li key={row.id} className="flex flex-wrap items-center">
                   <button
                     type="button"
                     aria-label={[name(row), line.title, line.amount]
@@ -101,7 +104,7 @@ export function RecordList<T extends { id: string }>({
                       .join(", ")}
                     aria-pressed={chosen?.id === row.id}
                     onClick={() => onOpen(row.id)}
-                    className="flex min-h-16 w-full items-center gap-3 px-4 py-2.5 text-left aria-pressed:bg-accent"
+                    className="flex min-h-16 min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left aria-pressed:bg-accent"
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-semibold">{line.title}</span>
@@ -110,10 +113,13 @@ export function RecordList<T extends { id: string }>({
                       </span>
                     </span>
                     <span className="shrink-0 text-right">
-                      <span className="num mb-1 block text-[14px] font-bold">{line.amount}</span>
+                      {line.amount && (
+                        <span className="num mb-1 block text-[14px] font-bold">{line.amount}</span>
+                      )}
                       {line.status}
                     </span>
                   </button>
+                  {phoneExtra?.(row)}
                 </li>
               );
             })}

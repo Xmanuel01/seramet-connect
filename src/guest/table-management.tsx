@@ -6,7 +6,8 @@ import { useState } from "react";
 import { AddTableDialog } from "@/components/app/AddTableDialog";
 import { DiningAreaDialog } from "@/components/app/DiningAreaDialog";
 import { EditTableDialog } from "@/components/app/EditTableDialog";
-import { Btn, Chips, Panel, Status } from "@/components/app/ui";
+import { Btn, Panel, Status } from "@/components/app/ui";
+import { ViewChips } from "@/components/app/page-parts";
 import { permissions } from "@/platform/permissions";
 import { cn } from "@/lib/utils";
 import { useAppContext } from "@/lib/app-context";
@@ -14,6 +15,13 @@ import { useBusinessToday } from "@/hooks/use-business-today";
 import { formatDateTime } from "@/lib/currency";
 import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
+
+const tableViews = [
+  { key: "All", label: "All" },
+  { key: "Available", label: "Free" },
+  { key: "Occupied", label: "Occupied" },
+  { key: "Reserved", label: "Reserved" },
+] as const;
 
 const stateStyle: Record<string, string> = {
   Available: "border-border bg-card",
@@ -87,7 +95,7 @@ export function TableManagement({
   const areaOptions = serviceAreas.map((serviceArea) => serviceArea.name);
   const [area, setArea] = useState("");
   const activeArea = area || areaOptions[0] || "Dining";
-  const [tableStatus, setTableStatus] = useState("All");
+  const [tableStatus, setTableStatus] = useState<(typeof tableViews)[number]["key"]>("All");
   const [selectedTableNo, setSelectedTableNo] = useState<string | null>(null);
   const configuredTables = platformState.tables
     .filter((table) => table.branchId === branchId && table.active)
@@ -167,39 +175,25 @@ export function TableManagement({
       </div>
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
         <Panel className="p-4">
-          <div className="mb-4">
-            <Chips
-              items={[
-                { label: "Scope", value: branchLabel },
-                {
-                  label: "Area",
-                  value: activeArea,
-                  options: areaOptions,
-                  selectedOption: activeArea,
-                  onOptionChange: setArea,
-                  onClear: () => setArea(""),
-                },
-                {
-                  label: "Status",
-                  value: tableStatus,
-                  options: ["All", ...Object.keys(stateStyle)],
-                  selectedOption: tableStatus,
-                  onOptionChange: setTableStatus,
-                  onClear: () => setTableStatus("All"),
-                },
-              ]}
-              onClear={() => {
-                setArea("");
-                setTableStatus("All");
-              }}
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <ViewChips
+              label="Which tables"
+              views={tableViews}
+              value={tableStatus}
+              onChange={setTableStatus}
             />
-          </div>
-          <div className="mb-4 flex flex-wrap gap-3 text-[12px] text-muted-foreground">
-            {Object.keys(stateStyle).map((state) => (
-              <span key={state} className="inline-flex items-center gap-1.5">
-                <span className={cn("h-3 w-3 rounded border", stateStyle[state])} /> {state}
-              </span>
-            ))}
+            {areaOptions.length > 1 && (
+              <select
+                aria-label="Dining area"
+                value={activeArea}
+                onChange={(event) => setArea(event.target.value)}
+                className="h-11 min-w-0 rounded-md border border-border bg-card px-3 text-[13px] font-semibold md:h-9"
+              >
+                {areaOptions.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {visibleTables.map((table) => (
@@ -228,6 +222,11 @@ export function TableManagement({
                 </div>
               </button>
             ))}
+            {visibleTables.length === 0 && (
+              <p className="col-span-full py-6 text-center text-[13px] text-muted-foreground">
+                No tables here.
+              </p>
+            )}
           </div>
         </Panel>
 
