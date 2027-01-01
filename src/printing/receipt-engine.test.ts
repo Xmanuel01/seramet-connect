@@ -241,3 +241,55 @@ describe("printed totals and payments", () => {
     expect(job!.content).not.toContain("KITCHEN ORDER");
   });
 });
+
+describe("a delivery order with tax inside its prices", () => {
+  // 10 x 50 of food with 16% VAT inside, 25 the app added, and the rider's 100.
+  const order: OrderForPrint = {
+    orderId: "ORD-00037",
+    branch: "Westlands",
+    terminalId: "POS-01",
+    orderType: "Uber Eats",
+    requestedBy: "Cashier",
+    cashier: "Cashier",
+    waiter: "Cashier",
+    createdAt: "2027-01-01T07:08:56.000Z",
+    customer: "Guest",
+    receiptNumber: "RCP-00037",
+    invoiceNumber: "BILL-00033",
+    lines: [
+      { id: "1", name: "Mahamri", category: "Snacks", quantity: 10, unitPrice: 50 },
+      { id: "2", name: "Uber Eats extra", category: "Extras", quantity: 1, unitPrice: 25 },
+    ].map((line) => ({ ...line, productionStation: "NONE" })) as OrderForPrint["lines"],
+    subtotal: 456.03,
+    deliveryCharge: 100,
+    tax: 68.97,
+    total: 625,
+    paid: 625,
+    taxRatesBps: [1600],
+  };
+  const print = (kind: "BILL" | "RECEIPT", change: Partial<OrderForPrint> = {}) => {
+    setConfigurationRepositoryForTests(
+      new ConfigurationRepository(createDefaultDemoPlatformState()),
+    );
+    return SerametPrintService.createDocumentJob(
+      SerametPrintService.getBranchHardwareProfile(DEMO_WESTLANDS_BRANCH_ID, DEMO_TENANT_ID),
+      { ...order, ...change },
+      kind,
+    ).content.replace(/[ ]+/g, " ");
+  };
+
+  it.each(["BILL", "RECEIPT"] as const)("prints a %s subtotal its own lines add up to", (kind) => {
+    const text = print(kind);
+    expect(text).toContain("SUBTOTAL 525.00");
+    expect(text).toContain("VAT (16% incl.) 68.97");
+    expect(text).toContain("DELIVERY CHARGE 100.00");
+    expect(text).toMatch(/GRAND TOTAL KES 625\.00/);
+    expect(text).not.toMatch(/456\.03|556\.03/);
+  });
+
+  it("keeps the recorded subtotal when tax is added on top", () => {
+    const text = print("RECEIPT", { subtotal: 525, tax: 84, total: 709, paid: 709 });
+    expect(text).toContain("SUBTOTAL 525.00");
+    expect(text).toContain("VAT (16%) 84.00");
+  });
+});

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { tradingHours } from "@/finance/end-of-day";
+import { endOfDay } from "@/server/end-of-day";
 import { buildDashboardFinancials } from "@/lib/dashboard-financials";
 import { createEmptyTransactionState, type TransactionState } from "@/lib/transaction-engine";
 import type { Branch } from "@/platform/types";
@@ -306,4 +308,70 @@ describe("dashboard canonical financial periods", () => {
       Intl.DateTimeFormat = Original;
     }
   });
+});
+
+it("counts the food and the app's extra as sales, and the rider's delivery on its own", () => {
+  const state = createEmptyTransactionState(tenantId);
+  addSale(state, {
+    id: "app",
+    timestamp: "2027-01-01T07:08:56.000Z",
+    subtotal: 556.03,
+    tax: 68.97,
+  });
+  const financialComponents = {
+    version: 1 as const,
+    currency: "KES",
+    grossSalesMinor: 45_603,
+    discountsMinor: 0,
+    netSalesMinor: 45_603,
+    serviceChargeMinor: 0,
+    deliveryChargeMinor: 10_000,
+    deliveryPayableMinor: 10_000,
+    taxMinor: 6_897,
+    totalMinor: 62_500,
+  };
+  state.orders[0]!.financialComponents = financialComponents;
+  state.bills[0]!.financialComponents = financialComponents;
+  const report = buildDashboardFinancials({
+    state,
+    tenantId,
+    branches: [branch],
+    period: "Today",
+    now: new Date("2027-01-01T09:00:00.000Z"),
+    currency: "KES",
+    fallbackTimeZone: "Africa/Nairobi",
+    locale: "en-KE",
+  });
+  expect(report).toMatchObject({
+    grossSales: 525,
+    netSales: 456.03,
+    deliveries: 100,
+    orderValue: 525,
+    channels: [{ name: "DINE_IN", value: 525 }],
+    branches: [{ sales: 456.03 }],
+  });
+  expect(report.trend.at(-1)!.sales).toBe(456.03);
+  expect(report.hourly.map((row) => row.v)).toEqual([525]);
+
+  // The end-of-day report says the same, and still accounts for everything billed.
+  const day = endOfDay(state, {
+    tenantId,
+    branchId: branch.id,
+    branch: branch.name,
+    businessDate: "2027-01-01",
+    ...tradingHours("2027-01-01", 240),
+    cutoff: 240,
+    currency: "KES",
+    timeZone: "Africa/Nairobi",
+    methods: [],
+    users: new Map(),
+  });
+  expect(day.sections.Summary[0]!.rows.slice(0, 5)).toEqual([
+    ["Gross sales (with tax)", { minor: 52_500 }],
+    ["Tax in those sales", { minor: 6_897 }],
+    ["Net sales (without tax)", { minor: 45_603 }],
+    ["Deliveries", { minor: 10_000 }],
+    ["Total billed (gross sales + deliveries)", { minor: 62_500 }],
+  ]);
+  expect(day.sections.Summary[2]!.rows).toContainEqual(["Deliveries", "", { minor: 10_000 }]);
 });

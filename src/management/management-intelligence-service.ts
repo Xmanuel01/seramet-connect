@@ -796,11 +796,13 @@ export class ManagementIntelligenceService {
       const tax = pickInteger(payload, ["taxMinor", "taxTotalMinor"]);
       const service = pickInteger(payload, ["serviceChargeMinor", "serviceChargeTotalMinor"]);
       const discount = pickInteger(payload, ["discountMinor", "discountTotalMinor"]);
-      const gross = pickInteger(
-        payload,
-        ["grossSalesMinor", "subtotalMinor"],
-        total - tax - service + discount,
-      );
+      const gross =
+        recordedNetMinor(payload) ??
+        pickInteger(
+          payload,
+          ["grossSalesMinor", "subtotalMinor"],
+          total - tax - service + discount,
+        );
       grossSalesMinor += gross;
       discountsMinor += discount;
       taxMinor += tax;
@@ -1121,7 +1123,9 @@ export class ManagementIntelligenceService {
       for (const order of orders) {
         const payload = parseJson(order.payload_json);
         const total = integer(order.total_minor);
-        grossSalesMinor += pickInteger(payload, ["grossSalesMinor", "subtotalMinor"], total);
+        grossSalesMinor +=
+          recordedNetMinor(payload) ??
+          pickInteger(payload, ["grossSalesMinor", "subtotalMinor"], total);
         discountsMinor += pickInteger(payload, ["discountMinor", "discountTotalMinor"]);
         refundsMinor += pickInteger(payload, ["refundMinor", "refundTotalMinor"]);
         if (pickInteger(payload, ["refundMinor", "refundTotalMinor"]) > 0) refundCount += 1;
@@ -1408,7 +1412,8 @@ export class ManagementIntelligenceService {
           ? []
           : (ordersByEmployee.get(employeeId) ?? []);
       const netSalesMinor = employeeOrders.reduce(
-        (total, order) => total + integer(order.total_minor),
+        (total, order) =>
+          total + (recordedNetMinor(parseJson(order.payload_json)) ?? integer(order.total_minor)),
         0,
       );
       const serviceDurations = employeeOrders
@@ -3122,6 +3127,18 @@ export function payrollHourlyRateMinor(pay: Record<string, unknown>, currency: s
   const days = Number(pay["monthlyWorkDays"]) > 0 ? Number(pay["monthlyWorkDays"]) : 26;
   const hours = Number(pay["standardDailyHours"]) > 0 ? Number(pay["standardDailyHours"]) : 8;
   return Math.round((monthly * 10 ** minorDigits(currency)) / (days * hours));
+}
+
+/**
+ * What the till recorded as sold: after discounts, without tax and without the delivery charge,
+ * which is the rider's or reported on its own. Undefined for records with no such breakdown.
+ */
+function recordedNetMinor(payload: Record<string, unknown>) {
+  const parts = payload["financialComponents"];
+  if (!parts || typeof parts !== "object") return undefined;
+  const row = parts as Record<string, unknown>;
+  if (row["netSalesMinor"] === undefined) return undefined;
+  return integer(row["netSalesMinor"]) + integer(row["serviceChargeMinor"]);
 }
 
 function pickInteger(payload: Record<string, unknown>, keys: string[], fallback = 0) {

@@ -1464,17 +1464,33 @@ function renderApprovedOrderTicket(
 }
 
 /**
+ * With tax inside the prices, the printed subtotal is what the item lines above it add up to, so
+ * the guest can check it; the tax is then shown as included, not added. The till records the
+ * subtotal without tax, which would disagree with the lines.
+ */
+function withLineSubtotal(order: OrderForPrint): OrderForPrint & { taxInPrices: boolean } {
+  const cents = (value: number | undefined) => Math.round((value ?? 0) * 100);
+  const lines = order.lines.reduce((sum, line) => sum + cents(line.unitPrice * line.quantity), 0);
+  const taxInPrices =
+    cents(order.tax) > 0 &&
+    lines + cents(order.serviceCharge) + cents(order.deliveryCharge) - cents(order.discount) ===
+      cents(order.total);
+  return { ...order, ...(taxInPrices ? { subtotal: lines / 100 } : {}), taxInPrices };
+}
+
+/**
  * Bill, invoice and receipt on the approved thermal layouts, printing the
  * till's own settled figures: nothing is recalculated here.
  */
 function renderApprovedCustomerDocument(
   documentType: "BILL" | "RECEIPT" | "INVOICE",
-  order: OrderForPrint,
+  recorded: OrderForPrint,
   template: PrintTemplateSettings,
   profile: BranchHardwareProfile,
   paper: "58mm" | "80mm",
   textColumns?: number,
 ) {
+  const order = withLineSubtotal(recorded);
   const identity = profile.printIdentity;
   const set = (value: string | undefined) => {
     const trimmed = value?.trim();
@@ -1528,7 +1544,7 @@ function renderApprovedCustomerDocument(
   })();
   // With VAT inside the prices, the guest also sees the total without it.
   const totalExclVat =
-    showVat && !exclusive && cents(order.tax) > 0
+    showVat && !exclusive && cents(order.tax) > 0 && recorded.subtotal === order.subtotal
       ? (cents(order.total) - cents(order.tax)) / 100
       : undefined;
   const totals = {

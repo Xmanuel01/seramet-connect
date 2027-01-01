@@ -1094,14 +1094,12 @@ function POS() {
         }
       : {}),
   });
-  const subtotal = majorFromMinor(
-    invoicePricing.financialComponents.netSalesMinor,
-    tenant.defaultCurrency,
-  );
   const tax = majorFromMinor(taxTotals.reported + serviceTotals.reported, tenant.defaultCurrency);
   // Prices that already include VAT and service show them as "included", not as an add-on.
   const chargesIncluded =
     taxTotals.reported + serviceTotals.reported > 0 && taxTotals.added + serviceTotals.added === 0;
+  // What the items above it add up to, so the cashier can check it against the cart.
+  const subtotal = majorFromMinor(subtotalMinor, tenant.defaultCurrency);
   const taxLabel = chargesIncluded ? "Included tax and service" : "Tax and service";
   const total = majorFromMinor(
     subtotalMinor + taxTotals.added + serviceTotals.added + deliveryAmountMinor,

@@ -1,3 +1,4 @@
+import { salesFigures } from "@/payments/invoice-components";
 import type { TipPayout } from "@/payments/types";
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
@@ -276,6 +277,8 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
   const voidIds = new Set<string>();
   let credit = 0,
     gross = 0,
+    tax = 0,
+    deliveryCharged = 0,
     voidAmount = 0;
   function collectedHere(bill: BillingRecord) {
     return (ops?.custodyObligations ?? [])
@@ -299,6 +302,9 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       quantities.set(category, (quantities.get(category) ?? 0) + line.quantity);
       items.push([bill.id, category, line.name, line.quantity, money(value)]);
     }
+    // On its own row: a delivery charge is not something the restaurant sold.
+    const delivery = salesFigures(bill, currency).deliveryMinor;
+    if (delivery) add(categories, "Deliveries", delivery);
   }
   for (const b of bills) {
     if (!within(b.issuedAt, b.businessDate) || ["MERGED", "SPLIT", "DRAFT_BILL"].includes(b.status))
@@ -312,14 +318,24 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     const sale =
       b.status !== "VOID" &&
       (b.status === "PAID" || b.paymentStatus === "PAID" || provider || onAccount > 0);
-    invoices.push([issued, b.id, b.status, money(value), money(sale ? value : 0)]);
+    const figures = salesFigures(b, currency);
+    invoices.push([
+      issued,
+      b.id,
+      b.status,
+      money(value),
+      money(sale ? figures.grossMinor : 0),
+      money(sale ? figures.deliveryMinor : 0),
+    ]);
     if (b.status === "VOID") {
       voidIds.add(b.id);
       voidAmount = sumMinor([voidAmount, value]);
     }
     if (!sale) continue;
     gross = sumMinor([gross, value]);
-    add(salesByHour, issued.slice(0, 13) + ":00", value);
+    tax = sumMinor([tax, figures.taxMinor]);
+    deliveryCharged = sumMinor([deliveryCharged, figures.deliveryMinor]);
+    add(salesByHour, issued.slice(0, 13) + ":00", figures.grossMinor);
     let assigned = 0,
       creditTender = 0;
     for (const payment of payments.get(b.id) ?? []) {
@@ -378,6 +394,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
   const qty = Array.from(quantities.values()).reduce((a, b) => a + b, 0);
   const returned = total(returns);
   const net = sumMinor([gross, -returned]);
+  const grossSales = sumMinor([gross, -deliveryCharged]);
   const voidReceipts = state.receipts.filter((r) => scoped(r) && voidIds.has(r.invoiceId));
   const shorts = new Map<string, number>();
   const overages = new Map<string, number>();
@@ -456,18 +473,21 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           title: "Sales summary",
           columns: ["Sales", "Amount"],
           rows: [
-            ["Total sales (gross)", money(gross)],
+            ["Gross sales (with tax)", money(grossSales)],
+            ["Tax in those sales", money(tax)],
+            ["Net sales (without tax)", money(sumMinor([grossSales, -tax]))],
+            ["Deliveries", money(deliveryCharged)],
+            ["Total billed (gross sales + deliveries)", money(gross)],
             ["Less: sales returns", money(returned)],
-            ["Total net sales", money(net)],
             ["Less: credit sales", money(credit)],
           ],
-          totals: [["Non-credit sales", money(sumMinor([net, -credit]))]],
+          totals: [["Billed, after returns and credit", money(sumMinor([net, -credit]))]],
         },
         {
           ...byMethod("Sales per payment method", tenders, counts),
           totals: [
-            ["Total sales", total(counts), money(gross)],
-            ["Net sales (sales - returns)", "", money(net)],
+            ["Total billed", total(counts), money(gross)],
+            ["After returns", "", money(net)],
           ],
         },
         {
@@ -476,7 +496,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           rows: categoryRows,
           totals: [
             ["Total", qty, money(gross)],
-            ["Net sales (sales - returns)", "", money(net)],
+            ["After returns", "", money(net)],
           ],
         },
         ...(deliveries.length
@@ -526,7 +546,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       Detailed: [
         {
           title: "Invoices",
-          columns: ["Issued", "Invoice", "Status", "Invoice total", "Gross sales"],
+          columns: ["Issued", "Invoice", "Status", "Invoice total", "Gross sales", "Delivery"],
           rows: invoices,
         },
         {

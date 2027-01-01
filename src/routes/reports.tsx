@@ -68,7 +68,7 @@ function Reports() {
     return {
       branch: configuredBranch.name,
       businessDate,
-      sales: majorFromMinor(projection.netRevenueMinor, currency),
+      sales: majorFromMinor(projection.netSalesMinor ?? 0, currency),
       orders: projection.orderCount,
       paidRate: projection.invoiceCount
         ? Math.round((projection.settledInvoiceCount / projection.invoiceCount) * 100)
@@ -81,7 +81,12 @@ function Reports() {
   const businessDateLabel = businessDates.length === 1 ? businessDates[0] : "Per branch";
   const totalSales = scopedPreview.reduce((sum, row) => sum + row.sales, 0);
   const totalOrders = scopedPreview.reduce((sum, row) => sum + row.orders, 0);
-  const avgOrder = totalOrders ? Math.round(totalSales / totalOrders) : 0;
+  const sumOf = (field: "grossSalesMinor" | "deliveryMinor") =>
+    majorFromMinor(
+      scopedPreview.reduce((sum, row) => sum + (row.projection[field] ?? 0), 0),
+      currency,
+    );
+  const avgOrder = totalOrders ? Math.round(sumOf("grossSalesMinor") / totalOrders) : 0;
   const paidRate = totalOrders
     ? Math.round(
         scopedPreview.reduce((sum, row) => sum + row.orders * row.paidRate, 0) / totalOrders,
@@ -136,8 +141,10 @@ function Reports() {
               }
               right={<Btn onClick={() => void syncFromBackend()}>Refresh</Btn>}
             />
-            <div className="grid grid-cols-2 gap-3 p-4 md:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 p-4 md:grid-cols-3">
+              <Metric label="Gross sales" value={sumOf("grossSalesMinor")} money />
               <Metric label="Net sales" value={totalSales} money />
+              <Metric label="Deliveries" value={sumOf("deliveryMinor")} money />
               <Metric label="Orders" value={totalOrders} />
               <Metric label="Average order" value={avgOrder} money />
               <Metric label="Paid orders" value={paidRate} suffix="%" />
