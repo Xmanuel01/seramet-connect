@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { afterOrder, isRunningLow, levelOf, sellableOf, type ItemCount } from "./types";
-import { countWarning, lowCounts, newWarnings } from "./warnings";
+import { countWarning, lowCounts, newWarnings, warningLine } from "./warnings";
 
 const count = (
   id: string,
@@ -62,4 +62,13 @@ it("limits the order by what shares the pot, before anything is sent", () => {
   expect(afterOrder(pot, { plate: -2 })).toEqual(pot);
   expect(isRunningLow([count("Pot", 4, [["plate", 1]])], "plate")).toBe(true);
   expect(isRunningLow(pot, "plate")).toBe(false);
+});
+
+it("says everything that ran low in one line", () => {
+  const beans = count("Beans", 4, [["beans", 1]]);
+  expect(warningLine([beans])).toEqual({ title: "Beans is running low: 4 left", detail: "" });
+  expect(warningLine([count("Tusker", 0, [["tusker", 1]]), beans])).toEqual({
+    title: "2 items are low or sold out",
+    detail: "Tusker sold out, Beans 4",
+  });
 });

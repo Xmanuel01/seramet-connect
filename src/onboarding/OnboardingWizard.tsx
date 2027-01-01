@@ -1217,6 +1217,7 @@ export function OnboardingWizard({ centre }: { centre: Centre }) {
                   <Link
                     key={to}
                     to={to}
+                    search={to === "/inventory-items" ? { view: "items" } : {}}
                     className="rounded-md border border-border bg-card px-4 py-3 text-sm font-semibold hover:bg-secondary"
                   >
                     {label}

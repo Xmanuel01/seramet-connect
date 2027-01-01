@@ -19,7 +19,9 @@ import {
   cashDueRemaining,
   custodyObligationForOrder,
   customerCollectedAmount,
+  customerPaymentMissing,
   deliveryFundsStatus,
+  paidInTheApp,
   resolveDeliveryFulfilment,
   riderHeldAmount,
   riderOutstandingForOrder,
@@ -393,10 +395,7 @@ function DeliveryWorkspace() {
       )
         throw new Error("Delivery update was not confirmed.");
       const collectionMissing =
-        status === "DELIVERED" &&
-        (cashDueRemaining(state, row.orderRecord) > 0 ||
-          (!custodyObligationForOrder(state, row.orderRecord) &&
-            row.orderRecord.paymentStatus !== "PAID"));
+        status === "DELIVERED" && customerPaymentMissing(state, row.orderRecord);
       setNotice(
         collectionMissing
           ? `${row.orderId} delivered. Now record how the customer paid.`
@@ -869,16 +868,23 @@ function DeliveryWorkspace() {
         </div>
 
         {cashDueRemaining(state, row.orderRecord) > 0 && collectionForm(row, draft)}
-        {!custodyObligationForOrder(state, row.orderRecord) &&
-          row.orderRecord.paymentStatus !== "PAID" && (
-            <p className="text-warning">The payment isn&apos;t confirmed yet. Check the invoice.</p>
-          )}
-
-        <p className="text-muted-foreground">
-          {row.ridersCarryCash
-            ? "Cash a rider collects shows in Cash due until handed in."
-            : "Record what the customer paid and how."}
-        </p>
+        {paidInTheApp(state, row.orderRecord) ? (
+          <p className="text-muted-foreground">Paid in the app. Nothing to collect.</p>
+        ) : (
+          <>
+            {!custodyObligationForOrder(state, row.orderRecord) &&
+              row.orderRecord.paymentStatus !== "PAID" && (
+                <p className="text-warning">
+                  The payment isn&apos;t confirmed yet. Check the invoice.
+                </p>
+              )}
+            <p className="text-muted-foreground">
+              {row.ridersCarryCash
+                ? "Cash a rider collects shows in Cash due until handed in."
+                : "Record what the customer paid and how."}
+            </p>
+          </>
+        )}
       </div>
     );
   };

@@ -94,7 +94,9 @@ function InventoryOverview() {
       subtitle={branchLabel}
       actions={
         <>
-          <Btn onClick={() => void navigate({ to: "/inventory-items" })}>Items</Btn>
+          <Btn onClick={() => void navigate({ to: "/inventory-items", search: { view: "items" } })}>
+            Items
+          </Btn>
           <Btn
             onClick={() => {
               void control.recalculate().then(() => void control.refresh());
@@ -137,7 +139,11 @@ function InventoryOverview() {
                 : "No low-stock or out-of-stock exceptions"
             }
             right={
-              <Btn onClick={() => void navigate({ to: "/inventory-items" })}>View all items</Btn>
+              <Btn
+                onClick={() => void navigate({ to: "/inventory-items", search: { view: "items" } })}
+              >
+                View all items
+              </Btn>
             }
           />
           <div className="overflow-x-auto">

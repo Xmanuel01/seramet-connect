@@ -113,9 +113,6 @@
     "src/routes/gift-cards.tsx": {
       "directBrowser": "NOT_VERIFIED"
     },
-    "src/routes/goods.tsx": {
-      "directBrowser": "NOT_VERIFIED"
-    },
     "src/routes/guest-service.tsx": {
       "directBrowser": "NOT_VERIFIED"
     },

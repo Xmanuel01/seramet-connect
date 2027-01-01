@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ItemCountsPage } from "@/components/app/ItemCountsPage";
+import { AppShell } from "@/components/app/AppShell";
+import { ItemCounts } from "@/components/app/ItemCounts";
 
 export const Route = createFileRoute("/portions")({
   head: () => ({
@@ -8,5 +9,9 @@ export const Route = createFileRoute("/portions")({
       { name: "description", content: "How many portions of each dish are ready." },
     ],
   }),
-  component: () => <ItemCountsPage kind="FOOD" />,
+  component: () => (
+    <AppShell title="Portions">
+      <ItemCounts kind="FOOD" />
+    </AppShell>
+  ),
 });

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { AppShell } from "@/components/app/AppShell";
 import { SideSheet, TotalsStrip } from "@/components/app/page-parts";
 import { Btn, Panel, Status } from "@/components/app/ui";
 import { useItemCounts } from "@/item-counts/use-item-counts";
@@ -50,8 +49,8 @@ const labelled = "grid min-w-0 gap-1 text-[13px] font-semibold";
 
 const levelLabel = { OK: "Available", LOW: "Low", OUT: "Sold out" } as const;
 
-/** Kitchen portions and bought goods work the same way; each has its own page. */
-export function ItemCountsPage({ kind }: { kind: ItemCountKind }) {
+/** Counts of one kind: portions on the Kitchen's page, drinks and goods inside Inventory Items. */
+export function ItemCounts({ kind }: { kind: ItemCountKind }) {
   const words = wording[kind];
   const { isAllBranches } = useAppContext();
   const { counts, loaded, error, settings, may, store } = useItemCounts();
@@ -74,26 +73,20 @@ export function ItemCountsPage({ kind }: { kind: ItemCountKind }) {
 
   if (isAllBranches || !store)
     return (
-      <AppShell title={words.title}>
-        <Panel className="p-6 text-[14px]">Choose one branch at the top to see its numbers.</Panel>
-      </AppShell>
+      <Panel className="p-6 text-[14px]">Choose one branch at the top to see its numbers.</Panel>
     );
 
   return (
-    <AppShell
-      title={words.title}
-      actions={
-        may.manage && (
-          <>
+    <>
+      <div className="grid gap-3">
+        {may.manage && (
+          <div className="flex max-w-3xl flex-wrap justify-end gap-2">
             <Btn onClick={() => setSettingsOpen(true)}>Settings</Btn>
             <Btn variant="primary" onClick={() => setEditing("new")}>
               {words.add}
             </Btn>
-          </>
-        )
-      }
-    >
-      <div className="grid gap-3">
+          </div>
+        )}
         {mine.length > 0 && (
           <TotalsStrip
             items={[
@@ -217,7 +210,7 @@ export function ItemCountsPage({ kind }: { kind: ItemCountKind }) {
       <SideSheet open={settingsOpen} onOpenChange={setSettingsOpen} title="Low stock settings">
         {settingsOpen && <CountSettings onDone={() => setSettingsOpen(false)} />}
       </SideSheet>
-    </AppShell>
+    </>
   );
 }
 
