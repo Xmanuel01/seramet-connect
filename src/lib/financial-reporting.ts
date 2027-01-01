@@ -1,4 +1,5 @@
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
+import { majorFromMinor } from "@/payments/money";
 
 export type BranchMatcher = (branchIdOrName?: string) => boolean;
 
@@ -31,8 +32,15 @@ export function currentMonthSettledSales(
       isSettledRevenue(bill),
   );
 
-  const grossSales = bills.reduce((sum, bill) => sum + bill.total, 0);
-  const netSales = bills.reduce((sum, bill) => sum + bill.subtotal, 0);
+  const delivery = (bill: BillingRecord) =>
+    bill.financialComponents
+      ? majorFromMinor(
+          bill.financialComponents.deliveryChargeMinor ?? 0,
+          bill.financialComponents.currency,
+        )
+      : 0;
+  const grossSales = bills.reduce((sum, bill) => sum + bill.total - delivery(bill), 0);
+  const netSales = bills.reduce((sum, bill) => sum + bill.subtotal - delivery(bill), 0);
   const taxCollected = bills.reduce((sum, bill) => sum + bill.tax, 0);
 
   const categoryRevenue = new Map<string, number>();

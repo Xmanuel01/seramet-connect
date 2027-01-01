@@ -178,6 +178,21 @@ export function dayMoneyReceived(
   };
   for (const tender of tenders) row(tender.method).billsMinor = tender.amountMinor;
   let appCashMinor = 0;
+  const operations = state.paymentOperations;
+  const inDrawer = new Set(
+    (operations?.cashMovements ?? []).flatMap((movement) => movement.paymentTransactionId ?? []),
+  );
+  // Given back the same day, it was never really kept. Given back later, this day did receive it.
+  const givenBack = new Set(
+    (operations?.transactions ?? []).flatMap((row) =>
+      row.direction === "REVERSAL" &&
+      row.originalTransactionId &&
+      businessDateForTimestamp(row.occurredAt, scope.timeZone, scope.businessDayCutoffMinutes) ===
+        scope.businessDate
+        ? row.originalTransactionId
+        : [],
+    ),
+  );
   for (const payment of state.paymentOperations?.transactions ?? []) {
     if (
       payment.tenantId !== scope.tenantId ||
@@ -186,6 +201,7 @@ export function dayMoneyReceived(
       payment.direction !== "COLLECTION" ||
       payment.metadata["collectionPurpose"] !== "DIRECT_COMPANY_COLLECTION" ||
       !["CONFIRMED", "MANUALLY_CONFIRMED"].includes(payment.status) ||
+      givenBack.has(payment.id) ||
       businessDateForTimestamp(
         payment.occurredAt,
         scope.timeZone,
@@ -198,14 +214,15 @@ export function dayMoneyReceived(
     // What the customer paid above the app's amount is owed to them, as on any other bill.
     const forOrder = payment.amountMinor - Number(payment.metadata["overpaymentMinor"] ?? 0);
     target.appOrdersMinor = sumMinor([target.appOrdersMinor, forOrder]);
-    if (method?.category === "CASH") appCashMinor = sumMinor([appCashMinor, forOrder]);
+    if (method?.category === "CASH" && !inDrawer.has(payment.id))
+      appCashMinor = sumMinor([appCashMinor, forOrder]);
   }
   const list = [...rows.values()];
   return {
     rows: list,
     billsMinor: sumMinor(list.map((item) => item.billsMinor)),
     appOrdersMinor: sumMinor(list.map((item) => item.appOrdersMinor)),
-    /** Cash taken for app orders. The drawer's expected cash does not include it. */
+    /** App-order cash from before drawers counted it; their expected cash leaves it out. */
     appCashMinor,
   };
 }

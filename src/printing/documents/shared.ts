@@ -147,6 +147,8 @@ export interface SaleTotals {
   net?: number;
   vat?: number;
   vatRate?: number;
+  /** The VAT shown is inside the prices, not added to them. */
+  vatIncluded?: boolean;
   levies: Array<{ label: string; amount: number }>;
   total: number;
 }
@@ -232,7 +234,12 @@ export function saleTotalsTable(width: number, totals: SaleTotals, ctx: PrintCon
   const extras = totals.serviceCharge !== 0 || totals.discount !== 0 || !!totals.deliveryCharge;
   // Tax added on top of the subtotal needs the subtotal shown to add up.
   const taxOnTop = totals.vat !== undefined && totals.net === undefined;
-  const vatLabel = totals.vatRate !== undefined ? `VAT ${totals.vatRate}%` : "VAT";
+  const vatLabel =
+    totals.vatRate !== undefined
+      ? `VAT ${totals.vatRate}%`
+      : totals.vatIncluded
+        ? "VAT (included)"
+        : "VAT";
   return [
     ...amountsTable(width, [
       (extras || taxOnTop) && ["Subtotal", money(totals.subtotal)],

@@ -7,6 +7,7 @@ import {
 } from "@/lib/business-date";
 import { projectFinancialLifecycle } from "@/lib/financial-lifecycle";
 import type { TransactionState } from "@/lib/transaction-engine";
+import { salesFigures } from "@/payments/invoice-components";
 import { majorFromMinor, parseMajorAmount, sumMinor } from "@/payments/money";
 import type { Branch } from "@/platform/types";
 
@@ -119,7 +120,9 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
         parseMajorAmount(Math.abs(movement.quantity) * movement.unitCost, input.currency),
       ),
     );
-    const netRevenueMinor = sumMinor(projections.map((row) => row.netRevenueMinor));
+    const netSalesMinor = sumMinor(projections.map((row) => row.netSalesMinor!));
+    const grossSalesMinor = sumMinor(projections.map((row) => row.grossSalesMinor!));
+    const deliveriesMinor = sumMinor(projections.map((row) => row.deliveryMinor!));
     const collectedMinor = sumMinor(projections.map((row) => row.collectedMinor));
     const currentBusinessDate = businessDateForTimestamp(
       input.now,
@@ -134,7 +137,9 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
       movements,
       projections,
       costMinor,
-      netRevenueMinor,
+      netSalesMinor,
+      grossSalesMinor,
+      deliveriesMinor,
       collectedMinor,
       marketplaceOutstandingMinor,
       currentBusinessDate,
@@ -152,7 +157,7 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
     const salesMinor = sumMinor(
       branchReports.map((report) => {
         const businessDate = shiftBusinessDate(report.currentBusinessDate, offset);
-        return report.projectionFor(businessDate).netRevenueMinor;
+        return report.projectionFor(businessDate).netSalesMinor!;
       }),
     );
     const costMinor = sumMinor(
@@ -190,7 +195,7 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
       const hour = localHour(order.createdAt, report.context.timeZone);
       hourTotals[hour] = sumMinor([
         hourTotals[hour]!,
-        parseMajorAmount(order.total, input.currency),
+        salesFigures(order, input.currency).grossMinor,
       ]);
     }
   const orderedByHour = hourTotals
@@ -208,14 +213,14 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
         branchReports.flatMap((report) =>
           report.orders
             .filter((order) => order.channel === channel)
-            .map((order) => parseMajorAmount(order.total, input.currency)),
+            .map((order) => salesFigures(order, input.currency).grossMinor),
         ),
       ),
       input.currency,
     ),
   }));
   const branches = branchReports.map((report) => {
-    const sales = majorFromMinor(report.netRevenueMinor, input.currency);
+    const sales = majorFromMinor(report.netSalesMinor, input.currency);
     const cost = majorFromMinor(report.costMinor, input.currency);
     const margin = sales > 0 ? ((sales - cost) / sales) * 100 : 0;
     return {
@@ -274,7 +279,24 @@ export function buildDashboardFinancials(input: DashboardFinancialsInput) {
       input.currency,
     ),
     netSales: majorFromMinor(
-      sumMinor(branchReports.map((report) => report.netRevenueMinor)),
+      sumMinor(branchReports.map((report) => report.netSalesMinor)),
+      input.currency,
+    ),
+    grossSales: majorFromMinor(
+      sumMinor(branchReports.map((report) => report.grossSalesMinor)),
+      input.currency,
+    ),
+    deliveries: majorFromMinor(
+      sumMinor(branchReports.map((report) => report.deliveriesMinor)),
+      input.currency,
+    ),
+    /** Every order at its selling price, settled or not, without delivery. */
+    orderValue: majorFromMinor(
+      sumMinor(
+        branchReports.flatMap((report) =>
+          report.orders.map((order) => salesFigures(order, input.currency).grossMinor),
+        ),
+      ),
       input.currency,
     ),
     cost: majorFromMinor(sumMinor(branchReports.map((report) => report.costMinor)), input.currency),

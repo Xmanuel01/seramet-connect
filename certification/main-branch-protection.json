@@ -5,6 +5,10 @@
       { "context": "validate", "app_id": 15368 },
       { "context": "postgres-crm", "app_id": 15368 },
       { "context": "postgres-recovery-fixture", "app_id": 15368 },
+      { "context": "pos-concurrency", "app_id": 15368 },
+      { "context": "two-terminal", "app_id": 15368 },
+      { "context": "mobile-all-pages", "app_id": 15368 },
+      { "context": "offline-sales", "app_id": 15368 },
       { "context": "owner-approved-production-candidate", "app_id": -1 }
     ]
   },

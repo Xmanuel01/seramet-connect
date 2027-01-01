@@ -1,7 +1,7 @@
 import type { TransactionState } from "@/lib/transaction-engine";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
-import { summarizeInvoiceComponents } from "@/payments/invoice-components";
+import { salesFigures, summarizeInvoiceComponents } from "@/payments/invoice-components";
 
 export type FinancialLifecycleLine = {
   account: string;
@@ -19,7 +19,14 @@ export type FinancialLifecycleProjection = {
   invoicedMinor: number;
   settledMinor: number;
   collectedMinor: number;
+  /** Settled invoices before tax, with any delivery charge. Sales figures are the three below. */
   netRevenueMinor: number;
+  /** Settled sales with tax and without delivery. Absent on days saved before 2027-01-01. */
+  grossSalesMinor?: number;
+  /** Settled sales without tax and without delivery. */
+  netSalesMinor?: number;
+  /** Delivery charged on settled invoices. */
+  deliveryMinor?: number;
   taxMinor: number;
   refundsMinor: number;
   cashVarianceMinor: number;
@@ -174,6 +181,7 @@ export function projectFinancialLifecycle(
       journal.set(line.accountId, current);
     }
   }
+  const sales = settledInvoices.map((bill) => salesFigures(bill, scope.currency));
   const drawers = (state.paymentOperations?.drawerSessions ?? []).filter(
     (drawer) =>
       matchesBranch(drawer.branchId) &&
@@ -194,6 +202,9 @@ export function projectFinancialLifecycle(
     netRevenueMinor: sumMinor(
       settledInvoices.map((bill) => moneyMinor(bill.subtotal, scope.currency)),
     ),
+    grossSalesMinor: sumMinor(sales.map((row) => row.grossMinor)),
+    netSalesMinor: sumMinor(sales.map((row) => row.netMinor)),
+    deliveryMinor: sumMinor(sales.map((row) => row.deliveryMinor)),
     taxMinor: sumMinor(settledInvoices.map((bill) => moneyMinor(bill.tax, scope.currency))),
     refundsMinor: sumMinor(
       completedRefunds.map((refund) => moneyMinor(refund.amount, scope.currency)),

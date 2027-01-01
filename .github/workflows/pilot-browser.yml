@@ -2,24 +2,42 @@ name: Verify Pilot Browser Workflows
 
 on:
   pull_request:
-    paths:
-      - "src/**"
-      - "public/**"
-      - "tests/e2e/**"
-      - "playwright.config.ts"
-      - "scripts/seed-pilot-e2e.ts"
-      - "scripts/run-pilot-e2e.mjs"
-      - "scripts/*offline-sales*"
-      - "scripts/build-local-runtime.mjs"
-      - ".github/workflows/pilot-browser.yml"
-      - "package*.json"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  # These are required checks, so they must report on every pull request. This only decides
+  # whether there is anything for them to test; if it fails, they run.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: paths
+        run: node scripts/changed-paths.mjs
+        env:
+          PATHS: |
+            src/**
+            public/**
+            tests/e2e/**
+            playwright.config.ts
+            scripts/seed-pilot-e2e.ts
+            scripts/run-pilot-e2e.mjs
+            scripts/*offline-sales*
+            scripts/build-local-runtime.mjs
+            .github/workflows/pilot-browser.yml
+            package*.json
+            scripts/changed-paths.mjs
+
   two-terminal:
+    needs: changes
+    if: ${{ always() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -43,6 +61,8 @@ jobs:
           retention-days: 14
 
   mobile-all-pages:
+    needs: changes
+    if: ${{ always() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -56,6 +76,8 @@ jobs:
       - run: npm run test:e2e -- tests/e2e/mobile-all-pages.spec.ts
 
   offline-sales:
+    needs: changes
+    if: ${{ always() && needs.changes.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

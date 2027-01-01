@@ -38,7 +38,7 @@ test("pages say they are loading until the records arrive, never zero", async ({
   await signIn(page);
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [path, figure] of [
-    ["/", "Net Sales"],
+    ["/", "Gross Sales"],
     ["/invoices", "Still to collect"],
     ["/pending", "Still to collect"],
     ["/receipts", "Money received"],
