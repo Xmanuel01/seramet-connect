@@ -19,10 +19,11 @@
 - Also fixed: a send that stopped part-way left the order waiting for good. After 3 minutes staff can answer again, and the app is first asked what it already knows.
 - Evidence: `src/server/urgent-outbox.test.ts`; "keeps every till sale saved while an app order arrives" in the integration tests. The time itself is not yet measured live.
 
-| ID                    | Severity | Finding                                                                                           | Next step and acceptance                                                               |
-| --------------------- | -------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| KI-500-MEASURE-LIVE   | Medium   | The new time is an estimate of 2 to 4 seconds, most of it Uber's own answer and saving the order. | Open. Compare the saved times of the next accepted order. Acceptance: under 5 seconds. |
-| KI-500-QUEUE-DISTANCE | Low      | Hypothesis: the queue's worker runs far from the database, which makes every background job slow. | Open. Check where it runs and whether it can be placed near the database.              |
+| ID                    | Severity | Finding                                                                                                                                                                                                               | Next step and acceptance                                                               |
+| --------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| KI-500-MEASURE-LIVE   | Medium   | The new time is an estimate of 2 to 4 seconds, most of it Uber's own answer and saving the order.                                                                                                                     | Open. Compare the saved times of the next accepted order. Acceptance: under 5 seconds. |
+| KI-500-FEE-PER-DISH   | Low      | Verified: on ORD-00048 Uber listed the service fee once per dish (100, 10 and 40), so the receipt showed three "Service Fee" lines. Its channel, customer and total were right, and no money was booked to the rider. | Fixed in the same PR: fees with the same name are added into one line.                 |
+| KI-500-QUEUE-DISTANCE | Low      | Hypothesis: the queue's worker runs far from the database, which makes every background job slow.                                                                                                                     | Open. Check where it runs and whether it can be placed near the database.              |
 
 ## KI-499-APP-ORDER-CHANNEL: App orders took the channel selected on the till, and scheduled orders looked like ordinary ones
 
