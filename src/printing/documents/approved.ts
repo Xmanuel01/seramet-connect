@@ -244,7 +244,7 @@ export function renderOrderTicket(input: OrderTicketInput, ctx: PrintContext): P
     paper: ctx.paper,
     content,
     qrCodes: [],
-    ...(ctx.paper !== "A4" ? { rich: orderTicketRich(input, ctx.paper) } : {}),
+    ...(ctx.paper !== "A4" ? { rich: orderTicketRich(input, ctx.paper, ctx.typography) } : {}),
   };
 }
 

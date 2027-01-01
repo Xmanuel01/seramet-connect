@@ -201,6 +201,43 @@ describe("approved documents: layout behaviour", () => {
     }
   });
 
+  it("prints kitchen and bar tickets at the branch's chosen size and spacing", () => {
+    for (const paper of PAPERS)
+      for (const station of ["KITCHEN", "BAR"] as const) {
+        const height = (size: "small" | "normal" | "large", spacing: 1 | 1.5 | 2) => {
+          const typography = { family: "Roboto" as const, size, spacing };
+          const rich = renderOrderTicket(
+            {
+              station,
+              status: "NEW",
+              orderNumber: "ORD-41",
+              date: "01 Jan 2027",
+              time: "9:40 AM",
+              table: "7",
+              lines: [
+                { name: "Chicken Biryani", quantity: 2 },
+                { name: "Chapati", quantity: 4, note: "well done" },
+              ],
+              requestedBy: "Brian",
+            },
+            { paper, typography },
+          ).rich!;
+          const styles = RICH_STYLES[paper];
+          const used = rich.blocks.flatMap((block) => (block.t === "text" ? block.runs : []));
+          const details = used.filter((run) => /DATE|9:40/.test(run.text));
+          // Standard is the size of a receipt's own details, not a heading.
+          if (size !== "large")
+            for (const run of details) expect(styles[run.s][1]).toBe(styles.infoValue[1]);
+          const item = used.find((run) => run.text === "Chicken Biryani")!;
+          expect(styles[item.s][1]).toBeGreaterThan(styles.infoValue[1]);
+          return renderRichDocument({ ...rich, typography }, DOTS[paper]).height;
+        };
+        expect(height("small", 1)).toBeLessThan(height("normal", 1));
+        expect(height("normal", 1)).toBeLessThan(height("large", 1) * 0.8);
+        expect(height("normal", 1) * 1.7).toBeLessThan(height("normal", 2));
+      }
+  });
+
   it("sizes money columns to their values so names get the room and amounts never break", () => {
     const lines = [
       { name: "Kenyan Tea / African Tea", quantity: 1, unitPrice: 250 },
