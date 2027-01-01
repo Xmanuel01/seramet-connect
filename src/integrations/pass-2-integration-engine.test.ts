@@ -620,6 +620,40 @@ describe("Pass 2 acceptance A-V", () => {
     });
   });
 
+  it("lets staff answer again when the app never confirmed, and only while it still waits", async () => {
+    const controls: TestDeliveryControls = { ordersById: {} };
+    const f = fixture(controls, { acceptancePolicy: "MANUAL" });
+    await f.ready;
+    await f.runtime.handleWebhook({ ...webhook() });
+    controls.failuresRemaining = 3;
+    const held = f.transactions.state.orders[0]!;
+    const accept = () =>
+      f.runtime.decideMarketplaceOrder({
+        tenantId: DEMO_TENANT_ID,
+        branchId: DEMO_WESTLANDS_BRANCH_ID,
+        orderId: held.id,
+        actorId: "cashier",
+        decision: "ACCEPT",
+        prepMinutes: 20,
+      });
+    const first = await accept();
+    const failed = await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first!.record.id);
+    expect(failed.status).toBe("DEAD_LETTER");
+    controls.failuresRemaining = 0;
+
+    controls.ordersById!["external-order-001"] = order({ providerStatus: "CANCELED" });
+    await expect(accept()).rejects.toThrow("already cancelled");
+
+    controls.ordersById!["external-order-001"] = order({ providerStatus: "CREATED" });
+    const second = await accept();
+    expect(second!.record.id).not.toBe(first!.record.id);
+    // A double tap is still one answer.
+    expect((await accept())!.record.id).toBe(second!.record.id);
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, second!.record.id);
+    expect(controls.acceptedOrders).toEqual(["external-order-001"]);
+    expect(f.transactions.state.orders[0]?.status).toBe("OPEN");
+  });
+
   it("shows staff an order with an unknown dish unless the store refuses them", async () => {
     const controls: TestDeliveryControls = {};
     const f = fixture(controls, { itemMapping: false, unmappedItemPolicy: "NOT_SET" });

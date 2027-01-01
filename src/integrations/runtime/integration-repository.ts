@@ -111,6 +111,7 @@ export type IntegrationRepository = {
     record: IntegrationOutbox,
   ): Promise<{ created: boolean; replaced: boolean; record: IntegrationOutbox }>;
   getOutbox(tenantId: string, id: string): Promise<IntegrationOutbox | null>;
+  getOutboxByKey(tenantId: string, idempotencyKey: string): Promise<IntegrationOutbox | null>;
   listOutbox(tenantId: string, connectionId?: string): Promise<IntegrationOutbox[]>;
   updateOutbox(
     tenantId: string,
@@ -332,6 +333,11 @@ class MemoryIntegrationRepository implements IntegrationRepository {
   }
   async getOutbox(tenantId: string, id: string) {
     return clone(this.records.OUTBOX.get(key(tenantId, id)) ?? null);
+  }
+  async getOutboxByKey(tenantId: string, idempotencyKey: string) {
+    return (
+      this.list("OUTBOX", tenantId).find((row) => row.idempotencyKey === idempotencyKey) ?? null
+    );
   }
   async listOutbox(tenantId: string, connectionId?: string) {
     return this.list("OUTBOX", tenantId).filter(
@@ -803,6 +809,16 @@ class D1IntegrationRepository implements IntegrationRepository {
       id,
       "payload_json",
     );
+  }
+  async getOutboxByKey(tenantId: string, idempotencyKey: string) {
+    await this.migrate();
+    const row = await this.db
+      .prepare(
+        "SELECT payload_json FROM integration_outbox WHERE tenant_id = ? AND idempotency_key = ?",
+      )
+      .bind(tenantId, idempotencyKey)
+      .first<{ payload_json: string }>();
+    return row ? (JSON.parse(row.payload_json) as IntegrationOutbox) : null;
   }
   async listOutbox(tenantId: string, connectionId?: string) {
     return (

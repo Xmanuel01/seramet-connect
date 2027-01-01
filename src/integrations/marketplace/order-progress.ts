@@ -4,6 +4,13 @@ import type { IntegrationOutbox } from "@/integrations/runtime/models";
 
 type Order = TransactionState["orders"][number];
 
+/** The newest answer given to an app order: an unconfirmed one can be given again. */
+export const latestDecision = (records: IntegrationOutbox[]) =>
+  records.reduce<IntegrationOutbox | undefined>(
+    (latest, record) => (latest && latest.createdAt >= record.createdAt ? latest : record),
+    undefined,
+  );
+
 // Fulfilment, provider acknowledgement and money are independent state machines.
 export function marketplaceProgress(order: Order, outbox: IntegrationOutbox[]) {
   const source = order.externalSource;
@@ -13,7 +20,7 @@ export function marketplaceProgress(order: Order, outbox: IntegrationOutbox[]) {
       record.resourceId === source?.externalOrderId &&
       ["ORDER_ACCEPTED", "ORDER_REJECTED"].includes(record.eventType),
   );
-  const failed = actions.some((record) => record.status === "DEAD_LETTER");
+  const failed = latestDecision(actions)?.status === "DEAD_LETTER";
   const accepted =
     Boolean(source?.metadata?.["acceptanceConfirmedAt"]) ||
     actions.some(

@@ -9,6 +9,8 @@ import { majorFromMinor } from "@/payments/money";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
+import { REVIEW_APP_ORDER } from "@/components/app/AppOrderAlert";
+import { awaitsAppAnswer } from "@/integrations/marketplace/attention";
 import { Btn, Status } from "@/components/app/ui";
 import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
 import { RecordFacts, RecordLines, RecordList } from "@/components/app/RecordList";
@@ -345,10 +347,22 @@ function Orders() {
     const handover = hasPermission(permissions.ordersServe) && awaitingRiderHandover(order);
     return (
       <div className="grid gap-2">
-        {held && (
-          <Btn variant="primary" onClick={() => void resumeHeld()} disabled={operationBusy}>
-            Resume held
+        {held && awaitsAppAnswer(order) ? (
+          <Btn
+            variant="primary"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent(REVIEW_APP_ORDER, { detail: order.id }))
+            }
+            disabled={!hasPermission(permissions.integrationsOrdersManage)}
+          >
+            Accept or reject
           </Btn>
+        ) : (
+          held && (
+            <Btn variant="primary" onClick={() => void resumeHeld()} disabled={operationBusy}>
+              Resume held
+            </Btn>
+          )
         )}
         {handover && (
           <Btn

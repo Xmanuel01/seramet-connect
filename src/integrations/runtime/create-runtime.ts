@@ -29,7 +29,12 @@ import {
 } from "@/integrations/runtime/redaction";
 import { RetryService } from "@/integrations/runtime/retry-service";
 import { ProviderHttpClient } from "@/integrations/runtime/provider-http-client";
-import { ProviderTokenService } from "@/integrations/runtime/token-service";
+import {
+  ProviderTokenService,
+  type ProviderTokenStore,
+} from "@/integrations/runtime/token-service";
+import type { ProviderToken } from "@/integrations/runtime/models";
+import { createEncryptedObjectSecretBinding } from "@/server/encrypted-object-secrets";
 import type { SerametEnv } from "@/lib/seramet-auth";
 import { createSecretStore } from "@/server/secrets";
 import type { TransactionRepository } from "@/lib/seramet-repository";
@@ -55,6 +60,28 @@ export type RuntimeOverrides = {
   storeFacts?: StoreFactsReader;
 };
 
+/** Delivery-app sign-ins, kept for as long as this server instance lives. */
+const sharedSignIns = new Map<string, ProviderToken>();
+
+/** Encrypted like restaurant credentials; without that key, sign-ins stay in memory only. */
+function createSignInStore(env: SerametEnv): ProviderTokenStore | undefined {
+  if (!env.SERAMET_OBJECTS || !env.SERAMET_CREDENTIAL_ENCRYPTION_KEY) return undefined;
+  const secrets = createEncryptedObjectSecretBinding(
+    env.SERAMET_OBJECTS,
+    env.SERAMET_CREDENTIAL_ENCRYPTION_KEY,
+  );
+  const reference = (key: string) => `managed://seramet/provider-sign-ins/${key}`;
+  return {
+    read: async (key) => {
+      const saved = await secrets.get(reference(key));
+      return saved ? (JSON.parse(saved.value) as ProviderToken) : undefined;
+    },
+    write: async (key, token) => {
+      await secrets.put!(reference(key), JSON.stringify(token));
+    },
+  };
+}
+
 export function createIntegrationRuntime(env: SerametEnv = {}, overrides: RuntimeOverrides = {}) {
   const configuration = overrides.configuration ?? getConfigurationRepository();
   const logger = overrides.logger ?? new StructuredIntegrationLogger();
@@ -64,7 +91,7 @@ export function createIntegrationRuntime(env: SerametEnv = {}, overrides: Runtim
       env,
       {
         http: new ProviderHttpClient(logger),
-        tokens: new ProviderTokenService(),
+        tokens: new ProviderTokenService(sharedSignIns, createSignInStore(env)),
       },
       {
         http: new ProviderHttpClient(logger),

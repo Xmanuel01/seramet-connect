@@ -2,6 +2,7 @@ import { ItemCountAlerts, ItemNumbersSheet } from "@/components/app/ItemCountAle
 import { useItemCounts } from "@/item-counts/use-item-counts";
 import { countWarning, lowCounts } from "@/item-counts/warnings";
 import { NewVersionNotice } from "@/components/app/NewVersionNotice";
+import { AppOrderAlert } from "@/components/app/AppOrderAlert";
 import { GuestOrderReview } from "@/components/app/GuestOrderReview";
 import { HubSignInDialog } from "@/components/app/HubSignInDialog";
 import { WindowsAppDownload } from "@/components/app/WindowsAppDownload";
@@ -1207,19 +1208,21 @@ export function AppShell({
                   <DropdownMenuItem
                     onSelect={(event) => {
                       event.preventDefault();
-                      void marketplaceFeed.enableSound();
+                      marketplaceFeed.toggleSound();
                     }}
                   >
-                    {marketplaceFeed.sound ? "Mute marketplace sound" : "Enable marketplace sound"}
+                    {marketplaceFeed.sound ? "Turn app order sound off" : "Turn app order sound on"}
                   </DropdownMenuItem>
                 )}
                 {marketplaceFeed.unavailable && (
-                  <DropdownMenuItem disabled>Marketplace alerts disconnected</DropdownMenuItem>
+                  <DropdownMenuItem disabled>App order alerts disconnected</DropdownMenuItem>
                 )}
                 {marketplaceFeed.orders.length > 0 && (
                   <DropdownMenuItem asChild>
                     <Link to="/marketplace">
-                      {marketplaceFeed.orders.length} marketplace order(s) awaiting confirmation
+                      {marketplaceFeed.orders.length === 1
+                        ? "1 app order waiting"
+                        : `${marketplaceFeed.orders.length} app orders waiting`}
                     </Link>
                   </DropdownMenuItem>
                 )}
@@ -1354,6 +1357,7 @@ export function AppShell({
         </Dialog>
 
         <GuestOrderReview />
+        <AppOrderAlert feed={marketplaceFeed} />
         <HubSignInDialog />
         <NewVersionNotice />
         {bare ? (
