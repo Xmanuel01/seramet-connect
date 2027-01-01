@@ -28,6 +28,8 @@ import { RetryService } from "@/integrations/runtime/retry-service";
 import type { NormalizedExternalOrder } from "@/integrations/types";
 import type { ServerActor } from "@/lib/seramet-auth";
 import { TransactionConflictError, type TransactionRepository } from "@/lib/seramet-repository";
+import { appReceiptOf } from "@/integrations/marketplace/app-receipt";
+import { waitingAppOrders } from "@/integrations/marketplace/attention";
 import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import {
   createEmptyTransactionState,
@@ -1237,6 +1239,46 @@ describe("Pass 3 marketplace acceptance", () => {
           prepMinutes,
         }),
       ).rejects.toThrow("between 1 and 17");
+  });
+
+  it("takes the preparation time from the app, even past the restaurant's own limit", async () => {
+    const f = fixture({}, { acceptancePolicy: "MANUAL" });
+    await f.ready;
+    const connection = f.configuration
+      .listConnections(DEMO_TENANT_ID)
+      .find((row) => row.id === connectionId)!;
+    f.configuration.upsertConnection(DEMO_TENANT_ID, {
+      ...connection,
+      configuration: { ...connection.configuration, maximumPrepMinutes: 17 },
+    });
+    await f.runtime.handleWebhook(
+      webhook(order({ estimatedReadyAt: new Date(Date.now() + 40 * 60_000).toISOString() })),
+    );
+    const created = f.transactions.state.orders[0]!;
+    expect(created.externalSource!.metadata["estimatedPrepMinutes"]).toBe(40);
+    const [waiting] = await waitingAppOrders(
+      undefined,
+      f.configuration,
+      f.transactions.state,
+      DEMO_TENANT_ID,
+      DEMO_WESTLANDS_BRANCH_ID,
+    );
+    expect(waiting).toMatchObject({
+      prepMinutes: 40,
+      maximumPrepMinutes: 40,
+      readyBy: appReceiptOf(created)!.readyBy,
+    });
+    const accept = (prepMinutes: number) =>
+      f.runtime.decideMarketplaceOrder({
+        tenantId: DEMO_TENANT_ID,
+        branchId: DEMO_WESTLANDS_BRANCH_ID,
+        orderId: created.id,
+        actorId: "manager",
+        decision: "ACCEPT",
+        prepMinutes,
+      });
+    await expect(accept(41)).rejects.toThrow("between 1 and 40");
+    await expect(accept(40)).resolves.toMatchObject({ created: true });
   });
 
   it("persists timed store pauses, skips superseded writes and restores only the current pause", async () => {

@@ -174,15 +174,25 @@ export function createUberEatsAdapter(
       };
     },
     getOrder: (externalOrderId, context) =>
-      execute(context, (accessToken) =>
-        requestUber<unknown>(
-          runtime,
-          context,
-          "get-order",
-          `/v2/eats/order/${encodeURIComponent(externalOrderId)}`,
-          accessToken,
-        ),
-      ),
+      execute(context, async (accessToken) => {
+        const id = encodeURIComponent(externalOrderId);
+        const [order, details] = await Promise.all([
+          requestUber<unknown>(runtime, context, "get-order", `/v2/eats/order/${id}`, accessToken),
+          // Uber's newer order adds when to deliver by and who is new. An order is never held
+          // up or lost for want of them.
+          requestUber<unknown>(
+            runtime,
+            context,
+            "get-order-details",
+            `/v1/delivery/order/${id}?expand=deliveries`,
+            accessToken,
+            "GET",
+            undefined,
+            orderDetailsTimeoutMs,
+          ).catch(() => undefined),
+        ]);
+        return details ? { ...recordValue(order), [ORDER_DETAILS]: details } : order;
+      }),
     recoverActiveOrders: (externalStoreId, context) =>
       execute(context, async (accessToken) => {
         const response = await requestUber<{
@@ -490,6 +500,7 @@ async function requestUber<T>(
   accessToken: string,
   method = "GET",
   body?: unknown,
+  timeoutMs?: number,
 ) {
   // Official paths map to Uber Eats Order, Store and Menu API suites.
   const response = await runtime.http.request<T>({
@@ -503,6 +514,7 @@ async function requestUber<T>(
     baseUrls: uberApiBaseUrls,
     path,
     method,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
     headers: {
       Authorization: `Bearer ${accessToken}`,
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -514,6 +526,87 @@ async function requestUber<T>(
 
 /** A ready time this far after placement means Uber is holding the order for later. */
 const scheduledReadyLeadMs = 60 * 60_000;
+/** Where `getOrder` puts Uber's newer form of the order, beside the one everything is read from. */
+const ORDER_DETAILS = "seramet_order_details";
+const orderDetailsTimeoutMs = 4_000;
+/** Longer than any link Uber sends, and short enough for a code a phone can still scan. */
+const longestTrackingUrl = 600;
+
+const handoverLabels: Record<string, string> = {
+  DELIVER_TO_DOOR: "Deliver to door",
+  LEAVE_AT_DOOR: "Leave at door",
+  CURBSIDE: "Meet outside",
+};
+
+/** Where and how the customer wants an order that the restaurant's own rider takes. */
+function uberDropOff(order: unknown, details: unknown) {
+  const text = (...paths: string[][]) =>
+    paths
+      .flatMap((path) => [stringAt(order, ...path), stringAt(details, ...path)])
+      .find((value) => value?.trim())
+      ?.trim();
+  // `eater.delivery` is the documented place; the others were sent by older orders.
+  const places = [
+    ["eater", "delivery", "location"],
+    ["deliveries", "0", "location"],
+    ["delivery", "location"],
+  ];
+  const at = (...fields: string[]) =>
+    text(...fields.flatMap((field) => places.map((place) => [...place, field])));
+  const street = at("street_address", "formatted_address", "street_address_line_one");
+  const address = [at("business_name"), at("title"), street]
+    .filter((part, index, parts): part is string => Boolean(part) && parts.indexOf(part) === index)
+    // A title that repeats the start of the address adds nothing.
+    .filter((part) => part === street || !street?.toLowerCase().startsWith(part.toLowerCase()))
+    .join(", ");
+  const type = text(["eater", "delivery", "type"], ["deliveries", "0", "interaction_type"]);
+  const label = type?.toLowerCase().replaceAll("_", " ");
+  const handover =
+    type &&
+    (handoverLabels[type.toUpperCase()] ?? label!.charAt(0).toUpperCase() + label!.slice(1));
+  const doorNumber = at("unit_number");
+  const instructions = text(
+    ["eater", "delivery", "notes"],
+    ["deliveries", "0", "instructions"],
+    ["deliveries", "0", "notes"],
+  );
+  const trackingUrl =
+    uberTrackingUrl(recordValue(order)["order_tracking_metadata"]) ??
+    uberTrackingUrl(recordValue(details)["order_tracking_metadata"]);
+  return {
+    ...(address ? { address } : {}),
+    ...(doorNumber ? { doorNumber } : {}),
+    ...(handover ? { handover } : {}),
+    ...(instructions ? { instructions } : {}),
+    ...(trackingUrl ? { trackingUrl } : {}),
+  };
+}
+
+/**
+ * The link that starts the delivery on the rider's phone. Uber documents where it is, not what
+ * the field is called, so a field named for the driver comes before any other link.
+ */
+function uberTrackingUrl(metadata: unknown): string | undefined {
+  const links: { field: string; url: string }[] = [];
+  const collect = (value: unknown, field: string) => {
+    if (typeof value === "string") {
+      if (/^https:\/\/\S+$/.test(value) && value.length <= longestTrackingUrl)
+        links.push({ field, url: value });
+    } else if (value && typeof value === "object")
+      for (const [key, child] of Object.entries(value)) collect(child, key);
+  };
+  collect(metadata, "");
+  return (links.find(({ field }) => /driver|courier|pickup/i.test(field)) ?? links[0])?.url;
+}
+
+/** The names of the fields Uber sent for a test store's order, never what was in them. */
+function uberFieldNames(value: unknown, path = ""): string[] {
+  if (Array.isArray(value)) return value.length ? uberFieldNames(value[0], `${path}[]`) : [path];
+  if (!value || typeof value !== "object") return [path];
+  return Object.entries(value).flatMap(([key, child]) =>
+    uberFieldNames(child, path ? `${path}.${key}` : key),
+  );
+}
 
 function normalizeUberOrder(
   payload: unknown,
@@ -590,18 +683,34 @@ function normalizeUberOrder(
   ]
     .filter(Boolean)
     .join(" ");
-  const address =
-    stringAt(order, "deliveries", "0", "location", "street_address") ??
-    stringAt(order, "deliveries", "0", "location", "formatted_address") ??
-    stringAt(order, "delivery", "location", "formatted_address");
-  const instructions = stringAt(order, "special_instructions");
+  const details = recordValue(order[ORDER_DETAILS]);
+  const detailedOrder = "order" in details ? recordValue(details["order"]) : details;
+  const instructions =
+    stringAt(order, "cart", "special_instructions")?.trim() ||
+    stringAt(order, "special_instructions")?.trim();
+  const disposable = [
+    recordValue(recordValue(order["packaging"])["disposable_items"])["should_include"],
+    recordValue(recordValue(recordValue(order["cart"])["packaging"])["disposable_items"])[
+      "should_include"
+    ],
+  ].find((value) => typeof value === "boolean");
+  const pastOrders = numberAt(
+    (arrayAt(detailedOrder, "customers") ?? [])[0],
+    "order_history",
+    "past_order_count",
+  );
+  const deliverBy =
+    stringAt(detailedOrder, "deliveries", "0", "estimated_drop_off_time") ??
+    stringAt(order, "deliveries", "0", "estimated_drop_off_time");
   const externalCustomerId = stringAt(order, "eater", "id");
   const customerPhone = stringAt(order, "eater", "phone");
   const providerPaymentReference = stringAt(order, "payment", "payment_method");
   // Uber's ready-for-pickup estimate is on every order, so it alone does not make one scheduled:
   // only Uber's scheduled delivery time does, or a ready time an hour or more after placement.
   const deliverAt = stringAt(order, "scheduled_order_info", "deliver_at");
-  const uberReadyAt = stringAt(order, "estimated_ready_for_pickup_at");
+  const uberReadyAt =
+    stringAt(order, "estimated_ready_for_pickup_at") ??
+    stringAt(detailedOrder, "preparation_time", "ready_for_pickup_time");
   const placedAt = Date.parse(stringAt(order, "placed_at") ?? "");
   const scheduled =
     Boolean(deliverAt) ||
@@ -618,7 +727,13 @@ function normalizeUberOrder(
       orderType: pickup ? "PICKUP" : dineIn ? "DINE_IN" : "DELIVERY",
       createdAt: stringAt(order, "placed_at") ?? new Date().toISOString(),
       ...(scheduled && deliverAt ? { scheduledFor: deliverAt } : {}),
-      ...(scheduled && uberReadyAt ? { scheduledReadyAt: uberReadyAt } : {}),
+      ...(uberReadyAt
+        ? scheduled
+          ? { scheduledReadyAt: uberReadyAt }
+          : { estimatedReadyAt: uberReadyAt }
+        : {}),
+      ...(deliverBy ? { deliverBy } : {}),
+      ...(typeof disposable === "boolean" ? { disposableItems: disposable } : {}),
       currency,
       customer: {
         ...(stringAt(order, "eater", "phone_code")
@@ -627,14 +742,12 @@ function normalizeUberOrder(
         ...(externalCustomerId ? { externalCustomerId } : {}),
         ...(customerName ? { name: customerName } : {}),
         ...(customerPhone ? { phone: customerPhone } : {}),
+        ...(pastOrders === undefined ? {} : { isNew: pastOrders === 0 }),
       },
       delivery: {
         type: pickup ? "PICKUP" : restaurantDelivery ? "RESTAURANT" : dineIn ? "NONE" : "PROVIDER",
         providerManaged: !pickup && !restaurantDelivery && !dineIn,
-        ...(address ? { address } : {}),
-        ...(stringAt(order, "deliveries", "0", "location", "unit_number")
-          ? { doorNumber: stringAt(order, "deliveries", "0", "location", "unit_number") }
-          : {}),
+        ...uberDropOff(order, detailedOrder),
       },
       items,
       pricing: {
@@ -657,6 +770,10 @@ function normalizeUberOrder(
       },
       fulfilmentMetadata: {
         providerOrderType,
+        // Uber doesn't document every field above, so a test store's orders show what it sends.
+        ...(connection.environment === "SANDBOX"
+          ? { providerFields: [...new Set(uberFieldNames(order))].slice(0, 300) }
+          : {}),
         cashDueSource: hasCashDue ? "payment.charges.cash_amount_due" : null,
         marketplaceFeeSource:
           marketplaceFeeDueToProvider > 0 ? "payment.charges.marketplace_fee_due_to_uber" : null,
@@ -696,6 +813,7 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
     arrayAt(item, "selected_modifier_groups") ?? arrayAt(item, "modifier_groups") ?? [];
   const modifiers = modifierGroups.flatMap((group) => {
     const groupRecord = recordValue(group);
+    const groupName = stringAt(groupRecord, "title");
     return (arrayAt(groupRecord, "selected_items") ?? arrayAt(groupRecord, "items") ?? []).map(
       (modifier, modifierIndex) => {
         const row = recordValue(modifier);
@@ -704,6 +822,7 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
           externalModifierId:
             stringAt(row, "id") ?? published ?? `unmapped-modifier-${index}-${modifierIndex}`,
           ...(published ? { publishedInternalId: published } : {}),
+          ...(groupName ? { groupName } : {}),
           name: stringAt(row, "title") ?? "External modifier",
           quantity: numberAt(row, "quantity") ?? 1,
           unitPrice: moneyAt(row, factor, "price", "unit_price") ?? 0,

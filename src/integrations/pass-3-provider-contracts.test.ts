@@ -424,6 +424,95 @@ describe("Pass 3 Uber Eats official contract", () => {
     });
   });
 
+  it("reads the whole delivery from Uber, and takes the order even when the extra details fail", async () => {
+    const order = {
+      ...structuredClone(uberOrderFixture),
+      type: "DELIVERY_BY_RESTAURANT",
+      estimated_ready_for_pickup_at: "2026-08-29T12:25:00+03:00",
+      eater: {
+        first_name: "Amina",
+        phone: "+254700000000",
+        phone_code: "123 45 678",
+        delivery: {
+          type: "DELIVER_TO_DOOR",
+          notes: "Call at the gate",
+          location: {
+            type: "STREET_ADDRESS",
+            business_name: "Sample Court",
+            title: "Test Road 4",
+            street_address: "Test Road 4, Nairobi",
+            unit_number: "B12",
+          },
+        },
+      },
+      packaging: { disposable_items: { should_include: false } },
+      order_tracking_metadata: {
+        help_url: "https://example.com/help",
+        driver_pickup_url: "https://example.com/start",
+      },
+    } as Record<string, unknown>;
+    (order["cart"] as Record<string, unknown>)["special_instructions"] = "Pack it hot";
+    const store = connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" });
+    const read = async (details: Response) => {
+      const mock = adapterRuntime((url) =>
+        url.hostname === "sandbox-login.uber.com"
+          ? json({ access_token: "token", expires_in: 7200 })
+          : url.pathname.startsWith("/v2/eats/order/")
+            ? json(order)
+            : details,
+      );
+      const adapter = createUberEatsAdapter(mock.runtime);
+      const fetched = await adapter.getOrder!(
+        "uber-order-1",
+        context(store, { clientId: "client", clientSecret: "secret" }),
+      );
+      if (!fetched.ok) throw new Error(fetched.message);
+      const normalized = await adapter.normalizeIncomingOrder!(fetched.value, store);
+      if (!normalized.ok) throw new Error(normalized.message);
+      return normalized.value;
+    };
+    const known = {
+      estimatedReadyAt: "2026-08-29T12:25:00+03:00",
+      disposableItems: false,
+      specialInstructions: "Pack it hot",
+      customer: { name: "Amina", phone: "+254700000000", phoneCode: "123 45 678" },
+      delivery: {
+        type: "RESTAURANT",
+        address: "Sample Court, Test Road 4, Nairobi",
+        doorNumber: "B12",
+        handover: "Deliver to door",
+        instructions: "Call at the gate",
+        trackingUrl: "https://example.com/start",
+      },
+    };
+    const full = await read(
+      json({
+        order: {
+          customers: [{ order_history: { past_order_count: 0 } }],
+          deliveries: [{ estimated_drop_off_time: "2026-08-29T13:00:00+03:00" }],
+        },
+      }),
+    );
+    expect(full).toMatchObject({
+      ...known,
+      deliverBy: "2026-08-29T13:00:00+03:00",
+      customer: { ...known.customer, isNew: true },
+    });
+    // A test store's order shows which fields Uber sends, never what is in them.
+    const fields = full.fulfilmentMetadata!["providerFields"];
+    expect(fields).toContain("eater.delivery.location.unit_number");
+    expect(JSON.stringify(fields)).not.toMatch(/Sample Court|254700/);
+
+    const without = await read(new Response("No such order", { status: 404 }));
+    expect(without).toMatchObject(known);
+    expect(without.deliverBy).toBeUndefined();
+    expect(without.customer.isNew).toBeUndefined();
+
+    store.environment = "PRODUCTION";
+    const live = await createUberEatsAdapter().normalizeIncomingOrder!(order, store);
+    expect(live.ok && live.value.fulfilmentMetadata).not.toHaveProperty("providerFields");
+  });
+
   it("sends Eats POS decisions with the selected store contract, without retrying on delivery endpoints", async () => {
     const mock = adapterRuntime((url) =>
       url.hostname === "sandbox-login.uber.com"

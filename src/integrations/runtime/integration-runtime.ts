@@ -3,6 +3,12 @@ import {
   assertOrganizationPeriodOpen,
   type MpesaOrganizationRequest,
 } from "@/integrations/payments/daraja/organization";
+import {
+  APP_RECEIPT_KEY,
+  appReceiptOf,
+  buildAppReceipt,
+  minutesUntilReady,
+} from "@/integrations/marketplace/app-receipt";
 import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { createJournal } from "@/payments/accounting-posting";
 import { payOutRefund } from "@/payments/refund-payout";
@@ -1896,13 +1902,18 @@ export class IntegrationRuntime {
         throw new IntegrationValidationError("Only unaccepted held orders can be reviewed");
       if (input.decision === "ACCEPT") {
         const config = parseMarketplaceConnectionConfig(connection.configuration);
+        // The app's own ready time is always allowed, even past the restaurant's limit.
+        const longest = Math.max(
+          config.maximumPrepMinutes,
+          minutesUntilReady(appReceiptOf(order)?.readyBy) ?? 0,
+        );
         if (
           !Number.isInteger(input.prepMinutes) ||
           input.prepMinutes! < 1 ||
-          input.prepMinutes! > config.maximumPrepMinutes
+          input.prepMinutes! > longest
         )
           throw new IntegrationValidationError(
-            `Preparation time must be between 1 and ${config.maximumPrepMinutes} minutes`,
+            `Preparation time must be between 1 and ${longest} minutes`,
           );
         if (
           config.unmappedItemPolicy !== "USE_EXTERNAL_DESCRIPTION" &&
@@ -4251,7 +4262,9 @@ export class IntegrationRuntime {
           orderId: local.id,
           actorId: "system:automatic-acceptance",
           decision: "ACCEPT",
-          prepMinutes: Number(local.externalSource.metadata["estimatedPrepMinutes"]),
+          prepMinutes:
+            minutesUntilReady(appReceiptOf(local)?.readyBy) ??
+            Number(local.externalSource.metadata["estimatedPrepMinutes"]),
         });
       }
       return {
@@ -4329,14 +4342,18 @@ export class IntegrationRuntime {
         ...(itemNote ? { itemNote } : {}),
       };
     });
-    const estimatedPrepMinutes = estimatePrepMinutes(
-      lines,
-      marketplaceConfig,
-      mappedItems.map((item) => ({
-        ...(item.internalItemId ? { internalItemId: item.internalItemId } : {}),
-        quantity: item.quantity,
-      })),
-    );
+    // The app already told the customer when the food will be ready; only an app that doesn't
+    // say leaves it to the restaurant's own settings.
+    const estimatedPrepMinutes =
+      minutesUntilReady(order.estimatedReadyAt) ??
+      estimatePrepMinutes(
+        lines,
+        marketplaceConfig,
+        mappedItems.map((item) => ({
+          ...(item.internalItemId ? { internalItemId: item.internalItemId } : {}),
+          quantity: item.quantity,
+        })),
+      );
     // An unreadable scheduled time is held for staff to review, never cooked straight away.
     let invalidScheduledTime = false;
     let schedule: ReturnType<typeof scheduledOrderTimes>;
@@ -4453,6 +4470,7 @@ export class IntegrationRuntime {
                 ...(order.fulfilmentMetadata ?? {}),
                 automaticAcceptance: shouldAutoAccept,
                 estimatedPrepMinutes,
+                [APP_RECEIPT_KEY]: buildAppReceipt(order, adapter.definition.displayName),
                 ...(invalidScheduledTime
                   ? {
                       invalidScheduledTime: order.scheduledFor ?? order.scheduledReadyAt ?? "",
