@@ -246,6 +246,7 @@ test("store defaults persist per store without a marketplace operation", async (
     await save.click();
     await expect(send).toHaveText("Send 1 change to Uber Eats");
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(send).toBeInViewport({ ratio: 1 });
     await expect(page.getByText(/1,150\.50 · sold out · not sent/)).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 720 });
     expect(sent).toEqual([]);

@@ -1426,6 +1426,30 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(controls.priceSyncs).toEqual([]);
   });
 
+  it("sends a menu the store had before, and a failed one, again", async () => {
+    const controls: TestDeliveryControls = {};
+    const f = fixture(controls);
+    await f.ready;
+    await f.repository.deleteMapping(DEMO_TENANT_ID, "mapping-modifier");
+    const send = async () => {
+      const { preview } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+      return f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
+        confirmedMenuHash: preview.menuHash,
+        allowDestructive: true,
+      });
+    };
+    await send();
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    const first = await send();
+    // Pressed twice before it left: still one message.
+    expect((await send()).queued.record.id).toBe(first.queued.record.id);
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.menuSyncs).toHaveLength(2);
+    await send();
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.menuSyncs).toHaveLength(3);
+  });
+
   it("does not confirm newer edits when an older menu upload finishes", async () => {
     const f = fixture();
     await f.ready;

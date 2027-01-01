@@ -52,6 +52,13 @@
 - **Open:** a guest delivery-zone fee is still counted as sales, not as a delivery charge (unchanged behaviour); giving it its own charge needs a delivery fee income account decision.
 - **Evidence:** `src/guest/guest-invoice-ledger.test.ts` (ledger on). After release: place one guest order at the Rooftop and see it reach the POS.
 
+## KI-505-MENU-NOT-RESENT: A store could not be given a menu it had before
+
+- 2027-01-01, P2, fix in [#505](https://github.com/Xmanuel01/seramet-connect/pull/505), not released. Owner: integrations. Found on `main` at `5272c965` while building the shorter store menu.
+- Verified in `queueMenuSync` (`src/integrations/runtime/integration-runtime.ts`): the message key was only the store and the menu's fingerprint. A dish taken off and put back gives the earlier fingerprint, so the finished message was found again and nothing was sent, while the page said it was queued. A menu that had failed for good could not be sent again either. Whether this happened in production was not checked.
+- Fix: the key also names the last finished menu message. Pressing twice while one is on its way still sends one.
+- Evidence: "sends a menu the store had before, and a failed one, again" in `src/integrations/pass-2-integration-engine.test.ts`. Acceptance: one dish taken off and put back in a live store shows in the app both times.
+
 ## KI-490-UBER-SIGN-INS: An accepted Uber order never reached Uber
 
 - 2027-01-01, P0, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), live since 2027-01-01 15:12 EAT (head `5e1d6b91`, merge `f16d9f02`, merged from the owner's account). Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.

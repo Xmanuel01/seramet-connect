@@ -437,6 +437,30 @@ export function StoreMenu({
     }
   };
 
+  /** For what isn't on a dish, such as new opening hours, or an app that lost its menu. */
+  const sendAll = async () => {
+    setBusy(true);
+    setNotice("");
+    try {
+      const { preview, changes: found } = await readAppMenu();
+      if (found.length) throw new Error("The menu changed meanwhile. Check it and send again.");
+      await call("menu-sync", {
+        connectionId,
+        confirmedMenuHash: preview.menuHash,
+        allowDestructive: preview.destructive,
+      });
+      setNotice(`Sent. ${app} is updating.`);
+    } catch (error) {
+      setNotice(messageOf(error));
+    } finally {
+      await onSent();
+      if (mounted.current) {
+        await load();
+        setBusy(false);
+      }
+    }
+  };
+
   /** Returns what went wrong, or nothing once every store has it. */
   const sendStock = async (row: Row, edit: Edit) => {
     const stores = targets(Boolean(edit.everyStore), row.kind);
@@ -678,10 +702,10 @@ export function StoreMenu({
         <p className="text-[13px] text-muted-foreground">Add or remove dishes in {app} too.</p>
       )}
       {canEdit && waitingCount > 0 && (
-        <div className="sticky bottom-2 z-30">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-30 flex justify-center px-4 lg:bottom-6">
           <Btn
             variant="primary"
-            className="h-12 w-full text-[15px] shadow-lg sm:mx-auto sm:flex sm:w-auto sm:px-8"
+            className="pointer-events-auto h-12 w-full text-[15px] shadow-lg sm:w-auto sm:px-8"
             disabled={busy || (!appMenu && !Object.keys(edits).length)}
             onClick={() => void send()}
           >
@@ -690,6 +714,18 @@ export function StoreMenu({
               : `Send ${waitingCount} ${waitingCount === 1 ? "change" : "changes"} to ${app}`}
           </Btn>
         </div>
+      )}
+      {/* Room for the button, so it never hides the last dish. */}
+      {canEdit && waitingCount > 0 && <div aria-hidden className="h-14" />}
+      {can.menu && appMenu && waitingCount === 0 && sending === 0 && (
+        <Btn
+          variant="ghost"
+          className="justify-self-center"
+          disabled={busy}
+          onClick={() => void sendAll()}
+        >
+          Send the whole menu again
+        </Btn>
       )}
       {waitingCount === 0 && sending > 0 && (
         <p role="status" className="text-center text-[13px] text-muted-foreground">

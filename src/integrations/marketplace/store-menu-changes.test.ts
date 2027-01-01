@@ -21,7 +21,8 @@ const dish = (id: string, change: Partial<MarketplaceMenuItem> = {}): Marketplac
   metadata: {},
   ...change,
 });
-const menuOf = (...items: MarketplaceMenuItem[]) => ({ items }) as NormalizedMarketplaceMenu;
+const menuOf = (...items: MarketplaceMenuItem[]) =>
+  ({ items, modifierGroups: [] as unknown[] }) as NormalizedMarketplaceMenu;
 const linked = (
   item: MarketplaceMenuItem,
   metadata: Record<string, unknown> = {},
@@ -76,6 +77,29 @@ describe("what the app does not have yet", () => {
     const stored = [linked(juice), linked(pilau)];
     expect(kinds(menuOf(juice), stored, menuOf(juice))).toEqual([]);
     expect(kinds(menuOf(juice), stored, menuOf(juice, pilau))).toEqual(["pilau OFF"]);
+    // Put back, it has to be sent again although the app confirmed it before.
+    expect(kinds(menuOf(juice, pilau), stored, menuOf(juice))).toEqual(["pilau NEW"]);
+  });
+
+  it("notices a changed choice on a dish", () => {
+    const withChoice = { ...pilau, modifierGroupIds: ["meat"] };
+    const menu = (price: number, maxSelections = 1) => ({
+      ...menuOf(juice, withChoice),
+      modifierGroups: [
+        {
+          internalId: "meat",
+          name: "Meat",
+          minSelections: 1,
+          maxSelections,
+          modifiers: [{ internalId: "beef", name: "Beef", price, available: true, metadata: {} }],
+          metadata: {},
+        },
+      ],
+    });
+    const stored = [linked(juice), linked(withChoice)];
+    expect(kinds(menu(100), stored, menu(100))).toEqual([]);
+    expect(kinds(menu(150), stored, menu(100))).toEqual(["pilau DETAILS"]);
+    expect(kinds(menu(100, 2), stored, menu(100))).toEqual(["pilau DETAILS"]);
   });
 });
 

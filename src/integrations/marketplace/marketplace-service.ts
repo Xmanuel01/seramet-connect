@@ -328,7 +328,7 @@ export type StoreMenuChange = {
 export function storeMenuChanges(
   menu: NormalizedMarketplaceMenu,
   mappings: ExternalResourceMapping[],
-  sent?: Pick<NormalizedMarketplaceMenu, "items">,
+  sent?: Pick<NormalizedMarketplaceMenu, "items" | "modifierGroups">,
 ): StoreMenuChange[] {
   const unconfirmed = unconfirmedDishes(menu, mappings);
   const prices = new Set(unconfirmed.price.map(({ item }) => item.internalId));
@@ -336,6 +336,26 @@ export function storeMenuChanges(
   // Price and stock also travel on their own, so they are compared on their own.
   const details = (row: Record<string, unknown>) =>
     JSON.stringify({ ...row, price: 0, available: true, quantityAvailable: null });
+  const choices = (group: MarketplaceModifierGroup) =>
+    JSON.stringify([
+      group.name,
+      group.minSelections,
+      group.maxSelections,
+      group.modifiers.map((option) => [
+        option.internalId,
+        option.name,
+        option.price,
+        option.available,
+      ]),
+    ]);
+  const sentChoices = new Map(
+    sent?.modifierGroups.map((group) => [group.internalId, choices(group)]),
+  );
+  const changedGroups = new Set(
+    menu.modifierGroups
+      .filter((group) => sent && sentChoices.get(group.internalId) !== choices(group))
+      .map((group) => group.internalId),
+  );
   const changes = menu.items.flatMap((item): StoreMenuChange[] => {
     const change = (kind: StoreMenuChange["kind"]) => [
       { internalId: item.internalId, name: item.name, kind },
@@ -343,7 +363,9 @@ export function storeMenuChanges(
     const mapping = findMapping(mappings, "ITEM", item.internalId);
     const last = sent?.items.find((row) => row.internalId === item.internalId);
     const before = last ? snapshot(last) : objectValue(mapping?.metadata["lastSyncedSnapshot"]);
-    if (!mapping || !Object.keys(before).length) return change("NEW");
+    // A dish the last sent menu left out is off the app, whatever it once confirmed.
+    if (!mapping || (sent && !last) || !Object.keys(before).length) return change("NEW");
+    if (item.modifierGroupIds.some((id) => changedGroups.has(id))) return change("DETAILS");
     const now = snapshot(item);
     const known = Object.fromEntries(
       Object.keys(now).map((key) => [key, (before as Record<string, unknown>)[key] ?? null]),

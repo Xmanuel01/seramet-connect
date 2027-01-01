@@ -2142,6 +2142,14 @@ export class IntegrationRuntime {
       throw new IntegrationValidationError("Removed items require explicit confirmation");
     const branchId = connection.branchId;
     if (!branchId) throw new MappingError("Connection has no branch assignment");
+    // A second press while this menu is on its way changes nothing, but a menu the store had
+    // before (a dish taken off and put back), or one that failed, has to go out again.
+    const finished = (await this.dependencies.repository.listOutbox(tenantId, connectionId))
+      .filter(
+        (record) =>
+          record.eventType === "MENU_SYNC" && ["PROCESSED", "DEAD_LETTER"].includes(record.status),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const queued = await this.enqueueOutbound({
       tenantId,
       branchId,
@@ -2150,7 +2158,7 @@ export class IntegrationRuntime {
       resourceType: "MENU",
       resourceId: menu.storeId,
       payload: { menu, preview },
-      idempotencyKey: `menu:${connectionId}:${preview.menuHash}`,
+      idempotencyKey: `menu:${connectionId}:${preview.menuHash}${finished[0] ? `:${finished.length}:${finished[0].id}` : ""}`,
       coalescingKey: `menu:${connectionId}`,
     });
     const stamp = new Date().toISOString();
