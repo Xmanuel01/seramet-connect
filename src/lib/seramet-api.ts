@@ -1,3 +1,4 @@
+import { commitOnLatest } from "@/lib/commit-on-latest";
 import {
   readStoreMenu,
   saveStoreMenu,
@@ -1691,7 +1692,9 @@ async function replaceTransactions(request: Request, env: SerametEnv, repo: Tran
   assertKnownFields(body, ["state", "idempotencyKey"]);
   if (!body.state) throw new SerametHttpError(400, "Missing transaction state");
   authorizeSerametMutation(actor, "replaceState");
-  const current = await repo.loadState(actor.tenantId);
+  const { state: current, revision } = repo.loadStateWithRevision
+    ? await repo.loadStateWithRevision(actor.tenantId)
+    : { state: await repo.loadState(actor.tenantId), revision: undefined };
   if (body.state.tenantId !== actor.tenantId) {
     throw new SerametHttpError(403, "Cross-tenant snapshot replace denied");
   }
@@ -1705,7 +1708,12 @@ async function replaceTransactions(request: Request, env: SerametEnv, repo: Tran
     if (cached) return cached;
   }
 
-  await repo.saveState(stateToSave, actor, "Snapshot replace through Seramet API");
+  await repo.saveState(
+    stateToSave,
+    actor,
+    "Snapshot replace through Seramet API",
+    revision === undefined ? undefined : { expectedRevision: revision },
+  );
   await createIntegrationRuntime(env).captureTransactionDomainEvents(current, stateToSave);
   const response = { ok: true, state: filterStateForActor(stateToSave, actor) };
   if (idempotencyKey)
@@ -2190,24 +2198,27 @@ async function receiveExternalPaymentWebhook(
     receivedAt: new Date().toISOString(),
     processed: payload.status === "success" || payload.status === "settled",
   });
-  const current = await repo.loadState(tenantId);
   const branch = payload.branch ? configuration.resolveBranch(tenantId, payload.branch) : undefined;
-  const next = TransactionEngine.importExternalTransaction(current, {
+  const next = await commitOnLatest(
+    repo,
     tenantId,
-    ...(branch ? { branchId: branch.id, branch: branch.name } : {}),
-    provider,
-    sourceAccount: payload.account ?? provider,
-    destination: String(connection.configuration["destinationAccount"] ?? "Operating account"),
-    amount: payload.amount,
-    direction: "INBOUND",
-    currency: configuration.getTenant(tenantId).defaultCurrency,
-    reference: payload.reference,
-    timestamp: new Date().toISOString(),
-    description: payload.description ?? `${provider} transaction`,
-    providerMetadata: payload.metadata ?? {},
-  });
-  await repo.saveState(
-    next,
+    (current) => {
+      const imported = TransactionEngine.importExternalTransaction(current, {
+        tenantId,
+        ...(branch ? { branchId: branch.id, branch: branch.name } : {}),
+        provider,
+        sourceAccount: payload.account ?? provider,
+        destination: String(connection.configuration["destinationAccount"] ?? "Operating account"),
+        amount: payload.amount!,
+        direction: "INBOUND",
+        currency: configuration.getTenant(tenantId).defaultCurrency,
+        reference: payload.reference!,
+        timestamp: new Date().toISOString(),
+        description: payload.description ?? `${provider} transaction`,
+        providerMetadata: payload.metadata ?? {},
+      });
+      return { state: imported, value: imported };
+    },
     systemActorForTenant(tenantId),
     `Imported ${provider} webhook transaction`,
   );
