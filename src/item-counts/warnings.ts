@@ -1,12 +1,24 @@
 import type { ItemCount } from "@/item-counts/types";
 
 export const countPage = (count: Pick<ItemCount, "kind">) =>
-  count.kind === "FOOD" ? "/portions" : "/goods";
+  count.kind === "FOOD" ? "/portions" : "/inventory-items";
 
 export function countWarning(count: Pick<ItemCount, "name" | "quantity">) {
   return count.quantity <= 0
     ? `${count.name} is sold out`
     : `${count.name} is running low: ${count.quantity} left`;
+}
+
+/** One short line for everything that just ran low, however many there are. */
+export function warningLine(counts: readonly ItemCount[]) {
+  const [only] = counts;
+  if (only && counts.length === 1) return { title: countWarning(only), detail: "" };
+  return {
+    title: `${counts.length} items are low or sold out`,
+    detail: counts
+      .map((count) => `${count.name} ${count.quantity <= 0 ? "sold out" : count.quantity}`)
+      .join(", "),
+  };
 }
 
 /** What is low or sold out now, the emptiest first. */

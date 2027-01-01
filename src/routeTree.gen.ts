@@ -46,7 +46,6 @@ import { Route as FeedbackRouteImport } from './routes/feedback'
 import { Route as FinanceRouteImport } from './routes/finance'
 import { Route as GeneralLedgerRouteImport } from './routes/general-ledger'
 import { Route as GiftCardsRouteImport } from './routes/gift-cards'
-import { Route as GoodsRouteImport } from './routes/goods'
 import { Route as GuestServiceRouteImport } from './routes/guest-service'
 import { Route as HostRouteImport } from './routes/host'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
@@ -315,11 +314,6 @@ const GeneralLedgerRoute = GeneralLedgerRouteImport.update({
 const GiftCardsRoute = GiftCardsRouteImport.update({
   id: '/gift-cards',
   path: '/gift-cards',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const GoodsRoute = GoodsRouteImport.update({
-  id: '/goods',
-  path: '/goods',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GuestServiceRoute = GuestServiceRouteImport.update({
@@ -783,7 +777,6 @@ export interface FileRoutesByFullPath {
   '/finance': typeof FinanceRoute
   '/general-ledger': typeof GeneralLedgerRoute
   '/gift-cards': typeof GiftCardsRoute
-  '/goods': typeof GoodsRoute
   '/guest-service': typeof GuestServiceRoute
   '/host': typeof HostRoute
   '/integrations': typeof IntegrationsRoute
@@ -907,7 +900,6 @@ export interface FileRoutesByTo {
   '/finance': typeof FinanceRoute
   '/general-ledger': typeof GeneralLedgerRoute
   '/gift-cards': typeof GiftCardsRoute
-  '/goods': typeof GoodsRoute
   '/guest-service': typeof GuestServiceRoute
   '/host': typeof HostRoute
   '/integrations': typeof IntegrationsRoute
@@ -1031,7 +1023,6 @@ export interface FileRoutesById {
   '/finance': typeof FinanceRoute
   '/general-ledger': typeof GeneralLedgerRoute
   '/gift-cards': typeof GiftCardsRoute
-  '/goods': typeof GoodsRoute
   '/guest-service': typeof GuestServiceRoute
   '/host': typeof HostRoute
   '/integrations': typeof IntegrationsRoute
@@ -1157,7 +1148,6 @@ export interface FileRouteTypes {
     | '/finance'
     | '/general-ledger'
     | '/gift-cards'
-    | '/goods'
     | '/guest-service'
     | '/host'
     | '/integrations'
@@ -1281,7 +1271,6 @@ export interface FileRouteTypes {
     | '/finance'
     | '/general-ledger'
     | '/gift-cards'
-    | '/goods'
     | '/guest-service'
     | '/host'
     | '/integrations'
@@ -1404,7 +1393,6 @@ export interface FileRouteTypes {
     | '/finance'
     | '/general-ledger'
     | '/gift-cards'
-    | '/goods'
     | '/guest-service'
     | '/host'
     | '/integrations'
@@ -1529,7 +1517,6 @@ export interface RootRouteChildren {
   FinanceRoute: typeof FinanceRoute
   GeneralLedgerRoute: typeof GeneralLedgerRoute
   GiftCardsRoute: typeof GiftCardsRoute
-  GoodsRoute: typeof GoodsRoute
   GuestServiceRoute: typeof GuestServiceRoute
   HostRoute: typeof HostRoute
   IntegrationsRoute: typeof IntegrationsRoute
@@ -1869,13 +1856,6 @@ declare module '@tanstack/react-router' {
       path: '/gift-cards'
       fullPath: '/gift-cards'
       preLoaderRoute: typeof GiftCardsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/goods': {
-      id: '/goods'
-      path: '/goods'
-      fullPath: '/goods'
-      preLoaderRoute: typeof GoodsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/guest-service': {
@@ -2529,7 +2509,6 @@ const rootRouteChildren: RootRouteChildren = {
   FinanceRoute: FinanceRoute,
   GeneralLedgerRoute: GeneralLedgerRoute,
   GiftCardsRoute: GiftCardsRoute,
-  GoodsRoute: GoodsRoute,
   GuestServiceRoute: GuestServiceRoute,
   HostRoute: HostRoute,
   IntegrationsRoute: IntegrationsRoute,

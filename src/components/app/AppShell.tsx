@@ -1,6 +1,6 @@
-import { ItemCountAlerts } from "@/components/app/ItemCountAlerts";
+import { ItemCountAlerts, ItemNumbersSheet } from "@/components/app/ItemCountAlerts";
 import { useItemCounts } from "@/item-counts/use-item-counts";
-import { countPage, countWarning, lowCounts } from "@/item-counts/warnings";
+import { countWarning, lowCounts } from "@/item-counts/warnings";
 import { NewVersionNotice } from "@/components/app/NewVersionNotice";
 import { GuestOrderReview } from "@/components/app/GuestOrderReview";
 import { HubSignInDialog } from "@/components/app/HubSignInDialog";
@@ -441,7 +441,9 @@ export function AppShell({
   );
   const delayFeed = useAttendanceDelays();
   const marketplaceFeed = useMarketplaceAttention();
-  const itemWarnings = lowCounts(useItemCounts().counts);
+  const { counts: itemCounts } = useItemCounts();
+  const itemWarnings = lowCounts(itemCounts);
+  const [numbersOpen, setNumbersOpen] = useState(false);
   const unreadCount =
     visibleNotifications.filter((item) => !item.read).length +
     delayFeed.unread +
@@ -1229,10 +1231,15 @@ export function AppShell({
                   </DropdownMenuItem>
                 )}
                 {itemWarnings.map((count) => (
-                  <DropdownMenuItem key={count.id} asChild>
-                    <Link to={countPage(count)}>{countWarning(count)}</Link>
+                  <DropdownMenuItem key={count.id} onSelect={() => setNumbersOpen(true)}>
+                    {countWarning(count)}
                   </DropdownMenuItem>
                 ))}
+                {itemCounts.length > 0 && (
+                  <DropdownMenuItem onSelect={() => setNumbersOpen(true)}>
+                    See all portions and drinks
+                  </DropdownMenuItem>
+                )}
                 {visibleNotifications.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -1450,6 +1457,7 @@ export function AppShell({
         />
       </div>
       <ItemCountAlerts />
+      <ItemNumbersSheet open={numbersOpen} onOpenChange={setNumbersOpen} />
     </div>
   );
 }

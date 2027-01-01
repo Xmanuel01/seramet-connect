@@ -106,8 +106,28 @@ test("portions are counted, sold down, warned about and stopped at zero", async 
   await expect(add(soda)).not.toContainText("Sold out");
   await shot("till-sold-out");
 
-  // Bought goods work the same way on their own Inventory page, apart from the food.
-  await page.goto("/goods");
+  // The warning never blocks the till, and the bell keeps it and shows every number.
+  await expect(warnings).toBeVisible();
+  expect(
+    await warnings.evaluate((element) =>
+      [...element.querySelectorAll("*")].every(
+        (part) => getComputedStyle(part).pointerEvents === "none",
+      ),
+    ),
+  ).toBe(true);
+  await page.getByRole("button", { name: /notification/i }).click();
+  await page.getByRole("menuitem", { name: `${pot} is sold out` }).click();
+  await expect(sheet.getByRole("region", { name: "Portions" })).toContainText(pot);
+  await expect(sheet.getByRole("link", { name: "Open Portions" })).toBeInViewport();
+  await shot("numbers-left");
+  await page.keyboard.press("Escape");
+
+  // Bought goods work the same way inside Inventory Items, apart from the food.
+  await page.goto("/inventory-items");
+  await expect(page.getByRole("tab", { name: "Drinks & goods" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await page.getByRole("button", { name: "Add an item", exact: true }).click();
   await sheet.getByRole("searchbox", { name: "Search the menu" }).fill(suffix);
   await sheet.getByRole("checkbox", { name: /Show the whole menu/ }).check();

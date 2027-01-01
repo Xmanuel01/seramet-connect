@@ -13,7 +13,6 @@ import {
   CalendarX,
   ChefHat,
   Soup,
-  Wine,
   ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
@@ -197,7 +196,6 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Overview", to: "/inventory", icon: Boxes },
       { label: "Items", to: "/inventory-items", icon: Boxes },
-      { label: "Drinks & Goods", to: "/goods", icon: Wine },
       { label: "Categories", to: "/categories", icon: Tags },
       { label: "Stores", to: "/warehouses", icon: Warehouse },
       { label: "Stock Counts", to: "/stock-count", icon: ClipboardCheck },

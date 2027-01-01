@@ -4,12 +4,13 @@ Owner request, 31 December 2026 ([#477](https://github.com/Xmanuel01/seramet-con
 A count is one pot of food or one kind of bought goods at one branch, for example 25 portions of
 Maharagwe or 48 sodas. Menu items are linked to it, and each sale takes from it.
 
-| Page                                 | Counts                   | Who enters numbers        | Who sets it up     |
-| ------------------------------------ | ------------------------ | ------------------------- | ------------------ |
-| Kitchen, Portions (`/portions`)      | Food made in the kitchen | `kitchen.portions.record` | `inventory.adjust` |
-| Inventory, Drinks & Goods (`/goods`) | Bought to sell as it is  | `inventory.adjust`        | `inventory.adjust` |
+| Page                                                      | Counts                   | Who enters numbers        | Who sets it up     |
+| --------------------------------------------------------- | ------------------------ | ------------------------- | ------------------ |
+| Kitchen, Portions (`/portions`)                           | Food made in the kitchen | `kitchen.portions.record` | `inventory.adjust` |
+| Inventory, Items, Drinks & goods tab (`/inventory-items`) | Bought to sell as it is  | `inventory.adjust`        | `inventory.adjust` |
 
-Everyone at the branch sees the numbers and the warnings.
+Everyone at the branch sees the warnings, and every number under the bell ("See all portions and
+drinks"), also without access to those pages.
 
 ## Rules
 
@@ -25,8 +26,8 @@ Everyone at the branch sees the numbers and the warnings.
   so the number can go below zero and shows as 0. Paying a bill is never refused. "Stop selling an
   item when none are left" can be switched off for the branch.
 - **Low:** fewer than the warning number (5 to start with, one for food and one for goods, and any
-  item can have its own). Each device shows a pop-up once when an item runs low and once more when it
-  sells out; it stays under the bell until more are added.
+  item can have its own). Each device shows one small message in the top bar when items run low and
+  again when they sell out. Taps go through it, and the bell keeps the list until more are added.
 - **No daily reset:** what is left carries over. Use "Count again" to correct it and "Take off", with
   a reason, for waste.
 - Every change is kept in `item_count_movements` with the person, time and order.
