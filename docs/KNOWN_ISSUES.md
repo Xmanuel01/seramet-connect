@@ -1,5 +1,13 @@
 # Known issues and evidence
 
+## KI-504-UBER-DISCONNECT: A linked Uber store could not be disconnected
+
+- 2027-01-01, P2, fixed in [#504](https://github.com/Xmanuel01/seramet-connect/pull/504), not released. Owner: integrations / setup. Found on `main` at `5272c96`.
+- Verified in code: `deprovisionUberStore` (`src/integrations/delivery/uber-eats/store-link.ts`) was used only to undo a link that failed, and no screen or route unlinked a store.
+- Fix: Settings, Uber Eats has a Disconnect button per linked store. `disconnectUberEatsStore` (`src/onboarding/onboarding-service.ts`) sends Uber's Update POS Status with `integration_enabled: false` on the app's `eats.store` token, then marks the store mapping `DISABLED` (`providerLink.state` `DISCONNECTED`). A refusal unlinks nothing.
+- Open: Uber's full removal (`DELETE pos_data`) needs the merchant's own sign-in, so Uber Manager may still list Seramet for the store. Not tried against Uber.
+- Evidence: `store-link.test.ts`. Acceptance: on a test store, Disconnect stops new orders reaching Seramet, and linking again brings them back.
+
 ## KI-495-READY-WITHOUT-SCREEN: Riders could not take orders from a kitchen without a screen
 
 - 2027-01-01, P1, fixed in [#495](https://github.com/Xmanuel01/seramet-connect/pull/495), not released. Owner: POS and delivery. Found on `main` at `f16d9f02`. Reported by the owner with a photo of `ORD-00044` (Uber Eats, own rider, The Location Rooftop): "The kitchen hasn't marked this order ready yet, so it can't be picked up."
