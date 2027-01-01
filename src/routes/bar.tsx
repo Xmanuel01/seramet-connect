@@ -288,7 +288,8 @@ function BarWorkspace({
     const label = isLate(ticket)
       ? "Late"
       : { NEW: "New", PREPARING: "Being made", READY: "Ready", SERVED: "Served" }[ticket.state];
-    return <Status>{label}</Status>;
+    const tone = { Late: "bg-warning-soft text-warning", Ready: "bg-success-soft text-success" };
+    return <Status className={tone[label as keyof typeof tone]}>{label}</Status>;
   };
   const nextButton = (ticket: KitchenTicket) =>
     !history && nextForwardKitchenState(ticket.state) ? (

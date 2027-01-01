@@ -25,7 +25,8 @@ import {
 } from "@/inventory/use-recipe-control-centre";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
-import { formatMinor, majorFromMinor, parseMajorAmount } from "@/payments/money";
+import { formatMoney, toMajor } from "@/lib/currency";
+import { majorFromMinor, parseMajorAmount } from "@/payments/money";
 import { permissions } from "@/platform/permissions";
 
 const views = [
@@ -149,7 +150,7 @@ function RecipesWorkspace() {
     }
   };
 
-  const money = (minor: number) => formatMinor(minor, currency);
+  const money = (minor: number) => formatMoney(toMajor(Number(minor), currency), currency);
   /** For one portion, or for one kilo or litre of something prepared. */
   const cost = (recipe: RecipeLibraryRow) => {
     const each = costEachMinor(recipe);
@@ -325,7 +326,12 @@ function RecipesWorkspace() {
               </ul>
               <RecordFacts
                 facts={[
-                  [`All ${yieldLabel(recipe)}`, needsCheck(recipe) ? "" : money(recipe.cost_minor)],
+                  [
+                    `All ${yieldLabel(recipe)}`,
+                    needsCheck(recipe) || Number(recipe.yield_quantity_minor) === QUANTITY_SCALE
+                      ? undefined
+                      : money(recipe.cost_minor),
+                  ],
                   ["Cost of one", cost(recipe)],
                   ["Price", price(recipe)],
                   [

@@ -540,3 +540,73 @@ test("prep and production are made from start to finish on their short lists", a
   await page.getByRole("link", { name: "How to make it" }).click();
   await expect(page.getByRole("heading", { name: "Acceptance Rice", level: 1 })).toBeVisible();
 });
+
+test("a bar order goes from new to served with one button at a time", async ({ context, page }) => {
+  await signIn(context, page);
+  const branchId = fixture.firstBranchId;
+  const setBar = (barScreen: boolean) =>
+    context.request.put("/api/seramet/printing/kitchen-mode", {
+      headers,
+      data: { branchId, kitchenMode: "PRINTER_ONLY", barScreen },
+    });
+  expect((await setBar(true)).ok()).toBe(true);
+  try {
+    // The drinks are a stand-in, and so is the server's answer to each press.
+    let state = "NEW";
+    const pressed: string[] = [];
+    const sentAt = new Date(Date.now() - 4 * 60_000).toISOString();
+    await page.route("**/api/seramet/transactions**", async (route) => {
+      const request = route.request();
+      if (request.method() !== "GET") {
+        const body = request.postDataJSON();
+        if (body.action !== "setProductionStationStatus") return route.fallback();
+        state = body.payload?.status ?? body.status;
+        pressed.push(state);
+      }
+      const response = await context.request.get(`/api/seramet/transactions?branchId=${branchId}`, {
+        headers,
+      });
+      const body = await response.json();
+      body.state.orders = [
+        {
+          id: "ORD-BAR",
+          branchId,
+          branch: branchId,
+          table: "4",
+          channel: "DINE_IN",
+          customer: "",
+          status: "SENT_TO_KITCHEN",
+          paymentStatus: "UNPAID",
+          total: 900,
+          createdAt: sentAt,
+          events: [],
+          lines: [
+            {
+              id: "line-1",
+              name: "Mojito",
+              quantity: 2,
+              productId: "mojito",
+              unitPrice: 450,
+              total: 900,
+              modifiers: [],
+              productionStation: "BAR",
+              productionStatus: state,
+              sentAt,
+            },
+          ],
+        },
+      ];
+      return route.fulfill({ json: body });
+    });
+    await page.goto("/bar");
+    const order = page.getByRole("table", { name: "Bar orders" }).getByRole("row").nth(1);
+    await expect(order).toContainText("Table 4");
+    await expect(order).toContainText("Mojito x2");
+    for (const action of ["Start", "Mark ready", "Served"])
+      await order.getByRole("button", { name: action, exact: true }).click();
+    await expect(page.getByText("No open bar orders.")).toBeVisible();
+    expect(pressed).toEqual(["PREPARING", "READY", "SERVED"]);
+  } finally {
+    await setBar(false);
+  }
+});
