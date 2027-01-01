@@ -286,6 +286,9 @@ function sameUberStore(left: string, right: string) {
 /** Uber store ids are UUIDs, as shown in Uber's test-store details and Store API. */
 const uberStoreIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The ids an order's marketplace source carries, as read back from a stored order. */
+type OrderSourceIds = { connectionId?: unknown; externalStoreId?: unknown };
+
 export class OnboardingService {
   constructor(
     private readonly db: D1Database,
@@ -4242,15 +4245,28 @@ export class OnboardingService {
         sameUberStore(mapping.externalId, input.storeId),
     );
     if (!store) throw validation("This Uber store is not linked to the branch");
+    // Once the store is disconnected, Uber's later notices for it are no longer routed here, so a
+    // cancellation of an order already in the kitchen would be lost.
+    const activeOrders = await this.activeMarketplaceOrders(connection.id, store.externalId);
+    if (activeOrders > 0)
+      throw validation(
+        `Finish or cancel the ${activeOrders} open Uber Eats order(s) for this store before disconnecting it`,
+      );
     const credentials = uberPlatformCredentials(this.env, connection.environment);
     if (!credentials) throw validation("Uber Eats is not switched on for this server");
-    await disableUberStoreIntegration({
-      fetch: (url, init) => fetch(url, init),
-      environment: connection.environment,
-      clientId: credentials.clientId,
-      clientSecret: credentials.clientSecret,
-      storeId: store.externalId,
-    });
+    try {
+      await disableUberStoreIntegration({
+        fetch: (url, init) => fetch(url, init),
+        environment: connection.environment,
+        clientId: credentials.clientId,
+        clientSecret: credentials.clientSecret,
+        storeId: store.externalId,
+      });
+    } catch (error) {
+      if (error instanceof UberLinkError)
+        throw new ServerOperationError("EXTERNAL_SERVICE_UNAVAILABLE", 502, error.message);
+      throw error;
+    }
     const at = now();
     await repository.upsertMapping({
       ...store,
@@ -4261,7 +4277,45 @@ export class OnboardingService {
       },
       updatedAt: at,
     });
+    await this.db.batch([
+      this.audit("UBER_STORE_DISCONNECTED", "PROVIDER_CONNECTION", connection.id, {
+        storeId: store.externalId,
+        environment: connection.environment,
+      }),
+    ]);
     return { disconnected: true, storeId: store.externalId };
+  }
+
+  /**
+   * Counts the connection's orders from this store, placed in the last day, that are not yet
+   * paid, cancelled or refunded.
+   */
+  private async activeMarketplaceOrders(connectionId: string, storeId: string) {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const rows =
+      (
+        await this.db
+          .prepare(
+            `SELECT payload_json FROM orders
+             WHERE tenant_id=? AND created_at>=? AND status NOT IN ('PAID','CANCELLED','REFUNDED')
+             LIMIT 1000`,
+          )
+          .bind(this.actor.tenantId, since)
+          .all<{ payload_json: string }>()
+      ).results ?? [];
+    return rows.filter((row) => {
+      try {
+        const payload = JSON.parse(row.payload_json) as { externalSource?: OrderSourceIds };
+        const source = payload.externalSource;
+        return (
+          source?.connectionId === connectionId &&
+          typeof source.externalStoreId === "string" &&
+          sameUberStore(source.externalStoreId, storeId)
+        );
+      } catch {
+        return false;
+      }
+    }).length;
   }
 
   /** The earliest active link of an Uber store, among active restaurants and live connections. */
