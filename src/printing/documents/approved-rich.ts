@@ -165,6 +165,13 @@ export function orderTicketRich(
       text([run(s.orderNo, `ORDER #${orderNumber}`)], { pad: gap(big ? 8 : 5) }),
       meta("DATE", input.date),
       meta("TIME", input.time),
+      ...(clean(input.scheduledFor)
+        ? [
+            text([run(s.orderNo, `SCHEDULED: ${clean(input.scheduledFor)}`)], {
+              pad: gap(big ? 8 : 5),
+            }),
+          ]
+        : []),
       line,
       meta("CUSTOMER", clean(input.customer) || "Walk-in"),
       ...(clean(input.orderType) ? [meta("TYPE", clean(input.orderType))] : []),

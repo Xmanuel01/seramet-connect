@@ -455,7 +455,7 @@ it("prints an app order's receipt once it is accepted, and never twice by itself
   };
   expect(verifyPrintAuthorization(first.authorization, bridge).id).toBe(`APP_ORDER:${order.id}:0`);
   expect(content).toContain("Sample Court");
-  expect(content).toMatch(/CASH DUE\s+KES 545.00/);
+  expect(content).toMatch(/Cash Due\s+KES 545.00/);
 
   const take = ({ authorization }: { authorization: unknown }) =>
     handlePrintingApi(request("consume", { authorization }), env(), repository);

@@ -565,6 +565,13 @@ function uberDropOff(order: unknown, details: unknown) {
     type &&
     (handoverLabels[type.toUpperCase()] ?? label!.charAt(0).toUpperCase() + label!.slice(1));
   const doorNumber = at("unit_number");
+  // Uber sends a known building as a Google place id alone, which only a map can open.
+  const placeId =
+    at("google_place_id") ??
+    (at("type") === "GOOGLE_PLACE" ? at("location_type_value") : undefined);
+  const mapUrl =
+    placeId &&
+    `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: address || "Delivery address", query_place_id: placeId })}`;
   const instructions = text(
     ["eater", "delivery", "notes"],
     ["deliveries", "0", "instructions"],
@@ -576,6 +583,7 @@ function uberDropOff(order: unknown, details: unknown) {
   return {
     ...(address ? { address } : {}),
     ...(doorNumber ? { doorNumber } : {}),
+    ...(mapUrl ? { mapUrl } : {}),
     ...(handover ? { handover } : {}),
     ...(instructions ? { instructions } : {}),
     ...(trackingUrl ? { trackingUrl } : {}),
@@ -604,22 +612,28 @@ function uberTrackingUrl(metadata: unknown): string | undefined {
 }
 
 /**
- * The fees in Uber's newer order, which names each one. The shape isn't in Uber's public pages,
- * so any list under `payment ... fees` whose rows name a fee and hold an amount is read.
+ * The fees in Uber's newer order, which names each one: on a real order of 1 Jan 2027 under
+ * `payment.tax_reporting.breakdown.fees[]`, as `description` and `gross_amount`. The shape isn't
+ * in Uber's public pages, so a list of named fees in the payment details is read the same way.
  */
 function uberNamedFees(order: unknown, factor: number) {
-  const rows: unknown[] = [];
+  let rows: unknown[] = [];
   const collect = (value: unknown, inFees: boolean) => {
     if (Array.isArray(value)) {
       if (inFees) rows.push(...value);
     } else if (value && typeof value === "object")
       for (const [key, child] of Object.entries(value)) collect(child, inFees || key === "fees");
   };
-  collect(recordValue(order)["payment"], false);
+  const payment = recordValue(recordValue(order)["payment"]);
+  const named = (row: unknown) => uberFeeType(row) !== undefined;
+  collect(payment["tax_reporting"], false);
+  // The same fees can be listed twice; they are never added together.
+  if (!rows.some(named)) {
+    rows = [];
+    collect(payment["payment_detail"], false);
+  }
   return rows.flatMap((row) => {
-    const type = ["id", "type", "fee_type", "name"]
-      .map((field) => stringAt(row, field))
-      .find((value) => value && /fee/i.test(value));
+    const type = uberFeeType(row);
     const amount = uberAmount(row, factor);
     if (!type || !amount) return [];
     const words = type.toLowerCase().replaceAll("_", " ").trim();
@@ -633,13 +647,18 @@ function uberNamedFees(order: unknown, factor: number) {
   });
 }
 
+const uberFeeType = (row: unknown) =>
+  ["description", "id", "type", "fee_type", "name"]
+    .map((field) => stringAt(row, field))
+    .find((value) => value && /fee/i.test(value));
+
 /** What was charged, tax included: newer amounts come in hundred-thousandths of a unit. */
 function uberAmount(value: unknown, factor: number): number | undefined {
   const money = recordValue(value);
   const e5 = Number(money["amount_e5"] ?? NaN);
   if (Number.isFinite(e5)) return e5 / 100_000;
   if (typeof money["amount"] === "number") return money["amount"] / factor;
-  for (const key of ["amount", "gross", "total", "net"]) {
+  for (const key of ["gross_amount", "amount", "gross", "total", "net"]) {
     const amount = money[key] === undefined ? undefined : uberAmount(money[key], factor);
     if (amount !== undefined) return amount;
   }
@@ -704,12 +723,23 @@ function normalizeUberOrder(
   const details = recordValue(order[ORDER_DETAILS]);
   const detailedOrder = "order" in details ? recordValue(details["order"]) : details;
   const marketplaceFeeDueToProvider = charge("marketplace_fee_due_to_uber") ?? 0;
-  const namedFees = uberNamedFees(detailedOrder, factor);
-  // A test store's service fee came under `delivery_fee` (order of 1 Jan 2027: 38 on 750), which
-  // would pay it to the rider. The fee's own name decides where Uber gives one.
-  const deliveryFeeCharge = namedFees.length
-    ? namedFees.filter((fee) => fee.delivery).reduce((sum, fee) => sum + fee.amount, 0)
-    : (charge("delivery_fee") ?? 0);
+  // A test store's service fee came under `delivery_fee` (1 Jan 2027: 38 on 750, 133 on 2,650),
+  // which would pay it to the rider. It is taken back only where Uber's named fees account for
+  // all of it; a delivery fee that Uber doesn't name again stays the rider's.
+  const listed = uberNamedFees(detailedOrder, factor);
+  const sumOf = (rows: { amount: number }[]) => rows.reduce((sum, row) => sum + row.amount, 0);
+  const sentAsDelivery = charge("delivery_fee") ?? 0;
+  const deliveryListed = listed.filter((fee) => fee.delivery);
+  const misnamed = !deliveryListed.length && Math.abs(sumOf(listed) - sentAsDelivery) < 0.01;
+  const deliveryFeeCharge = deliveryListed.length
+    ? sumOf(deliveryListed)
+    : misnamed
+      ? 0
+      : sentAsDelivery;
+  const namedFees =
+    listed.length && !deliveryListed.length && deliveryFeeCharge
+      ? [{ label: "Delivery fee", amount: deliveryFeeCharge, delivery: true }, ...listed]
+      : listed;
   const deliveryFee =
     totalFee === undefined ? deliveryFeeCharge : Math.min(deliveryFeeCharge, totalFee);
   const serviceFee =
@@ -782,7 +812,10 @@ function normalizeUberOrder(
   const providerPaymentReference = stringAt(order, "payment", "payment_method");
   // Uber's ready-for-pickup estimate is on every order, so it alone does not make one scheduled:
   // only Uber's scheduled delivery time does, or a ready time an hour or more after placement.
-  const deliverAt = stringAt(order, "scheduled_order_info", "deliver_at");
+  const window = recordValue(detailedOrder)["scheduled_order_target_delivery_time_range"];
+  const deliverAt =
+    stringAt(order, "scheduled_order_info", "deliver_at") ?? stringAt(window, "start_time");
+  const deliverUntil = stringAt(window, "end_time");
   const uberReadyAt =
     stringAt(order, "estimated_ready_for_pickup_at") ??
     stringAt(detailedOrder, "preparation_time", "ready_for_pickup_time");
@@ -802,6 +835,7 @@ function normalizeUberOrder(
       orderType: pickup ? "PICKUP" : dineIn ? "DINE_IN" : "DELIVERY",
       createdAt: stringAt(order, "placed_at") ?? new Date().toISOString(),
       ...(scheduled && deliverAt ? { scheduledFor: deliverAt } : {}),
+      ...(scheduled && deliverUntil ? { scheduledUntil: deliverUntil } : {}),
       ...(uberReadyAt
         ? scheduled
           ? { scheduledReadyAt: uberReadyAt }

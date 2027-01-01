@@ -42,6 +42,14 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
     useOnlinePrice: false,
     reason: "Browser test channel",
   });
+  const other = `OTHER_${code}`;
+  await api("configuration/order-channels", {
+    code: other,
+    displayName: `Other Eats ${code}`,
+    channelType: "MARKETPLACE",
+    useOnlinePrice: false,
+    reason: "Browser test channel",
+  });
   const { revision } = await api("transactions");
   const { state } = await api("transactions/mutate", {
     action: "upsertOrderDraft",
@@ -142,6 +150,8 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
   };
   try {
     await change({
+      // A second store of the same app, which no till channel links to.
+      channel: "Uber Eats",
       externalSource: {
         ...source,
         fulfilmentType: "OWN_DELIVERY",
@@ -269,6 +279,12 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
     await expect.poll(() => receipts().length, { timeout: 30_000 }).toBe(1);
     expect(receipts()[0]!.content).toContain("Sample Court, Test Road");
 
+    // The cashier is selling on another app's channel when they send it (owner, 1 Jan 2027).
+    await alert.getByRole("button", { name: "Later" }).click();
+    await page.goto("/pos");
+    await alert.getByRole("button", { name: "Later" }).click();
+    await page.getByRole("button", { name: `Other Eats ${code}`, exact: true }).click();
+    await page.getByRole("button", { name: "1 app order waiting" }).click();
     await alert.getByRole("button", { name: "Send to kitchen" }).click();
     await expect(page).toHaveURL(/\/pos/);
     await expect
@@ -277,6 +293,8 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
           const now = (await api("transactions")).state;
           return {
             order: now.orders.find((row: { id: string }) => row.id === order.id)?.status,
+            channel: now.orders.find((row: { id: string }) => row.id === order.id)?.channel,
+            customer: now.orders.find((row: { id: string }) => row.id === order.id)?.customer,
             invoices: now.bills.filter((bill: { orderIds: string[] }) =>
               bill.orderIds.includes(order.id),
             ).length,
@@ -284,7 +302,12 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
         },
         { timeout: 30_000 },
       )
-      .toEqual({ order: "SENT_TO_KITCHEN", invoices: 1 });
+      .toEqual({
+        order: "SENT_TO_KITCHEN",
+        channel: "Uber Eats",
+        customer: `Guest ${code}`,
+        invoices: 1,
+      });
     await shot("sent");
     await page.goto("/orders");
     await expect(page.getByText(order.id).filter({ visible: true }).first()).toBeVisible();
