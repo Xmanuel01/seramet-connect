@@ -136,6 +136,8 @@ function followHub(hub: HubClient, scope: HubScope) {
  * itself. Each time only when nothing it names changed; the same key lets it apply once.
  */
 const MAX_BUSY_RESENDS = 6;
+/** Every send of an approver's PIN counts toward its limit of tries, so only a few. */
+const MAX_PIN_RESENDS = 2;
 
 /**
  * The empty state a screen starts with. Its zeros are not figures, and neither are the records
@@ -861,45 +863,49 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
             expectedRevision: revisionToCheck,
           });
         try {
-          let body: HubResult;
-          try {
-            body = await send(tracked?.pending.revision ?? expectedRevision ?? revisionRef.current);
-          } catch (error) {
-            // Same rule as the cloud: when only the revision moved and nothing this command
-            // names changed, send it once more on the new revision with the same key.
-            if (
-              !(error instanceof HubRequestError) ||
-              error.httpStatus !== 409 ||
-              error.code !== "CONFLICT" ||
-              expectedRevision !== undefined ||
-              closingMutationActions.has(action)
-            )
-              throw error;
-            const latest = await hub.request<{ state?: TransactionState; revision?: number }>(
-              hubScope,
-              "GET",
-              "transactions",
-            );
-            if (
-              !latest.state ||
-              latest.revision === undefined ||
-              scopeRef.current !== requestScope ||
-              !commandTargetsUnchanged(state, latest.state, payload)
-            ) {
-              if (latest.state && scopeRef.current === requestScope) {
-                setState(latest.state);
-                setRevision(latest.revision ?? revisionRef.current);
-                revisionRef.current = latest.revision ?? revisionRef.current;
-                setBackendStatus("conflict");
+          let body: HubResult | undefined;
+          let sendOn = tracked?.pending.revision ?? expectedRevision ?? revisionRef.current;
+          for (let resends = 0; !body; resends += 1) {
+            try {
+              body = await send(sendOn);
+            } catch (error) {
+              // Same rule as the cloud: while only the revision moved and nothing this command
+              // names changed, send it again on the new revision with the same key.
+              if (
+                resends >= MAX_BUSY_RESENDS ||
+                !(error instanceof HubRequestError) ||
+                error.httpStatus !== 409 ||
+                error.code !== "CONFLICT" ||
+                expectedRevision !== undefined ||
+                closingMutationActions.has(action)
+              )
+                throw error;
+              const latest = await hub.request<{ state?: TransactionState; revision?: number }>(
+                hubScope,
+                "GET",
+                "transactions",
+              );
+              if (
+                !latest.state ||
+                latest.revision === undefined ||
+                scopeRef.current !== requestScope ||
+                !commandTargetsUnchanged(state, latest.state, payload)
+              ) {
+                if (latest.state && scopeRef.current === requestScope) {
+                  setState(latest.state);
+                  setRevision(latest.revision ?? revisionRef.current);
+                  revisionRef.current = latest.revision ?? revisionRef.current;
+                  setBackendStatus("conflict");
+                }
+                throw error;
               }
-              throw error;
+              setState(latest.state);
+              setRevision(latest.revision);
+              revisionRef.current = latest.revision;
+              if (tracked)
+                updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
+              sendOn = latest.revision;
             }
-            setState(latest.state);
-            setRevision(latest.revision);
-            revisionRef.current = latest.revision;
-            if (tracked)
-              updatePendingPosCommandRevision(scopeKey, tracked.pending.key, latest.revision);
-            body = await send(latest.revision);
           }
           if (!body.state || (tracked && !body.orderId))
             throw new UserFacingError(
@@ -1359,7 +1365,7 @@ export function useTransactionEngine({ records = "all" }: { records?: "open" | "
       // Another till changed something meanwhile: the request is checked again on the new revision.
       for (
         let resends = 0;
-        resends < MAX_BUSY_RESENDS &&
+        resends < MAX_PIN_RESENDS &&
         response.status === 409 &&
         typeof body.current?.revision === "number";
         resends += 1

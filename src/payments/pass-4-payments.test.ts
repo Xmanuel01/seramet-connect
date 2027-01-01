@@ -1608,6 +1608,9 @@ describe("a payment prompt whose provider call never finished", () => {
       if (accepted) expect((await sent).intent?.status).toBe("AWAITING_CUSTOMER");
       else await expect(sent).rejects.toThrow("Network dropped");
       expect(fixture.transactions.state.bills.map((bill) => bill.id)).toContain("INV-OTHER-TILL");
+      expect(fixture.transactions.state.paymentOperations!.intents[0]!.status).toBe(
+        accepted ? "AWAITING_CUSTOMER" : "FAILED",
+      );
     },
   );
 

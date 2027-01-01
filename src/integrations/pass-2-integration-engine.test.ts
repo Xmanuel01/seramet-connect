@@ -1996,8 +1996,26 @@ describe("Pass 3 marketplace acceptance", () => {
     sendFromCart(f, f.transactions.state.orders.indexOf(app()[0]!));
     tillSavesAfterRead(f, 3);
     await f.runtime.handleWebhook(
-      webhook(order({ providerStatus: "UPDATED" }), "update-busy", "ORDER_UPDATED"),
+      webhook(
+        order({
+          items: [
+            {
+              externalItemId,
+              name: "Mapped dish",
+              quantity: 3,
+              unitPrice: 500,
+              total: 1500,
+              modifiers: [],
+            },
+          ],
+          pricing: { subtotal: 1500, discounts: 0, taxes: 0, total: 1500 },
+          payment: { externallyPaid: true, amountPaid: 1500 },
+        }),
+        "update-busy",
+        "ORDER_UPDATED",
+      ),
     );
+    expect(app()[0]!.total).toBe(1500);
     expect(sales()).toHaveLength(7);
 
     tillSavesAfterRead(f, 3);

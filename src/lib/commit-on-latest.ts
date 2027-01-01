@@ -2,7 +2,7 @@ import type { ServerActor } from "@/lib/seramet-auth";
 import { TransactionConflictError, type TransactionRepository } from "@/lib/seramet-repository";
 import type { TransactionState } from "@/lib/transaction-engine";
 
-const MAX_ATTEMPTS = 8;
+const MAX_ATTEMPTS = 12;
 
 export function isRevisionConflict(error: unknown) {
   return (
@@ -25,6 +25,8 @@ export async function commitOnLatest<T>(
   actor: ServerActor,
   reason: string,
 ): Promise<T> {
+  if (transactions.authoritative && !transactions.loadStateWithRevision)
+    throw new Error("A server change needs the revision its records were read at");
   for (let attempt = 1; ; attempt += 1) {
     const loaded = transactions.loadStateWithRevision
       ? await transactions.loadStateWithRevision(tenantId)
@@ -41,6 +43,8 @@ export async function commitOnLatest<T>(
       return value;
     } catch (error) {
       if (!isRevisionConflict(error) || attempt >= MAX_ATTEMPTS) throw error;
+      // A short, growing, uneven pause, so writers that clash don't clash again.
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 25 * attempt));
     }
   }
 }
