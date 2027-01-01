@@ -4,6 +4,7 @@ import { permissions } from "@/platform/permissions";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { watchMarketplaceAttention } from "@/hooks/marketplace-attention-watch";
 import { playOrderAlert, readMuted, saveMuted, unlockSound } from "@/hooks/order-alert-sound";
+import { printDueAppReceipts, type AppReceiptToPrint } from "@/lib/app-receipt-printing";
 import type { WaitingAppOrder } from "@/integrations/marketplace/attention";
 
 /** How often the alert sounds while an app order still has no answer. */
@@ -56,8 +57,12 @@ export function useMarketplaceAttention() {
           },
         );
         if (!response.ok) throw new Error("Order alerts unavailable");
-        const payload = (await response.json()) as { orders: WaitingAppOrder[] };
+        const payload = (await response.json()) as {
+          orders: WaitingAppOrder[];
+          receipts: AppReceiptToPrint[];
+        };
         if (cancelled) return;
+        void printDueAppReceipts(payload.receipts, { tenantId: activeTenantId, branchId });
         setOrders(payload.orders);
         setOrdersScope(key);
         setUnavailable(false);

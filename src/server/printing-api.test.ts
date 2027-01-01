@@ -14,11 +14,16 @@ import {
 import { MemoryTransactionRepository } from "@/lib/seramet-repository";
 import { permissions } from "@/platform/permissions";
 import { financialTextColumns, printerConfigurationSchema } from "@/printing/printer-configuration";
-import { createEmptyTransactionState } from "@/lib/transaction-engine";
+import { createEmptyTransactionState, type TransactionState } from "@/lib/transaction-engine";
+import { APP_RECEIPT_KEY, type AppReceipt } from "@/integrations/marketplace/app-receipt";
+import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
+import { appReceiptsToPrint } from "@/server/app-receipt-printing";
 import { hydrateSeededTenantsForTests } from "@/testing/configuration-fixture";
 import { loadTenantConfigurationState } from "@/server/database/authoritative-configuration";
 import { validateRenderJob } from "../../printing-core/thermal-layout.mjs";
 import { prepareReceiptLogo } from "../../printing-core/receipt-logo.mjs";
+// @ts-expect-error Shared JavaScript print bridge.
+import { verifyPrintAuthorization } from "../../local-print-bridge/authorization.mjs";
 // @ts-expect-error Shared JavaScript bridge renderer.
 import { encodePrintDocument } from "../../local-print-bridge/raster-renderer.mjs";
 
@@ -360,6 +365,111 @@ it("records one receipt reprint on retry and rejects reuse by a different operat
   await expect(
     handlePrintingApi(request("authorize", input), env(), repository),
   ).rejects.toMatchObject({ status: 403 });
+});
+
+it("prints an app order's receipt once it is accepted, and never twice by itself", async () => {
+  const printer = (
+    await (await handlePrintingApi(request("printers", configuration()), env(), repository))!.json()
+  ).printer;
+  const state = createEmptyTransactionState(actor.tenantId);
+  const acceptedAt = new Date().toISOString();
+  const metadata: Record<string, unknown> = {
+    [APP_RECEIPT_KEY]: {
+      app: "Uber Eats",
+      reference: "AB12C",
+      delivery: "RESTAURANT",
+      customer: "Test",
+      address: "Sample Court",
+      items: [{ name: "Meal", quantity: 1, amount: 500, choices: [] }],
+      subtotal: 500,
+      discount: 0,
+      fees: [{ label: "Delivery fee", amount: 45 }],
+      taxes: 0,
+      tip: 0,
+      total: 545,
+      customerPaid: 545,
+      cashDue: 545,
+      placedAt: acceptedAt,
+    } satisfies AppReceipt,
+  };
+  const order = {
+    id: crypto.randomUUID(),
+    tenantId: actor.tenantId,
+    branchId,
+    branch: "Disposable branch",
+    customer: "Test",
+    channel: "Uber Eats",
+    status: "OPEN",
+    createdAt: acceptedAt,
+    updatedAt: acceptedAt,
+    lines: [],
+    subtotal: 545,
+    tax: 0,
+    total: 545,
+    externalSource: {
+      connectionId: "connection",
+      providerId: "provider",
+      externalStoreId: "store",
+      externalOrderId: "external",
+      externallyPaid: false,
+      metadata,
+    },
+  } as unknown as TransactionState["orders"][number];
+  state.orders.push(order);
+  const save = () => repository.saveState(state, actor, "Disposable app order");
+  await save();
+  await hydrateSeededTenantsForTests(db, env());
+  const input = { printerId: printer.id, documentType: "APP_ORDER", recordId: order.id };
+  const issue = async (data: unknown = input) =>
+    (await handlePrintingApi(request("authorize", data), env(), repository))!.json();
+  const due = (now?: number) =>
+    appReceiptsToPrint(db, getConfigurationRepository(), state, actor.tenantId, branchId, now);
+  await expect(issue()).rejects.toMatchObject({ status: 403 });
+  actor.permissions.push(permissions.integrationsOrdersManage);
+  await expect(issue()).rejects.toMatchObject({ status: 409 });
+  expect(await due()).toEqual([]);
+
+  metadata["acceptanceConfirmedAt"] = acceptedAt;
+  await save();
+  const expected = [{ orderId: order.id, printerId: printer.id, bridgeId: printer.bridgeId }];
+  expect(await due()).toEqual(expected);
+  expect(await due(Date.now() + 2 * 60 * 60_000)).toEqual([]);
+  // Approved but not taken by a printer yet: still due, so a bridge that was off can print it.
+  const first = await issue();
+  const second = await issue();
+  expect(await due()).toEqual(expected);
+  const { content } = JSON.parse(
+    Buffer.from(first.authorization.payload, "base64url").toString("utf8"),
+  );
+  // The installed print bridge, unchanged, takes it.
+  const bridge = {
+    bridgeId: printer.bridgeId,
+    tenantId: actor.tenantId,
+    branchId,
+    signingKey: await deriveBridgeSigningKey(
+      signingKey,
+      actor.tenantId,
+      branchId,
+      printer.bridgeId,
+    ),
+  };
+  expect(verifyPrintAuthorization(first.authorization, bridge).id).toBe(`APP_ORDER:${order.id}:0`);
+  expect(content).toContain("Sample Court");
+  expect(content).toMatch(/Cash Due\s+KES 545.00/);
+
+  const take = ({ authorization }: { authorization: unknown }) =>
+    handlePrintingApi(request("consume", { authorization }), env(), repository);
+  await take(first);
+  await expect(take(second)).rejects.toMatchObject({ status: 409 });
+  expect(await due()).toEqual([]);
+  // By hand it prints again.
+  await take(
+    await issue({
+      ...input,
+      reprintId: crypto.randomUUID(),
+      reprintReason: "Printed by hand from the app order",
+    }),
+  );
 });
 
 it("binds bill reprint identity and reason across terminals before signing", async () => {

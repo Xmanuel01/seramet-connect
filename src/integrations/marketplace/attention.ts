@@ -1,4 +1,5 @@
 import { BOOKING_KEY } from "@/integrations/marketplace/accepted-order-booking";
+import { appReceiptOf, minutesUntilReady } from "@/integrations/marketplace/app-receipt";
 import { parseMarketplaceConnectionConfig } from "@/integrations/marketplace/types";
 import type { TransactionState } from "@/lib/transaction-engine";
 import type { ConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -18,6 +19,15 @@ export type WaitingAppOrder = {
   total: number;
   receivedAt: string;
   scheduledFor?: string;
+  scheduledUntil?: string;
+  /** When a scheduled order goes to the till's cart for the kitchen, and must be ready. */
+  scheduledReleaseAt?: string;
+  scheduledReadyAt?: string;
+  /** When the app expects the food, which sets the preparation time. */
+  readyBy?: string;
+  /** Where the restaurant's rider takes it, and until when. */
+  deliverTo?: string;
+  deliverBy?: string;
   prepMinutes: number;
   maximumPrepMinutes: number;
   canAccept: boolean;
@@ -86,6 +96,19 @@ export async function waitingAppOrders(
         (row) =>
           row.connection_id === source.connectionId && row.resource_id === source.externalOrderId,
       );
+      const receipt = appReceiptOf(order);
+      const fromApp = source.isScheduled ? undefined : minutesUntilReady(receipt?.readyBy);
+      const deliverTo =
+        source.fulfilmentType === "OWN_DELIVERY"
+          ? [
+              receipt?.doorNumber,
+              receipt?.address,
+              receipt?.handover && `(${receipt.handover})`,
+              receipt?.instructions,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "";
       const can = (capability: "ACCEPT_ORDER" | "REJECT_ORDER") =>
         Boolean(provider?.capabilities.includes(capability));
       return {
@@ -112,12 +135,27 @@ export async function waitingAppOrders(
           })),
         total: order.total,
         receivedAt: source.receivedAt ?? order.createdAt,
-        ...(source.scheduledFor ? { scheduledFor: source.scheduledFor } : {}),
-        prepMinutes: Math.min(
-          Number(source.metadata["estimatedPrepMinutes"]) || config.defaultPrepMinutes,
-          config.maximumPrepMinutes,
-        ),
-        maximumPrepMinutes: config.maximumPrepMinutes,
+        ...(source.isScheduled
+          ? {
+              scheduledFor: source.scheduledFor ?? source.scheduledReadyAt ?? "",
+              ...(receipt?.scheduledUntil ? { scheduledUntil: receipt.scheduledUntil } : {}),
+              ...(source.scheduledReadyAt ? { scheduledReadyAt: source.scheduledReadyAt } : {}),
+              ...(source.scheduledReleaseAt
+                ? { scheduledReleaseAt: source.scheduledReleaseAt }
+                : {}),
+            }
+          : {}),
+        ...(receipt?.readyBy && !source.isScheduled ? { readyBy: receipt.readyBy } : {}),
+        ...(deliverTo ? { deliverTo } : {}),
+        ...(receipt?.deliverBy ? { deliverBy: receipt.deliverBy } : {}),
+        prepMinutes:
+          fromApp ??
+          Math.min(
+            (receipt?.readyBy ? 0 : Number(source.metadata["estimatedPrepMinutes"])) ||
+              config.defaultPrepMinutes,
+            config.maximumPrepMinutes,
+          ),
+        maximumPrepMinutes: Math.max(config.maximumPrepMinutes, fromApp ?? 0),
         canAccept: can("ACCEPT_ORDER"),
         canReject: can("REJECT_ORDER"),
       };

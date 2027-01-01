@@ -3,6 +3,12 @@ import {
   assertOrganizationPeriodOpen,
   type MpesaOrganizationRequest,
 } from "@/integrations/payments/daraja/organization";
+import {
+  APP_RECEIPT_KEY,
+  appReceiptOf,
+  buildAppReceipt,
+  minutesUntilReady,
+} from "@/integrations/marketplace/app-receipt";
 import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { createJournal } from "@/payments/accounting-posting";
 import { payOutRefund } from "@/payments/refund-payout";
@@ -78,7 +84,11 @@ import {
   type TransactionRepository,
 } from "@/lib/seramet-repository";
 import { commitOnLatest, isRevisionConflict } from "@/lib/commit-on-latest";
-import { TransactionEngine, type TransactionLine } from "@/lib/transaction-engine";
+import {
+  TransactionEngine,
+  type TransactionLine,
+  type TransactionOrder,
+} from "@/lib/transaction-engine";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { allPermissionCodes } from "@/platform/permissions";
 import type { IntegrationHealthService } from "@/integrations/runtime/health-service";
@@ -1896,13 +1906,19 @@ export class IntegrationRuntime {
         throw new IntegrationValidationError("Only unaccepted held orders can be reviewed");
       if (input.decision === "ACCEPT") {
         const config = parseMarketplaceConnectionConfig(connection.configuration);
+        // The app's own ready time is always allowed, even past the restaurant's limit.
+        const longest = Math.max(
+          config.maximumPrepMinutes,
+          // A minute more, for a time that was on the screen when it was accepted.
+          minutesUntilReady(appReceiptOf(order)?.readyBy, Date.now() - 60_000) ?? 0,
+        );
         if (
           !Number.isInteger(input.prepMinutes) ||
           input.prepMinutes! < 1 ||
-          input.prepMinutes! > config.maximumPrepMinutes
+          input.prepMinutes! > longest
         )
           throw new IntegrationValidationError(
-            `Preparation time must be between 1 and ${config.maximumPrepMinutes} minutes`,
+            `Preparation time must be between 1 and ${longest} minutes`,
           );
         if (
           config.unmappedItemPolicy !== "USE_EXTERNAL_DESCRIPTION" &&
@@ -4158,6 +4174,64 @@ export class IntegrationRuntime {
     };
   }
 
+  /**
+   * Notes that the app sent a scheduled order for cooking, and gives it the second acceptance
+   * the app expects once the first one is confirmed. Repeats of the notice change nothing.
+   */
+  private async notePreparationNotice(tenantId: string, connectionId: string, orderId: string) {
+    const state = await this.dependencies.transactions.loadState(tenantId);
+    const found = state.orders.find((row) => row.id === orderId);
+    if (!found?.branchId || !found.externalSource || found.status === "CANCELLED") return;
+    const order = await commitOnLatest(
+      this.dependencies.transactions,
+      tenantId,
+      (latest) => {
+        const current = latest.orders.find((row) => row.id === orderId);
+        const source = current?.externalSource;
+        if (!current || !source || current.status === "CANCELLED") return { value: undefined };
+        if (source.metadata["preparationNoticeAt"]) return { value: current };
+        source.metadata["preparationNoticeAt"] = new Date().toISOString();
+        return { state: latest, value: current };
+      },
+      systemActor(tenantId, found.branchId, found.branch),
+      "The app sent a scheduled order for cooking",
+    );
+    if (order?.externalSource?.metadata["acceptanceConfirmedAt"])
+      await this.queuePreparationAcceptance(tenantId, connectionId, order);
+  }
+
+  private async queuePreparationAcceptance(
+    tenantId: string,
+    connectionId: string,
+    order: TransactionOrder,
+  ) {
+    const source = order.externalSource;
+    if (
+      !order.branchId ||
+      !source?.externalOrderId ||
+      source.metadata["preparationAcceptanceConfirmedAt"]
+    )
+      return;
+    const key = `marketplace-preparation-acceptance:${connectionId}:${source.externalOrderId}`;
+    const readyAt = source.scheduledReadyAt ?? source.estimatedReadyAt;
+    return this.enqueueOutbound({
+      tenantId,
+      branchId: order.branchId,
+      connectionId,
+      eventType: "ORDER_ACCEPTED",
+      resourceType: "ORDER",
+      resourceId: source.externalOrderId,
+      payload: {
+        orderId: order.id,
+        actorId: "system:scheduled-order-due",
+        decisionKey: key,
+        repeatAcceptance: true,
+        ...(readyAt ? { estimatedReadyAt: readyAt } : {}),
+      },
+      idempotencyKey: key,
+    });
+  }
+
   private async processIncomingOrder(
     event: IntegrationEvent,
     parsed: ParsedProviderEvent,
@@ -4251,9 +4325,13 @@ export class IntegrationRuntime {
           orderId: local.id,
           actorId: "system:automatic-acceptance",
           decision: "ACCEPT",
-          prepMinutes: Number(local.externalSource.metadata["estimatedPrepMinutes"]),
+          prepMinutes:
+            minutesUntilReady(appReceiptOf(local)?.readyBy) ??
+            Number(local.externalSource.metadata["estimatedPrepMinutes"]),
         });
       }
+      if (local?.externalSource?.isScheduled && adapter.isScheduledOrderDueNotice?.(parsed.payload))
+        await this.notePreparationNotice(event.tenantId, connection.id, local.id);
       return {
         ...(cancelledBeforeCreate ? {} : { orderId: existingOrder.internalId }),
         accepted: Boolean(local?.externalSource?.metadata["acceptanceConfirmedAt"]),
@@ -4329,14 +4407,18 @@ export class IntegrationRuntime {
         ...(itemNote ? { itemNote } : {}),
       };
     });
-    const estimatedPrepMinutes = estimatePrepMinutes(
-      lines,
-      marketplaceConfig,
-      mappedItems.map((item) => ({
-        ...(item.internalItemId ? { internalItemId: item.internalItemId } : {}),
-        quantity: item.quantity,
-      })),
-    );
+    // The app already told the customer when the food will be ready; only an app that doesn't
+    // say leaves it to the restaurant's own settings.
+    const estimatedPrepMinutes =
+      minutesUntilReady(order.estimatedReadyAt) ??
+      estimatePrepMinutes(
+        lines,
+        marketplaceConfig,
+        mappedItems.map((item) => ({
+          ...(item.internalItemId ? { internalItemId: item.internalItemId } : {}),
+          quantity: item.quantity,
+        })),
+      );
     // An unreadable scheduled time is held for staff to review, never cooked straight away.
     let invalidScheduledTime = false;
     let schedule: ReturnType<typeof scheduledOrderTimes>;
@@ -4453,6 +4535,9 @@ export class IntegrationRuntime {
                 ...(order.fulfilmentMetadata ?? {}),
                 automaticAcceptance: shouldAutoAccept,
                 estimatedPrepMinutes,
+                // A business can have several stores on one channel, which links to only one.
+                orderChannelId: channel.id,
+                [APP_RECEIPT_KEY]: buildAppReceipt(order, adapter.definition.displayName),
                 ...(invalidScheduledTime
                   ? {
                       invalidScheduledTime: order.scheduledFor ?? order.scheduledReadyAt ?? "",
@@ -4729,6 +4814,11 @@ export class IntegrationRuntime {
           },
         );
         const changedOrder = next.orders.find((row) => row.id === mapping.internalId);
+        if (changedOrder?.externalSource)
+          changedOrder.externalSource.metadata[APP_RECEIPT_KEY] = buildAppReceipt(
+            normalized.value,
+            adapter.definition.displayName,
+          );
         // An app that moves a still-held scheduled order moves its ready and kitchen times too.
         if (changedOrder?.externalSource && isScheduledHold(changedOrder)) {
           const prep = Number(changedOrder.externalSource.metadata["estimatedPrepMinutes"]);
@@ -5197,6 +5287,27 @@ export class IntegrationRuntime {
         throw new IntegrationValidationError("Confirmed marketplace order is missing locally");
       }
       const payload = record.payload as Record<string, unknown>;
+      if (record.eventType === "ORDER_ACCEPTED" && payload["repeatAcceptance"] === true) {
+        // The second acceptance of a scheduled order: the order itself was settled by the first.
+        await commitOnLatest(
+          this.dependencies.transactions,
+          record.tenantId,
+          (latest) => {
+            const source = latest.orders.find((row) => row.id === order.id)?.externalSource;
+            if (!source || source.metadata["preparationAcceptanceConfirmedAt"])
+              return { value: undefined };
+            source.metadata["preparationAcceptanceConfirmedAt"] = stamp;
+            return { state: latest, value: undefined };
+          },
+          systemActor(record.tenantId, order.branchId!, order.branch),
+          "Confirmed the app's second acceptance of a scheduled order",
+        );
+        return;
+      }
+      const dueNoticeWaiting =
+        record.eventType === "ORDER_ACCEPTED" &&
+        order.externalSource.isScheduled &&
+        Boolean(order.externalSource.metadata["preparationNoticeAt"]);
       let next = state;
       if (record.eventType === "ORDER_ACCEPTED") {
         if (order.status === "CANCELLED")
@@ -5270,6 +5381,9 @@ export class IntegrationRuntime {
         systemActor(record.tenantId, order.branchId!, order.branch),
         `Confirmed marketplace ${record.eventType}`,
       );
+      // The app's "cook it now" notice came before staff accepted, so it is answered now.
+      if (dueNoticeWaiting)
+        await this.queuePreparationAcceptance(record.tenantId, record.connectionId, order);
       return;
     }
     if (record.eventType === "MENU_SYNC") {
@@ -5603,6 +5717,8 @@ export function validateOrderTotals(order: NormalizedExternalOrder) {
   }
 }
 function marketplaceFinancials(order: NormalizedExternalOrder, charge?: DeliveryCharge) {
+  // Fees are not the restaurant's food sales, whether or not one is for the delivery.
+  const feesApart = Boolean(charge) || Boolean(order.pricing.fees && order.pricing.serviceFee);
   const nonTaxRevenue =
     order.pricing.subtotal +
     (order.pricing.deliveryFee ?? 0) +
@@ -5612,7 +5728,7 @@ function marketplaceFinancials(order: NormalizedExternalOrder, charge?: Delivery
     subtotal: nonTaxRevenue,
     tax: order.pricing.taxes,
     total: nonTaxRevenue + order.pricing.taxes,
-    ...(charge
+    ...(feesApart
       ? {
           financialComponents: {
             version: 1 as const,
@@ -5627,8 +5743,8 @@ function marketplaceFinancials(order: NormalizedExternalOrder, charge?: Delivery
               order.currency,
             ),
             serviceChargeMinor: parseMajorAmount(order.pricing.serviceFee ?? 0, order.currency),
-            deliveryChargeMinor: charge.amountMinor,
-            deliveryPayableMinor: charge.beneficiary === "RIDER" ? charge.amountMinor : 0,
+            deliveryChargeMinor: charge?.amountMinor ?? 0,
+            deliveryPayableMinor: charge?.beneficiary === "RIDER" ? charge.amountMinor : 0,
             taxMinor: parseMajorAmount(order.pricing.taxes, order.currency),
             totalMinor: parseMajorAmount(nonTaxRevenue + order.pricing.taxes, order.currency),
           },

@@ -145,6 +145,7 @@ export type PrintableDocumentKind =
   | "RECEIPT"
   | "TAX_INVOICE"
   | "PAYMENT_RECEIPT"
+  | "APP_RECEIPT"
   | "CREDIT_NOTE"
   | "VOID_TICKET"
   | "AMENDMENT_TICKET"

@@ -164,6 +164,8 @@ export interface OrderTicketInput {
   orderNumber: string;
   date: string;
   time: string;
+  /** When the customer wants it, for an order placed for later. */
+  scheduledFor?: string;
   /** Customer name or marketplace (e.g. Uber Eats). Defaults to Walk-in. */
   customer?: string;
   table?: string;
@@ -207,6 +209,7 @@ export function renderOrderTicket(input: OrderTicketInput, ctx: PrintContext): P
     wrap(`ORDER #${clean(input.orderNumber).replace(/^#?(?:ORD(?:ER)?[\s#:-]*)?#?/i, "")}`, width),
     labelled("DATE", input.date, width),
     labelled("TIME", input.time, width),
+    labelled("SCHEDULED", input.scheduledFor, width),
     dashed,
     labelled("CUSTOMER", clean(input.customer) || "Walk-in", width),
     labelled("TYPE", input.orderType, width),

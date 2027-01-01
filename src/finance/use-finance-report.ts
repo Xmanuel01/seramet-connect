@@ -134,6 +134,7 @@ const NON_FINANCIAL_COMMANDS = new Set([
   "assignDeliveryRider",
   "claimKitchenPrintObligation",
   "claimKitchenPrintObligations",
+  "markOrderReady",
   "recallProductionStation",
   "requestKitchenReprint",
   "reviewKitchenPrintObligation",
