@@ -1,5 +1,13 @@
 # Known issues and evidence
 
+## KI-504-UBER-DISCONNECT: A linked Uber store could not be disconnected
+
+- 2027-01-01, P2, fixed in [#504](https://github.com/Xmanuel01/seramet-connect/pull/504), not released. Owner: integrations / setup. Found on `main` at `5272c96`.
+- Verified in code: `deprovisionUberStore` (`src/integrations/delivery/uber-eats/store-link.ts`) was used only to undo a link that failed, and no screen or route unlinked a store.
+- Fix: Settings, Uber Eats has a Disconnect button per linked store. `disconnectUberEatsStore` (`src/onboarding/onboarding-service.ts`) sends Uber's Update POS Status with `integration_enabled: false` on the app's `eats.store` token, then marks the store mapping `DISABLED` (`providerLink.state` `DISCONNECTED`) and writes the audit event `UBER_STORE_DISCONNECTED`. A refusal unlinks nothing and shows as an outside-service error (502). Disconnect is refused while an order from that store placed in the last 24 hours is not yet paid, cancelled or refunded, because Uber's later notices for a disconnected store are no longer routed (`src/lib/seramet-api.ts` routes only `MAPPED` stores), so a cancellation would be lost.
+- Open: Uber's full removal (`DELETE pos_data`) needs the merchant's own sign-in, so Uber Manager may still list Seramet for the store. Not tried against Uber.
+- Evidence: `store-link.test.ts`, `pass-8-commercial-productization.test.ts` (disconnecting an Uber store). Acceptance: on a test store, Disconnect stops new orders reaching Seramet, and linking again brings them back.
+
 ## KI-503-BUSY-MODE-BODY: Busy mode's request to Uber is not confirmed yet
 
 - 2027-01-01, P2, open, added in [#503](https://github.com/Xmanuel01/seramet-connect/pull/503), not released. Owner: integrations. Built on `main` at `5272c96`.
