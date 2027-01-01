@@ -60,6 +60,7 @@ import type {
   ProviderAdapter,
   ProviderExecutionContext,
   ProviderOperationResult,
+  ProviderStoreAvailability,
 } from "@/integrations/types";
 import {
   buildMarketplaceMenu,
@@ -2807,6 +2808,157 @@ export class IntegrationRuntime {
     }
   }
 
+  /**
+   * Runs every few minutes for each linked marketplace store. It imports orders the app is
+   * holding whose notice never reached Seramet, before the app cancels them for want of an
+   * answer, and reads the app's own status for the store. A store that fails is recorded on its
+   * mapping and never stops the others.
+   */
+  async sweepMarketplaceStores(tenantId: string, at = new Date()) {
+    const results: Array<{
+      connectionId: string;
+      externalStoreId: string;
+      imported: number;
+      online?: boolean;
+      errors: string[];
+      /** Reading or importing orders failed for a passing reason, so the sweep runs again soon. */
+      retryOrders: boolean;
+    }> = [];
+    for (const mapping of await this.dependencies.repository.listMappings(tenantId)) {
+      if (mapping.resourceType !== "STORE" || mapping.status !== "MAPPED") continue;
+      const connection = this.dependencies.configuration
+        .listConnections(tenantId)
+        .find((row) => row.id === mapping.connectionId);
+      if (
+        !connection ||
+        ["DISABLED", "UNCONFIGURED", "CREDENTIALS_REQUIRED"].includes(connection.status) ||
+        (connection.branchId && mapping.branchId && connection.branchId !== mapping.branchId)
+      )
+        continue;
+      const adapter = this.dependencies.registry.resolve(connection);
+      const canRecover =
+        adapter.definition.capabilities.includes("RECOVER_ACTIVE_ORDERS") &&
+        Boolean(adapter.recoverActiveOrders);
+      const canRead =
+        adapter.definition.capabilities.includes("READ_STORE_STATUS") &&
+        Boolean(adapter.getStoreAvailability);
+      if (!canRecover && !canRead) continue;
+      const result: (typeof results)[number] = {
+        connectionId: connection.id,
+        externalStoreId: mapping.externalId,
+        imported: 0,
+        errors: [],
+        retryOrders: false,
+      };
+      results.push(result);
+      let credentials: Record<string, string>;
+      try {
+        credentials = await this.resolveCredentials(connection);
+      } catch (error) {
+        result.errors.push(normalizeIntegrationError(error).message);
+        continue;
+      }
+      const context = storeExecutionContext(connection, mapping.externalId, credentials);
+      if (canRecover) {
+        const found = await adapter.recoverActiveOrders!(mapping.externalId, context);
+        if (!found.ok) {
+          result.errors.push(found.message);
+          if (found.retryable) result.retryOrders = true;
+        } else
+          for (const candidate of found.value) {
+            const placedAt = candidate.placedAt ? Date.parse(candidate.placedAt) : Number.NaN;
+            // A new order's own notice is usually moments away: it gets the first chance.
+            if (placedAt > at.getTime() - MARKETPLACE_SWEEP_GRACE_MS) continue;
+            try {
+              const ingested = await this.ingestRecoveredOrder(
+                tenantId,
+                connection,
+                adapter,
+                credentials,
+                candidate,
+              );
+              if (ingested.orderId && !ingested.duplicate) result.imported += 1;
+            } catch (error) {
+              const failure = normalizeIntegrationError(error);
+              result.errors.push(failure.message);
+              if (failure.retryable) result.retryOrders = true;
+            }
+          }
+      }
+      if (canRead) {
+        const read = await this.refreshStoreAvailability(tenantId, mapping, adapter, context, at);
+        if (read.ok) result.online = read.value.online;
+        else result.errors.push(read.message);
+      }
+    }
+    return results;
+  }
+
+  /** Reads the app's own status for a store and keeps it on the store mapping for staff. */
+  private async refreshStoreAvailability(
+    tenantId: string,
+    mapping: ExternalResourceMapping,
+    adapter: ProviderAdapter,
+    context: ProviderExecutionContext,
+    at = new Date(),
+  ): Promise<ProviderOperationResult<ProviderStoreAvailability>> {
+    const read = await adapter.getStoreAvailability!(mapping.externalId, context);
+    const current =
+      (await this.dependencies.repository.listMappings(tenantId, mapping.connectionId)).find(
+        (row) => row.id === mapping.id,
+      ) ?? mapping;
+    const checkedAt = at.toISOString();
+    const previous = current.metadata["providerStoreStatus"] as
+      (ProviderStoreAvailability & { since?: string; checkedAt?: string }) | undefined;
+    const providerStoreStatus = read.ok
+      ? {
+          ...read.value,
+          checkedAt,
+          // When the app last changed it, as far as Seramet has seen.
+          since:
+            previous?.online === read.value.online && previous.since ? previous.since : checkedAt,
+        }
+      : { ...previous, lastCheckError: read.message, lastCheckFailedAt: checkedAt };
+    // Another writer may have changed the mapping meanwhile; the next check writes again.
+    await this.dependencies.repository.replaceMapping(current, {
+      ...current,
+      metadata: { ...current.metadata, providerStoreStatus },
+      updatedAt: checkedAt,
+    });
+    return read;
+  }
+
+  /** The app says a store's status changed: read what it is now. */
+  private async processStoreStatusNotice(
+    event: IntegrationEvent,
+    parsed: ParsedProviderEvent,
+    connection: IntegrationConnection,
+    adapter: ProviderAdapter,
+    credentials: Record<string, string>,
+  ) {
+    const storeId = parsed.externalStoreId ?? parsed.externalResourceId;
+    const mapping = (
+      await this.dependencies.repository.listMappings(event.tenantId, connection.id)
+    ).find(
+      (row) =>
+        row.resourceType === "STORE" &&
+        row.status === "MAPPED" &&
+        row.externalId.toLowerCase() === storeId?.toLowerCase(),
+    );
+    if (!mapping || !adapter.getStoreAvailability)
+      return { ignored: true, reason: mapping ? "status not readable" : "store not mapped" };
+    const read = await this.refreshStoreAvailability(
+      event.tenantId,
+      mapping,
+      adapter,
+      storeExecutionContext(connection, mapping.externalId, credentials),
+    );
+    // A failed read is kept on the mapping, and the next sweep reads it again.
+    return read.ok
+      ? { online: read.value.online, reason: read.value.reasonCode }
+      : { readFailed: read.message };
+  }
+
   async recoverMarketplaceEdits(tenantId: string) {
     for (const mapping of await this.dependencies.repository.listMappings(tenantId)) {
       if (!mapping.branchId || !["MAPPED", "AUTO_MATCHED"].includes(mapping.status)) continue;
@@ -3818,6 +3970,8 @@ export class IntegrationRuntime {
       parsed.eventType === "STORE_DISCONNECTED"
     ) {
       result = await this.processStoreLifecycle(event, parsed, connection);
+    } else if (parsed.eventType === "STORE_STATUS_CHANGED") {
+      result = await this.processStoreStatusNotice(event, parsed, connection, adapter, credentials);
     }
     await this.events.updateStatus(event.tenantId, event.id, {
       status: "PROCESSED",
@@ -5589,6 +5743,24 @@ export const INBOUND_MAX_ATTEMPTS = 5;
 export const INBOUND_CLAIM_LEASE_MS = 5 * 60_000;
 /** The recovery sweep leaves inbound events older than this to staff replay. */
 export const INBOUND_RECOVERY_WINDOW_MS = 24 * 60 * 60_000;
+
+/** An order the app lists this soon after it was placed is left for its own notice. */
+export const MARKETPLACE_SWEEP_GRACE_MS = 2 * 60_000;
+
+function storeExecutionContext(
+  connection: IntegrationConnection,
+  externalStoreId: string,
+  credentials: Record<string, string>,
+): ProviderExecutionContext {
+  return {
+    connection: {
+      ...connection,
+      configuration: { ...connection.configuration, externalStoreId },
+    },
+    credentials,
+    correlationId: crypto.randomUUID(),
+  };
+}
 const inboundOrderEventTypes: string[] = ["ORDER_CREATED", "ORDER_UPDATED", "ORDER_CANCELLED"];
 
 function managedInboundEvent(connection: IntegrationConnection, eventType: string) {

@@ -136,6 +136,22 @@ async function seedBusyWork(db: D1Database) {
     .run();
   // Confirmed a minute ago and not yet sent a confirmation.
   await reservation(db, "new-booking", minutesFrom(3 * 24 * 60), minutesFrom(-1));
+  // A delivery-app store linked on a working connection.
+  await db
+    .prepare(
+      `INSERT INTO provider_connections
+        (tenant_id,id,branch_id,provider_id,environment,status,payload_json,created_at,updated_at)
+       VALUES (?,'app-connection',NULL,'provider','SANDBOX','CONFIGURED','{}',?,?)`,
+    )
+    .bind(busy, minutesFrom(-60), minutesFrom(-60))
+    .run();
+  await db
+    .prepare(
+      `INSERT INTO provider_mappings (tenant_id,id,branch_id,connection_id,provider_id,resource_type,internal_id,external_id,status,sync_status,metadata_json,created_at,updated_at)
+       VALUES (?,'app-store',?,'app-connection','provider','STORE',?,'external-store','MAPPED','SYNCED','{}',?,?)`,
+    )
+    .bind(busy, branch, branch, minutesFrom(-60), minutesFrom(-60))
+    .run();
 }
 
 async function sweepTenants(db: D1Database, options?: { dailySummary?: boolean }) {
@@ -250,7 +266,8 @@ describe("frequent sweeps write a job only when there is work", () => {
       UPDATE authoritative_records SET status='SUCCEEDED' WHERE entity_type='payments:intents';
       UPDATE campaigns SET status='PAUSED';
       UPDATE integration_outbox SET next_attempt_at='${minutesFrom(5)}';
-      UPDATE guest_sessions SET expires_at='${minutesFrom(5)}'`);
+      UPDATE guest_sessions SET expires_at='${minutesFrom(5)}';
+      UPDATE provider_connections SET status='DISABLED' WHERE id='app-connection'`);
     // The new booking's confirmation and (early, as the job creates it) reminder exist.
     await notificationEvent(db, "confirmation", "reservation-confirmation:new-booking", "SENT");
     await notificationEvent(

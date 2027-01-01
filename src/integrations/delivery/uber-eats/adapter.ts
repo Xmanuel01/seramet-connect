@@ -11,6 +11,7 @@ import type {
   ProviderAdapter,
   ProviderExecutionContext,
   ProviderOperationResult,
+  ProviderStoreAvailability,
   ProviderWebhookRequest,
 } from "@/integrations/types";
 import type { IntegrationConnection, ProviderDefinition } from "@/platform/types";
@@ -325,6 +326,18 @@ export function createUberEatsAdapter(
           "store-status",
           `/v1/delivery/store/${encodeURIComponent(externalStoreId)}/status`,
           accessToken,
+        ),
+      ),
+    getStoreAvailability: (externalStoreId, context) =>
+      execute(context, async (accessToken) =>
+        uberStoreAvailability(
+          await requestUber<unknown>(
+            runtime,
+            context,
+            "store-status",
+            `/v1/delivery/store/${encodeURIComponent(externalStoreId)}/status`,
+            accessToken,
+          ),
         ),
       ),
     setStoreStatus: (externalStoreId, status, context, options) =>
@@ -1167,6 +1180,42 @@ function uberRejectionReason(
       OTHER: { type: "OTHER", info: "Order rejected", client_error_code: "SERAMET_OTHER" },
     };
   return mapping[reason];
+}
+
+/** Uber's offline reasons in staff's words; Uber asks integrators not to show the codes. */
+const uberOfflineReasons: Record<string, string> = {
+  INVISIBLE: "Hidden on Uber Eats",
+  PAUSED_BY_UBER: "Paused by Uber",
+  PAUSED_BY_RESTAURANT: "Paused on the Uber Eats tablet or Manager",
+  PAUSED_BY_API_INTEGRATION: "Paused from Seramet",
+  OUT_OF_MENU_HOURS: "Outside the menu's opening hours",
+};
+
+/**
+ * Reads Uber's Get Store Status answer (`status` ONLINE or OFFLINE, `offline_reason`,
+ * `is_offline_until`), as Uber's store integration guide describes it.
+ */
+export function uberStoreAvailability(data: unknown): ProviderStoreAvailability {
+  const record = recordValue(data);
+  const status = typeof record["status"] === "string" ? record["status"].toUpperCase() : "";
+  if (status === "ONLINE") return { online: true };
+  if (status !== "OFFLINE") throw new Error("Uber's store status answer has no status");
+  const code = typeof record["offline_reason"] === "string" ? record["offline_reason"] : undefined;
+  const until = record["is_offline_until"];
+  const untilMs =
+    typeof until === "number"
+      ? until > 10_000_000_000
+        ? until
+        : until * 1000
+      : typeof until === "string"
+        ? Date.parse(until)
+        : Number.NaN;
+  return {
+    online: false,
+    ...(code ? { reasonCode: code } : {}),
+    reason: (code && uberOfflineReasons[code]) || "Offline on Uber Eats",
+    ...(Number.isFinite(untilMs) ? { offlineUntil: new Date(untilMs).toISOString() } : {}),
+  };
 }
 
 function uberEventType(value: string) {
