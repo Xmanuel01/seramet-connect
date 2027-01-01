@@ -1,3 +1,4 @@
+import type { PrintTypography } from "@/printing/receipt-payment";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getVisibleNavGroups, roleCanAccessPath } from "@/components/app/nav";
 import { products } from "@/platform/demo/legacy-ui-fixtures";
@@ -262,6 +263,37 @@ describe("kitchen hardware modes", () => {
     expect(
       processed.every((job) => job.status === "Printed" || job.status === "Fallback Printed"),
     ).toBe(true);
+  });
+
+  it("prints kitchen tickets with the branch's saved font size and spacing", () => {
+    const profile = profileForMode("PRINTER_ONLY");
+    const ticket = (typography?: PrintTypography) =>
+      SerametPrintService.createProductionTicketJobs(
+        {
+          ...profile,
+          printIdentity: {
+            ...profile.printIdentity,
+            receiptContact: {
+              location: "",
+              phone: "",
+              socials: [],
+              ...(typography ? { typography } : {}),
+            },
+          },
+        },
+        order,
+        [],
+      ).jobs.find((job) => job.documentType === "FOOD_KOT")!.rich!;
+    const styles = (rich: ReturnType<typeof ticket>) =>
+      new Set(
+        rich.blocks.flatMap((block) => (block.t === "text" ? block.runs.map((run) => run.s) : [])),
+      );
+    const single: PrintTypography = { family: "Roboto", size: "normal", spacing: 1 };
+    const saved = ticket(single);
+    expect(saved.typography).toEqual(single);
+    expect(styles(saved).has("title")).toBe(false);
+    expect(styles(ticket({ ...single, size: "large" })).has("title")).toBe(true);
+    expect(JSON.stringify(ticket())).not.toBe(JSON.stringify(saved));
   });
 
   it("creates one kitchen ticket record with both KDS and printer delivery in combined mode", () => {

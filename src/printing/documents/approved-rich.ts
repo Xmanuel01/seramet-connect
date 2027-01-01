@@ -8,6 +8,7 @@
 
 import QRCode from "qrcode";
 import type {
+  PrintTypography,
   RichBlock,
   RichDocument,
   RichPaper,
@@ -87,26 +88,62 @@ const STATUS: Record<OrderTicketInput["status"], string> = {
   REPRINT: "REPRINT",
 };
 
-export function orderTicketRich(input: OrderTicketInput, paper: RichPaper): RichDocument {
+/**
+ * The ticket's text styles. Standard and Small print kitchen and bar tickets at the size of a
+ * receipt, with the item names larger; Large keeps the big original. The styles are ones every
+ * installed Print Bridge already draws, so no bridge update is needed.
+ */
+const LARGE_TICKET = {
+  title: "title",
+  status: "status",
+  orderNo: "orderNo",
+  label: "label",
+  value: "value",
+  item: "item",
+  note: "note",
+  box: "box",
+  section: "section",
+} satisfies Record<string, RichStyle>;
+const STANDARD_TICKET: Record<keyof typeof LARGE_TICKET, RichStyle> = {
+  title: "grand",
+  status: "payHead",
+  orderNo: "docNo",
+  label: "infoLabel",
+  value: "infoValue",
+  item: "docNo",
+  note: "infoValue",
+  box: "infoValue",
+  section: "infoLabel",
+};
+
+export function orderTicketRich(
+  input: OrderTicketInput,
+  paper: RichPaper,
+  typography?: PrintTypography,
+): RichDocument {
+  const s = typography && typography.size !== "large" ? STANDARD_TICKET : LARGE_TICKET;
+  // Single spacing also closes the gaps between rows and around the dashed lines.
+  const gap = (pad: number) => (typography?.spacing === 1 ? Math.round(pad * 0.35) : pad);
   const kind = input.station === "BAR" ? "BAR" : "KITCHEN";
   // Tickets breathe more than the financial documents, as in the approved design.
   const big = paper === "80mm";
-  const line: RichBlock = { t: "rule", style: "dashed", pad: big ? 16 : 11 };
-  const meta = (label: string, value: string) => field(label, value, "label", "value", big ? 7 : 5);
+  const line: RichBlock = { t: "rule", style: "dashed", pad: gap(big ? 16 : 11) };
+  const meta = (label: string, value: string) =>
+    field(label, value, s.label, s.value, gap(big ? 7 : 5));
   const voided = input.status === "VOID";
   const indent = indentFor(paper);
   const items = input.lines.flatMap((item, i): RichBlock[] => [
     ...(i > 0 ? [line] : []),
     // "2  x  Mbuzi Stew + Rice": the approved ticket's wider gaps around the x.
-    text([raw("item", `${quantity(item.quantity)}  x  `), run("item", item.name)], {
+    text([raw(s.item, `${quantity(item.quantity)}  x  `), run(s.item, item.name)], {
       hang: indent,
-      pad: big ? 6 : 4,
+      pad: gap(big ? 6 : 4),
     }),
     ...(item.modifiers ?? [])
       .filter((m) => clean(m))
-      .map((m) => text([run("note", `- ${m}`)], { indent, pad: 1 })),
+      .map((m) => text([run(s.note, `- ${m}`)], { indent, pad: gap(1) })),
     ...(clean(item.note)
-      ? [text([run("note", `Item instructions: ${clean(item.note)}`)], { indent, pad: 4 })]
+      ? [text([run(s.note, `Item instructions: ${clean(item.note)}`)], { indent, pad: gap(4) })]
       : []),
   ]);
   const general = clean(input.generalInstructions);
@@ -116,16 +153,16 @@ export function orderTicketRich(input: OrderTicketInput, paper: RichPaper): Rich
     v: 1,
     paper,
     blocks: [
-      { t: "gap", h: big ? 14 : 8 },
-      centred("title", `${kind} ORDER`, big ? 10 : 6),
+      { t: "gap", h: gap(big ? 14 : 8) },
+      centred(s.title, `${kind} ORDER`, gap(big ? 10 : 6)),
       {
         t: "spread",
-        left: [run("status", STATUS[input.status])],
-        right: [run("status", kind)],
-        pad: big ? 10 : 6,
+        left: [run(s.status, STATUS[input.status])],
+        right: [run(s.status, kind)],
+        pad: gap(big ? 10 : 6),
       },
-      { t: "rule", style: "solid", pad: big ? 10 : 7 },
-      text([run("orderNo", `ORDER #${orderNumber}`)], { pad: big ? 8 : 5 }),
+      { t: "rule", style: "solid", pad: gap(big ? 10 : 7) },
+      text([run(s.orderNo, `ORDER #${orderNumber}`)], { pad: gap(big ? 8 : 5) }),
       meta("DATE", input.date),
       meta("TIME", input.time),
       line,
@@ -133,13 +170,13 @@ export function orderTicketRich(input: OrderTicketInput, paper: RichPaper): Rich
       ...(clean(input.orderType) ? [meta("TYPE", clean(input.orderType))] : []),
       ...(clean(input.table) ? [meta("TABLE", clean(input.table))] : []),
       line,
-      ...(voided ? [centred("banner", "DO NOT PREPARE THESE ITEMS", 4)] : []),
+      ...(voided ? [centred("banner", "DO NOT PREPARE THESE ITEMS", gap(4))] : []),
       ...items,
       line,
       ...(general
         ? [
-            centred("section", "GENERAL INSTRUCTIONS", big ? 6 : 4),
-            { t: "box", runs: [run("box", general)] } as RichBlock,
+            centred(s.section, "GENERAL INSTRUCTIONS", gap(big ? 6 : 4)),
+            { t: "box", runs: [run(s.box, general)] } as RichBlock,
             line,
           ]
         : []),
@@ -151,8 +188,8 @@ export function orderTicketRich(input: OrderTicketInput, paper: RichPaper): Rich
           ]
         : []),
       line,
-      centred("section", `END OF ${kind} ORDER`, big ? 8 : 5),
-      { t: "gap", h: big ? 10 : 6 },
+      centred(s.section, `END OF ${kind} ORDER`, gap(big ? 8 : 5)),
+      { t: "gap", h: gap(big ? 10 : 6) },
     ],
   };
 }

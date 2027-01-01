@@ -1,3 +1,4 @@
+import type { PrintTypography } from "../../../printing-core/rich-render.mjs";
 import type { Paper } from "./ruled";
 
 /** Dates and times arrive already formatted in the branch's time zone. */
@@ -7,6 +8,8 @@ export interface PrintContext {
   paper: Paper;
   /** Negotiated width for supported 80mm text printers; absent retains the standard layout. */
   textColumns?: number;
+  /** The branch's font and spacing choice. Absent keeps a ticket's original large layout. */
+  typography?: PrintTypography;
   /** Currency shown in totals labels. Amounts themselves print without a symbol. */
   currency?: string;
   /** Set for any print after the first. Prints a REPRINT line so copies can't pass as originals. */

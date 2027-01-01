@@ -985,3 +985,15 @@ Found while fixing these, 2027-01-01 ([#482](https://github.com/Xmanuel01/serame
 
 Operational, for the owner: Ngong has closed no business day and its drawer has been open since 2026-12-15;
 `KI-461-REFUND-NO-APPROVER` still holds, as Supervisor lacks the refund, cancel and cash-adjust permissions.
+
+## KI-483-KOT-SIZE: Kitchen tickets ignored the Standard size and Single spacing
+
+- 2027-01-01, P2, fixed and live since [#483](https://github.com/Xmanuel01/seramet-connect/pull/483) (`2047553b`, merged as `7ee31b26`, built 2027-01-01 07:23 UTC). Owner: printing. Found on `main` at `25b677e9`.
+- Observed (owner): kitchen tickets printed large with wide gaps while the branch was set to Standard and Single. Read-only check: that branch saved Roboto, normal, spacing 1, and its printer is in image mode.
+- Cause: `orderTicketRich` (`src/printing/documents/approved-rich.ts:83` at that commit) used its own large text styles (32 to 58 dots; a receipt uses 22 to 32) and fixed paddings, so the settings only scaled an already large ticket.
+- Fix: Standard and Small use a receipt's text sizes with larger item names, Single closes the gaps, and Large keeps the original ticket. Only text styles already in installed Print Bridges are used, so no bridge update is needed.
+- Evidence: "prints kitchen and bar tickets at the branch's chosen size and spacing" in `src/printing/documents/rich-render.test.ts` and "prints kitchen tickets with the branch's saved font size and spacing" in `src/lib/seramet-flows.test.ts`. The approved pictures in `docs/print-previews/approved` were made again. Not yet checked on paper.
+
+| ID                      | Severity | Verified finding                                                                                                                                                                                                                                            | Next step and acceptance                                                                                                   |
+| ----------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| KI-483-KOT-TEXT-HEADING | Low      | On printers in text mode, "KITCHEN ORDER" and "BAR ORDER" always print double size when emphasis is on; `local-print-bridge/escpos-encoder.mjs:68` applies the heading size to bills, receipts and invoices only. Row spacing is the printer's own default. | Open. Needs a Print Bridge release. Acceptance: with heading size Standard, a text ticket's heading prints at normal size. |

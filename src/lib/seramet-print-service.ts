@@ -1,5 +1,5 @@
 import { textRows, richRows, type TemplateKey } from "@/printing/template-rows";
-import { defaultTypography } from "@/printing/receipt-payment";
+import { defaultTypography, type PrintTypography } from "@/printing/receipt-payment";
 import { activeLocale, activeCurrency } from "@/lib/currency";
 import { parseMajorAmount, formatMinor, minorDigits } from "@/payments/money";
 import {
@@ -1334,6 +1334,7 @@ function renderProductionTicket(
       amendmentType,
       identity.timeZone,
       width === 32 ? "58mm" : "80mm",
+      identity.receiptContact?.typography ?? defaultTypography,
     );
   }
 
@@ -1429,6 +1430,7 @@ function renderApprovedOrderTicket(
   amendmentType: NonNullable<PrintJob["amendmentType"]>,
   timeZone: string,
   paper: "58mm" | "80mm",
+  typography: PrintTypography,
 ) {
   const issued = approvedDateTime(order.createdAt, timeZone);
   const set = (value: string | undefined) => {
@@ -1457,7 +1459,7 @@ function renderApprovedOrderTicket(
       ...(voided && set(order.voidReason) ? { voidReason: set(order.voidReason) } : {}),
       ...(voided && set(order.voidApprovedBy) ? { voidApprovedBy: set(order.voidApprovedBy) } : {}),
     },
-    { paper },
+    { paper, typography },
   );
 }
 
