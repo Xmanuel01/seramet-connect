@@ -136,3 +136,65 @@ export const reviewGuestOrderSchema = z
     idempotencyKey: z.string().min(12).max(160),
   })
   .strict();
+
+const webName = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(2, "Web names need at least 2 characters")
+  .max(60, "Web names can be at most 60 characters")
+  .regex(
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+    "Web names can use only letters, numbers and single hyphens",
+  );
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((value) => (value ? value : null));
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use 24-hour times such as 08:00");
+const weekday = z.enum([
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+]);
+
+const openingHours = z.partialRecord(weekday, z.tuple([clockTime, clockTime]));
+const closesAfterOpening = (hours: Partial<Record<string, [string, string]>>) =>
+  Object.values(hours).every((window) => !window || window[0] < window[1]);
+
+export const publicProfileSettingsSchema = z
+  .object({
+    branchId: id,
+    restaurantSlug: webName,
+    branchSlug: webName,
+    publicName: z.string().trim().min(1, "Public name is required").max(120),
+    description: optionalText(500),
+    address: z.string().trim().min(1, "Address is required").max(240),
+    phone: optionalText(40),
+    email: z
+      .union([z.literal(""), z.string().trim().email("Enter a valid email address").max(160)])
+      .optional()
+      .transform((value) => (value ? value : null)),
+    status: z.enum(["OPEN", "CLOSED", "ORDERING_PAUSED", "RESERVATIONS_ONLY", "COMING_SOON"]),
+    serviceModes: z
+      .array(serviceMode)
+      .max(5)
+      .transform((modes) => Array.from(new Set(modes))),
+    operatingHours: openingHours.refine(closesAfterOpening, {
+      message: "Each day must close after it opens",
+    }),
+    orderingEnabled: z.boolean(),
+    reservationsEnabled: z.boolean(),
+    publiclyEnabled: z.boolean(),
+    minimumOrderMinor: z.number().int().min(0).max(1_000_000_000),
+  })
+  .strict();
+
+export type PublicProfileSettingsInput = z.infer<typeof publicProfileSettingsSchema>;
