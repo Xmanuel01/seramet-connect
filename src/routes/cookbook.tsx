@@ -261,6 +261,11 @@ function minutesOf(content: CookbookRecipe["latestContent"]) {
   return minutes ? `${minutes} min` : "";
 }
 
+const stepDetails = (step: NonNullable<CookbookRecipe["latestContent"]>["method"][number]) =>
+  [step.durationMinutes && `${step.durationMinutes} min`, step.temperature, step.checkpoint]
+    .filter(Boolean)
+    .join(" · ");
+
 /** One recipe as a cook reads it: how many, what goes in, what to do. */
 function RecipePage({
   recipe,
@@ -311,15 +316,9 @@ function RecipePage({
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {step.title && <span className="block font-semibold">{step.title}</span>}
                   {step.instruction}
-                  {(step.durationMinutes || step.temperature || step.checkpoint) && (
+                  {stepDetails(step) && (
                     <span className="block text-[12px] text-muted-foreground">
-                      {[
-                        step.durationMinutes && `${step.durationMinutes} min`,
-                        step.temperature,
-                        step.checkpoint,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {stepDetails(step)}
                     </span>
                   )}
                 </span>
@@ -380,7 +379,7 @@ function RecipePage({
             {(content?.method ?? []).map((step) => (
               <li key={step.step}>
                 {[step.title, step.instruction].filter(Boolean).join(": ")}
-                {step.temperature && ` (${step.temperature})`}
+                {stepDetails(step) && ` (${stepDetails(step)})`}
               </li>
             ))}
           </ol>
