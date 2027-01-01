@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   Clock3,
+  Printer,
   RefreshCw,
   Search,
   Store,
@@ -25,6 +26,12 @@ import { formatDateTime, formatMoney } from "@/lib/currency";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { latestDecision, marketplaceProgress } from "@/integrations/marketplace/order-progress";
 import { businessDateForTimestamp } from "@/lib/business-date";
+import {
+  appReceiptOf,
+  minutesUntilReady,
+  type AppReceipt,
+} from "@/integrations/marketplace/app-receipt";
+import { printAppReceipt } from "@/lib/app-receipt-printing";
 import { permissions } from "@/platform/permissions";
 import type {
   MarketplaceSyncPreview,
@@ -179,9 +186,8 @@ function MarketplaceControlCentre() {
   const [notice, setNotice] = useState("");
   const [working, setWorking] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState("");
-  const [prepMinutes, setPrepMinutes] = useState(
-    () => parseMarketplaceConnectionConfig({}).defaultPrepMinutes,
-  );
+  // Until staff type a time, it follows the app's ready time as that counts down.
+  const [typedPrepMinutes, setPrepMinutes] = useState<number>();
   const [rejectionReason, setRejectionReason] = useState("");
   const [rejectedOnApp, setRejectedOnApp] = useState(false);
   const [allMarketplaces, setAllMarketplaces] = useState(false);
@@ -213,12 +219,23 @@ function MarketplaceControlCentre() {
     (connection) => connection.id === selectedOrder?.externalSource?.connectionId,
   );
   const orderPolicy = parseMarketplaceConnectionConfig(orderConnection?.configuration ?? {});
-  const { maximumPrepMinutes, defaultPrepMinutes } = orderPolicy;
+  const receipt = selectedOrder && appReceiptOf(selectedOrder);
+  const appMinutes = selectedOrder && appReadyMinutes(selectedOrder);
+  const defaultPrepMinutes = appMinutes ?? orderPolicy.defaultPrepMinutes;
+  const maximumPrepMinutes = Math.max(orderPolicy.maximumPrepMinutes, appMinutes ?? 0);
+  const prepMinutes = typedPrepMinutes ?? defaultPrepMinutes;
+  const countsDown = appMinutes !== undefined;
+  const [, countDown] = useState(0);
   useEffect(() => {
-    setPrepMinutes(defaultPrepMinutes);
+    if (!countsDown) return;
+    const timer = window.setInterval(() => countDown((tick) => tick + 1), 15_000);
+    return () => window.clearInterval(timer);
+  }, [countsDown]);
+  useEffect(() => {
+    setPrepMinutes(undefined);
     setRejectionReason("");
     setRejectedOnApp(false);
-  }, [selectedOrderId, orderConnection?.id, scope, defaultPrepMinutes, maximumPrepMinutes]);
+  }, [selectedOrderId, orderConnection?.id, scope]);
   const decisionFor = (source?: { connectionId: string; externalOrderId: string }) =>
     latestDecision(
       diagnostics.outbox.filter(
@@ -804,10 +821,12 @@ function MarketplaceControlCentre() {
   const orderButtons = (order: (typeof branchOrders)[number]) => {
     const view = (label: string) => <Btn onClick={() => setSelectedOrderId(order.id)}>{label}</Btn>;
     if (!awaitsAnswer(order)) return view("View");
-    const minutes = parseMarketplaceConnectionConfig(
-      connections.find((connection) => connection.id === order.source.connectionId)
-        ?.configuration ?? {},
-    ).defaultPrepMinutes;
+    const minutes =
+      appReadyMinutes(order) ??
+      parseMarketplaceConnectionConfig(
+        connections.find((connection) => connection.id === order.source.connectionId)
+          ?.configuration ?? {},
+      ).defaultPrepMinutes;
     return (
       <div className="flex gap-2">
         {order.provider?.capabilities.includes("ACCEPT_ORDER") && (
@@ -1012,6 +1031,38 @@ function MarketplaceControlCentre() {
                     {selectedOrder.kitchenNote}
                   </p>
                 )}
+                {receipt && (
+                  <AppReceiptDetails
+                    receipt={receipt}
+                    clock={(time) =>
+                      new Date(time).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        timeZone,
+                      })
+                    }
+                  />
+                )}
+                {receipt &&
+                  Boolean(selectedOrder.externalSource.metadata["acceptanceConfirmedAt"]) &&
+                  hasPermission(permissions.integrationsOrdersManage) && (
+                    <Btn
+                      disabled={working}
+                      onClick={() => {
+                        setWorking(true);
+                        void printAppReceipt(selectedOrder.id, {
+                          tenantId: activeTenantId,
+                          branchId,
+                        })
+                          .then(({ accepted, message }) =>
+                            setNotice(accepted ? "Sent to the receipt printer." : message),
+                          )
+                          .finally(() => setWorking(false));
+                      }}
+                    >
+                      <Printer className="h-4 w-4" /> Print {receipt.app} receipt
+                    </Btn>
+                  )}
                 {selectedOrder.delivery?.rider && <p>Courier: {selectedOrder.delivery.rider}</p>}
                 {selectedOrder.externalSource.scheduledFor && (
                   <p>
@@ -2180,5 +2231,56 @@ function ExceptionRow({
         {action && <div className="mt-2">{action}</div>}
       </div>
     </div>
+  );
+}
+
+/** Minutes until the app expects an order that isn't scheduled for later. */
+function appReadyMinutes(order: {
+  externalSource?: { isScheduled?: boolean; metadata: Record<string, unknown> };
+}) {
+  return order.externalSource?.isScheduled
+    ? undefined
+    : minutesUntilReady(appReceiptOf(order)?.readyBy);
+}
+
+/** What the app says about the customer and the delivery. */
+function AppReceiptDetails({
+  receipt,
+  clock,
+}: {
+  receipt: AppReceipt;
+  clock: (time: string) => string;
+}) {
+  const rows = (
+    [
+      ["Phone", [receipt.phone, receipt.phoneCode && `code ${receipt.phoneCode}`]],
+      ["Deliver to", [receipt.doorNumber, receipt.address]],
+      ["Instructions", [receipt.handover, receipt.instructions]],
+      ["Ready by", [receipt.readyBy && clock(receipt.readyBy)]],
+      ["Deliver by", [receipt.deliverBy && clock(receipt.deliverBy)]],
+      ["Customer", [receipt.newCustomer && "New customer"]],
+      [
+        "Disposable items",
+        [receipt.disposableItems === undefined ? "" : receipt.disposableItems ? "Yes" : "No"],
+      ],
+      ...receipt.fees.map((fee) => [fee.label, [formatMoney(fee.amount)]] as [string, string[]]),
+      receipt.cashDue
+        ? ["Cash due", [formatMoney(receipt.cashDue)]]
+        : ["Amount paid", [formatMoney(receipt.customerPaid)]],
+    ] as [string, (string | false | undefined)[]][]
+  ).flatMap(([label, parts]) => {
+    const value = parts.filter(Boolean).join(" · ");
+    return value ? [{ label, value }] : [];
+  });
+  if (!rows.length) return null;
+  return (
+    <dl className="grid grid-cols-2 gap-2 text-sm">
+      {rows.map(({ label, value }) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-xs text-muted-foreground">{label}</dt>
+          <dd className="break-words font-medium">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

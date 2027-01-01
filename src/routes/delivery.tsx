@@ -42,6 +42,7 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import type { TransactionOrder } from "@/lib/transaction-engine";
 import { parseMajorAmount, majorFromMinor } from "@/payments/money";
+import { appReceiptOf } from "@/integrations/marketplace/app-receipt";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { cn } from "@/lib/utils";
@@ -727,6 +728,7 @@ function DeliveryWorkspace() {
     }
 
     const recorded = customerCollectedAmount(state, row.orderRecord);
+    const appReceipt = appReceiptOf(row.orderRecord);
     return (
       <div className="grid gap-3 text-[12px]">
         <dl className="grid grid-cols-2 gap-2">
@@ -737,6 +739,19 @@ function DeliveryWorkspace() {
               ["Phone code", row.orderRecord.delivery?.phoneCode],
               ["Delivery address", row.orderRecord.delivery?.address],
               ["Door / unit", row.orderRecord.delivery?.doorNumber],
+              [
+                "Instructions",
+                [appReceipt?.handover, appReceipt?.instructions].filter(Boolean).join(" · "),
+              ],
+              [
+                "Deliver by",
+                appReceipt?.deliverBy &&
+                  new Date(appReceipt.deliverBy).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    timeZone,
+                  }),
+              ],
             ] as const
           )
             .filter(([, value]) => value?.trim())

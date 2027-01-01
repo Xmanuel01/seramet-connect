@@ -105,6 +105,7 @@ import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
 import { PosIdentityService, requireFullAuthentication } from "@/server/pos-auth-service";
 import { waitingAppOrders } from "@/integrations/marketplace/attention";
+import { appReceiptsToPrint } from "@/server/app-receipt-printing";
 import { validActionKey } from "@/integrations/marketplace/manual-actions";
 import { handleInventoryApi } from "@/server/inventory-api";
 import { handleCookbookApi } from "@/server/cookbook-api";
@@ -610,7 +611,14 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         actor.tenantId,
         branchId,
       );
-      return json({ ok: true, orders });
+      const receipts = await appReceiptsToPrint(
+        env.SERAMET_DB,
+        getConfigurationRepository(),
+        state,
+        actor.tenantId,
+        branchId,
+      );
+      return json({ ok: true, orders, receipts });
     }
     if (
       url.pathname === "/api/seramet/integrations/marketplace/ready-time" &&

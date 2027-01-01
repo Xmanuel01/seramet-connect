@@ -3,6 +3,12 @@ import {
   assertOrganizationPeriodOpen,
   type MpesaOrganizationRequest,
 } from "@/integrations/payments/daraja/organization";
+import {
+  APP_RECEIPT_KEY,
+  appReceiptOf,
+  buildAppReceipt,
+  minutesUntilReady,
+} from "@/integrations/marketplace/app-receipt";
 import { ReconciliationEngine } from "@/payments/reconciliation-engine";
 import { createJournal } from "@/payments/accounting-posting";
 import { payOutRefund } from "@/payments/refund-payout";
@@ -1896,13 +1902,19 @@ export class IntegrationRuntime {
         throw new IntegrationValidationError("Only unaccepted held orders can be reviewed");
       if (input.decision === "ACCEPT") {
         const config = parseMarketplaceConnectionConfig(connection.configuration);
+        // The app's own ready time is always allowed, even past the restaurant's limit.
+        const longest = Math.max(
+          config.maximumPrepMinutes,
+          // A minute more, for a time that was on the screen when it was accepted.
+          minutesUntilReady(appReceiptOf(order)?.readyBy, Date.now() - 60_000) ?? 0,
+        );
         if (
           !Number.isInteger(input.prepMinutes) ||
           input.prepMinutes! < 1 ||
-          input.prepMinutes! > config.maximumPrepMinutes
+          input.prepMinutes! > longest
         )
           throw new IntegrationValidationError(
-            `Preparation time must be between 1 and ${config.maximumPrepMinutes} minutes`,
+            `Preparation time must be between 1 and ${longest} minutes`,
           );
         if (
           config.unmappedItemPolicy !== "USE_EXTERNAL_DESCRIPTION" &&
@@ -4251,7 +4263,9 @@ export class IntegrationRuntime {
           orderId: local.id,
           actorId: "system:automatic-acceptance",
           decision: "ACCEPT",
-          prepMinutes: Number(local.externalSource.metadata["estimatedPrepMinutes"]),
+          prepMinutes:
+            minutesUntilReady(appReceiptOf(local)?.readyBy) ??
+            Number(local.externalSource.metadata["estimatedPrepMinutes"]),
         });
       }
       return {
@@ -4329,14 +4343,18 @@ export class IntegrationRuntime {
         ...(itemNote ? { itemNote } : {}),
       };
     });
-    const estimatedPrepMinutes = estimatePrepMinutes(
-      lines,
-      marketplaceConfig,
-      mappedItems.map((item) => ({
-        ...(item.internalItemId ? { internalItemId: item.internalItemId } : {}),
-        quantity: item.quantity,
-      })),
-    );
+    // The app already told the customer when the food will be ready; only an app that doesn't
+    // say leaves it to the restaurant's own settings.
+    const estimatedPrepMinutes =
+      minutesUntilReady(order.estimatedReadyAt) ??
+      estimatePrepMinutes(
+        lines,
+        marketplaceConfig,
+        mappedItems.map((item) => ({
+          ...(item.internalItemId ? { internalItemId: item.internalItemId } : {}),
+          quantity: item.quantity,
+        })),
+      );
     // An unreadable scheduled time is held for staff to review, never cooked straight away.
     let invalidScheduledTime = false;
     let schedule: ReturnType<typeof scheduledOrderTimes>;
@@ -4453,6 +4471,7 @@ export class IntegrationRuntime {
                 ...(order.fulfilmentMetadata ?? {}),
                 automaticAcceptance: shouldAutoAccept,
                 estimatedPrepMinutes,
+                [APP_RECEIPT_KEY]: buildAppReceipt(order, adapter.definition.displayName),
                 ...(invalidScheduledTime
                   ? {
                       invalidScheduledTime: order.scheduledFor ?? order.scheduledReadyAt ?? "",
@@ -4729,6 +4748,11 @@ export class IntegrationRuntime {
           },
         );
         const changedOrder = next.orders.find((row) => row.id === mapping.internalId);
+        if (changedOrder?.externalSource)
+          changedOrder.externalSource.metadata[APP_RECEIPT_KEY] = buildAppReceipt(
+            normalized.value,
+            adapter.definition.displayName,
+          );
         // An app that moves a still-held scheduled order moves its ready and kitchen times too.
         if (changedOrder?.externalSource && isScheduledHold(changedOrder)) {
           const prep = Number(changedOrder.externalSource.metadata["estimatedPrepMinutes"]);
@@ -5603,6 +5627,8 @@ export function validateOrderTotals(order: NormalizedExternalOrder) {
   }
 }
 function marketplaceFinancials(order: NormalizedExternalOrder, charge?: DeliveryCharge) {
+  // Fees are not the restaurant's food sales, whether or not one is for the delivery.
+  const feesApart = Boolean(charge) || Boolean(order.pricing.fees && order.pricing.serviceFee);
   const nonTaxRevenue =
     order.pricing.subtotal +
     (order.pricing.deliveryFee ?? 0) +
@@ -5612,7 +5638,7 @@ function marketplaceFinancials(order: NormalizedExternalOrder, charge?: Delivery
     subtotal: nonTaxRevenue,
     tax: order.pricing.taxes,
     total: nonTaxRevenue + order.pricing.taxes,
-    ...(charge
+    ...(feesApart
       ? {
           financialComponents: {
             version: 1 as const,
@@ -5627,8 +5653,8 @@ function marketplaceFinancials(order: NormalizedExternalOrder, charge?: Delivery
               order.currency,
             ),
             serviceChargeMinor: parseMajorAmount(order.pricing.serviceFee ?? 0, order.currency),
-            deliveryChargeMinor: charge.amountMinor,
-            deliveryPayableMinor: charge.beneficiary === "RIDER" ? charge.amountMinor : 0,
+            deliveryChargeMinor: charge?.amountMinor ?? 0,
+            deliveryPayableMinor: charge?.beneficiary === "RIDER" ? charge.amountMinor : 0,
             taxMinor: parseMajorAmount(order.pricing.taxes, order.currency),
             totalMinor: parseMajorAmount(nonTaxRevenue + order.pricing.taxes, order.currency),
           },
