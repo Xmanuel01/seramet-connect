@@ -674,11 +674,11 @@ function normalizeUberItem(entry: unknown, index: number, factor: number) {
     return (arrayAt(groupRecord, "selected_items") ?? arrayAt(groupRecord, "items") ?? []).map(
       (modifier, modifierIndex) => {
         const row = recordValue(modifier);
+        const published = stringAt(row, "external_data");
         return {
           externalModifierId:
-            stringAt(row, "id") ??
-            stringAt(row, "external_data") ??
-            `unmapped-modifier-${index}-${modifierIndex}`,
+            stringAt(row, "id") ?? published ?? `unmapped-modifier-${index}-${modifierIndex}`,
+          ...(published ? { publishedInternalId: published } : {}),
           name: stringAt(row, "title") ?? "External modifier",
           quantity: numberAt(row, "quantity") ?? 1,
           unitPrice: moneyAt(row, factor, "price", "unit_price") ?? 0,

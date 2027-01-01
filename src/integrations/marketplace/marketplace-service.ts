@@ -267,6 +267,52 @@ export function snapshot(item: MarketplaceMenuItem) {
   };
 }
 
+/**
+ * Dishes on the provider whose availability or price differs from what it last confirmed.
+ * Dishes still waiting for their first menu publish are left out: the publish carries both.
+ */
+export function unconfirmedDishes(
+  menu: NormalizedMarketplaceMenu,
+  mappings: ExternalResourceMapping[],
+) {
+  const rows = menu.items.flatMap((item) => {
+    const mapping = mappings.find(
+      (row) =>
+        row.resourceType === "ITEM" &&
+        row.internalId === item.internalId &&
+        ["MAPPED", "AUTO_MATCHED"].includes(row.status),
+    );
+    if (!mapping) return [];
+    const { metadata } = mapping;
+    const published = metadata["lastSyncedSnapshot"] as
+      { price?: number; quantityAvailable?: number | null } | undefined;
+    if (!published && metadata["pendingSnapshot"]) return [];
+    const confirmed = metadata["lastAvailabilitySync"] as
+      { available?: boolean; quantityAvailable?: number } | undefined;
+    const price = metadata["priceOverride"] as { version: string; price: number } | undefined;
+    return [
+      {
+        item,
+        mapping,
+        available: confirmed?.available,
+        quantity: confirmed?.quantityAvailable ?? published?.quantityAvailable ?? undefined,
+        price:
+          price && metadata["confirmedPriceVersion"] === price.version
+            ? price.price
+            : published?.price,
+      },
+    ];
+  });
+  return {
+    availability: rows.filter(
+      (row) =>
+        row.available !== row.item.available ||
+        (row.item.quantityAvailable !== undefined && row.quantity !== row.item.quantityAvailable),
+    ),
+    price: rows.filter((row) => row.price !== row.item.price),
+  };
+}
+
 function findMapping(
   mappings: ExternalResourceMapping[],
   type: ExternalResourceMapping["resourceType"],

@@ -205,7 +205,8 @@ export function parseMarketplaceConnectionConfig(
     unmappedItemPolicy: enumValue(
       value["unmappedItemPolicy"],
       ["AUTO_REJECT", "MANAGER_REVIEW", "USE_EXTERNAL_DESCRIPTION"] as const,
-      "AUTO_REJECT",
+      // Staff see the order and decide; refusing unseen is a choice the restaurant makes.
+      "MANAGER_REVIEW",
     ),
     menuSyncMode: enumValue(
       value["menuSyncMode"],

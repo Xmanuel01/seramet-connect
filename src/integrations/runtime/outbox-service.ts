@@ -1,8 +1,21 @@
 import type { IntegrationRepository } from "@/integrations/runtime/integration-repository";
 import type { IntegrationDeadLetter, IntegrationOutbox } from "@/integrations/runtime/models";
 import type { IntegrationQueue } from "@/integrations/runtime/queue";
-import { normalizeIntegrationError } from "@/integrations/runtime/integration-errors";
+import {
+  IntegrationError,
+  normalizeIntegrationError,
+} from "@/integrations/runtime/integration-errors";
 import type { RetryService } from "@/integrations/runtime/retry-service";
+
+/** Not retryable in place: the record waits in the database, not in the worker. */
+class DeferredError extends IntegrationError {
+  constructor(
+    message: string,
+    readonly until: string,
+  ) {
+    super(message, "DEFERRED", false, 429);
+  }
+}
 
 export type OutboxDispatcher = (record: IntegrationOutbox) => Promise<unknown>;
 
@@ -75,7 +88,15 @@ export class IntegrationOutboxService {
     return this.process(record, dispatcher);
   }
 
-  async process(record: IntegrationOutbox, dispatcher: OutboxDispatcher) {
+  /**
+   * `deferUntil` lets a write that can wait give its place up instead of sleeping in the queue.
+   * When it returns a time, the record waits until then and the attempt is not counted.
+   */
+  async process(
+    record: IntegrationOutbox,
+    dispatcher: OutboxDispatcher,
+    deferUntil?: (error: unknown) => string | undefined,
+  ) {
     let lastAttempt = record.attemptCount;
     try {
       const result = await this.retry.execute(
@@ -85,7 +106,13 @@ export class IntegrationOutboxService {
             status: "PROCESSING",
             attemptCount: lastAttempt,
           });
-          return dispatcher(record);
+          try {
+            return await dispatcher(record);
+          } catch (error) {
+            const until = deferUntil?.(error);
+            if (until) throw new DeferredError(normalizeIntegrationError(error).message, until);
+            throw error;
+          }
         },
         async (error, _attempt, nextDelayMs) => {
           await this.repository.updateOutbox(record.tenantId, record.id, {
@@ -106,6 +133,13 @@ export class IntegrationOutboxService {
         nextAttemptAt: undefined,
       });
     } catch (error) {
+      if (error instanceof DeferredError)
+        return this.repository.updateOutbox(record.tenantId, record.id, {
+          status: "RETRY_PENDING",
+          attemptCount: record.attemptCount,
+          lastError: error.message,
+          nextAttemptAt: error.until,
+        });
       const normalized = normalizeIntegrationError(error);
       const failed = await this.repository.updateOutbox(record.tenantId, record.id, {
         status: "DEAD_LETTER",

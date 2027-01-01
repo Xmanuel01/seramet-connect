@@ -71,6 +71,39 @@ export type PublicBranchProfile = {
   minimumOrderMinor: number;
 };
 
+/** A branch's public guest page as staff set it up; null fields are unset. */
+export type PublicProfileSettings = {
+  restaurantSlug: string;
+  branchSlug: string;
+  publicName: string;
+  description: string | null;
+  address: string;
+  phone: string | null;
+  email: string | null;
+  status: PublicBranchProfile["status"];
+  serviceModes: GuestServiceMode[];
+  operatingHours: Record<string, [string, string]>;
+  orderingEnabled: boolean;
+  reservationsEnabled: boolean;
+  publiclyEnabled: boolean;
+  minimumOrderMinor: number;
+};
+
+export type PublicProfileSetup = {
+  branchName: string;
+  currency: string;
+  profile: PublicProfileSettings | null;
+  /** Suggested values for a branch that has no public page yet. */
+  suggested: Pick<PublicProfileSettings, "restaurantSlug" | "branchSlug" | "publicName">;
+  qrChannelConfigured: boolean;
+};
+
+/** What table QR codes still need before one can be issued for a branch. */
+export type QrReadiness = {
+  publicProfile: "MISSING" | "DISABLED" | "ENABLED";
+  qrChannelConfigured: boolean;
+};
+
 export type PublicMenuItem = {
   id: string;
   code: string;

@@ -348,6 +348,8 @@ createServer(async (request, response) => {
       result = {
         queued: await runtime.queueReadyTime({ ...input, tenantId, branchId, actorId: userId }),
       };
+    else if (path.endsWith("/availability-sync"))
+      result = await runtime.queueAvailabilityDifferences(tenantId, input.connectionId);
     else if (path.endsWith("/menu-sync"))
       result = await runtime.queueMenuSync(tenantId, input.connectionId, input);
     else if (path.endsWith("/test")) {

@@ -27,6 +27,12 @@ import {
   WebhookVerificationError,
   normalizeIntegrationError,
 } from "@/integrations/runtime/integration-errors";
+import {
+  URGENT_OUTBOX_EVENTS,
+  isDishUpdate,
+  slowDownUntil,
+  spacedRateLimit,
+} from "@/integrations/runtime/outbox-priority";
 import type { IntegrationRepository } from "@/integrations/runtime/integration-repository";
 import { IdempotencyService, stableHash } from "@/integrations/runtime/idempotency-service";
 import { ExternalMappingService } from "@/integrations/runtime/mapping-service";
@@ -53,6 +59,7 @@ import {
   itemSyncHash,
   previewMarketplaceMenuSync,
   snapshot as marketplaceItemSnapshot,
+  unconfirmedDishes,
 } from "@/integrations/marketplace/marketplace-service";
 import {
   parseMarketplaceConnectionConfig,
@@ -1738,7 +1745,13 @@ export class IntegrationRuntime {
     const problem = adapter.menuProblem?.(menu);
     if (problem) throw new IntegrationValidationError(problem);
     const preview = await previewMarketplaceMenuSync(connection, menu, context.mappings);
-    return { menu, preview };
+    return {
+      menu,
+      preview,
+      unconfirmedPrices: unconfirmedDishes(menu, context.mappings).price.map(
+        ({ item }) => item.internalId,
+      ),
+    };
   }
 
   async recoverMarketplaceDecision(
@@ -1884,7 +1897,7 @@ export class IntegrationRuntime {
           )
         )
           throw new IntegrationValidationError(
-            "Resolve item and modifier mappings before acceptance",
+            "A dish on this order isn't on the menu Seramet sent to this store. Reject the order, then publish the menu to the store.",
           );
       } else if (!input.reason?.trim() || input.reason.length > 500) {
         throw new IntegrationValidationError(
@@ -2323,6 +2336,46 @@ export class IntegrationRuntime {
     return results;
   }
 
+  /**
+   * Sends availability only for dishes whose state the provider has not confirmed. It repeats
+   * what the menu already says, so it never marks a dish as set by hand: a dish marked by hand
+   * stops following stock.
+   */
+  async queueAvailabilityDifferences(tenantId: string, connectionId: string) {
+    const connection = this.requireTenantConnection(tenantId, connectionId);
+    this.assertConnectionEnabled(connection);
+    this.assertMarketplaceProviderEnabled(connection);
+    if (!parseMarketplaceConnectionConfig(connection.configuration).availabilitySyncEnabled)
+      throw new IntegrationValidationError("Availability synchronization is disabled");
+    this.dependencies.registry.resolve(connection, "SYNC_AVAILABILITY");
+    const context = await this.marketplaceContext(tenantId, connection);
+    const menu = await buildMarketplaceMenu(context);
+    const { availability } = unconfirmedDishes(menu, context.mappings);
+    for (const { item, mapping } of availability) {
+      const override = mapping.metadata["availabilityOverride"] as { version?: string } | undefined;
+      await this.enqueueOutbound({
+        tenantId,
+        branchId: context.branch.id,
+        connectionId,
+        eventType: "ITEM_AVAILABILITY",
+        resourceType: "ITEM",
+        resourceId: mapping.externalId,
+        payload: {
+          externalItemId: mapping.externalId,
+          internalItemId: item.internalId,
+          available: item.available,
+          ...(override?.version ? { availabilityVersion: override.version } : {}),
+          ...(item.quantityAvailable === undefined
+            ? {}
+            : { quantityAvailable: item.quantityAvailable }),
+        },
+        idempotencyKey: `availability:${connectionId}:ITEM:${item.internalId}:${crypto.randomUUID()}`,
+        coalescingKey: `availability:${connectionId}:${item.internalId}`,
+      });
+    }
+    return { queued: availability.length, total: menu.items.length };
+  }
+
   async recoverMarketplaceAvailability(tenantId: string, at = new Date()) {
     const mappings = await this.dependencies.repository.listMappings(tenantId);
     const recovered: string[] = [];
@@ -2591,14 +2644,16 @@ export class IntegrationRuntime {
       resumeAt: options.resumeAt,
     });
     const changedAt = new Date().toISOString();
-    if (
-      previous?.version !== version &&
-      !(await this.dependencies.repository.replaceMapping(mapping, {
-        ...mapping,
+    // The menu lock lives on the same row, so a save can miss while dishes are being updated.
+    // It is repeated as long as nobody else has changed the store itself.
+    let saved = previous?.version === version;
+    for (let tries = 0, latest = mapping; !saved && tries < 8; tries += 1) {
+      saved = await this.dependencies.repository.replaceMapping(latest, {
+        ...latest,
         syncStatus: "PENDING",
         updatedAt: changedAt,
         metadata: {
-          ...mapping.metadata,
+          ...latest.metadata,
           storeOverride: {
             version,
             status,
@@ -2608,8 +2663,16 @@ export class IntegrationRuntime {
             changedAt,
           },
         },
-      }))
-    )
+      });
+      if (saved) break;
+      const current = (
+        await this.dependencies.repository.listMappings(tenantId, connectionId)
+      ).find((row) => row.id === mapping.id);
+      const store = current?.metadata["storeOverride"] as { version?: string } | undefined;
+      if (!current || store?.version !== previous?.version) break;
+      latest = current;
+    }
+    if (!saved)
       throw new IntegrationValidationError("Store settings changed; refresh before retrying");
     return this.enqueueOutbound({
       tenantId,
@@ -2787,9 +2850,18 @@ export class IntegrationRuntime {
       "ORDER_READY_TIME",
     ].includes(record.eventType);
     const leaseToken = crypto.randomUUID();
+    const urgent = (URGENT_OUTBOX_EVENTS as readonly string[]).includes(record.eventType);
+    let pausedUntil: string | undefined;
     if (catalogWrite) {
       if (!storeMapping)
         throw new MappingError("Store mapping is required before catalog synchronization");
+      // The provider asked this store to slow down: every dish update waits, not just one.
+      const paused = storeMapping.metadata["dishUpdatesPausedUntil"] as string | undefined;
+      if (isDishUpdate(record.eventType) && paused && Date.parse(paused) > Date.now())
+        return this.dependencies.repository.updateOutbox(tenantId, record.id, {
+          status: "RETRY_PENDING",
+          nextAttemptAt: paused,
+        });
       const lease = storeMapping.metadata["catalogWriteLease"] as { expiresAt: string } | undefined;
       const acquired =
         (!lease || Date.parse(lease.expiresAt) <= Date.now()) &&
@@ -2806,11 +2878,12 @@ export class IntegrationRuntime {
       if (!acquired)
         return this.dependencies.repository.updateOutbox(tenantId, record.id, {
           status: "RETRY_PENDING",
-          nextAttemptAt: new Date(Date.now() + 30_000).toISOString(),
+          // Opening a store or changing a ready time does not queue behind a long menu update.
+          nextAttemptAt: new Date(Date.now() + (urgent ? 3_000 : 30_000)).toISOString(),
         });
     }
     try {
-      const processed = await this.dependencies.outbox.process(record, async () => {
+      const dispatch = async () => {
         if (catalogWrite && storeMapping) {
           const current = (
             await this.dependencies.repository.listMappings(tenantId, connection.id)
@@ -2949,7 +3022,13 @@ export class IntegrationRuntime {
               record.eventType,
               record.resourceId,
               record.payload,
-            );
+            ).catch((error: unknown) => {
+              const spaced = catalogWrite ? undefined : spacedRateLimit(error);
+              if (!spaced) throw error;
+              // A refused request was never carried out, so a decision may safely be sent again.
+              attempted = false;
+              throw spaced;
+            });
         if (decisionOperation && !alreadyConfirmed) {
           await this.dependencies.repository.completeIdempotency(
             tenantId,
@@ -2961,7 +3040,18 @@ export class IntegrationRuntime {
         }
         await this.recordOutboundSuccess(record);
         return result;
-      });
+      };
+      const processed = await this.dependencies.outbox.process(
+        record,
+        dispatch,
+        catalogWrite
+          ? (error) => {
+              const until = slowDownUntil(record, error);
+              if (until && isDishUpdate(record.eventType)) pausedUntil = until;
+              return until;
+            }
+          : undefined,
+      );
       if (
         processed?.status === "DEAD_LETTER" &&
         ["MENU_SYNC", "ITEM_AVAILABILITY", "ITEM_PRICE", "STORE_STATUS"].includes(record.eventType)
@@ -2983,6 +3073,7 @@ export class IntegrationRuntime {
         ) {
           const metadata = { ...current!.metadata };
           delete metadata["catalogWriteLease"];
+          if (pausedUntil) metadata["dishUpdatesPausedUntil"] = pausedUntil;
           await this.dependencies.repository.replaceMapping(current!, { ...current!, metadata });
         }
       }
@@ -4408,15 +4499,24 @@ export class IntegrationRuntime {
   ) {
     // Items Seramet published carry their Seramet product id back (Uber `external_data`). It is
     // used only when no mapping exists and the id names a live product of this branch.
-    let catalogIds: Set<string> | undefined;
-    const catalogProduct = async (id: string | undefined) => {
+    let catalog: { products: Set<string>; choices: Set<string> } | undefined;
+    const published = async (kind: "products" | "choices", id: string | undefined) => {
       if (!id || !branchId) return undefined;
       // A failed lookup throws (and is retried) rather than reading as an empty catalog,
       // which would reject a valid order as unmapped.
-      catalogIds ??= new Set(
-        (await this.dependencies.catalog(tenantId, branchId)).map((product) => product.id),
-      );
-      return catalogIds.has(id) ? id : undefined;
+      if (!catalog) {
+        const products = await this.dependencies.catalog(tenantId, branchId);
+        catalog = {
+          products: new Set(products.map((product) => product.id)),
+          // Publishing keeps choice ids unique across the menu.
+          choices: new Set(
+            products.flatMap((product) =>
+              (product.modifierGroups ?? []).flatMap((group) => group.options.map(({ id }) => id)),
+            ),
+          ),
+        };
+      }
+      return catalog[kind].has(id) ? id : undefined;
     };
     return Promise.all(
       order.items.map(async (item) => ({
@@ -4424,7 +4524,7 @@ export class IntegrationRuntime {
         internalItemId:
           item.internalItemId ??
           (await this.mappings.resolveInternalItem(tenantId, connectionId, item.externalItemId)) ??
-          (await catalogProduct(item.publishedInternalId)),
+          (await published("products", item.publishedInternalId)),
         modifiers: await Promise.all(
           item.modifiers.map(async (modifier) => ({
             ...modifier,
@@ -4434,7 +4534,8 @@ export class IntegrationRuntime {
                 tenantId,
                 connectionId,
                 modifier.externalModifierId,
-              )),
+              )) ??
+              (await published("choices", modifier.publishedInternalId)),
           })),
         ),
       })),
@@ -5146,6 +5247,7 @@ export class IntegrationRuntime {
             lastSyncedSnapshot: marketplaceItemSnapshot(item),
             lastAvailabilitySync: {
               available: item.available,
+              quantityAvailable: item.quantityAvailable,
               availabilityVersion: availabilityMatches ? availability?.version : undefined,
             },
             confirmedPriceVersion: priceMatches

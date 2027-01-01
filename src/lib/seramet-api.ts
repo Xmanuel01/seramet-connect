@@ -800,6 +800,21 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
     }
 
     if (
+      url.pathname === "/api/seramet/integrations/marketplace/availability-sync" &&
+      request.method === "POST"
+    ) {
+      const actor = await requirePermission(request, env, permissions.integrationsMenuSync);
+      const input = await readJson<{ connectionId?: string }>(request);
+      if (!input.connectionId) throw new SerametHttpError(400, "connectionId is required");
+      authorizeMarketplaceConnection(actor, input.connectionId);
+      const result = await createIntegrationRuntime(env).queueAvailabilityDifferences(
+        actor.tenantId,
+        input.connectionId,
+      );
+      return json({ ok: true, ...result }, 202);
+    }
+
+    if (
       url.pathname === "/api/seramet/integrations/marketplace/availability" &&
       request.method === "POST"
     ) {

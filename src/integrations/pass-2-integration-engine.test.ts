@@ -511,6 +511,164 @@ describe("Pass 2 acceptance A-V", () => {
     expect(delays).toEqual([2500]);
   });
 
+  describe("menu updates and the provider's speed limit", () => {
+    const dish = (id: string) => ({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      connectionId,
+      eventType: "ITEM_AVAILABILITY",
+      resourceType: "ITEM",
+      resourceId: id,
+      payload: { externalItemId: id, internalItemId: id, available: true },
+      idempotencyKey: `dish:${id}`,
+    });
+    const order = (eventType: string) => ({
+      ...dish("app-order"),
+      eventType,
+      resourceType: "ORDER",
+      payload: eventType === "ORDER_REJECTED" ? { reason: "ITEM_MAPPING_ERROR" } : {},
+      idempotencyKey: eventType,
+    });
+
+    it("waits without failing, and holds back the other dishes instead of asking for each", async () => {
+      const controls: TestDeliveryControls = { dishesRateLimited: true };
+      const f = fixture(controls);
+      await f.ready;
+      const first = await f.runtime.enqueueOutbound(dish("one"));
+      const second = await f.runtime.enqueueOutbound(dish("two"));
+      const waiting = await f.runtime.processOutboxRecord(DEMO_TENANT_ID, first.record.id);
+      const held = await f.runtime.processOutboxRecord(DEMO_TENANT_ID, second.record.id);
+      for (const record of [waiting, held]) {
+        expect(record).toMatchObject({ status: "RETRY_PENDING", attemptCount: 0 });
+        expect(Date.parse(record.nextAttemptAt!)).toBeGreaterThan(Date.now() + 50_000);
+      }
+      expect(controls.dishCalls).toEqual(["one"]);
+      expect(await f.repository.listDeadLetters(DEMO_TENANT_ID)).toHaveLength(0);
+
+      // The pause is for dishes only: the store can still open, and orders are still answered.
+      const open = await f.runtime.queueStoreStatus(DEMO_TENANT_ID, connectionId, "OPEN");
+      expect((await f.runtime.processOutboxRecord(DEMO_TENANT_ID, open.record.id)).status).toBe(
+        "PROCESSED",
+      );
+      const refusal = await f.runtime.enqueueOutbound(order("ORDER_REJECTED"));
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, refusal.record.id);
+      expect(controls.rejectedOrders).toEqual(["app-order"]);
+
+      controls.dishesRateLimited = false;
+      const real = Date.now;
+      vi.spyOn(Date, "now").mockImplementation(() => real() + 61_000);
+      await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+      expect(controls.availabilitySyncs).toHaveLength(2);
+    });
+
+    it("sends an acceptance again after the provider refused it as too many requests", async () => {
+      const controls: TestDeliveryControls = { failuresRemaining: 1, failureCode: "RATE_LIMITED" };
+      const f = fixture(controls);
+      await f.ready;
+      const accept = await f.runtime.enqueueOutbound({
+        ...order("ORDER_ACCEPTED"),
+        payload: { decisionKey: "decision-1" },
+      });
+      await f.runtime.processOutboxRecord(DEMO_TENANT_ID, accept.record.id);
+      expect(controls.acceptedOrders).toEqual(["app-order"]);
+    });
+
+    it("sends availability only for changed dishes and leaves them following stock", async () => {
+      const controls: TestDeliveryControls = {};
+      const f = fixture(controls);
+      await f.ready;
+      for (const row of await f.repository.listMappings(DEMO_TENANT_ID, connectionId))
+        if (row.resourceType.startsWith("MODIFIER"))
+          await f.repository.deleteMapping(DEMO_TENANT_ID, row.id);
+      const { menu, preview } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+      await f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
+        confirmedMenuHash: preview.menuHash,
+        allowDestructive: true,
+      });
+      await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+      expect(controls.menuSyncs).toHaveLength(1);
+      expect(await f.runtime.queueAvailabilityDifferences(DEMO_TENANT_ID, connectionId)).toEqual({
+        queued: 0,
+        total: menu.items.length,
+      });
+      expect(
+        (await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId)).unconfirmedPrices,
+      ).toEqual([]);
+
+      const changed = (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+        (row) => row.resourceType === "ITEM" && row.internalId === menu.items[0]!.internalId,
+      )!;
+      await f.repository.replaceMapping(changed, {
+        ...changed,
+        metadata: {
+          ...changed.metadata,
+          lastAvailabilitySync: { available: !menu.items[0]!.available },
+        },
+      });
+      expect(
+        (await f.runtime.queueAvailabilityDifferences(DEMO_TENANT_ID, connectionId)).queued,
+      ).toBe(1);
+      await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+      expect(controls.availabilitySyncs).toHaveLength(1);
+      expect(
+        (await f.runtime.queueAvailabilityDifferences(DEMO_TENANT_ID, connectionId)).queued,
+      ).toBe(0);
+      const after = (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+        (row) => row.id === changed.id,
+      );
+      expect(after?.metadata["availabilityOverride"]).toBeUndefined();
+    });
+  });
+
+  it("shows staff an order with an unknown dish unless the store refuses them", async () => {
+    const controls: TestDeliveryControls = {};
+    const f = fixture(controls, { itemMapping: false, unmappedItemPolicy: "NOT_SET" });
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    expect(f.transactions.state.orders).toMatchObject([{ status: "HELD" }]);
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.rejectedOrders ?? []).toEqual([]);
+  });
+
+  it("recognises a choice Seramet published by the id the provider echoes back", async () => {
+    const catalog = [
+      {
+        ...products[0]!,
+        modifierGroups: [
+          {
+            id: "size",
+            name: "Size",
+            minimum: 1,
+            maximum: 1,
+            required: true,
+            options: [{ id: "large", name: "Large", priceMinor: 0, available: true }],
+          },
+        ],
+      },
+    ] as unknown as typeof products;
+    const f = fixture({}, { itemMapping: false, catalog: async () => catalog });
+    await f.ready;
+    const choice = { externalModifierId: "x", publishedInternalId: "large", name: "Large" };
+    await f.runtime.handleWebhook(
+      webhook(
+        order({
+          items: [
+            {
+              externalItemId: "provider-generated-id",
+              publishedInternalId: products[0]!.id,
+              name: products[0]!.name,
+              quantity: 2,
+              unitPrice: 500,
+              total: 1000,
+              modifiers: [{ ...choice, quantity: 1, unitPrice: 0 }],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(f.transactions.state.orders[0]?.lines[0]?.itemNote).toBe("Large");
+  });
+
   it("N. retry exhaustion creates a dead-letter record", async () => {
     const f = fixture({ failuresRemaining: 9, failureCode: "PROVIDER_UNAVAILABLE" });
     await f.ready;
