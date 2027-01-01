@@ -1,3 +1,4 @@
+import { salesFigures } from "@/payments/invoice-components";
 import type { TipPayout } from "@/payments/types";
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
@@ -276,9 +277,12 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
   const items: ReportCell[][] = [];
   const salesByHour = new Map<string, number>();
   const splitTotals = new Map<string, number>();
+  const splitDeliveries = new Map<string, number>();
   const voidIds = new Set<string>();
   let credit = 0,
     gross = 0,
+    tax = 0,
+    deliveryCharged = 0,
     voidAmount = 0;
   function collectedHere(bill: BillingRecord) {
     return (ops?.custodyObligations ?? [])
@@ -315,14 +319,24 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     const sale =
       b.status !== "VOID" &&
       (b.status === "PAID" || b.paymentStatus === "PAID" || provider || onAccount > 0);
-    invoices.push([issued, b.id, b.status, money(value), money(sale ? value : 0)]);
+    const figures = salesFigures(b, currency);
+    invoices.push([
+      issued,
+      b.id,
+      b.status,
+      money(value),
+      money(sale ? figures.grossMinor : 0),
+      money(sale ? figures.deliveryMinor : 0),
+    ]);
     if (b.status === "VOID") {
       voidIds.add(b.id);
       voidAmount = sumMinor([voidAmount, value]);
     }
     if (!sale) continue;
     gross = sumMinor([gross, value]);
-    add(salesByHour, issued.slice(0, 13) + ":00", value);
+    tax = sumMinor([tax, figures.taxMinor]);
+    deliveryCharged = sumMinor([deliveryCharged, figures.deliveryMinor]);
+    add(salesByHour, issued.slice(0, 13) + ":00", figures.grossMinor);
     let assigned = 0,
       creditTender = 0;
     for (const payment of payments.get(b.id) ?? []) {
@@ -361,16 +375,24 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       add(tenders, provider ? "Owed by delivery apps" : "Unallocated difference", remainder);
     // Parts split by amount (evenly or not) share the parent's items; parts split by item
     // carry only their own items and count like any bill.
-    if (b.splitFromBillId && b.splitMethod !== "ITEM") add(splitTotals, b.splitFromBillId, value);
-    else lines(b);
+    if (b.splitFromBillId && b.splitMethod !== "ITEM") {
+      add(splitTotals, b.splitFromBillId, value);
+      add(splitDeliveries, b.splitFromBillId, figures.deliveryMinor);
+    } else lines(b);
   }
   // Amount splits copy all parent lines, not a quantity share.
   for (const [id, settled] of splitTotals) {
     const parent = byId.get(id);
     if (parent?.status === "SPLIT" && amount(parent.total) === settled) lines(parent);
-    else add(categories, "Split sales without item allocation", settled);
+    else
+      add(
+        categories,
+        "Split sales without item allocation",
+        sumMinor([settled, -(splitDeliveries.get(id) ?? 0)]),
+      );
   }
-  const adjustment = sumMinor([gross, -total(categories)]);
+  // A delivery charge is not something the restaurant sold, so it follows the categories' total.
+  const adjustment = sumMinor([gross, -deliveryCharged, -total(categories)]);
   const categoryRows: ReportCell[][] = Array.from(categories, ([name, value]) => [
     name,
     quantities.get(name) ?? "",
@@ -381,6 +403,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
   const qty = Array.from(quantities.values()).reduce((a, b) => a + b, 0);
   const returned = total(returns);
   const net = sumMinor([gross, -returned]);
+  const grossSales = sumMinor([gross, -deliveryCharged]);
   const voidReceipts = state.receipts.filter((r) => scoped(r) && voidIds.has(r.invoiceId));
   const shorts = new Map<string, number>();
   const overages = new Map<string, number>();
@@ -459,18 +482,21 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           title: "Sales summary",
           columns: ["Sales", "Amount"],
           rows: [
-            ["Total sales (gross)", money(gross)],
+            ["Gross sales (with tax)", money(grossSales)],
+            ["Tax in those sales", money(tax)],
+            ["Net sales (without tax)", money(sumMinor([grossSales, -tax]))],
+            ["Deliveries", money(deliveryCharged)],
+            ["Total billed (gross sales + deliveries)", money(gross)],
             ["Less: sales returns", money(returned)],
-            ["Total net sales", money(net)],
             ["Less: credit sales", money(credit)],
           ],
-          totals: [["Non-credit sales", money(sumMinor([net, -credit]))]],
+          totals: [["Billed, after returns and credit", money(sumMinor([net, -credit]))]],
         },
         {
           ...byMethod("Sales per payment method", tenders, counts),
           totals: [
-            ["Total sales", total(counts), money(gross)],
-            ["Net sales (sales - returns)", "", money(net)],
+            ["Total billed", total(counts), money(gross)],
+            ["After returns", "", money(net)],
           ],
         },
         {
@@ -478,8 +504,10 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
           columns: ["Category", "Quantity", "Amount"],
           rows: categoryRows,
           totals: [
-            ["Total", qty, money(gross)],
-            ["Net sales (sales - returns)", "", money(net)],
+            ["Gross sales", qty, money(sumMinor([gross, -deliveryCharged]))],
+            ["Deliveries", "", money(deliveryCharged)],
+            ["Total billed", "", money(gross)],
+            ["After returns", "", money(net)],
           ],
         },
         ...(deliveries.length
@@ -529,7 +557,7 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
       Detailed: [
         {
           title: "Invoices",
-          columns: ["Issued", "Invoice", "Status", "Invoice total", "Gross sales"],
+          columns: ["Issued", "Invoice", "Status", "Invoice total", "Gross sales", "Delivery"],
           rows: invoices,
         },
         {

@@ -56,7 +56,13 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
         ["Invoiced (including tax)", money(snapshot.invoicedMinor)],
         ["Settled invoices", money(snapshot.settledMinor)],
         ["Collections", money(snapshot.collectedMinor)],
-        ["Settled revenue before tax", money(snapshot.netRevenueMinor)],
+        ...(snapshot.grossSalesMinor === undefined || snapshot.netSalesMinor === undefined
+          ? [["Settled revenue before tax", money(snapshot.netRevenueMinor)] as [string, string]]
+          : [
+              ["Gross sales (with tax)", money(snapshot.grossSalesMinor)] as [string, string],
+              ["Net sales (without tax)", money(snapshot.netSalesMinor)] as [string, string],
+              ["Deliveries", money(snapshot.deliveryMinor ?? 0)] as [string, string],
+            ]),
         ["Tax on settled invoices", money(snapshot.taxMinor)],
         ["Completed refunds", money(snapshot.refundsMinor)],
         ["Cash variance", money(snapshot.cashVarianceMinor)],
@@ -213,7 +219,7 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
     title: "Invoiced sales before tax",
     rows: [
       [
-        "Invoice subtotals",
+        "Invoice subtotals, with deliveries",
         money(
           sumMinor(report.invoices.map((i) => parseMajorAmount(i.subtotal, snapshot.currency))),
         ),
@@ -230,9 +236,12 @@ export function closingReportSections(snapshot: ClosingSnapshot): ClosingReportS
     rows:
       components.status === "COMPLETE"
         ? [
-            ["Gross sales before discounts", money(components.totals.grossSalesMinor)],
+            ["Sales before discounts, tax and service", money(components.totals.grossSalesMinor)],
             ["Discounts", money(components.totals.discountsMinor)],
-            ["Net sales excluding service and tax", money(components.totals.netSalesMinor)],
+            [
+              "Sales after discounts, without tax and service",
+              money(components.totals.netSalesMinor),
+            ],
             ["Service charges", money(components.totals.serviceChargeMinor)],
             ["Delivery charges", money(components.totals.deliveryChargeMinor ?? 0)],
             [
@@ -493,19 +502,24 @@ export async function renderDailyClosingPdf(snapshot: ClosingSnapshot): Promise<
   // An automatic summary of a day nobody closed must never pass for the signed-off close.
   header(report.provisional ? "Daily Summary (day not closed)" : "Daily End of Day Report");
   heading("Management summary");
+  // Settled sales, as on the dashboard. Delivery is in neither: it has its own row below.
+  const sales = [snapshot.grossSalesMinor, snapshot.netSalesMinor];
   metric(
-    "Invoice gross sales",
-    components.status === "COMPLETE" ? money(components.totals.grossSalesMinor) : "Not recorded",
+    "Gross sales (with tax)",
+    sales[0] === undefined ? "Not recorded" : money(sales[0]),
     margin,
   );
   metric(
-    "Invoice net sales",
-    components.status === "COMPLETE" ? money(components.totals.netSalesMinor) : "Not recorded",
+    "Net sales (without tax)",
+    sales[1] === undefined ? "Not recorded" : money(sales[1]),
     margin + (usable + 12) / 2,
   );
   y -= 84;
   heading("Sales summary");
-  for (const [label, value] of section("Authoritative financial summary").slice(0, 8))
+  // Gross and net sales are the two figures at the top of the page.
+  for (const [label, value] of section("Authoritative financial summary")
+    .slice(0, -2)
+    .filter(([label]) => !/^(Gross|Net) sales/.test(label)))
     row(label, value, label === "Invoiced (including tax)");
   row(
     "Invoices / receipts / voids",

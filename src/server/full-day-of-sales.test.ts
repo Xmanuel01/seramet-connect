@@ -401,11 +401,11 @@ describe("a full day of sales", () => {
     expect(day.snapshot!.collectedMinor).toBe(sold);
     const persisted = await repo.loadState(tenantId);
     expect(summary(persisted, "Sales summary").rows[0]).toEqual([
-      "Total sales (gross)",
+      "Gross sales (with tax)",
       { minor: sold },
     ]);
     expect(summary(persisted, "Sales per category").totals?.[0]).toEqual([
-      "Total",
+      "Gross sales",
       12,
       { minor: sold },
     ]);
@@ -416,7 +416,7 @@ describe("a full day of sales", () => {
       ["M-Pesa", 2, { minor: minor(dineInBill.total + 1000) }],
       ["Card", 1, { minor: minor(deliveryBill.total) }],
     ]);
-    expect(sales.totals?.[0]).toEqual(["Total sales", 5, { minor: sold }]);
+    expect(sales.totals?.[0]).toEqual(["Total billed", 5, { minor: sold }]);
     expect(summary(persisted, "Payments received (money in)").totals).toEqual([
       ["Total", 5, { minor: sold }],
     ]);
@@ -516,7 +516,10 @@ describe("the end of the day when things go wrong", () => {
     )!;
     expect(day.status).toBe("CLOSED");
     expect(day.snapshot).toMatchObject({ refundsMinor: 80_000, cashVarianceMinor: 0 });
-    expect(summary(state, "Sales summary").rows[2]).toEqual(["Total net sales", { minor: 80000 }]);
+    expect(summary(state, "Sales summary").totals?.[0]).toEqual([
+      "Billed, after returns and credit",
+      { minor: 80000 },
+    ]);
     expect(summary(state, "Payments made (money out)").totals).toEqual([
       ["Total", 1, { minor: 80000 }],
     ]);
@@ -632,7 +635,7 @@ describe("voids, split bills, merged bills and late-night sales", () => {
     expect(state.orders.find((row) => row.id === order.id)!.status).toBe("PARTIALLY_PAID");
     state = await settle(second!.id, "mpesa", second!.total, "QHT4K2LM9Z");
     expect(summary(state, "Sales per category").totals?.[0]).toEqual([
-      "Total",
+      "Gross sales",
       3,
       { minor: minor(invoice.total) },
     ]);
@@ -1369,7 +1372,7 @@ describe("money paid above the bill", () => {
 
     state = await repo.loadState(tenantId);
     expect(summary(state, "Sales per payment method").totals?.[0]).toEqual([
-      "Total sales",
+      "Total billed",
       6,
       { minor: sales },
     ]);
@@ -1562,7 +1565,7 @@ describe("money paid above the bill", () => {
       expect(report.balanceSheet.differenceMinor).toBe(0);
       expect(report.trial.balanced).toBe(true);
       expect(summary(state, "Sales per payment method").totals?.[0]).toEqual([
-        "Total sales",
+        "Total billed",
         2,
         { minor: 224_000 },
       ]);

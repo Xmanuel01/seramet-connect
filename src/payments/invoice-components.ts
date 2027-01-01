@@ -58,6 +58,30 @@ export function verifyInvoiceComponents(
   return { ...components };
 }
 
+/**
+ * What a bill or order is worth as sales. The delivery charge is never part of them: it is the
+ * rider's, or income of its own, and is reported separately.
+ *
+ * - gross: items and the app's extra at their selling price, tax included;
+ * - net: the same without the tax.
+ */
+export function salesFigures(
+  record: InvoiceTotals & { financialComponents?: InvoiceComponents },
+  currency: string,
+) {
+  const totalMinor = parseMajorAmount(record.total, currency);
+  const taxMinor = parseMajorAmount(record.tax, currency);
+  const deliveryMinor = record.financialComponents?.deliveryChargeMinor ?? 0;
+  const grossMinor = totalMinor - deliveryMinor;
+  return {
+    totalMinor,
+    deliveryMinor,
+    grossMinor,
+    taxMinor,
+    netMinor: parseMajorAmount(record.subtotal, currency) - deliveryMinor,
+  };
+}
+
 /** Integer allocation with exact conservation and no rounding beyond a child's capacity. */
 export function allocateInvoiceMinor(amount: number, weights: number[]): number[] {
   assertMinorAmount(amount);
