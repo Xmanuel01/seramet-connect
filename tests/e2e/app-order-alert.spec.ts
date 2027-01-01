@@ -111,11 +111,11 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
     items: [{ name: "Pilot meal", quantity: 2, amount: order.total, choices: [] }],
     subtotal: order.total,
     discount: 0,
-    deliveryFee: 0,
-    otherFees: 0,
+    fees: [{ label: "Service fee", amount: 38 }],
     taxes: 0,
     tip: 0,
     total: order.total,
+    customerPaid: order.total + 38,
     cashDue: 0,
     placedAt: source.receivedAt,
     readyBy,
@@ -295,6 +295,7 @@ test("an app order pops up on any page, sounds, and goes to the kitchen and an i
     await page.goto("/marketplace");
     await page.getByRole("button", { name: "View" }).filter({ visible: true }).first().click();
     await expect(page.getByText("Deliver to door · Call at the gate")).toBeVisible();
+    await expect(page.getByText("Amount paid")).toBeVisible();
     await shot("order-details");
     await page.getByRole("button", { name: "Print Uber Eats receipt" }).click();
     await expect.poll(() => receipts().length).toBe(2);

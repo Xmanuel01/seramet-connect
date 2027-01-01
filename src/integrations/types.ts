@@ -165,7 +165,12 @@ export type NormalizedExternalOrder = {
     discounts: number;
     taxes: number;
     deliveryFee?: number;
+    /** Every fee that isn't for the delivery, added up. */
     serviceFee?: number;
+    /** Each fee the customer was charged, by the app's own name for it. */
+    fees?: Array<{ label: string; amount: number }>;
+    /** Everything the customer paid, with fees the app keeps for itself. */
+    customerPaid?: number;
     tip?: number;
     total: number;
   };

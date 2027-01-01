@@ -107,9 +107,32 @@ it("leaves out what the app didn't say, and never asks for money already paid", 
   );
   expect(receipt.items[0]).toMatchObject({ amount: 1500, choices: [{ amount: 300 }] });
   const { content, rich } = renderAppReceipt({ receipt, ...shared }, "80mm");
-  expect(content).toContain("PAID IN APP");
+  expect(content).toMatch(/AMOUNT PAID\s+KES 1,545.00/);
   expect(content).not.toMatch(/CASH DUE|New customer|Disposable|Ready by|Deliver by|undefined/);
   expect(rich!.blocks.some((block) => block.t === "qr")).toBe(false);
+});
+
+it("shows every fee by name, and what the customer paid above the restaurant's total", () => {
+  const receipt = buildAppReceipt(
+    {
+      ...order,
+      pricing: {
+        ...order.pricing,
+        fees: [
+          { label: "Delivery fee", amount: 100 },
+          { label: "Small order fee", amount: 20 },
+          { label: "Service fee", amount: 75 },
+        ],
+        customerPaid: 1695,
+      },
+      payment: { externallyPaid: true },
+    },
+    "Uber Eats",
+  );
+  const text = renderAppReceipt({ receipt, ...shared }, "80mm").content.replace(/\s+/g, " ");
+  expect(text).toContain(
+    "Subtotal 1,500.00 Delivery fee 100.00 Small order fee 20.00 Service fee 75.00 AMOUNT PAID KES 1,695.00",
+  );
 });
 
 it("counts the minutes until the app expects the food", () => {

@@ -66,15 +66,14 @@ export function renderAppReceipt(
     [
       ["Subtotal", receipt.subtotal],
       ["Discount", -receipt.discount],
-      ["Delivery fee", receipt.deliveryFee],
-      ["Other fees", receipt.otherFees],
+      ...receipt.fees.map((fee) => [fee.label, fee.amount]),
       ["Tax", receipt.taxes],
       ["Tip", receipt.tip],
     ] as [string, number][]
   ).filter(([label, amount]) => label === "Subtotal" || amount !== 0);
   const due: [string, number] = receipt.cashDue
     ? ["CASH DUE", receipt.cashDue]
-    : ["PAID IN APP", receipt.total];
+    : ["AMOUNT PAID", receipt.customerPaid];
   const times = [
     ["Placed", at(receipt.placedAt)],
     ["Ready by", at(receipt.readyBy)],

@@ -2259,7 +2259,11 @@ function AppReceiptDetails({
         "Disposable items",
         [receipt.disposableItems === undefined ? "" : receipt.disposableItems ? "Yes" : "No"],
       ],
-    ] as const
+      ...receipt.fees.map((fee) => [fee.label, [formatMoney(fee.amount)]] as [string, string[]]),
+      receipt.cashDue
+        ? ["Cash due", [formatMoney(receipt.cashDue)]]
+        : ["Amount paid", [formatMoney(receipt.customerPaid)]],
+    ] as [string, (string | false | undefined)[]][]
   ).flatMap(([label, parts]) => {
     const value = parts.filter(Boolean).join(" · ");
     return value ? [{ label, value }] : [];

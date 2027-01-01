@@ -178,13 +178,13 @@ export function createUberEatsAdapter(
         const id = encodeURIComponent(externalOrderId);
         const [order, details] = await Promise.all([
           requestUber<unknown>(runtime, context, "get-order", `/v2/eats/order/${id}`, accessToken),
-          // Uber's newer order adds when to deliver by and who is new. An order is never held
+          // Uber's newer order adds when to deliver by, who is new and each fee by name. An order is never held
           // up or lost for want of them.
           requestUber<unknown>(
             runtime,
             context,
             "get-order-details",
-            `/v1/delivery/order/${id}?expand=deliveries`,
+            `/v1/delivery/order/${id}?expand=deliveries,payment`,
             accessToken,
             "GET",
             undefined,
@@ -599,9 +599,56 @@ function uberTrackingUrl(metadata: unknown): string | undefined {
   return (links.find(({ field }) => /driver|courier|pickup/i.test(field)) ?? links[0])?.url;
 }
 
+/**
+ * The fees in Uber's newer order, which names each one. The shape isn't in Uber's public pages,
+ * so any list under `payment ... fees` whose rows name a fee and hold an amount is read.
+ */
+function uberNamedFees(order: unknown, factor: number) {
+  const rows: unknown[] = [];
+  const collect = (value: unknown, inFees: boolean) => {
+    if (Array.isArray(value)) {
+      if (inFees) rows.push(...value);
+    } else if (value && typeof value === "object")
+      for (const [key, child] of Object.entries(value)) collect(child, inFees || key === "fees");
+  };
+  collect(recordValue(order)["payment"], false);
+  return rows.flatMap((row) => {
+    const type = ["id", "type", "fee_type", "name"]
+      .map((field) => stringAt(row, field))
+      .find((value) => value && /fee/i.test(value));
+    const amount = uberAmount(row, factor);
+    if (!type || !amount) return [];
+    const words = type.toLowerCase().replaceAll("_", " ").trim();
+    return [
+      {
+        label: words.charAt(0).toUpperCase() + words.slice(1),
+        amount,
+        delivery: words.startsWith("delivery"),
+      },
+    ];
+  });
+}
+
+/** What was charged, tax included: newer amounts come in hundred-thousandths of a unit. */
+function uberAmount(value: unknown, factor: number): number | undefined {
+  const money = recordValue(value);
+  const e5 = Number(money["amount_e5"] ?? NaN);
+  if (Number.isFinite(e5)) return e5 / 100_000;
+  if (typeof money["amount"] === "number") return money["amount"] / factor;
+  for (const key of ["amount", "gross", "total", "net"]) {
+    const amount = money[key] === undefined ? undefined : uberAmount(money[key], factor);
+    if (amount !== undefined) return amount;
+  }
+  return undefined;
+}
+
 /** The names of the fields Uber sent for a test store's order, never what was in them. */
 function uberFieldNames(value: unknown, path = ""): string[] {
-  if (Array.isArray(value)) return value.length ? uberFieldNames(value[0], `${path}[]`) : [path];
+  if (Array.isArray(value))
+    return value.length ? value.flatMap((row) => uberFieldNames(row, `${path}[]`)) : [path];
+  // A fee's name is needed to read it, and says nothing about the customer.
+  if (typeof value === "string" && /fees/.test(path) && /^[A-Z_]+$/.test(value))
+    return [`${path}=${value}`];
   if (!value || typeof value !== "object") return [path];
   return Object.entries(value).flatMap(([key, child]) =>
     uberFieldNames(child, path ? `${path}.${key}` : key),
@@ -650,7 +697,15 @@ function normalizeUberOrder(
   // `total_fee` is the sum of every fee (delivery, small order, ...) and `total_fee_tax` the sum of
   // their taxes; the per-fee charges are a breakdown of those sums, so they are never added on top.
   const totalFee = charge("total_fee");
-  const deliveryFeeCharge = charge("delivery_fee") ?? 0;
+  const details = recordValue(order[ORDER_DETAILS]);
+  const detailedOrder = "order" in details ? recordValue(details["order"]) : details;
+  const marketplaceFeeDueToProvider = charge("marketplace_fee_due_to_uber") ?? 0;
+  const namedFees = uberNamedFees(detailedOrder, factor);
+  // A test store's service fee came under `delivery_fee` (order of 1 Jan 2027: 38 on 750), which
+  // would pay it to the rider. The fee's own name decides where Uber gives one.
+  const deliveryFeeCharge = namedFees.length
+    ? namedFees.filter((fee) => fee.delivery).reduce((sum, fee) => sum + fee.amount, 0)
+    : (charge("delivery_fee") ?? 0);
   const deliveryFee =
     totalFee === undefined ? deliveryFeeCharge : Math.min(deliveryFeeCharge, totalFee);
   const serviceFee =
@@ -667,8 +722,26 @@ function normalizeUberOrder(
     subtotal - discount + taxes + serviceFee + deliveryFee + tip;
   const cashAmountDue =
     moneyAt(order, factor, "payment", "charges", "cash_amount_due", "amount") ?? 0;
-  const marketplaceFeeDueToProvider =
-    moneyAt(order, factor, "payment", "charges", "marketplace_fee_due_to_uber", "amount") ?? 0;
+  // Uber's own fee on orders the restaurant delivers is not in `total`, yet the customer pays it.
+  const knownFees = [
+    { label: "Delivery fee", amount: deliveryFee },
+    { label: "Small order fee", amount: charge("small_order_fee") ?? 0 },
+    { label: "Bag fee", amount: charge("bag_fee") ?? 0 },
+    { label: "Packing fee", amount: charge("pick_and_pack_fee") ?? 0 },
+  ];
+  const unnamed = deliveryFee + serviceFee - knownFees.reduce((sum, fee) => sum + fee.amount, 0);
+  const fees = (
+    namedFees.length
+      ? namedFees.map(({ label, amount }) => ({ label, amount }))
+      : [
+          ...knownFees,
+          { label: "Service fee", amount: marketplaceFeeDueToProvider },
+          { label: "Other fees", amount: Math.round(Math.max(0, unnamed) * 100) / 100 },
+        ]
+  ).filter((fee) => fee.amount > 0);
+  const paidFees = fees.reduce((sum, fee) => sum + fee.amount, 0);
+  const customerPaid =
+    Math.round(Math.max(total, subtotal - discount + taxes + tip + paidFees) * 100) / 100;
 
   const providerOrderType = stringAt(order, "type") ?? "DELIVERY_BY_UBER";
   const restaurantDelivery = providerOrderType === "DELIVERY_BY_RESTAURANT";
@@ -683,8 +756,6 @@ function normalizeUberOrder(
   ]
     .filter(Boolean)
     .join(" ");
-  const details = recordValue(order[ORDER_DETAILS]);
-  const detailedOrder = "order" in details ? recordValue(details["order"]) : details;
   const instructions =
     stringAt(order, "cart", "special_instructions")?.trim() ||
     stringAt(order, "special_instructions")?.trim();
@@ -757,6 +828,8 @@ function normalizeUberOrder(
         ...(serviceFee ? { serviceFee } : {}),
         ...(deliveryFee ? { deliveryFee } : {}),
         ...(tip ? { tip } : {}),
+        ...(fees.length ? { fees } : {}),
+        customerPaid,
         total,
       },
       payment: {

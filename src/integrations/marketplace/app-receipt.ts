@@ -30,11 +30,13 @@ export type AppReceipt = {
   }[];
   subtotal: number;
   discount: number;
-  deliveryFee: number;
-  otherFees: number;
+  /** Each fee the customer was charged, by the app's own name for it. */
+  fees: { label: string; amount: number }[];
   taxes: number;
   tip: number;
   total: number;
+  /** Everything the customer paid, which can be more than the restaurant's total. */
+  customerPaid: number;
   /** What the rider collects. Zero when the customer paid in the app. */
   cashDue: number;
   placedAt: string;
@@ -115,11 +117,16 @@ export function buildAppReceipt(order: NormalizedExternalOrder, app: string): Ap
     }),
     subtotal: pricing.subtotal,
     discount: pricing.discounts,
-    deliveryFee: pricing.deliveryFee ?? 0,
-    otherFees: pricing.serviceFee ?? 0,
+    fees:
+      pricing.fees ??
+      [
+        { label: "Delivery fee", amount: pricing.deliveryFee ?? 0 },
+        { label: "Service fee", amount: pricing.serviceFee ?? 0 },
+      ].filter((fee) => fee.amount > 0),
     taxes: pricing.taxes,
     tip: pricing.tip ?? 0,
     total: pricing.total,
+    customerPaid: pricing.customerPaid ?? pricing.total,
     cashDue: Math.max(0, payment.cashAmountDue ?? 0),
     placedAt: order.createdAt,
   };

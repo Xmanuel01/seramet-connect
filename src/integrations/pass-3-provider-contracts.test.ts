@@ -513,6 +513,97 @@ describe("Pass 3 Uber Eats official contract", () => {
     expect(live.ok && live.value.fulfilmentMetadata).not.toHaveProperty("providerFields");
   });
 
+  it("keeps each fee by its own name, and what the customer paid on top of the restaurant's total", async () => {
+    const store = connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" });
+    const money = (amount: number) => ({ amount: amount * 100, currency_code: "KES" });
+    const read = async (charges: Record<string, unknown>, extra: object = {}) => {
+      const result = await createUberEatsAdapter().normalizeIncomingOrder!(
+        {
+          ...structuredClone(uberOrderFixture),
+          type: "DELIVERY_BY_RESTAURANT",
+          payment: { payment_method: "UBER", charges },
+          cart: {
+            items: [
+              {
+                id: "dish-1",
+                title: "Dish",
+                quantity: 1,
+                price: { total_price: charges["sub_total"] },
+              },
+            ],
+          },
+          ...extra,
+        },
+        store,
+      );
+      if (!result.ok) throw new Error(result.message);
+      validateOrderTotals(result.value);
+      return result.value.pricing;
+    };
+    // Amounts from a real cash receipt: Uber's own 5% fee is outside the restaurant's total.
+    expect(
+      await read({
+        sub_total: money(900),
+        total_fee: money(300),
+        delivery_fee: money(300),
+        marketplace_fee_due_to_uber: money(45),
+        cash_amount_due: money(1245),
+        total: money(1200),
+      }),
+    ).toMatchObject({
+      deliveryFee: 300,
+      total: 1200,
+      customerPaid: 1245,
+      fees: [
+        { label: "Delivery fee", amount: 300 },
+        { label: "Service fee", amount: 45 },
+      ],
+    });
+    expect(
+      await read({
+        sub_total: money(900),
+        total_fee: money(360),
+        delivery_fee: money(300),
+        small_order_fee: money(40),
+        bag_fee: money(10),
+        total: money(1260),
+      }),
+    ).toMatchObject({
+      serviceFee: 60,
+      customerPaid: 1260,
+      fees: [
+        { label: "Delivery fee", amount: 300 },
+        { label: "Small order fee", amount: 40 },
+        { label: "Bag fee", amount: 10 },
+        { label: "Other fees", amount: 10 },
+      ],
+    });
+    // The owner's test order: the only fee was for service, sent under `delivery_fee`.
+    const mislabelled = await read(
+      { sub_total: money(750), total_fee: money(38), delivery_fee: money(38), total: money(788) },
+      {
+        seramet_order_details: {
+          order: {
+            payment: {
+              payment_detail: {
+                fees: {
+                  details: [{ id: "SERVICE_FEE", amount: { gross: { amount_e5: 3800000 } } }],
+                },
+              },
+            },
+          },
+        },
+      },
+    );
+    expect(mislabelled).toMatchObject({
+      serviceFee: 38,
+      total: 788,
+      customerPaid: 788,
+      fees: [{ label: "Service fee", amount: 38 }],
+    });
+    expect(mislabelled.deliveryFee).toBeUndefined();
+  });
+
   it("sends Eats POS decisions with the selected store contract, without retrying on delivery endpoints", async () => {
     const mock = adapterRuntime((url) =>
       url.hostname === "sandbox-login.uber.com"

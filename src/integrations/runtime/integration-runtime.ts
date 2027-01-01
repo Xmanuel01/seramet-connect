@@ -5621,6 +5621,8 @@ export function validateOrderTotals(order: NormalizedExternalOrder) {
   }
 }
 function marketplaceFinancials(order: NormalizedExternalOrder, charge?: DeliveryCharge) {
+  // Fees are not the restaurant's food sales, whether or not one is for the delivery.
+  const feesApart = Boolean(charge) || Boolean(order.pricing.fees && order.pricing.serviceFee);
   const nonTaxRevenue =
     order.pricing.subtotal +
     (order.pricing.deliveryFee ?? 0) +
@@ -5630,7 +5632,7 @@ function marketplaceFinancials(order: NormalizedExternalOrder, charge?: Delivery
     subtotal: nonTaxRevenue,
     tax: order.pricing.taxes,
     total: nonTaxRevenue + order.pricing.taxes,
-    ...(charge
+    ...(feesApart
       ? {
           financialComponents: {
             version: 1 as const,
@@ -5645,8 +5647,8 @@ function marketplaceFinancials(order: NormalizedExternalOrder, charge?: Delivery
               order.currency,
             ),
             serviceChargeMinor: parseMajorAmount(order.pricing.serviceFee ?? 0, order.currency),
-            deliveryChargeMinor: charge.amountMinor,
-            deliveryPayableMinor: charge.beneficiary === "RIDER" ? charge.amountMinor : 0,
+            deliveryChargeMinor: charge?.amountMinor ?? 0,
+            deliveryPayableMinor: charge?.beneficiary === "RIDER" ? charge.amountMinor : 0,
             taxMinor: parseMajorAmount(order.pricing.taxes, order.currency),
             totalMinor: parseMajorAmount(nonTaxRevenue + order.pricing.taxes, order.currency),
           },
