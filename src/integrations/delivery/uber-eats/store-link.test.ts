@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   configureUberStoreIntegration,
   deprovisionUberStore,
+  disableUberStoreIntegration,
   listUberStores,
   openUberLinkTicket,
   provisionUberStore,
@@ -241,6 +242,35 @@ describe("Uber Eats store link", () => {
         webhooks_version: "1.0.0",
       },
     });
+  });
+
+  it("switches Seramet off for a store with the app's own token", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetch = async (url: string, init?: RequestInit) => {
+      calls.push({ url, ...(init ? { init } : {}) });
+      return url.endsWith("/oauth/v2/token")
+        ? new Response(JSON.stringify({ access_token: "app-token" }))
+        : new Response(null, { status: 204 });
+    };
+    const input = {
+      environment: "SANDBOX" as const,
+      clientId: "test-id",
+      clientSecret: "test-secret",
+      storeId: "store-1",
+    };
+    await disableUberStoreIntegration({ fetch, ...input });
+    expect(calls[1]!.url).toBe("https://test-api.uber.com/v1/eats/stores/store-1/pos_data");
+    expect(calls[1]!.init?.method).toBe("PATCH");
+    expect(new Headers(calls[1]!.init?.headers).get("Authorization")).toBe("Bearer app-token");
+    expect(JSON.parse(String(calls[1]!.init?.body))).toEqual({ integration_enabled: false });
+
+    const refused = async (url: string) =>
+      url.endsWith("/oauth/v2/token")
+        ? new Response(JSON.stringify({ access_token: "app-token" }))
+        : new Response(JSON.stringify({ message: "store not provisioned" }), { status: 404 });
+    await expect(disableUberStoreIntegration({ fetch: refused, ...input })).rejects.toThrow(
+      /HTTP 404.*store not provisioned/,
+    );
   });
 
   it("undoes an activation with the merchant token", async () => {

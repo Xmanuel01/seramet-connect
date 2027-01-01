@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getProviderRegistry } from "@/integrations/provider-registry";
+import { uberEatsDefinition } from "@/integrations/delivery/uber-eats/adapter";
+import { createIntegrationRepository } from "@/integrations/runtime/integration-repository";
 import { CURRENT_SCHEMA_VERSION } from "@/server/database/schema-version";
 import type { SerametEnv, ServerActor } from "@/lib/seramet-auth";
 import { OnboardingService, preparationFailureMessage } from "@/onboarding/onboarding-service";
@@ -2268,6 +2270,126 @@ describe.sequential("Pass 8 commercial productization and onboarding", () => {
         trigger,
       ).not.toBeNull();
     }
+  });
+
+  describe("disconnecting an Uber store", () => {
+    const uberStoreId = "uber-store-disconnect";
+
+    async function seedUberStore() {
+      await db
+        .prepare(
+          `INSERT INTO provider_connections (tenant_id,id,branch_id,provider_id,environment,status,payload_json,created_at,updated_at)
+           VALUES (?,?,?,?,'SANDBOX','CONFIGURED','{}',?,?)`,
+        )
+        .bind(tenantId, "uber-connection", branchId, uberEatsDefinition.id, stamp, stamp)
+        .run();
+      await createIntegrationRepository(db).upsertMapping({
+        id: "uber-store-mapping",
+        tenantId,
+        branchId,
+        connectionId: "uber-connection",
+        providerId: uberEatsDefinition.id,
+        resourceType: "STORE",
+        internalId: branchId,
+        externalId: uberStoreId,
+        status: "MAPPED",
+        metadata: {},
+        createdAt: stamp,
+        updatedAt: stamp,
+      });
+    }
+
+    async function seedOrder(id: string, status: string) {
+      const at = new Date().toISOString();
+      await db
+        .prepare(
+          `INSERT INTO orders (tenant_id,id,branch_id,display_number,status,channel_id,business_date,currency,total_minor,correlation_id,version,payload_json,created_at,updated_at)
+           VALUES (?,?,?,?,?,NULL,?,'KES',0,?,1,?,?,?)`,
+        )
+        .bind(
+          tenantId,
+          id,
+          branchId,
+          id,
+          status,
+          at.slice(0, 10),
+          id,
+          JSON.stringify({
+            externalSource: { connectionId: "uber-connection", externalStoreId: uberStoreId },
+          }),
+          at,
+          at,
+        )
+        .run();
+    }
+
+    function uberService(fetchImpl: typeof fetch) {
+      vi.stubGlobal("fetch", fetchImpl);
+      return new OnboardingService(db, actor(), {
+        ...env,
+        SERAMET_UBER_SANDBOX_CLIENT_ID: "client",
+        SERAMET_UBER_SANDBOX_CLIENT_SECRET: "secret",
+      });
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("refuses while an Uber order from the store is still open", async () => {
+      await seedUberStore();
+      await seedOrder("uber-open", "SENT_TO_KITCHEN");
+      await seedOrder("uber-done", "PAID");
+      const calls: string[] = [];
+      const service = uberService(async (input) => {
+        calls.push(String(input));
+        return new Response("{}");
+      });
+      await expect(
+        service.disconnectUberEatsStore({ connectionId: "uber-connection", storeId: uberStoreId }),
+      ).rejects.toThrow("open Uber Eats order");
+      expect(calls).toHaveLength(0);
+    });
+
+    it("reports Uber's refusal as an outside-service error and keeps the link", async () => {
+      await seedUberStore();
+      const service = uberService(async (input) =>
+        String(input).includes("/oauth/")
+          ? Response.json({ access_token: "token" })
+          : Response.json({ message: "not allowed" }, { status: 403 }),
+      );
+      await expect(
+        service.disconnectUberEatsStore({ connectionId: "uber-connection", storeId: uberStoreId }),
+      ).rejects.toMatchObject({ code: "EXTERNAL_SERVICE_UNAVAILABLE" });
+      expect(
+        await db
+          .prepare("SELECT status FROM provider_mappings WHERE tenant_id=? AND id=?")
+          .bind(tenantId, "uber-store-mapping")
+          .first("status"),
+      ).toBe("MAPPED");
+    });
+
+    it("switches the store off, marks the link disabled and records who did it", async () => {
+      await seedUberStore();
+      const service = uberService(async (input) =>
+        String(input).includes("/oauth/")
+          ? Response.json({ access_token: "token" })
+          : new Response(null, { status: 204 }),
+      );
+      await expect(
+        service.disconnectUberEatsStore({ connectionId: "uber-connection", storeId: uberStoreId }),
+      ).resolves.toEqual({ disconnected: true, storeId: uberStoreId });
+      expect(
+        await db
+          .prepare("SELECT status FROM provider_mappings WHERE tenant_id=? AND id=?")
+          .bind(tenantId, "uber-store-mapping")
+          .first("status"),
+      ).toBe("DISABLED");
+      expect(
+        await db
+          .prepare("SELECT entity_id FROM audit_events WHERE tenant_id=? AND action=?")
+          .bind(tenantId, "UBER_STORE_DISCONNECTED")
+          .first(),
+      ).toMatchObject({ entity_id: "uber-connection" });
+    });
   });
 });
 

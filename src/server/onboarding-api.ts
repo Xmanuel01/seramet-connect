@@ -640,6 +640,21 @@ export async function handleOnboardingApi(
       await invalidateAuthoritativeConfiguration(env.SERAMET_DB, actor.tenantId);
     }
   }
+  if (url.pathname === "/api/seramet/setup/uber-eats/disconnect" && request.method === "POST") {
+    const input = await readObject(request);
+    const connectionId = text(input["connectionId"]);
+    const storeId = text(input["storeId"]);
+    if (!connectionId || !storeId)
+      throw new ServerOperationError("VALIDATION_FAILED", 400, "Choose a linked Uber store");
+    try {
+      return json({
+        ok: true,
+        ...(await service.disconnectUberEatsStore({ connectionId, storeId })),
+      });
+    } finally {
+      await invalidateAuthoritativeConfiguration(env.SERAMET_DB, actor.tenantId);
+    }
+  }
   if (url.pathname === "/api/seramet/setup/providers" && request.method === "GET") {
     return json({ ok: true, providers: service.providerDefinitions() });
   }

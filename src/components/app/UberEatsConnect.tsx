@@ -175,6 +175,44 @@ export function UberEatsConnect({ centre }: { centre: ReturnType<typeof useSetup
     }
   };
 
+  // A store still linked to the branch, with its Uber id.
+  const linkedStore = (connectionId: string) => {
+    const mapping = centre.mappings.find(
+      (row) =>
+        row["connectionId"] === connectionId &&
+        row["resourceType"] === "STORE" &&
+        row["status"] === "MAPPED",
+    );
+    return typeof mapping?.["externalId"] === "string" ? mapping["externalId"] : undefined;
+  };
+
+  const disconnect = async (connectionId: string, externalStoreId: string) => {
+    const name = storeName(connectionId);
+    if (
+      !window.confirm(
+        `Disconnect ${name}? Uber stops sending its orders to Seramet, and the Uber tablet or Manager takes them. You can link it again later.`,
+      )
+    )
+      return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await centre.send("/api/seramet/setup/uber-eats/disconnect", {
+        connectionId,
+        storeId: externalStoreId,
+      });
+      setMessage({ tone: "ok", text: `${name} is disconnected. Its orders now go to Uber only.` });
+      await centre.refresh();
+    } catch (reason) {
+      setMessage({
+        tone: "error",
+        text: reason instanceof Error ? reason.message : String(reason),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Signed in to Uber and waiting for the store choice (or, when Uber listed none, its id).
   const choosing = Boolean(ticket);
   const branchName = (id?: string) =>
@@ -200,6 +238,9 @@ export function UberEatsConnect({ centre }: { centre: ReturnType<typeof useSetup
                   <TH>Mode</TH>
                   <TH>Status</TH>
                   <TH>Health</TH>
+                  <TH>
+                    <span className="sr-only">Actions</span>
+                  </TH>
                 </tr>
               </thead>
               <tbody>
@@ -213,6 +254,18 @@ export function UberEatsConnect({ centre }: { centre: ReturnType<typeof useSetup
                     </TD>
                     <TD>
                       <Status>{row.health}</Status>
+                    </TD>
+                    <TD>
+                      {linkedStore(row.connectionId) && (
+                        <Btn
+                          onClick={() =>
+                            void disconnect(row.connectionId, linkedStore(row.connectionId)!)
+                          }
+                          disabled={busy}
+                        >
+                          Disconnect
+                        </Btn>
+                      )}
                     </TD>
                   </tr>
                 ))}
