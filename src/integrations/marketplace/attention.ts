@@ -26,8 +26,13 @@ export type WaitingAppOrder = {
 
 type Order = TransactionState["orders"][number];
 
-const awaitsAnswer = (order: Order) =>
-  order.status === "HELD" && !order.externalSource!.metadata["acceptanceConfirmedAt"];
+/** Imported from an app that is still waiting to hear whether the restaurant takes it. */
+export const awaitsAppAnswer = (order: Pick<Order, "status" | "externalSource">) =>
+  order.status === "HELD" &&
+  Boolean(order.externalSource) &&
+  !order.externalSource!.metadata["acceptanceConfirmedAt"];
+/** Databases limit the values in one query; far more orders than this never wait at once. */
+const MAX_LOOKUPS = 90;
 const awaitsKitchen = (order: Order) =>
   order.status === "OPEN" && Boolean(order.externalSource!.metadata[BOOKING_KEY]);
 
@@ -42,10 +47,13 @@ export async function waitingAppOrders(
     (order) =>
       order.branchId === branchId &&
       order.externalSource &&
-      (awaitsAnswer(order) || awaitsKitchen(order)),
+      (awaitsAppAnswer(order) || awaitsKitchen(order)),
   );
   if (!orders.length) return [];
-  const ids = orders.filter(awaitsAnswer).map((order) => order.externalSource!.externalOrderId);
+  const ids = orders
+    .filter(awaitsAppAnswer)
+    .map((order) => order.externalSource!.externalOrderId)
+    .slice(0, MAX_LOOKUPS);
   const answers =
     db && ids.length
       ? ((
@@ -84,8 +92,8 @@ export async function waitingAppOrders(
         id: order.id,
         reference: source.providerDisplayReference ?? source.externalOrderId,
         app: provider?.displayName ?? order.channel,
-        step: awaitsAnswer(order) ? "ANSWER" : "SEND",
-        ...(answer && awaitsAnswer(order)
+        step: awaitsAppAnswer(order) ? "ANSWER" : "SEND",
+        ...(answer && awaitsAppAnswer(order)
           ? {
               answer: {
                 decision: answer.event_type === "ORDER_ACCEPTED" ? "ACCEPT" : "REJECT",

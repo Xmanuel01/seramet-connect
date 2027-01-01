@@ -4,7 +4,7 @@
 
 - 2027-01-01, P0, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), not released. Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.
 - Verified read-only in production: order `adddf70c` arrived at 13:36 EAT and was accepted at 13:37. The answer failed four times with "Provider rate limit reached" and was given up at 13:37:30. Opening the store has failed the same way since 13:32.
-- Cause, read in the source: `create-runtime.ts` built a new token cache for every background message, so nearly every message signed in to Uber again. Uber's documentation allows 100 sign-ins an hour and says each lasts 30 days. That this morning's dish updates used the allowance is inferred: the log does not say which request was refused.
+- Cause, read in the source: `src/integrations/runtime/create-runtime.ts:67` built a new token cache for every background message, so nearly every message signed in to Uber again. Uber's documentation allows 100 sign-ins an hour and says each lasts 30 days. That this morning's dish updates used the allowance is inferred: the log does not say which request was refused.
 - Fix: one sign-in per app registration is reused in memory and, encrypted with the restaurant credential key, in object storage shared by all servers (`token-service.ts`). A sign-in Uber refuses is replaced once. Without that key it is kept in memory only. Supersedes item (e) of the 2026-12-15 Uber follow-ups.
 - Also fixed: an unconfirmed answer could never be given again. Staff can now try again. Seramet first asks the app, and sends only if the order is still waiting. It never sends twice.
 - Open: accept, ready and cancel are still unproven against Uber. Whether the credential key is set in production could not be checked from here.
@@ -12,8 +12,8 @@
 
 ## KI-490-APP-ORDER-ALERT: New app orders gave no pop-up or sound, and stopped after acceptance
 
-- 2027-01-01, P1, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), not released. Owner: POS. Reported by the owner with a photo.
-- Cause: a new order only added a line to the bell menu. Sound was off until someone turned it on, and again after every reload. An accepted order waited in the till's order list with nothing to say so.
+- 2027-01-01, P1, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), not released. Owner: POS. Found on `main` at `98fb2b8a`. Reported by the owner with a photo.
+- Cause (`src/hooks/use-marketplace-attention.ts:22`, `src/components/app/AppShell.tsx:1206`): a new order only added a line to the bell menu. Sound was off until someone turned it on, and again after every reload. An accepted order waited in the till's order list with nothing to say so.
 - Fix: a pop-up on every page with the items, total and waiting time, to accept or reject (`AppOrderAlert.tsx`). Sound is on by default and repeats until the order is answered; browsers allow it only after the first tap on the page. After the app confirms, "Send to kitchen" opens the till and sends it, which creates the invoice as before; "Change items first" opens it unsent. Orders offers "Accept or reject" instead of "Resume held", which could release an order the app had not confirmed; the server refuses that too.
 - Access: the alert needs the order permission. It was bundled with menus and stores, so it is now its own line, "Delivery app orders", in Settings, Users and access. New restaurants' Cashier role has it. Existing roles are unchanged: read-only in production, only Account Owner has it at Ngong and The Location Rooftop, so their cashiers see no alert until the owner turns it on.
 - Evidence: `tests/e2e/app-order-alert.spec.ts`. Acceptance: on the live till, a test order pops up and sounds on a page other than Point of sale.

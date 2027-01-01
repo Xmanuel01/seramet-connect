@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppContext } from "@/lib/app-context";
 import { permissions } from "@/platform/permissions";
 import { getSerametAccessToken } from "@/lib/access-token";
@@ -17,7 +17,7 @@ export function useMarketplaceAttention() {
   const [orders, setOrders] = useState<WaitingAppOrder[]>([]);
   const [ordersScope, setOrdersScope] = useState("");
   const [unavailable, setUnavailable] = useState(false);
-  const [refreshes, setRefreshes] = useState(0);
+  const loader = useRef<() => void>(() => undefined);
   const enabled = hasPermission(permissions.integrationsOrdersManage) && !isAllBranches;
   const key = `seramet-marketplace-sound:${activeTenantId}:${branchId}:${currentUser.id}`;
   const [muted, setMuted] = useState(() => readMuted(key));
@@ -67,6 +67,7 @@ export function useMarketplaceAttention() {
         busy = false;
       }
     };
+    loader.current = () => void load();
     // A till that is minimised still hears a new order.
     const stop = watchMarketplaceAttention(load, undefined, { liveWhileHidden: salesTerminal });
     return () => {
@@ -74,14 +75,15 @@ export function useMarketplaceAttention() {
       controller.abort();
       stop();
     };
-  }, [activeTenantId, branchId, currentUser.id, enabled, key, refreshes, salesTerminal]);
+  }, [activeTenantId, branchId, currentUser.id, enabled, key, salesTerminal]);
 
   const waiting = enabled && ordersScope === key ? orders : [];
   const confirming = waiting.some((order) => order.answer?.state === "SENDING");
   const unanswered = waiting.some(
     (order) => order.step === "ANSWER" && order.answer?.state !== "SENDING",
   );
-  const refresh = useCallback(() => setRefreshes((count) => count + 1), []);
+  // Joins a read already running instead of restarting it, so a slow one still finishes.
+  const refresh = useCallback(() => loader.current(), []);
 
   useEffect(() => {
     if (!confirming) return;

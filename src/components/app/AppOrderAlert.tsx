@@ -28,12 +28,9 @@ const asideKey = (order: WaitingAppOrder) => `${order.id}:${order.step}`;
  * to the kitchen once the app confirms. "Later" leaves a button in the top bar until it is done.
  */
 export function AppOrderAlert({ feed }: { feed: ReturnType<typeof useMarketplaceAttention> }) {
-  const { hasPermission } = useAppContext();
   const [, redraw] = useState(0);
   const [chosen, setChosen] = useState("");
-  const orders = feed.orders.filter(
-    (order) => order.step === "ANSWER" || hasPermission(permissions.ordersCreate),
-  );
+  const orders = feed.orders;
   const current =
     orders.find((order) => order.id === chosen) ??
     orders.find((order) => !putAside.has(asideKey(order)));
@@ -90,7 +87,7 @@ function AppOrderDialog({
   onLater: () => void;
   onAnswered: () => void;
 }) {
-  const { branchId } = useAppContext();
+  const { branchId, hasPermission } = useAppContext();
   const { command } = useCrmApi();
   const navigate = useNavigate();
   const [minutes, setMinutes] = useState(order.prepMinutes);
@@ -182,7 +179,12 @@ function AppOrderDialog({
           </p>
         )}
 
-        {order.step === "SEND" ? (
+        {order.step === "SEND" && !hasPermission(permissions.ordersCreate) ? (
+          <div className="grid gap-2">
+            <p className="text-sm">Ask a cashier to send it to the kitchen from the till.</p>
+            <Btn onClick={onLater}>OK</Btn>
+          </div>
+        ) : order.step === "SEND" ? (
           <div className="grid gap-2">
             <Btn variant="primary" className="h-11" onClick={() => openInTill(true)}>
               Send to kitchen

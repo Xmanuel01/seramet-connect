@@ -1871,12 +1871,11 @@ export class IntegrationRuntime {
     );
     const baseKey = `order-decision:${connection.id}:${source.externalOrderId}`;
     // An answer the app never confirmed can be given again, once the app says it is still waiting.
-    const sent = await this.dependencies.repository.listOutbox(input.tenantId, connection.id);
     let key = baseKey;
     let unconfirmed: IntegrationOutbox | undefined;
     for (let attempt = 2; ; attempt += 1) {
-      const last = sent.find((row) => row.idempotencyKey === key && row.status === "DEAD_LETTER");
-      if (!last) break;
+      const last = await this.dependencies.repository.getOutboxByKey(input.tenantId, key);
+      if (last?.status !== "DEAD_LETTER") break;
       unconfirmed = last;
       key = `${baseKey}:${attempt}`;
     }
