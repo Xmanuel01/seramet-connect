@@ -218,7 +218,8 @@ export function parseMarketplaceConnectionConfig(
       ? { menuPriceSource: value["menuPriceSource"] }
       : {}),
     auto86Enabled: booleanValue(value["auto86Enabled"], true),
-    storeStatusSyncEnabled: booleanValue(value["storeStatusSyncEnabled"], false),
+    // Staff open and pause a store themselves, so this is on unless a connection turns it off.
+    storeStatusSyncEnabled: booleanValue(value["storeStatusSyncEnabled"], true),
     defaultPrepMinutes: Math.min(
       maximumPrepMinutes,
       policyMinutes(value["defaultPrepMinutes"], 25, 1, 240),

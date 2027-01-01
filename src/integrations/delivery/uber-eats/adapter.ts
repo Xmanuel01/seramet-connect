@@ -299,7 +299,7 @@ export function createUberEatsAdapter(
           accessToken,
         ),
       ),
-    setStoreStatus: (externalStoreId, status, context) =>
+    setStoreStatus: (externalStoreId, status, context, options) =>
       execute(context, (accessToken) =>
         requestUber(
           runtime,
@@ -312,6 +312,11 @@ export function createUberEatsAdapter(
             ? { status: "ONLINE" }
             : {
                 status: "OFFLINE",
+                // Uber reopens the store at this time. With none chosen it stays closed until
+                // someone opens it, so the date is far off.
+                is_offline_until: new Date(
+                  options?.resumeAt ?? Date.now() + 365 * 24 * 60 * 60 * 1000,
+                ).toISOString(),
                 reason:
                   status === "PAUSED" ? "Store temporarily paused" : "Store temporarily closed",
               },

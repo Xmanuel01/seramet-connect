@@ -89,6 +89,8 @@ test("store defaults persist per store without a marketplace operation", async (
     const save = page.getByRole("button", { name: "Save defaults" });
     await manage.first().click();
     await expect(prep).toHaveValue("17");
+    for (const name of ["Open", "Pause", "Close"])
+      await expect(page.getByRole("button", { name, exact: true })).toBeEnabled();
     await prep.fill("0");
     await page.getByLabel("Reason for change").fill("Change kitchen timing");
     await expect(save).toBeDisabled();
