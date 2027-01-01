@@ -1,4 +1,4 @@
-import { salesFigures } from "@/payments/invoice-components";
+import { allocateInvoiceMinor, salesFigures } from "@/payments/invoice-components";
 import type { TipPayout } from "@/payments/types";
 import { orderedAtOf } from "@/lib/order-time";
 import type { BillingRecord, TransactionState } from "@/lib/transaction-engine";
@@ -343,9 +343,25 @@ export function endOfDay(state: TransactionState, scope: Scope): TradingReport {
     gross = sumMinor([gross, value]);
     tax = sumMinor([tax, figures.taxMinor]);
     deliveryCharged = sumMinor([deliveryCharged, figures.deliveryMinor]);
-    const ordered = b.orderIds.length === 1 ? lateById.get(b.orderIds[0]!) : undefined;
-    const soldAt = ordered ? local(ordered).replace("T", " ") : issued;
-    add(salesByHour, soldAt.slice(0, 13) + ":00", figures.grossMinor);
+    const hourOf = (stamp: string) => stamp.slice(0, 13) + ":00";
+    // A merged bill holds several orders; each keeps its own hour, by its share of the bill.
+    const parts = b.orderIds.some((id) => lateById.has(id))
+      ? state.orders.filter((o) => scoped(o) && b.orderIds.includes(o.id) && o.total > 0)
+      : [];
+    if (parts.length) {
+      const shares = allocateInvoiceMinor(
+        figures.grossMinor,
+        parts.map((o) => amount(o.total)),
+      );
+      parts.forEach((o, index) => {
+        const ordered = lateById.get(o.id);
+        add(
+          salesByHour,
+          hourOf(ordered ? local(ordered).replace("T", " ") : issued),
+          shares[index]!,
+        );
+      });
+    } else add(salesByHour, hourOf(issued), figures.grossMinor);
     let assigned = 0,
       creditTender = 0;
     for (const payment of payments.get(b.id) ?? []) {

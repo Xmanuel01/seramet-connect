@@ -129,6 +129,13 @@ it("counts an order entered late in the hour the customer ordered, and lists it"
   const late = hours([{ ...order, orderedAt }]);
   expect(usual.map((section) => section.title)).not.toContain("Orders entered late");
   expect((hourOf(usual) - hourOf(late) + 24) % 24).toBe(2);
+  // Merged with an order entered on time, each keeps its own hour and the total is unchanged.
+  state.bills[0]!.orderIds = ["late", "usual"];
+  const merged = hours([
+    { ...order, orderedAt, total: 100 },
+    { ...order, id: "usual", total: 150 },
+  ]);
+  expect(merged[0]!.rows.map((row) => row[1])).toEqual([{ minor: 10000 }, { minor: 15000 }]);
   expect(late.find((section) => section.title === "Orders entered late")!.rows).toEqual([
     [expect.any(String), expect.any(String), "late", "Amina", { minor: 25000 }],
   ]);
