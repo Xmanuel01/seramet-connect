@@ -111,7 +111,7 @@ function assignedOrder(branch: Branch, externalOrderId = "G-5001") {
   return { state, orderId, run };
 }
 
-describe("KI-PRNUM-READY-WITHOUT-SCREEN: a branch whose kitchen has no screen", () => {
+describe("KI-495-READY-WITHOUT-SCREEN: a branch whose kitchen has no screen", () => {
   it("knows which branches mark orders ready on a kitchen screen", () => {
     expect(kitchenScreenMarksReady({ kitchenMode: "KDS_ONLY" })).toBe(true);
     expect(kitchenScreenMarksReady({ kitchenMode: "KDS_AND_PRINTER" })).toBe(true);

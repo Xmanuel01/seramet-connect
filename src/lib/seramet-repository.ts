@@ -942,7 +942,7 @@ export function applyServerMutation(
       let dispatched = state;
       if (current === "ASSIGNED" && !readyForPickup(order)) {
         // With a kitchen screen the kitchen says when it is ready. Without one nobody can, so
-        // the rider taking it is the sign that it is ready (KI-PRNUM-READY-WITHOUT-SCREEN).
+        // the rider taking it is the sign that it is ready (KI-495-READY-WITHOUT-SCREEN).
         if (branchHasKitchenScreen(actor.tenantId, order.branchId))
           throw new Error("Order is not ready for pickup");
         dispatched = TransactionEngine.markOrderReadyWithoutScreen(

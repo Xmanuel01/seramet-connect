@@ -6,7 +6,7 @@ import type { TransactionLine, TransactionOrder } from "@/lib/transaction-engine
  *
  * Only a kitchen screen (KDS) lets the kitchen mark an order ready. A branch that prints its
  * kitchen tickets, on one printer or several, has nobody who can, so its orders stayed
- * "Preparing" and a rider could never pick them up (KI-PRNUM-READY-WITHOUT-SCREEN). At such a
+ * "Preparing" and a rider could never pick them up (KI-495-READY-WITHOUT-SCREEN). At such a
  * branch the till asks whether an order is ready once its preparation time is up, and sending it
  * out with a rider counts as ready. A branch with a kitchen screen keeps the kitchen's ready step.
  */

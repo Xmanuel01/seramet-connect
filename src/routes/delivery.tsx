@@ -323,7 +323,7 @@ function DeliveryWorkspace() {
     backendStatus === "synced" &&
     !actionLock.current;
   // Only a kitchen screen can mark an order ready. Without one, the rider taking the order
-  // counts as ready (KI-PRNUM-READY-WITHOUT-SCREEN).
+  // counts as ready (KI-495-READY-WITHOUT-SCREEN).
   const hasKitchenScreen = (row: DeliveryTask) =>
     kitchenScreenMarksReady(
       branchRecords.find((item) => item.id === row.orderRecord.branchId)?.metadata,

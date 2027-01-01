@@ -23,7 +23,7 @@ const askAgainAt = new Map<string, number>();
 /**
  * At a branch without a kitchen screen, nobody in the kitchen can mark an order ready. Once an
  * order's preparation time is up this asks the till, on the pages that show orders, whether it is
- * ready (KI-PRNUM-READY-WITHOUT-SCREEN). A branch with a kitchen screen never sees it.
+ * ready (KI-495-READY-WITHOUT-SCREEN). A branch with a kitchen screen never sees it.
  */
 export function ReadyCheckPrompt({
   orders,
