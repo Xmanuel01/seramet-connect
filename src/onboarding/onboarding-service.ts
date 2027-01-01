@@ -14,6 +14,7 @@ import type { IntegrationConnection } from "@/platform/types";
 import {
   configureUberStoreIntegration,
   deprovisionUberStore,
+  disableUberStoreIntegration,
   openUberLinkTicket,
   provisionUberStore,
   signUberLinkState,
@@ -4214,6 +4215,53 @@ export class OnboardingService {
       settingsWarning = error instanceof Error ? error.message : "Uber order settings failed";
     }
     return { connection, store, ...(settingsWarning ? { settingsWarning } : {}) };
+  }
+
+  /**
+   * Disconnect: Uber stops sending the store's orders to Seramet and the store is unlinked from
+   * the branch, so it no longer waits for orders. Uber's tablet or Manager takes them again, and
+   * linking the store again switches Seramet back on. Orders already imported are unchanged.
+   */
+  async disconnectUberEatsStore(input: { connectionId: string; storeId: string }) {
+    this.require(permissions.settingsIntegrationManage);
+    this.require(permissions.integrationsMappingManage);
+    const connection = await this.db
+      .prepare(
+        `SELECT id,branch_id,environment FROM provider_connections
+         WHERE tenant_id=? AND id=? AND provider_id=?`,
+      )
+      .bind(this.actor.tenantId, input.connectionId, uberEatsDefinition.id)
+      .first<{ id: string; branch_id: string | null; environment: UberEnvironment }>();
+    if (!connection) throw validation("This Uber Eats connection was not found");
+    if (connection.branch_id) await this.assertBranch(connection.branch_id);
+    const repository = createIntegrationRepository(this.db);
+    const store = (await repository.listMappings(this.actor.tenantId, connection.id)).find(
+      (mapping) =>
+        mapping.resourceType === "STORE" &&
+        mapping.status === "MAPPED" &&
+        sameUberStore(mapping.externalId, input.storeId),
+    );
+    if (!store) throw validation("This Uber store is not linked to the branch");
+    const credentials = uberPlatformCredentials(this.env, connection.environment);
+    if (!credentials) throw validation("Uber Eats is not switched on for this server");
+    await disableUberStoreIntegration({
+      fetch: (url, init) => fetch(url, init),
+      environment: connection.environment,
+      clientId: credentials.clientId,
+      clientSecret: credentials.clientSecret,
+      storeId: store.externalId,
+    });
+    const at = now();
+    await repository.upsertMapping({
+      ...store,
+      status: "DISABLED",
+      metadata: {
+        ...store.metadata,
+        providerLink: { state: "DISCONNECTED", at, actorId: this.actor.id },
+      },
+      updatedAt: at,
+    });
+    return { disconnected: true, storeId: store.externalId };
   }
 
   /** The earliest active link of an Uber store, among active restaurants and live connections. */
