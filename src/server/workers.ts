@@ -944,6 +944,37 @@ async function processMessage(message: DurableQueueMessage<SerametWorkerMessage>
   });
 }
 
+/**
+ * Sends one queued message from the request that made it, so nobody at the till waits for the
+ * queue. The claim lets only one of them send it; if this one can't, the queue still does.
+ */
+export async function sendOutboxNow(
+  env: SerametEnv,
+  record: { tenantId: string; id: string; correlationId: string },
+) {
+  if (!env.SERAMET_DB) return undefined;
+  try {
+    const claimed = await claimOutbox(env, {
+      kind: "integration-outbox",
+      tenantId: record.tenantId,
+      recordId: record.id,
+      correlationId: record.correlationId,
+    });
+    if (claimed !== true) return undefined;
+    return await createIntegrationRuntime(env).processOutboxRecord(record.tenantId, record.id);
+  } catch (error) {
+    structuredServerLog({
+      environment: env.SERAMET_ENVIRONMENT ?? "production",
+      operation: "integrations:send-now",
+      result: "failed",
+      correlationId: record.correlationId,
+      tenantId: record.tenantId,
+      metadata: { error: error instanceof Error ? error.message : String(error) },
+    });
+    return undefined;
+  }
+}
+
 async function claimOutbox(
   env: SerametEnv,
   body: Extract<SerametWorkerMessage, { kind: "integration-outbox" }>,
