@@ -138,6 +138,8 @@ export type NormalizedExternalOrder = {
     modifiers: Array<{
       externalModifierId: string;
       internalModifierId?: string;
+      /** The choice's Seramet id, echoed back like the item's. */
+      publishedInternalId?: string;
       name: string;
       quantity: number;
       unitPrice: number;

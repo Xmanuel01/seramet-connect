@@ -69,7 +69,7 @@ Manual replay creates a new event and replay record. It never rewrites the origi
 
 `ExternalResourceMapping` supports stores, orders, menus, categories, items, modifier groups, modifiers, taxes, availability, customers, payments, riders and refunds. Store mappings include the authoritative tenant and branch IDs; branch names are never parsed. Menu matching is explicit and never creates inventory recipes from an external product name.
 
-Unmapped-item policies are `AUTO_REJECT` (default), `MANAGER_REVIEW` and `USE_EXTERNAL_DESCRIPTION`. Acceptance policies are `MANUAL`, `AUTO_ACCEPT_VALID` (default) and `AUTO_ACCEPT_ALL_MAPPED`.
+Unmapped-item policies are `AUTO_REJECT`, `MANAGER_REVIEW` (default) and `USE_EXTERNAL_DESCRIPTION`. Acceptance policies are `MANUAL`, `AUTO_ACCEPT_VALID` (default) and `AUTO_ACCEPT_ALL_MAPPED`.
 
 ## Health and observability
 
