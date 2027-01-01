@@ -3,6 +3,7 @@ import { inactiveOrderStatuses } from "@/lib/financial-lifecycle";
 import { orderBusinessDate } from "@/lib/orders-interface";
 import { parseMajorAmount, sumMinor } from "@/payments/money";
 import type { OrderChannelDefinition } from "@/platform/types";
+import { readyForPickup } from "@/kitchen/ready-without-screen";
 import { resolveDeliveryFulfilment } from "./delivery-model";
 
 /** Who carries the food: the restaurant's own rider, or the delivery app's. */
@@ -82,15 +83,12 @@ export function deliveryStatus(order: TransactionOrder, ownDispatch: boolean) {
     if (status === "DELIVERED") return "Delivered";
     if (status === "OUT_FOR_DELIVERY") return "Out for delivery";
     if (status === "PICKED_UP") return "Picked up";
-    if (order.status === "PAID" && order.delivery) {
-      const lines = order.lines.filter((line) => line.productionStatus !== "CANCELLED");
-      return lines.length > 0 &&
-        lines.every(
-          (line) => line.productionStatus === "READY" || line.productionStatus === "SERVED",
-        )
-        ? "Ready for pickup"
-        : "Preparing";
-    }
+    // A billed or paid order keeps its payment status, so its kitchen lines say whether it is ready.
+    if (
+      order.delivery &&
+      ["BILL_REQUESTED", "AWAITING_PAYMENT", "PARTIALLY_PAID", "PAID"].includes(order.status)
+    )
+      return readyForPickup(order) ? "Ready for pickup" : "Preparing";
   }
   if (!ownDispatch && order.externalSource) {
     if (order.externalSource.completedAt) return "Delivered";

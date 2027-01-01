@@ -41,6 +41,7 @@ const SELECTIVE_COMMANDS = new Set([
   "setProductionStationStatus",
   "recallProductionStation",
   "markOrderServed",
+  "markOrderReady",
   "createOpenBill",
   "requestBillWithDraft",
   "prepareInvoiceForPayment",

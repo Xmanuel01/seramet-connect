@@ -1,5 +1,15 @@
 # Known issues and evidence
 
+## KI-495-READY-WITHOUT-SCREEN: Riders could not take orders from a kitchen without a screen
+
+- 2027-01-01, P1, fixed in [#495](https://github.com/Xmanuel01/seramet-connect/pull/495), not released. Owner: POS and delivery. Found on `main` at `f16d9f02`. Reported by the owner with a photo of `ORD-00044` (Uber Eats, own rider, The Location Rooftop): "The kitchen hasn't marked this order ready yet, so it can't be picked up."
+- Verified read-only in production: every active branch has `kitchenMode` `PRINTER_ONLY`, and one old branch has none, so no branch has a kitchen screen. `ORD-00044` was `SENT_TO_KITCHEN` with both lines `NEW`, rider assigned, app ready time 12:52 UTC.
+- Cause (`src/lib/seramet-repository.ts` `setDeliveryStatus`, `src/routes/delivery.tsx` `nextStepBlocker` and the Picked up button): pickup needed the order `READY`, which only the kitchen screen (`/kitchen`, shown only for `KDS_ONLY` and `KDS_AND_PRINTER`) or the bar screen can set. Also, a billed order (`BILL_REQUESTED`, `AWAITING_PAYMENT`, `PARTIALLY_PAID`) with every line ready still could not be picked up at any branch, because only `PAID` orders were judged by their lines. No database trigger, RLS policy or other command checks readiness: billing, payment and "handed to rider" (`markOrderServed`) never needed it.
+- Fix (`src/kitchen/ready-without-screen.ts`): at a branch without a kitchen screen (any `kitchenMode` other than `KDS_ONLY` or `KDS_AND_PRINTER`, including none), (1) Picked up or Out for delivery on an order still cooking marks its kitchen lines `READY` first, and (2) once preparation time is up, Point of sale, Orders and Delivery ask "Is ORD-… ready?" with Mark ready or Not yet (asks again after 5 minutes). New command `markOrderReady` (permission `orders.serve`) is refused at a branch with a kitchen screen. Both write the audit event "Marked order ready without a kitchen screen", saying whether the till or the dispatch made it ready, and set the app's ready time so Uber or Glovo is told, as when the kitchen marks it. Out for delivery can now follow Assigned directly, recording the pickup. Branches with a kitchen screen keep the kitchen's ready step.
+- Preparation time: the app's or the schedule's ready time, else the time sent plus 20 minutes, the same fallback the order timers use (HC-306-ops-defaults). Item prep minutes from the menu are not used yet.
+- Open: not tried on a live till; the prompt's wording and the 20-minute fallback need the owner's acceptance.
+- Evidence: `src/kitchen/ready-without-screen.test.ts`. Acceptance: at The Location Rooftop, an own-rider order still "Preparing" is picked up and delivered; an order 20 minutes after sending (or after the app's ready time) raises the prompt, and Mark ready sets it ready.
+
 ## KI-494-APP-DELIVERY-DETAILS: App orders came without the delivery, the app's ready time or its receipt
 
 - 2027-01-01, P1, fixed in [#494](https://github.com/Xmanuel01/seramet-connect/pull/494), not released. Owner: integrations. Found on `main` at `f16d9f02`. Reported by the owner with photos of two Uber receipts.
