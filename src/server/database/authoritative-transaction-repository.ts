@@ -1332,34 +1332,39 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
     );
     statements.push(...this.fxPaymentBridgeStatements(tenantId, nextEntities, currentByKey, stamp));
 
-    statements.push(
-      this.db
-        .prepare(
-          `INSERT INTO mutation_commits
+    const mutationCommit = this.db
+      .prepare(
+        `INSERT INTO mutation_commits
             (tenant_id, id, idempotency_key, action, actor_id, device_id, correlation_id,
              base_revision, new_revision, request_hash, response_json, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN (${guards.map((guard) => `(${guard.predicate})`).join(" AND ") || "1=1"}) AND (${EVENT_CAPTURE_GUARD}) THEN CAST(? AS INTEGER) ELSE NULL END, ?, ?, ?, ?)`,
-        )
-        .bind(
-          tenantId,
-          crypto.randomUUID(),
-          input.idempotencyKey,
-          input.action,
-          input.actor.id,
-          input.deviceId ?? null,
-          input.correlationId,
-          ...guards.flatMap((guard) => guard.bindings),
-          // The commit is refused (as a concurrent change) if capture was switched on or off
-          // after it was read, so no commit can skip events once capture is on.
-          tenantId,
-          stream.eventCapture ? 1 : 0,
-          baseRevision,
-          newRevision,
-          input.requestHash,
-          responseJson,
-          stamp,
-        ),
-    );
+      )
+      .bind(
+        tenantId,
+        crypto.randomUUID(),
+        input.idempotencyKey,
+        input.action,
+        input.actor.id,
+        input.deviceId ?? null,
+        input.correlationId,
+        ...guards.flatMap((guard) => guard.bindings),
+        // The commit is refused (as a concurrent change) if capture was switched on or off
+        // after it was read, so no commit can skip events once capture is on.
+        tenantId,
+        stream.eventCapture ? 1 : 0,
+        baseRevision,
+        newRevision,
+        input.requestHash,
+        responseJson,
+        stamp,
+      );
+    // For ordinary unguarded cloud writes, claim the unique tenant/base revision
+    // before any bridge tries to persist a newly numbered invoice/payment. Competing
+    // writers then lose at the commit gate instead of reaching unrelated immutable
+    // payment rows first. A later error still rolls the entire batch (including the
+    // claim) back. Guarded and hybrid writes retain their existing statement order.
+    if (!guards.length && !stream.eventCapture) statements.unshift(mutationCommit);
+    else statements.push(mutationCommit);
     const realtimeEvent: RealtimeEvent = {
       id: crypto.randomUUID(),
       branchId: input.actor.branchId ?? null,

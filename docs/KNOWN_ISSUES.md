@@ -1,5 +1,11 @@
 # Known issues and evidence
 
+## KI-507-terminal-settlement-starvation — 2027-01-01
+
+- High/P1, transactions, **open**, [#507](https://github.com/Xmanuel01/seramet-connect/issues/507), PR #506 tree `a1efcd17`. Under a four-loop unlimited same-tenant PostgreSQL workload, a terminal can exhaust 100 conflict retries during payment. Local abort retained 349 orders/invoices and 346 paid bills/allocations/receipts; the affected bill was open with no allocation and a sequential same-key retry settled it. Independent [GitHub run](https://github.com/Xmanuel01/seramet-connect/actions/runs/53165963322) reproduced after 200 completions. No evidence of duplicated payments in these observations; no full-day pass.
+- Impact: delayed or pending customer settlement during heavy simultaneous till activity. Next: early claim of unguarded cloud commit revision, independent paced and saturated 1,000-order tests, eventual tenant-write fairness design if unresolved. Retain idempotency, immutable accounting, hybrid writer and guard protections; do not increase retries alone or certify on a paced run. See TD-445-COMMAND-TIME-GROWS and PRR-289-mixed-shift.
+
+
 ## KI-496-inventory-load-fixture — 2027-01-01
 
 - Medium, QA/onboarding, [#496](https://github.com/Xmanuel01/seramet-connect/issues/496), base `5272c965`. Fixed in the remediation candidate, not deployed.

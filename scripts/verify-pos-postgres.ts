@@ -1053,61 +1053,76 @@ async function verifyEndurance() {
     const businessDate = (await terminals[0]!.repo.loadState(tenantId)).paymentOperations!
       .drawerSessions[0]!.businessDate;
     let completed = 0;
-    // All workers have their own repository and connection pool, and submit requests concurrently.
-    const workers = await Promise.allSettled(
-      terminals.map(async (terminal, index) => {
-        for (let n = index; n < orderCount; n += terminals.length) {
-          const draft = {
-            ...orderDraft(`Endurance ${n}`),
-            cashier: terminal.actor.name,
-            businessDate,
-            lines: [{ ...orderDraft("").lines[0]!, id: `line-${n}` }],
-          };
-          const created = await run(terminal, "upsertAndSendKitchen", { draft }, `order-${n}`, n);
-          const orderId = created.orderId;
-          assert(orderId, `Missing order ID at ${n}`);
-          const invoice = await run(
-            terminal,
-            "prepareInvoiceForPayment",
-            { orderId },
-            `invoice-${n}`,
-            n,
-          );
-          const bill = (invoice.changes?.state ?? invoice.state).bills.find((row) =>
-            row.orderIds.includes(orderId),
-          );
-          assert(bill);
-          assert.equal(Math.round(bill.total * 100), perOrder);
-          const payload = {
-            invoiceId: bill.id,
-            paymentMethodId: cashMethodId,
-            amountMinor: perOrder,
-            tenderedAmountMinor: perOrder,
-            terminalId: terminal.actor.deviceId,
-          };
-          const paid = await run(terminal, "applyConfiguredPayment", payload, `payment-${n}`, n);
-          assert(!paid.duplicate);
-          if (n % 25 === 0) {
-            const duplicate = await run(
-              terminal,
-              "applyConfiguredPayment",
-              payload,
-              `payment-${n}`,
-              -1,
-            );
-            assert(duplicate.duplicate);
-            terminal.replays++;
-          }
-          terminal.orders++;
-          if (++completed % 100 === 0 || completed === orderCount)
-            console.log(
-              `ENDURANCE_PROGRESS ${completed}/${orderCount} elapsed=${Math.round((performance.now() - started) / 1000)}s`,
-            );
-        }
-      }),
-    );
-    const failure = workers.find((worker) => worker.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
+    // Keep the saturated test as the default. The separate paced workload has the
+    // same four concurrently active terminals and assertions, but each finishes one
+    // sale before the next four-customer wave starts. It does not certify saturation.
+    const paced = process.env.SERAMET_POS_ENDURANCE_WAVES === "1";
+    const trade = async (terminal: Terminal, n: number) => {
+      const draft = {
+        ...orderDraft(`Endurance ${n}`),
+        cashier: terminal.actor.name,
+        businessDate,
+        lines: [{ ...orderDraft("").lines[0]!, id: `line-${n}` }],
+      };
+      const created = await run(terminal, "upsertAndSendKitchen", { draft }, `order-${n}`, n);
+      const orderId = created.orderId;
+      assert(orderId, `Missing order ID at ${n}`);
+      const invoice = await run(
+        terminal,
+        "prepareInvoiceForPayment",
+        { orderId },
+        `invoice-${n}`,
+        n,
+      );
+      const bill = (invoice.changes?.state ?? invoice.state).bills.find((row) =>
+        row.orderIds.includes(orderId),
+      );
+      assert(bill);
+      assert.equal(Math.round(bill.total * 100), perOrder);
+      const payload = {
+        invoiceId: bill.id,
+        paymentMethodId: cashMethodId,
+        amountMinor: perOrder,
+        tenderedAmountMinor: perOrder,
+        terminalId: terminal.actor.deviceId,
+      };
+      const paid = await run(terminal, "applyConfiguredPayment", payload, `payment-${n}`, n);
+      assert(!paid.duplicate);
+      if (n % 25 === 0) {
+        const duplicate = await run(
+          terminal,
+          "applyConfiguredPayment",
+          payload,
+          `payment-${n}`,
+          -1,
+        );
+        assert(duplicate.duplicate);
+        terminal.replays++;
+      }
+      terminal.orders++;
+      if (++completed % 100 === 0 || completed === orderCount)
+        console.log(
+          `ENDURANCE_PROGRESS ${completed}/${orderCount} elapsed=${Math.round((performance.now() - started) / 1000)}s`,
+        );
+    };
+    const checkWorkers = (workers: PromiseSettledResult<void>[]) => {
+      const failure = workers.find((worker) => worker.status === "rejected");
+      if (failure?.status === "rejected") throw failure.reason;
+    };
+    if (paced) {
+      for (let n = 0; n < orderCount; n += terminals.length)
+        checkWorkers(
+          await Promise.allSettled(terminals.map((terminal, index) => trade(terminal, n + index))),
+        );
+    } else {
+      checkWorkers(
+        await Promise.allSettled(
+          terminals.map(async (terminal, index) => {
+            for (let n = index; n < orderCount; n += terminals.length) await trade(terminal, n);
+          }),
+        ),
+      );
+    }
     const state = await terminals[0]!.repo.loadState(tenantId);
     const payments = state.paymentOperations!;
     assert.equal(state.orders.length, orderCount);
@@ -1207,6 +1222,7 @@ async function verifyEndurance() {
       "ENDURANCE_RESULT " +
         JSON.stringify({
           orders: orderCount,
+          workload: paced ? "PACED_WAVES" : "SATURATED",
           terminals: terminals.map(({ orders, conflicts, replays }) => ({
             orders,
             conflicts,

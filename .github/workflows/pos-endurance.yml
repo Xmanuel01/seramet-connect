@@ -18,6 +18,10 @@ jobs:
   endurance:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [saturated, paced]
     services:
       postgres:
         image: postgres:16-alpine
@@ -37,6 +41,7 @@ jobs:
       SERAMET_POSTGRES_URL: postgresql://pos_ci:isolated_ci_only@127.0.0.1:5432/seramet_pos_ci
       SERAMET_POS_ENDURANCE: "1"
       SERAMET_POS_ENDURANCE_ORDERS: "1000"
+      SERAMET_POS_ENDURANCE_WAVES: "${{ matrix.workload == 'paced' && '1' || '0' }}"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,6 +58,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pos-endurance-${{ github.sha }}
+          name: pos-endurance-${{ matrix.workload }}-${{ github.sha }}
           path: endurance.log
           retention-days: 14
