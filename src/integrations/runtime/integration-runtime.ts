@@ -74,6 +74,7 @@ import { TransactionEngine, type TransactionLine } from "@/lib/transaction-engin
 import type { TransactionState } from "@/lib/transaction-engine";
 import { allPermissionCodes } from "@/platform/permissions";
 import type { IntegrationHealthService } from "@/integrations/runtime/health-service";
+import type { StoreFactsReader } from "@/integrations/marketplace/store-facts";
 import type { MenuCatalogReader } from "@/integrations/marketplace/menu-catalog-reader";
 import { invoiceBalanceMinor, PaymentOrchestrator } from "@/payments/payment-orchestrator";
 import { billNamedByReference, unverifiedByReceipt } from "@/payments/mpesa-matching";
@@ -109,6 +110,7 @@ export type IntegrationRuntimeDependencies = {
   health: IntegrationHealthService;
   logger: IntegrationLogger;
   catalog: MenuCatalogReader;
+  storeFacts: StoreFactsReader;
 };
 
 export class IntegrationRuntime {
@@ -1730,9 +1732,11 @@ export class IntegrationRuntime {
 
   async previewMenuSync(tenantId: string, connectionId: string) {
     const connection = this.requireTenantConnection(tenantId, connectionId);
-    this.dependencies.registry.resolve(connection);
+    const adapter = this.dependencies.registry.resolve(connection);
     const context = await this.marketplaceContext(tenantId, connection);
     const menu = await buildMarketplaceMenu(context);
+    const problem = adapter.menuProblem?.(menu);
+    if (problem) throw new IntegrationValidationError(problem);
     const preview = await previewMarketplaceMenuSync(connection, menu, context.mappings);
     return { menu, preview };
   }
@@ -3505,6 +3509,7 @@ export class IntegrationRuntime {
         await this.dependencies.catalog(tenantId, connection.branchId),
         connection.configuration,
       ),
+      facts: await this.dependencies.storeFacts(tenantId, connection.branchId),
       channel: this.dependencies.configuration
         .listOrderChannels(tenantId)
         .find(

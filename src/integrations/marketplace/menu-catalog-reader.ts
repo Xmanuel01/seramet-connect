@@ -10,7 +10,7 @@ export function createMenuCatalogReader(database?: D1Database): MenuCatalogReade
   return async (tenantId, branchId) => {
     const result = await database
       .prepare(
-        `SELECT m.id,m.code,m.sku,m.name,m.category_code,m.selling_price_minor,m.currency,
+        `SELECT m.id,m.code,m.sku,m.name,m.category_code,m.selling_price_minor,m.currency,m.tax_rule_id,
                 m.payload_json,
                 s.code station_code,bs.selling_price_minor branch_price_minor,bs.available
          FROM menu_catalog_items m
@@ -30,6 +30,7 @@ export function createMenuCatalogReader(database?: D1Database): MenuCatalogReade
         category_code: string;
         selling_price_minor: number;
         currency: string;
+        tax_rule_id: string | null;
         payload_json: string | null;
         station_code: string | null;
         branch_price_minor: number | null;
@@ -41,6 +42,7 @@ export function createMenuCatalogReader(database?: D1Database): MenuCatalogReade
         id: row.id,
         itemCode: row.code,
         ...(row.sku ? { sku: row.sku } : {}),
+        ...(row.tax_rule_id ? { taxRuleId: row.tax_rule_id } : {}),
         name: row.name,
         category: row.category_code.replaceAll("_", " "),
         price: majorFromMinor(row.branch_price_minor ?? row.selling_price_minor, row.currency),

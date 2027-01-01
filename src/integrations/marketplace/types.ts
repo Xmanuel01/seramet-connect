@@ -70,6 +70,8 @@ export type NormalizedMarketplaceMenu = {
     metadata: Record<string, unknown>;
   }>;
   items: MarketplaceMenuItem[];
+  /** VAT on options, which have no rule of their own. */
+  vat?: MarketplaceVat;
   modifierGroups: Array<{
     internalId: string;
     externalId?: string;
@@ -89,6 +91,9 @@ export type NormalizedMarketplaceMenu = {
   metadata: Record<string, unknown>;
 };
 
+/** A VAT rate in percent, already in the price or added on top of it. */
+export type MarketplaceVat = { percent: number; included: boolean };
+
 export type MarketplaceMenuItem = {
   internalId: string;
   externalId?: string;
@@ -96,7 +101,7 @@ export type MarketplaceMenuItem = {
   name: string;
   description?: string;
   price: number;
-  tax?: number;
+  vat?: MarketplaceVat;
   imageUrl?: string;
   available: boolean;
   quantityAvailable?: number;

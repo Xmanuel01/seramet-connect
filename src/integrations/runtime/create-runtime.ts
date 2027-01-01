@@ -1,4 +1,8 @@
 import {
+  createStoreFactsReader,
+  type StoreFactsReader,
+} from "@/integrations/marketplace/store-facts";
+import {
   createDefaultProviderRegistry,
   type ProviderRegistry,
 } from "@/integrations/provider-registry";
@@ -48,6 +52,7 @@ export type RuntimeOverrides = {
   logger?: IntegrationLogger;
   retry?: RetryService;
   catalog?: MenuCatalogReader;
+  storeFacts?: StoreFactsReader;
 };
 
 export function createIntegrationRuntime(env: SerametEnv = {}, overrides: RuntimeOverrides = {}) {
@@ -85,6 +90,7 @@ export function createIntegrationRuntime(env: SerametEnv = {}, overrides: Runtim
     health,
     logger,
     catalog: overrides.catalog ?? createMenuCatalogReader(env.SERAMET_DB),
+    storeFacts: overrides.storeFacts ?? createStoreFactsReader(env.SERAMET_DB),
   });
 }
 

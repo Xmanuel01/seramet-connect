@@ -287,6 +287,8 @@ export type ProviderAdapter = {
     context: ProviderExecutionContext,
   ) => Promise<ProviderOperationResult>;
   getMenu?: (context: ProviderExecutionContext) => Promise<ProviderOperationResult>;
+  /** Why this app would refuse the menu, in words staff can act on. Called before sending. */
+  menuProblem?: (menu: NormalizedMarketplaceMenu) => string | undefined;
   syncMenu?: (
     menu: NormalizedMarketplaceMenu,
     connection: IntegrationConnection,
