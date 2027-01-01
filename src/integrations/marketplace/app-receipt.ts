@@ -14,6 +14,8 @@ export type AppReceipt = {
   phoneCode?: string;
   address?: string;
   doorNumber?: string;
+  /** Opens the address on a map, where the app sends a place instead of a written address. */
+  mapUrl?: string;
   handover?: string;
   instructions?: string;
   orderNote?: string;
@@ -91,6 +93,7 @@ export function buildAppReceipt(order: NormalizedExternalOrder, app: string): Ap
       phoneCode: customer.phoneCode,
       address: delivery.address,
       doorNumber: delivery.doorNumber,
+      mapUrl: delivery.mapUrl,
       handover: delivery.handover,
       instructions: delivery.instructions,
       orderNote: order.specialInstructions,

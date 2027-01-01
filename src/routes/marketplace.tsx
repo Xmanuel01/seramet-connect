@@ -31,6 +31,7 @@ import {
   minutesUntilReady,
   type AppReceipt,
 } from "@/integrations/marketplace/app-receipt";
+import { MapLink } from "@/components/app/MapLink";
 import { printAppReceipt } from "@/lib/app-receipt-printing";
 import { permissions } from "@/platform/permissions";
 import type {
@@ -2274,13 +2275,16 @@ function AppReceiptDetails({
   });
   if (!rows.length) return null;
   return (
-    <dl className="grid grid-cols-2 gap-2 text-sm">
-      {rows.map(({ label, value }) => (
-        <div key={label} className="min-w-0">
-          <dt className="text-xs text-muted-foreground">{label}</dt>
-          <dd className="break-words font-medium">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <div className="space-y-2">
+      <dl className="grid grid-cols-2 gap-2 text-sm">
+        {rows.map(({ label, value }) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="break-words font-medium">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {receipt.mapUrl && <MapLink url={receipt.mapUrl} />}
+    </div>
   );
 }

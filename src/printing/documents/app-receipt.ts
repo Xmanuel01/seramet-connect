@@ -135,7 +135,15 @@ export function renderAppReceipt(
       },
     ],
   });
-  const code = receipt.trackingUrl ? qrModules(receipt.trackingUrl) : undefined;
+  const code = (url: string | undefined, caption: string): RichBlock[] => {
+    if (!url) return [];
+    const modules = qrModules(url);
+    return [
+      gap,
+      { t: "qr", modules, size: (modules.length + 4) * DOTS_PER_MODULE },
+      centre("payText", caption),
+    ];
+  };
   const blocks: RichBlock[] = [
     pair("grand", receipt.app, DELIVERY[receipt.delivery], 50),
     text("docNo", receipt.reference),
@@ -144,13 +152,9 @@ export function renderAppReceipt(
     gap,
     ...place.map((row) => text("infoValue", row)),
     ...(instructions ? [text("infoLabel", `Instructions: ${instructions}`)] : []),
-    ...(code
-      ? [
-          gap,
-          { t: "qr", modules: code, size: (code.length + 4) * DOTS_PER_MODULE } as RichBlock,
-          centre("payText", scan),
-        ]
-      : []),
+    ...code(receipt.trackingUrl, scan),
+    // Without a written address, the rider needs the map.
+    ...(receipt.address ? [] : code(receipt.mapUrl, "Scan to see the address on a map")),
     gap,
     rule,
     ...receipt.items.flatMap((item) => [

@@ -40,6 +40,7 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import type { TransactionOrder } from "@/lib/transaction-engine";
 import { parseMajorAmount, majorFromMinor } from "@/payments/money";
+import { MapLink } from "@/components/app/MapLink";
 import { appReceiptOf } from "@/integrations/marketplace/app-receipt";
 import { permissions } from "@/platform/permissions";
 import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
@@ -766,6 +767,7 @@ function DeliveryWorkspace() {
             </dd>
           </div>
         </dl>
+        {appReceipt?.mapUrl && <MapLink url={appReceipt.mapUrl} />}
         {active.includes(row) && canDispatch && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">

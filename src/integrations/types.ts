@@ -125,6 +125,8 @@ export type NormalizedExternalOrder = {
     type: "PROVIDER" | "RESTAURANT" | "PICKUP" | "NONE";
     address?: string;
     doorNumber?: string;
+    /** Opens the address on a map, where the app sends a place instead of a written address. */
+    mapUrl?: string;
     /** How the customer wants to receive it, such as "Deliver to door". */
     handover?: string;
     instructions?: string;

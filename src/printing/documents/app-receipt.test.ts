@@ -135,6 +135,25 @@ it("shows every fee by name, and what the customer paid above the restaurant's t
   );
 });
 
+it("prints a code for the map only when there is no written address", () => {
+  const mapUrl = "https://example.com/map";
+  const codes = (delivery: object) =>
+    renderAppReceipt(
+      {
+        receipt: buildAppReceipt(
+          { ...order, delivery: { ...order.delivery, mapUrl, ...delivery } },
+          "Uber Eats",
+        ),
+        ...shared,
+      },
+      "80mm",
+    ).rich!.blocks.filter((block) => block.t === "qr");
+  expect(codes({})).toHaveLength(1);
+  const both = codes({ address: "" });
+  expect(both).toHaveLength(2);
+  expect(both[1]).toMatchObject({ modules: qrModules(mapUrl) });
+});
+
 it("counts the minutes until the app expects the food", () => {
   const now = Date.parse("2027-01-01T12:00:30Z");
   expect(minutesUntilReady("2027-01-01T12:30:00Z", now)).toBe(30);

@@ -515,6 +515,28 @@ describe("Pass 3 Uber Eats official contract", () => {
     expect(live.ok && live.value.fulfilmentMetadata).not.toHaveProperty("providerFields");
   });
 
+  it("gives the map for a building Uber sends without a written address", async () => {
+    const result = await createUberEatsAdapter().normalizeIncomingOrder!(
+      {
+        ...structuredClone(uberOrderFixture),
+        type: "DELIVERY_BY_RESTAURANT",
+        eater: {
+          first_name: "Amina",
+          delivery: {
+            type: "DELIVER_TO_DOOR",
+            location: { type: "GOOGLE_PLACE", google_place_id: "place-1", business_name: "" },
+          },
+        },
+      },
+      connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" }),
+    );
+    if (!result.ok) throw new Error(result.message);
+    expect(result.value.delivery.address).toBeUndefined();
+    expect(result.value.delivery.mapUrl).toBe(
+      "https://www.google.com/maps/search/?api=1&query=Delivery+address&query_place_id=place-1",
+    );
+  });
+
   it("keeps each fee by its own name, and what the customer paid on top of the restaurant's total", async () => {
     const store = connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" });
     const money = (amount: number) => ({ amount: amount * 100, currency_code: "KES" });
@@ -586,10 +608,12 @@ describe("Pass 3 Uber Eats official contract", () => {
       {
         seramet_order_details: {
           order: {
+            // As Uber sent it on a real order of 1 Jan 2027.
             payment: {
-              payment_detail: {
-                fees: {
-                  details: [{ id: "SERVICE_FEE", amount: { gross: { amount_e5: 3800000 } } }],
+              payment_detail: { fees: { total: { gross: { amount_e5: 3800000 } } } },
+              tax_reporting: {
+                breakdown: {
+                  fees: [{ description: "SERVICE_FEE", gross_amount: { amount_e5: 3800000 } }],
                 },
               },
             },
@@ -604,6 +628,35 @@ describe("Pass 3 Uber Eats official contract", () => {
       fees: [{ label: "Service fee", amount: 38 }],
     });
     expect(mislabelled.deliveryFee).toBeUndefined();
+    // A real delivery fee beside it stays the rider's, even when Uber names only the service fee.
+    const both = await read(
+      {
+        sub_total: money(900),
+        total_fee: money(300),
+        delivery_fee: money(300),
+        total: money(1200),
+      },
+      {
+        seramet_order_details: {
+          payment: {
+            tax_reporting: {
+              breakdown: {
+                fees: [{ description: "SERVICE_FEE", gross_amount: { amount_e5: 4500000 } }],
+              },
+            },
+          },
+        },
+      },
+    );
+    expect(both).toMatchObject({
+      deliveryFee: 300,
+      total: 1200,
+      customerPaid: 1245,
+      fees: [
+        { label: "Delivery fee", amount: 300 },
+        { label: "Service fee", amount: 45 },
+      ],
+    });
   });
 
   it("sends Eats POS decisions with the selected store contract, without retrying on delivery endpoints", async () => {
