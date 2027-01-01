@@ -2,6 +2,11 @@ import { wholeOrderDispatchStation } from "@/printing/dispatch-ticket";
 import { riderOnDuty } from "@/delivery/rider-duty";
 import { isDispatchedProductionLine } from "@/kitchen/kds-model";
 import { pendingGuestReview } from "@/guest/pending-review";
+import {
+  linesAwaitingReady,
+  readyWithoutScreenCauseLabel,
+  type ReadyWithoutScreenCause,
+} from "@/kitchen/ready-without-screen";
 import { DEVELOPMENT_TENANT_FALLBACK } from "@/platform/pilot-defaults";
 import {
   deliveryContactSchema,
@@ -2835,6 +2840,57 @@ export const TransactionEngine = {
       record: order.id,
       before,
       after: order.status,
+    });
+    return next;
+  },
+
+  /**
+   * Marks every kitchen line still cooking as ready, for a branch without a kitchen screen
+   * (`src/kitchen/ready-without-screen.ts`). The caller checks the branch; this records why.
+   * Payment status is kept, as when the kitchen marks it ready, and a delivery app is told.
+   */
+  markOrderReadyWithoutScreen(
+    state: TransactionState,
+    orderId: string,
+    user: string,
+    cause: ReadyWithoutScreenCause,
+  ) {
+    const next = clone(normalizeTransactionState(state));
+    const order = next.orders.find((item) => item.id === orderId);
+    if (!order) throw new Error(`Order ${orderId} was not found`);
+    if (order.status === "CANCELLED" || order.status === "REFUNDED")
+      throw new Error(`Order ${orderId} has been cancelled or refunded`);
+    if (pendingGuestReview(order))
+      throw new Error("Cashier acceptance is required before preparing this guest order");
+    if (["DRAFT", "HELD", "OPEN"].includes(order.status))
+      throw new Error(`Send ${orderId} to the kitchen before marking it ready`);
+    const waiting = linesAwaitingReady(order).filter((line) =>
+      isDispatchedProductionLine(order, line),
+    );
+    if (waiting.length === 0) return state;
+    const before = order.status;
+    const stamp = now();
+    waiting.forEach((line) => {
+      line.productionStartedAt ??= stamp;
+      line.productionStatus = "READY";
+      line.productionReadyAt = stamp;
+    });
+    const productionState = deriveProductionOrderStatus(order);
+    if (!preservesFinancialOrderStatus(before)) order.status = productionState;
+    order.updatedAt = stamp;
+    if (order.externalSource) {
+      order.externalSource.preparationStartedAt ??= stamp;
+      if (productionState === "READY") order.externalSource.readyAt ??= stamp;
+    }
+    audit(next, {
+      actor: user,
+      role: cause === "DISPATCH" ? "Dispatch" : "Cashier",
+      branch: order.branch,
+      module: "Kitchen",
+      action: "Marked order ready without a kitchen screen",
+      record: order.id,
+      before,
+      after: `${waiting.length} line(s) READY; order: ${order.status}; ${readyWithoutScreenCauseLabel[cause]}`,
     });
     return next;
   },

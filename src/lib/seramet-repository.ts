@@ -4,6 +4,8 @@ import { awaitsAppAnswer } from "@/integrations/marketplace/attention";
 import { bookMarketplaceOrderSentFromCart } from "@/integrations/marketplace/accepted-order-booking";
 import { payOutRefund } from "@/payments/refund-payout";
 import { riderOnDuty } from "@/delivery/rider-duty";
+import { kitchenScreenMarksReady } from "@/kitchen/kds-availability";
+import { readyForPickup } from "@/kitchen/ready-without-screen";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { custodyObligationForOrder, resolveDeliveryFulfilment } from "@/delivery/delivery-model";
 import { commandTargetIds } from "@/lib/command-rebase";
@@ -399,6 +401,14 @@ function cashIntoDrawer(
   });
 }
 
+/** Whether the branch's kitchen marks orders ready on a kitchen screen (KDS). */
+function branchHasKitchenScreen(tenantId: string, branchId: string | undefined) {
+  if (!branchId) return true;
+  return kitchenScreenMarksReady(
+    getConfigurationRepository().getBranch(tenantId, branchId).metadata,
+  );
+}
+
 export function applyServerMutation(
   state: TransactionState,
   action: string,
@@ -727,6 +737,23 @@ export function applyServerMutation(
       );
     case "markOrderServed":
       return TransactionEngine.markOrderServed(state, String(input["orderId"]), actor.name);
+    case "markOrderReady": {
+      // Only for a branch without a kitchen screen: there the till confirms an order is ready
+      // once its preparation time is up (`src/kitchen/ready-without-screen.ts`).
+      const orderId = String(input["orderId"] ?? "");
+      const order = state.orders.find((item) => item.id === orderId);
+      if (!order || (order.tenantId && order.tenantId !== actor.tenantId))
+        throw new Error(`Order ${orderId} was not found`);
+      if (order.branchId !== actor.branchId) throw new Error("Switch to the order's branch first");
+      if (branchHasKitchenScreen(actor.tenantId, order.branchId))
+        throw new Error("This branch's kitchen marks orders ready on the kitchen screen");
+      return TransactionEngine.markOrderReadyWithoutScreen(
+        state,
+        orderId,
+        actor.name,
+        "PREP_TIME_PROMPT",
+      );
+    }
     case "generatePurchaseOrders":
       return TransactionEngine.generatePurchaseOrders(
         state,
@@ -905,22 +932,32 @@ export function applyServerMutation(
         !order.delivery.rider?.trim() ||
         !(
           (current === "ASSIGNED" && status === "PICKED_UP") ||
+          // Straight out with the rider: the pickup is recorded with it.
+          (current === "ASSIGNED" && status === "OUT_FOR_DELIVERY") ||
           (current === "PICKED_UP" && status === "OUT_FOR_DELIVERY") ||
           (current === "OUT_FOR_DELIVERY" && status === "DELIVERED")
         )
       )
         throw new Error("Invalid delivery status transition");
-      if (status === "PICKED_UP") {
-        const lines = order.lines.filter((line) => line.productionStatus !== "CANCELLED");
-        const ready =
-          ["READY", "SERVED"].includes(order.status) ||
-          (order.status === "PAID" &&
-            lines.length > 0 &&
-            lines.every((line) => ["READY", "SERVED"].includes(line.productionStatus ?? "")));
-        if (!ready) throw new Error("Order is not ready for pickup");
+      let dispatched = state;
+      if (current === "ASSIGNED" && !readyForPickup(order)) {
+        // With a kitchen screen the kitchen says when it is ready. Without one nobody can, so
+        // the rider taking it is the sign that it is ready (KI-495-READY-WITHOUT-SCREEN).
+        if (branchHasKitchenScreen(actor.tenantId, order.branchId))
+          throw new Error("Order is not ready for pickup");
+        dispatched = TransactionEngine.markOrderReadyWithoutScreen(
+          state,
+          orderId,
+          actor.name,
+          "DISPATCH",
+        );
+        // Items added but never sent to the kitchen cannot be ready.
+        const marked = dispatched.orders.find((item) => item.id === orderId);
+        if (!marked || !readyForPickup(marked))
+          throw new Error("Send the added items to the kitchen before the rider takes the order");
       }
       return TransactionEngine.setDeliveryStatus(
-        state,
+        dispatched,
         orderId,
         status as Parameters<typeof TransactionEngine.setDeliveryStatus>[2],
         actor.name,

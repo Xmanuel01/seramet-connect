@@ -34,6 +34,8 @@ import {
 } from "@/delivery/delivery-list";
 import { ridersCarryCash } from "@/delivery/delivery-charge";
 import { riderOnDuty } from "@/delivery/rider-duty";
+import { kitchenScreenMarksReady } from "@/kitchen/kds-availability";
+import { ReadyCheckPrompt } from "@/components/app/ReadyCheckPrompt";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { formatDateTime, formatMoney } from "@/lib/currency";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
@@ -322,6 +324,14 @@ function DeliveryWorkspace() {
     row.updatable &&
     backendStatus === "synced" &&
     !actionLock.current;
+  // Only a kitchen screen can mark an order ready. Without one, the rider taking the order
+  // counts as ready (KI-495-READY-WITHOUT-SCREEN).
+  const hasKitchenScreen = (row: DeliveryTask) =>
+    kitchenScreenMarksReady(
+      branchRecords.find((item) => item.id === row.orderRecord.branchId)?.metadata,
+    );
+  const waitsForKitchen = (row: DeliveryTask) =>
+    row.status !== "Ready for pickup" && hasKitchenScreen(row);
   // Why the next delivery step can't be taken yet, so a greyed-out button never goes unexplained.
   const nextStepBlocker = (row: DeliveryTask, unassignedIsNext = false) => {
     if (!row.updatable)
@@ -336,7 +346,7 @@ function DeliveryWorkspace() {
         return "No rider is on duty, so no rider can be assigned. Open Riders and mark one as on duty.";
     }
     if (row.rider === "Unassigned") return unassignedIsNext ? "" : "Assign a rider first.";
-    if (row.deliveryState === "ASSIGNED" && row.status !== "Ready for pickup")
+    if (row.deliveryState === "ASSIGNED" && waitsForKitchen(row))
       return "The kitchen hasn't marked this order ready yet, so it can't be picked up.";
     return "";
   };
@@ -398,10 +408,13 @@ function DeliveryWorkspace() {
         throw new Error("Delivery update was not confirmed.");
       const collectionMissing =
         status === "DELIVERED" && customerPaymentMissing(state, row.orderRecord);
+      const markedReady = row.deliveryState === "ASSIGNED" && row.status !== "Ready for pickup";
       setNotice(
         collectionMissing
           ? `${row.orderId} delivered. Now record how the customer paid.`
-          : `${row.orderId} updated to ${status.replaceAll("_", " ").toLowerCase()}.`,
+          : markedReady
+            ? `${row.orderId} marked ready and ${status === "PICKED_UP" ? "picked up" : "out for delivery"}.`
+            : `${row.orderId} updated to ${status.replaceAll("_", " ").toLowerCase()}.`,
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Delivery status update failed.");
@@ -816,7 +829,7 @@ function DeliveryWorkspace() {
                   backendStatus !== "synced" ||
                   row.rider === "Unassigned" ||
                   row.deliveryState !== "ASSIGNED" ||
-                  row.status !== "Ready for pickup"
+                  waitsForKitchen(row)
                 }
               >
                 Picked up
@@ -829,7 +842,12 @@ function DeliveryWorkspace() {
                   isAllBranches ||
                   row.orderRecord.branchId !== branchId ||
                   backendStatus !== "synced" ||
-                  row.deliveryState !== "PICKED_UP"
+                  !(
+                    row.deliveryState === "PICKED_UP" ||
+                    (row.deliveryState === "ASSIGNED" &&
+                      row.rider !== "Unassigned" &&
+                      !waitsForKitchen(row))
+                  )
                 }
               >
                 Out for delivery
@@ -854,6 +872,13 @@ function DeliveryWorkspace() {
                 {nextStepBlocker(row)}
               </p>
             )}
+            {!nextStepBlocker(row) &&
+              row.deliveryState === "ASSIGNED" &&
+              row.status !== "Ready for pickup" && (
+                <p className="text-[12px] text-muted-foreground">
+                  No kitchen screen here, so sending it out marks it ready.
+                </p>
+              )}
           </div>
         )}
 
@@ -941,6 +966,7 @@ function DeliveryWorkspace() {
 
   return (
     <AppShell title="Delivery">
+      <ReadyCheckPrompt orders={state.orders} mutate={mutate} />
       {notice && (
         <div
           role="status"
