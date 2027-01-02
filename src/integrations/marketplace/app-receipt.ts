@@ -13,6 +13,8 @@ export type AppReceipt = {
   phone?: string;
   phoneCode?: string;
   address?: string;
+  addressLines?: string[];
+  addressIsComplete?: boolean;
   doorNumber?: string;
   /** Opens the address on a map, where the app sends a place instead of a written address. */
   mapUrl?: string;
@@ -95,6 +97,8 @@ export function buildAppReceipt(order: NormalizedExternalOrder, app: string): Ap
       phone: customer.phone,
       phoneCode: customer.phoneCode,
       address: delivery.address,
+      addressLines: delivery.addressLines,
+      addressIsComplete: delivery.addressIsComplete,
       doorNumber: delivery.doorNumber,
       mapUrl: delivery.mapUrl,
       handover: delivery.handover,

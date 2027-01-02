@@ -126,6 +126,10 @@ export type NormalizedExternalOrder = {
   delivery: {
     type: "PROVIDER" | "RESTAURANT" | "PICKUP" | "NONE";
     address?: string;
+    /** Separate provider-supplied lines, including the building and street. */
+    addressLines?: string[];
+    /** False when only a place ID or partial address was supplied. */
+    addressIsComplete?: boolean;
     doorNumber?: string;
     /** Opens the address on a map, where the app sends a place instead of a written address. */
     mapUrl?: string;

@@ -68,6 +68,7 @@ it("prints everything the app's own receipt shows, with the code that starts the
       "B12",
       "Sample Court, Test Road",
       "+254700000000",
+      "Phone code: 12345678",
       "Instructions: [ Deliver to door ] Call at the gate",
       // The dish without its choice, and the choice for both of them.
       "2 x Beef stew KES 1,200.00",
@@ -107,6 +108,50 @@ it("leaves out what the app didn't say, and never asks for money already paid", 
   expect(content).toMatch(/Amount paid\s+KES 1,545.00/);
   expect(content).not.toMatch(/Cash Due|New customer|Disposable|SCHEDULED|Deliver by|undefined/);
   expect(rich!.blocks.some((block) => block.t === "qr")).toBe(false);
+});
+
+it("prints the provider building and address on separate lines and both distinct delivery codes", () => {
+  const mapUrl =
+    "https://www.google.com/maps/search/?api=1&query=Delivery+address&query_place_id=sample-place";
+  const receipt = buildAppReceipt(
+    {
+      ...order,
+      delivery: {
+        ...order.delivery,
+        address: "Test Court",
+        addressLines: ["Test Court"],
+        addressIsComplete: false,
+        instructions: "Call at the gate\nMeet outside",
+        mapUrl,
+      },
+    },
+    "Uber Eats",
+  );
+  for (const paper of ["58mm", "80mm"] as const) {
+    const fallback = renderAppReceipt({ receipt, ...shared }, paper);
+    expect(fallback.content).toContain("Test Court");
+    expect(fallback.content.replace(/\s+/g, " ")).toContain("Call at the gate Meet outside");
+    expect(fallback.content.replace(/\s+/g, " ")).toContain("Written address not supplied by app");
+    expect(fallback.rich!.blocks.filter((block) => block.t === "qr")).toEqual([
+      expect.objectContaining({ modules: qrModules(mapUrl) }),
+      expect.objectContaining({ modules: qrModules(order.delivery.trackingUrl!) }),
+    ]);
+    const resolved = renderAppReceipt(
+      { receipt, ...shared, resolvedPlace: { name: "Test Court", address: "Test Road, Nairobi" } },
+      paper,
+    );
+    expect(resolved.content).toContain("Google Maps address:");
+    expect(resolved.content).toContain("Test Road, Nairobi");
+    expect(resolved.content).not.toContain("Written address not supplied");
+    expect(resolved.content.match(/Test Court/g)).toHaveLength(1);
+    expect(resolved.rich!.blocks).toContainEqual(
+      expect.objectContaining({ t: "text", runs: [{ s: "title", text: "KES 1,545.00" }] }),
+    );
+    expect(renderRichDocument(resolved.rich!, paper === "80mm" ? 576 : 384).height).toBeGreaterThan(
+      400,
+    );
+    expect(receipt.address).toBe("Test Court");
+  }
 });
 
 it("shows every fee by name, and what the customer paid above the restaurant's total", () => {

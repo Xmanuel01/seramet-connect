@@ -49,6 +49,8 @@ export type SerametEnv = ProviderRuntimeEnv &
   ProductionRuntimeEnv & {
     SERAMET_DB?: D1Database;
     SERAMET_PRINT_SIGNING_KEY?: string;
+    SERAMET_GOOGLE_PLACES_API_KEY?: string;
+    SERAMET_GOOGLE_PLACES_RECEIPT_BRANCHES?: string;
   };
 
 export class SerametHttpError extends Error {

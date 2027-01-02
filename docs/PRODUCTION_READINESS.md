@@ -624,3 +624,18 @@ commit if necessary (no schema or data rollback). No production deploy authorize
 - **Evidence:** refund eligibility, document list classification and aggregation, invoice query cache, and full-day M-Pesa refund/closing regression tests. The new full-day test checks that the cash drawer is unchanged by a non-cash refund.
 - **Gate:** exact candidate CI and owner-authorized promotion. No migration. Rollback is redeploying the prior Worker version; no live refund or accounting adjustment was executed.
 - **Live acceptance:** verify the reported M-Pesa receipt's confirmed source and remaining refund eligibility (do not pay a test refund in production), compare the day overview with actual customer/rider and provider balances, and check unchanged summary when switching status filters. Browser and live provider reversal unverified.
+
+## PRR-513-UBER-RECEIPT-DETAILS — candidate, not released (2027-01-02)
+
+KI-513-APP-RECEIPT-DETAILS: no migration or new Print Bridge protocol. Exact-candidate
+CI and owner approval are required before merge/promotion. The current candidate uses
+provider data and the already supported rich QR blocks. Google resolution is disabled
+by default and must remain so until the owner approves the exact branch allowlist,
+API budget, secure key provisioning and printed-output licensing/retention review.
+No real Google lookups or physical devices were used. Rollback: existing protected
+deployment rollback; remove the optional allowlist independently to disable lookup.
+Acceptance: authorized prepaid and cash-due merchant-delivery test slips, correct
+provider totals, scan delivery-start and fallback navigation codes, and compare against
+the corresponding original provider receipts on actual 58/80mm devices. Existing
+signed print identity may require reconciliation or a deliberate reprint if a retry
+returns a different lookup result; do not bypass duplicate-print safeguards.

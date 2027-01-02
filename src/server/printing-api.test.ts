@@ -380,6 +380,10 @@ it("prints an app order's receipt once it is accepted, and never twice by itself
       delivery: "RESTAURANT",
       customer: "Test",
       address: "Sample Court",
+      addressIsComplete: false,
+      mapUrl:
+        "https://www.google.com/maps/search/?api=1&query=Delivery+address&query_place_id=sample-place",
+      phoneCode: "1234",
       items: [{ name: "Meal", quantity: 1, amount: 500, choices: [] }],
       subtotal: 500,
       discount: 0,
@@ -455,6 +459,8 @@ it("prints an app order's receipt once it is accepted, and never twice by itself
   };
   expect(verifyPrintAuthorization(first.authorization, bridge).id).toBe(`APP_ORDER:${order.id}:0`);
   expect(content).toContain("Sample Court");
+  expect(content.replace(/\s+/g, " ")).toContain("Written address not supplied by app");
+  expect(content).toContain("Phone code: 1234");
   expect(content).toMatch(/Cash Due\s+KES 545.00/);
 
   const take = ({ authorization }: { authorization: unknown }) =>
@@ -462,14 +468,42 @@ it("prints an app order's receipt once it is accepted, and never twice by itself
   await take(first);
   await expect(take(second)).rejects.toMatchObject({ status: 409 });
   expect(await due()).toEqual([]);
-  // By hand it prints again.
-  await take(
-    await issue({
+  // A separately authorised reprint may resolve a Place ID. Only the signed document
+  // receives the transient result; no order snapshot or accounting value is changed.
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    Response.json({
+      displayName: { text: "Sample Court" },
+      formattedAddress: "Test Road, Nairobi",
+    }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const reprint = {
       ...input,
       reprintId: crypto.randomUUID(),
       reprintReason: "Printed by hand from the app order",
-    }),
-  );
+    };
+    const authorized = await (await handlePrintingApi(
+      request("authorize", reprint),
+      {
+        ...env(),
+        SERAMET_GOOGLE_PLACES_API_KEY: "test-key",
+        SERAMET_GOOGLE_PLACES_RECEIPT_BRANCHES: `${actor.tenantId}/${actor.branchId}`,
+      },
+      repository,
+    ))!.json();
+    const payload = verifyPrintAuthorization(authorized.authorization, bridge);
+    expect(payload.content).toContain("Google Maps address:");
+    expect(payload.content).toContain("Test Road, Nairobi");
+    expect(payload.content).not.toContain("Written address not supplied");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await take(authorized);
+    expect(JSON.stringify((await repository.loadState(actor.tenantId)).orders)).not.toContain(
+      "Test Road, Nairobi",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("binds bill reprint identity and reason across terminals before signing", async () => {

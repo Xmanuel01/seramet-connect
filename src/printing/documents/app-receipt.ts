@@ -17,6 +17,8 @@ export type AppReceiptInput = {
   timeZone: string;
   /** The branch's chosen receipt font. */
   font?: PrintTypography["family"];
+  /** Live, attributed lookup only; never stored in the provider receipt snapshot. */
+  resolvedPlace?: { name?: string; address: string };
 };
 
 const DELIVERY = {
@@ -61,10 +63,39 @@ export function renderAppReceipt(
     receipt.disposableItems !== undefined &&
       `Disposable items: ${receipt.disposableItems ? "Yes" : "No"}`,
   ]);
-  const place = present([receipt.doorNumber, receipt.address, receipt.phone]);
+  const writtenAddress = (
+    receipt.addressLines?.length ? receipt.addressLines : [receipt.address ?? ""]
+  )
+    .flatMap((row) => row.split(/\r?\n/))
+    .map((row) => row.trim())
+    .filter(Boolean);
+  const place = present([
+    receipt.doorNumber,
+    ...writtenAddress,
+    ...(input.resolvedPlace
+      ? [
+          "Google Maps address:",
+          input.resolvedPlace.name &&
+          !writtenAddress.some(
+            (row) => row.toLowerCase() === input.resolvedPlace!.name!.toLowerCase(),
+          )
+            ? input.resolvedPlace.name
+            : undefined,
+          input.resolvedPlace.address,
+        ]
+      : []),
+    receipt.phone,
+    receipt.phoneCode && `Phone code: ${receipt.phoneCode}`,
+  ]);
+  const hasWrittenAddress =
+    Boolean(writtenAddress.length && receipt.addressIsComplete !== false) ||
+    Boolean(input.resolvedPlace);
+  const missingWrittenAddress = receipt.delivery === "RESTAURANT" && !hasWrittenAddress;
+  const showMap = missingWrittenAddress && Boolean(receipt.mapUrl);
+  const mapNote = missingWrittenAddress ? "Written address not supplied by app" : undefined;
   const instructions = present([
     receipt.handover && `[ ${receipt.handover} ]`,
-    receipt.instructions,
+    receipt.instructions?.replace(/\s+/g, " ").trim(),
   ]).join(" ");
   const amounts = (
     [
@@ -96,7 +127,11 @@ export function renderAppReceipt(
     ...wrap(receipt.customer, width),
     ...people,
     ...place.flatMap((row) => wrap(row, width)),
+    ...(mapNote ? wrap(mapNote, width) : []),
     ...(instructions ? wrap(`Instructions: ${instructions}`, width) : []),
+    ...(showMap
+      ? [...wrap("Delivery location (Google Maps):", width), ...wrap(receipt.mapUrl, width)]
+      : []),
     line,
     ...receipt.items.flatMap((item) => [
       ...priced(`${item.quantity} x ${item.name}`, cash(item.amount), width),
@@ -148,17 +183,34 @@ export function renderAppReceipt(
     return [text("payText", date, 0), text("payText", time)];
   };
   const code = receipt.trackingUrl ? qrModules(receipt.trackingUrl) : undefined;
+  // A separate code for navigation must never replace the provider's start-delivery code.
+  const mapCode =
+    showMap && receipt.mapUrl && receipt.mapUrl.length <= 600
+      ? qrModules(receipt.mapUrl)
+      : undefined;
   const blocks: RichBlock[] = [
     pair(["title", receipt.app], ["value", DELIVERY[receipt.delivery]], 64),
     text("docNo", receipt.reference),
     ...(window ? [gap(16), text("status", "SCHEDULED"), text("docNo", window)] : []),
-    gap(28),
+    gap(12),
     text("docNo", receipt.customer),
-    gap(20),
+    gap(8),
     ...people.map((row) => text(row === "New customer" ? "infoLabel" : "infoValue", row)),
-    gap(56),
-    ...place.map((row) => text("infoValue", row)),
-    ...(instructions ? [gap(20), text("infoLabel", `Instructions: ${instructions}`)] : []),
+    ...(place.length ? [gap(16), ...place.map((row) => text("infoValue", row))] : []),
+    ...(mapNote ? [text("infoLabel", mapNote)] : []),
+    ...(instructions ? [gap(8), text("infoLabel", `Instructions: ${instructions}`)] : []),
+    ...(mapCode
+      ? [
+          gap(8),
+          text("infoLabel", "Delivery location - scan to open Google Maps"),
+          {
+            t: "qr",
+            modules: mapCode,
+            size: (mapCode.length + 4) * (big ? 5 : 4),
+            align: "left",
+          } as RichBlock,
+        ]
+      : []),
     ...(code
       ? [
           gap(8),
@@ -171,7 +223,7 @@ export function renderAppReceipt(
           text("infoValue", SCAN),
         ]
       : []),
-    gap(44),
+    gap(18),
     ...receipt.items.flatMap((item) => [
       pair(["docNo", `${item.quantity} x ${item.name}`], ["infoValue", cash(item.amount)]),
       ...item.choices.flatMap((choice) => [
@@ -199,10 +251,13 @@ export function renderAppReceipt(
     ...(receipt.orderNote ? [text("infoLabel", `Note: ${receipt.orderNote}`), gap(22)] : []),
     ...amounts.map(([label, amount]) => pair(["infoValue", label], ["infoValue", cash(amount)])),
     gap(18),
-    receipt.cashDue
-      ? pair(["value", due[0]], ["value", due[1]], 45)
-      : pair(["infoValue", due[0]], ["infoValue", due[1]]),
-    gap(28),
+    ...(receipt.cashDue
+      ? [
+          text("status", due[0]),
+          { t: "text", runs: [run("title", due[1])], align: "right", pad: 2 } as RichBlock,
+        ]
+      : [pair(["infoLabel", due[0]], ["docNo", due[1]])]),
+    gap(18),
     ...(times.length === 2
       ? [
           {
