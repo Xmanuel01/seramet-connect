@@ -322,7 +322,7 @@ export type InstalledBridgeHealth = {
   features?: string[];
 };
 
-const bridgeFeatureCache = new Map<string, { features: string[]; at: number }>();
+const bridgeFeatureCache = new Map<string, { features: string[]; version?: string; at: number }>();
 
 /**
  * What the till's bridge reports it can print, cached briefly so every print
@@ -341,16 +341,28 @@ async function installedBridgeFeatures(endpoint: string): Promise<string[]> {
   const cached = bridgeFeatureCache.get(endpoint);
   if (cached && Date.now() - cached.at < 60000) return cached.features;
   let features: string[] = [];
+  let version: string | undefined;
   try {
     const response = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2000) });
-    const body = (await response.json()) as { features?: unknown };
+    const body = (await response.json()) as { features?: unknown; version?: unknown };
     if (response.ok && Array.isArray(body.features))
       features = body.features.filter((f): f is string => typeof f === "string").slice(0, 20);
+    if (
+      response.ok &&
+      typeof body.version === "string" &&
+      /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(body.version)
+    )
+      version = body.version;
   } catch {
     features = [];
   }
-  bridgeFeatureCache.set(endpoint, { features, at: Date.now() });
+  bridgeFeatureCache.set(endpoint, { features, ...(version ? { version } : {}), at: Date.now() });
   return features;
+}
+
+/** The print app's version, as its last /health answered; sent with each approval to diagnose. */
+function installedBridgeVersion(endpoint: string) {
+  return bridgeFeatureCache.get(endpoint)?.version;
 }
 
 export type InstalledPrinter = {
@@ -1028,6 +1040,7 @@ export const SerametLocalPrintBridge = {
     if (token.length < 32) return { accepted: false, message: bridgeNotLinkedMessage };
     const accessToken = getSerametAccessToken();
     const bridgeFeatures = await installedBridgeFeatures(endpoint);
+    const bridgeVersion = installedBridgeVersion(endpoint);
     const authorized = await authenticatedFetch("/api/seramet/printing/authorize", {
       method: "POST",
       signal: AbortSignal.timeout(10000),
@@ -1061,12 +1074,23 @@ export const SerametLocalPrintBridge = {
           : {}),
         copyIndex: job.copyIndex ?? 0,
         ...(bridgeFeatures.length ? { bridgeFeatures } : {}),
+        ...(bridgeVersion ? { bridgeVersion } : {}),
       }),
     });
-    if (!authorized.ok)
+    if (!authorized.ok) {
+      // Keep Seramet's own reason: "check the settings" alone hides why a ticket stopped.
+      const refusal = await authorized
+        .json()
+        .then((body: { message?: unknown }) =>
+          typeof body?.message === "string" ? body.message.slice(0, 120) : "",
+        )
+        .catch(() => "");
       throw new Error(
-        "Seramet couldn't approve this print. Check the printer's settings on the Printers page, then try again.",
+        "Seramet couldn't approve this print" +
+          (refusal ? ` (${authorized.status}: ${refusal})` : ` (${authorized.status})`) +
+          ". Check the printer's settings on the Printers page, then try again.",
       );
+    }
     const submission = await authorized.json();
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {

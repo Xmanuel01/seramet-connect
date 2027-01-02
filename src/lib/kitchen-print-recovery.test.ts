@@ -37,22 +37,28 @@ describe("unconfirmed kitchen tickets retire once their order moves on", () => {
     ticket("open", "ORD-1"),
     ticket("billed", "ORD-2"),
     ticket("yesterday", "ORD-3"),
+    ticket("prepaid", "ORD-4"),
+    ticket("ready", "ORD-5"),
+    ticket("served", "ORD-6"),
   ];
   const orders = [
     { id: "ORD-1", status: "SENT_TO_KITCHEN", businessDate: "2026-11-10" },
     { id: "ORD-2", status: "BILL_REQUESTED", businessDate: "2026-11-10" },
     { id: "ORD-3", status: "SENT_TO_KITCHEN", businessDate: "2026-11-09" },
+    { id: "ORD-4", status: "PAID", businessDate: "2026-11-10" },
+    { id: "ORD-5", status: "READY", businessDate: "2026-11-10" },
+    { id: "ORD-6", status: "SERVED", businessDate: "2026-11-10" },
   ] as const;
 
-  it("keeps only tickets for orders still open in the kitchen today", () => {
+  it("keeps tickets for today's orders until the food is ready or served", () => {
     expect(
       kitchenPrintRecoveryItems(tickets, "westlands", { orders, today: "2026-11-10" }).map(
         (item) => item.id,
       ),
-    ).toEqual(["open"]);
+    ).toEqual(["open", "billed", "prepaid"]);
   });
 
   it("keeps every unconfirmed ticket when order details aren't available", () => {
-    expect(kitchenPrintRecoveryItems(tickets, "westlands")).toHaveLength(3);
+    expect(kitchenPrintRecoveryItems(tickets, "westlands")).toHaveLength(6);
   });
 });

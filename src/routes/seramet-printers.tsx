@@ -20,6 +20,7 @@ import { permissions } from "@/platform/permissions";
 import type { KitchenPrintObligation } from "@/lib/transaction-engine";
 import { businessDateForTimestamp } from "@/lib/business-date";
 import { kitchenPrintRecoveryItems } from "@/lib/kitchen-print-recovery";
+import { printKitchenObligation } from "@/lib/kitchen-print-dispatch";
 import { bridgeConfigReady } from "@/lib/print-bridge-client-config";
 import { useAppContext } from "@/lib/app-context";
 import {
@@ -196,79 +197,24 @@ function SerametPrinters() {
     }
     kotActionRef.current = true;
     setKotRecoveryBusy(true);
-    const token = crypto.randomUUID();
     try {
-      await mutateTransaction("claimKitchenPrintObligation", {
-        obligationId: obligation.id,
-        claimToken: token,
+      const printed = await printKitchenObligation({
+        obligation,
+        order: original,
+        mutate: mutateTransaction,
+        sendKitchenTickets,
+        requestedBy: currentUser.name,
+        terminalId: "MANUAL-KOT-RECOVERY",
       });
-      const outcomes = new Map<string, "BRIDGE_ACCEPTED" | "UNCERTAIN">();
-      let expectedJobs = 0;
-      let finalized = false;
-      const callback = (jobId: string, outcome: "BRIDGE_ACCEPTED" | "UNCERTAIN") => {
-        outcomes.set(jobId, outcome);
-        if (!expectedJobs || outcomes.size !== expectedJobs || finalized) return;
-        finalized = true;
-        const overall = [...outcomes.values()].every((value) => value === "BRIDGE_ACCEPTED")
-          ? "BRIDGE_ACCEPTED"
-          : "UNCERTAIN";
-        void mutateTransaction("settleKitchenPrintObligation", {
-          obligationId: obligation.id,
-          claimToken: token,
-          outcome: overall,
-          ...(overall === "UNCERTAIN"
-            ? { failureReason: "One or more recovery delivery routes were unconfirmed" }
-            : {}),
-        }).catch(() =>
+      void printed.settled.then((outcome) => {
+        if (outcome === "UNCERTAIN")
           setNotice(
-            "The ticket was sent, but Seramet couldn't record it. " +
+            `${obligation.orderId} may not have printed. ` +
               "Check the kitchen printer before printing it again.",
-          ),
-        );
-      };
-      const result = sendKitchenTickets(
-        {
-          orderId: original.id,
-          branch: original.branch,
-          terminalId: "MANUAL-KOT-RECOVERY",
-          ...(original.table ? { table: original.table } : {}),
-          orderType: original.channel,
-          requestedBy: currentUser.name,
-          cashier: original.cashier,
-          waiter: original.waiter ?? original.cashier,
-          createdAt: obligation.createdAt,
-          lines: obligation.lines.map((line) => ({
-            id: line.id,
-            name: line.name,
-            category: line.category,
-            quantity: line.quantity,
-            unitPrice: line.unitPrice,
-            productionStation: (line.productionStation ??
-              "NONE") as OrderForPrint["lines"][number]["productionStation"],
-            ...(line.itemNote ? { itemNote: line.itemNote } : {}),
-          })),
-          subtotal: original.subtotal,
-          tax: original.tax,
-          total: original.total,
-          customer: original.customer,
-          ...(original.kitchenNote ? { kitchenNote: original.kitchenNote } : {}),
-        },
-        obligation.reviewReason ? "REPRINT" : obligation.kind === "ORIGINAL" ? "NEW" : "ADDITION",
-        (job, outcome) => {
-          queueMicrotask(() => callback(job.id, outcome));
-        },
-        { obligationId: obligation.id, claimToken: token },
-      );
-      expectedJobs = result.jobs.length;
-      if (!expectedJobs) {
-        await mutateTransaction("settleKitchenPrintObligation", {
-          obligationId: obligation.id,
-          claimToken: token,
-          outcome: "UNCERTAIN",
-          failureReason: "No recovery delivery route was queued",
-        });
+          );
+      });
+      if (!printed.queued)
         throw new Error("No printer is set up for this station. Check Your printers above.");
-      }
       setNotice(
         `Printing ${obligation.orderId} for ${obligation.station}. ` +
           "Check that the ticket came out of the printer.",

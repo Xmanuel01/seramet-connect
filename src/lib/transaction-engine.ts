@@ -467,7 +467,19 @@ export type KitchenPrintObligation = {
   failureReason?: string;
   reviewedBy?: string;
   reviewReason?: string;
+  /** Times Seramet put this ticket back to print by itself, after proving no printer got it. */
+  automaticRetries?: number;
 };
+
+/** How often a ticket Seramet proved was never released to a printer goes back to print. */
+export const MAX_AUTOMATIC_KOT_RETRIES = 2;
+/**
+ * A print approval can be released to a printer for 90 seconds (`expiresAt` in
+ * src/server/printing-api.ts). After this long without a release, none can follow.
+ */
+export const KOT_RELEASE_WINDOW_MS = 120_000;
+export const AUTOMATIC_KOT_RETRY_REASON =
+  "Automatic retry: Seramet never released this ticket to a printer";
 
 export type ProductionAmendmentRecord = {
   id: string;
@@ -2284,6 +2296,57 @@ export const TransactionEngine = {
     item.updatedAt = item.completedAt;
     if (outcome === "UNCERTAIN")
       item.failureReason = (failureReason ?? "Delivery unconfirmed").slice(0, 240);
+    return next;
+  },
+
+  /**
+   * Puts an uncertain kitchen ticket back to print once the server has proved that no printer
+   * was ever sent it: no print approval for it was released to a bridge, and every approval has
+   * expired, so none can be released later (checked in src/lib/seramet-api.ts before this runs).
+   * Tickets the branch PC printed (claim token `local:`) are never retried this way, because
+   * the PC prints without asking the cloud.
+   */
+  releaseUnsentKitchenPrint(
+    state: TransactionState,
+    obligationId: string,
+    branchId: string,
+    user: string,
+    nowMs = Date.now(),
+  ) {
+    const next = clone(state);
+    const item = next.kitchenPrintObligations?.find((row) => row.id === obligationId);
+    if (!item || item.branchId !== branchId)
+      throw new Error("KOT obligation not available in branch");
+    if (item.status !== "UNCERTAIN")
+      throw new Error("Only a kitchen ticket whose delivery is uncertain can be retried");
+    if (item.claimToken?.startsWith("local:"))
+      throw new Error("The branch PC printed this ticket; review it on the Printers page");
+    if ((item.automaticRetries ?? 0) >= MAX_AUTOMATIC_KOT_RETRIES)
+      throw new Error(
+        "This ticket was already retried automatically; review it on the Printers page",
+      );
+    if (nowMs - Date.parse(item.updatedAt) < KOT_RELEASE_WINDOW_MS)
+      throw new Error("This ticket's print approval may still be released; try again shortly");
+    const prior = item.status;
+    item.status = "PENDING";
+    item.reviewedBy = user;
+    item.reviewReason = AUTOMATIC_KOT_RETRY_REASON;
+    item.automaticRetries = (item.automaticRetries ?? 0) + 1;
+    item.updatedAt = now();
+    delete item.claimToken;
+    delete item.claimedBy;
+    delete item.claimedAt;
+    delete item.completedAt;
+    audit(next, {
+      actor: user,
+      role: "Till",
+      branch: item.branch,
+      module: "Kitchen",
+      action: "Retried unsent KOT",
+      record: item.id,
+      before: prior,
+      after: `PENDING: ${AUTOMATIC_KOT_RETRY_REASON}`,
+    });
     return next;
   },
 

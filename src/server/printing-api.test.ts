@@ -4,6 +4,7 @@ import {
   deriveBridgeSigningKey,
   printSigningMaster,
   authorizeDelivery,
+  kitchenTicketNeverReleased,
   signPrintJob,
 } from "@/server/printing-api";
 import { authenticateSerametRequest, type ServerActor } from "@/lib/seramet-auth";
@@ -1565,4 +1566,45 @@ it("previews a real invoice using the same configured bytes as printing, without
   await expect(
     read("preview", { printerId: printer.id, documentType: "INVOICE", recordId: id }),
   ).rejects.toMatchObject({ status: 403 });
+});
+
+it("proves a ticket never reached a printer only with no release and every approval expired", async () => {
+  const printer = (
+    await (await handlePrintingApi(request("printers", configuration()), env(), repository))!.json()
+  ).printer;
+  const recordId = crypto.randomUUID();
+  const slip = `TEST:${actor.id}:${recordId}`;
+  const proof = (nowMs = Date.now()) =>
+    kitchenTicketNeverReleased(db, actor.tenantId, branchId, slip, 120_000, nowMs);
+  expect(await proof()).toEqual({ proven: true });
+  const issued = await (await handlePrintingApi(
+    request("authorize", {
+      printerId: printer.id,
+      documentType: "TEST",
+      recordId,
+      bridgeVersion: "3.12.0",
+    }),
+    env(),
+    repository,
+  ))!.json();
+  // The approval can still be released for 90 seconds, so nothing is proven yet.
+  expect(await proof()).toMatchObject({ proven: false });
+  expect(await proof(Date.now() + 121_000)).toEqual({ proven: true });
+  // Another slip whose id only starts the same way is not this one.
+  expect(
+    await kitchenTicketNeverReleased(db, actor.tenantId, branchId, `${slip}:0`, 120_000),
+  ).toEqual({ proven: true });
+  const granted = await db
+    .prepare("SELECT metadata_json FROM audit_events WHERE action='PRINT_DELIVERY_AUTHORIZED'")
+    .first<{ metadata_json: string }>();
+  expect(JSON.parse(granted!.metadata_json)).toMatchObject({ bridgeVersion: "3.12.0" });
+  await handlePrintingApi(
+    request("consume", { authorization: issued.authorization }),
+    env(),
+    repository,
+  );
+  expect(await proof(Date.now() + 121_000)).toEqual({
+    proven: false,
+    reason: "A copy of this ticket was released to a printer",
+  });
 });

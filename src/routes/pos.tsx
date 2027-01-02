@@ -97,6 +97,9 @@ import { posInvoicePricing } from "@/payments/pos-invoice-components";
 import { majorFromMinor, parseMajorAmount } from "@/payments/money";
 import { SerametPrintService, type OrderForPrint } from "@/lib/seramet-print-service";
 import { bridgeConfigReady } from "@/lib/print-bridge-client-config";
+import { useKitchenPrintSweeper } from "@/hooks/use-kitchen-print-sweeper";
+import { businessDateForTimestamp } from "@/lib/business-date";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
 import { billingRecordToPrintOrder } from "@/lib/print-order-adapter";
 import { AddTableDialog } from "@/components/app/AddTableDialog";
 import { TillCash } from "@/components/app/TillCash";
@@ -233,6 +236,7 @@ function POS() {
     role,
     roleRecords,
     hasPermission,
+    timeZone,
   } = useAppContext();
   const tenant = platformState.tenants.find((item) => item.id === activeTenantId)!;
   const lifetime = useRef(crypto.randomUUID());
@@ -488,6 +492,29 @@ function POS() {
     printCustomerDocument,
     followHubKitchenTickets,
   } = useSerametPrintQueue(branchId);
+  const businessDateOf = (iso: string) =>
+    businessDateForTimestamp(
+      iso,
+      branchRecord.timezone ?? timeZone,
+      branchCutoffMinutes(branchRecord),
+    );
+  // Prints kitchen tickets no screen printed, such as accepted QR orders. Only in cloud mode:
+  // while the branch PC holds the branch it prints its own.
+  useKitchenPrintSweeper({
+    enabled:
+      executionMode === "CLOUD_ONLY" &&
+      !printBypass &&
+      bridgeConfigReady(bridgeConfig) &&
+      hasPermission(permissions.ordersUpdate),
+    branchId,
+    today: businessDateOf(new Date().toISOString()),
+    businessDateOf,
+    obligations: transactionState.kitchenPrintObligations ?? [],
+    orders: transactionState.orders,
+    mutate: mutateBackendTransaction,
+    sendKitchenTickets,
+    requestedBy: currentUser.name,
+  });
 
   const selectedChannel =
     orderChannels.find((channel) => channel.id === orderSource) ?? orderChannels[0];
@@ -1625,6 +1652,7 @@ function POS() {
     const rejected: string[] = [];
     for (const { obligation, claimToken } of claimed) {
       const completed = new Map<string, "BRIDGE_ACCEPTED" | "UNCERTAIN">();
+      const reasons = new Set<string>();
       let expected = 0;
       let reported = false;
       const recordOutcome = (jobId: string, outcome: "BRIDGE_ACCEPTED" | "UNCERTAIN") => {
@@ -1651,7 +1679,11 @@ function POS() {
               claimToken,
               outcome: finalOutcome,
               ...(finalOutcome === "UNCERTAIN"
-                ? { failureReason: "One or more bridge routes could not confirm delivery" }
+                ? {
+                    failureReason:
+                      [...reasons].join("; ") ||
+                      "One or more bridge routes could not confirm delivery",
+                  }
                 : {}),
             });
           })
@@ -1663,8 +1695,9 @@ function POS() {
       const next = sendKitchenTickets(
         ticketOrder(obligation),
         obligation.kind === "ORIGINAL" ? "NEW" : "ADDITION",
-        (job, outcome) => {
+        (job, outcome, detail) => {
           completed.set(job.id, outcome);
+          if (detail) reasons.add(detail);
           queueMicrotask(() => recordOutcome(job.id, outcome));
         },
         { obligationId: obligation.id, claimToken },
@@ -1686,7 +1719,9 @@ function POS() {
             });
           })
           .catch(() => undefined);
-        break;
+        // Carry on with the other stations: each claimed ticket is sent or marked uncertain, so
+        // none is left claimed and unsent (a stopped loop hid the rest from recovery).
+        continue;
       }
       queuedJobIds.push(...next.jobs.map((job) => job.id));
       printResult = printResult

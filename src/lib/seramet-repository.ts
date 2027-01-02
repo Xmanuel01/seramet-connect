@@ -615,6 +615,13 @@ export function applyServerMutation(
         actor.id,
         String(input["reason"] ?? ""),
       );
+    case "releaseUnsentKitchenPrint":
+      return TransactionEngine.releaseUnsentKitchenPrint(
+        state,
+        String(input["obligationId"] ?? ""),
+        actor.branchId ?? "",
+        actor.id,
+      );
     case "reviewKitchenPrintObligation":
       return TransactionEngine.reviewKitchenPrintObligation(
         state,

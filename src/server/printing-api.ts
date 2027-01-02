@@ -109,6 +109,11 @@ const authorizationSchema = z
      * the envelope may carry; a wrong claim makes that bridge refuse the job.
      */
     bridgeFeatures: z.array(z.string().max(40)).max(20).optional(),
+    /** The print app's version from its /health, recorded with the approval to diagnose. */
+    bridgeVersion: z
+      .string()
+      .regex(/^\d{1,3}\.\d{1,3}\.\d{1,3}$/)
+      .optional(),
   })
   .strict();
 
@@ -479,10 +484,46 @@ async function reserveDelivery(
   return respond({ reserved: true });
 }
 
+/**
+ * Whether Seramet can prove that no printer was ever sent a kitchen ticket. A bridge prints
+ * only after `reserveDelivery` records a PRINT_DELIVERY_RESERVED row for one of the ticket's
+ * copies (`<obligation id>:<copy>`), and it accepts only approvals issued in the last 90
+ * seconds. So with no reserved row and every approval older than `windowMs`, no copy of the
+ * ticket reached a printer and none can later.
+ */
+export async function kitchenTicketNeverReleased(
+  db: D1Database,
+  tenantId: string,
+  branchId: string,
+  obligationId: string,
+  windowMs: number,
+  nowMs = Date.now(),
+): Promise<{ proven: true } | { proven: false; reason: string }> {
+  const copies = `${obligationId.replace(/[\\%_]/g, (c) => `\\${c}`)}:%`;
+  const rows = await db
+    .prepare(
+      `SELECT action, MAX(created_at) AS latest, COUNT(*) AS n FROM audit_events
+       WHERE tenant_id=? AND branch_id=? AND action IN ('PRINT_DELIVERY_AUTHORIZED','PRINT_DELIVERY_RESERVED')
+         AND reason LIKE ? ESCAPE '\\'
+       GROUP BY action`,
+    )
+    .bind(tenantId, branchId, copies)
+    .all<{ action: string; latest: string | null; n: number }>();
+  const byAction = new Map((rows.results ?? []).map((row) => [row.action, row]));
+  if (Number(byAction.get("PRINT_DELIVERY_RESERVED")?.n ?? 0) > 0)
+    return { proven: false, reason: "A copy of this ticket was released to a printer" };
+  const latest = byAction.get("PRINT_DELIVERY_AUTHORIZED")?.latest;
+  if (latest && nowMs - Date.parse(latest) < windowMs)
+    return { proven: false, reason: "This ticket's print approval may still be released" };
+  return { proven: true };
+}
+
 export async function authorizeDelivery(
   db: D1Database,
   actor: ServerActor,
   job: Record<string, unknown>,
+  /** Which print app asked, reported by the till from the bridge's /health (diagnosis only). */
+  bridgeVersion?: string,
 ): Promise<Delivery> {
   const identity = await deliveryIdentity(job);
   // Only a recovery print counts the attempts before it.
@@ -510,6 +551,7 @@ export async function authorizeDelivery(
     auditStatement(db, actor, identity.grantId, "PRINT_DELIVERY_AUTHORIZED", String(job.id), {
       fingerprint: identity.fingerprint,
       attempt,
+      ...(bridgeVersion ? { bridgeVersion } : {}),
     }),
   );
   if (issued.meta?.changes === 1) return deliverySchema.parse({ ...job, deliveryAttempt: attempt });
@@ -1665,39 +1707,44 @@ export async function handlePrintingApi(
   const signingMaster = await printSigningMaster(env);
   if (signingMaster.length < 32)
     throw new SerametHttpError(503, "Protected print signing is not configured");
-  const delivery = await authorizeDelivery(db, actor, {
-    v: version,
-    id,
-    bridgeId: printer.bridgeId,
-    tenantId: actor.tenantId,
-    branchId: actor.branchId,
-    actorId: actor.id,
-    sourceRecordId: input.recordId,
-    claimToken: input.claimToken ?? null,
-    reprintReason: input.reprintReason ?? null,
-    reprintId: input.reprintId ?? null,
-    // Installed print bridges refuse a type they don't know; this one only needs plain printing.
-    documentType: input.documentType === "APP_ORDER" ? "RECEIPT" : input.documentType,
-    content,
-    ...(document ? { document } : {}),
-    ...(typeset ? { rich: typeset } : {}),
-    ...(logo ? { logo } : {}),
-    target: printerTarget(printer),
-    printerConfigurationHash: await digest(printer),
-    ...(fallback
-      ? {
-          fallbackTarget: printerTarget(fallback),
-          fallbackConfigurationHash: await digest(fallback),
-          fallbackProfile,
-        }
-      : {}),
-    profile,
-    expiresAt: Date.now() + 90000,
-    localTest:
-      resolveRuntimeConfiguration(env).environment === "development" &&
-      ["localhost", "127.0.0.1"].includes(url.hostname),
-    ...(recoveryId ? { recoveryId } : {}),
-  });
+  const delivery = await authorizeDelivery(
+    db,
+    actor,
+    {
+      v: version,
+      id,
+      bridgeId: printer.bridgeId,
+      tenantId: actor.tenantId,
+      branchId: actor.branchId,
+      actorId: actor.id,
+      sourceRecordId: input.recordId,
+      claimToken: input.claimToken ?? null,
+      reprintReason: input.reprintReason ?? null,
+      reprintId: input.reprintId ?? null,
+      // Installed print bridges refuse a type they don't know; this one only needs plain printing.
+      documentType: input.documentType === "APP_ORDER" ? "RECEIPT" : input.documentType,
+      content,
+      ...(document ? { document } : {}),
+      ...(typeset ? { rich: typeset } : {}),
+      ...(logo ? { logo } : {}),
+      target: printerTarget(printer),
+      printerConfigurationHash: await digest(printer),
+      ...(fallback
+        ? {
+            fallbackTarget: printerTarget(fallback),
+            fallbackConfigurationHash: await digest(fallback),
+            fallbackProfile,
+          }
+        : {}),
+      profile,
+      expiresAt: Date.now() + 90000,
+      localTest:
+        resolveRuntimeConfiguration(env).environment === "development" &&
+        ["localhost", "127.0.0.1"].includes(url.hostname),
+      ...(recoveryId ? { recoveryId } : {}),
+    },
+    input.bridgeVersion,
+  );
   const authorization = await signPrintJob(
     delivery,
     await deriveBridgeSigningKey(signingMaster, actor.tenantId, actor.branchId, printer.bridgeId),

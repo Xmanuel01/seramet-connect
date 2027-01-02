@@ -46,6 +46,7 @@ import { createTransactionRepository } from "@/server/database/create-transactio
 import {
   TransactionEngine,
   createEmptyTransactionState,
+  KOT_RELEASE_WINDOW_MS,
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
@@ -141,7 +142,7 @@ import { handleMenuImagesApi } from "@/server/menu-images-api";
 import { readOperationalMenuCatalog } from "@/server/menu-catalog-read";
 import { handleRealtimeApi } from "@/server/realtime-api";
 import { findOverdueDurableWork } from "@/server/worker-health";
-import { handlePrintingApi } from "@/server/printing-api";
+import { handlePrintingApi, kitchenTicketNeverReleased } from "@/server/printing-api";
 import { handleEtimsApi } from "@/server/etims/etims-api";
 import { handleScannerInternalApi } from "@/server/scanner-internal-api";
 
@@ -1858,6 +1859,27 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     authorizeSerametMutation(actor, body.action!, actor.tenantId, branchId),
   );
   if (branches.length === 0) authorizeSerametMutation(actor, body.action);
+
+  // A kitchen ticket goes back to print by itself only when Seramet can prove that no printer
+  // was ever sent it (src/server/printing-api.ts), so it is never printed twice.
+  if (body.action === "releaseUnsentKitchenPrint") {
+    if (!repo.authoritative || !env.SERAMET_DB)
+      throw new SerametHttpError(503, "Print records are unavailable; review the ticket instead");
+    const obligationId = String(
+      ((body.payload ?? {}) as { obligationId?: unknown }).obligationId ?? "",
+    );
+    const obligation = current.kitchenPrintObligations?.find((item) => item.id === obligationId);
+    if (!obligation || obligation.branchId !== actor.branchId)
+      throw new SerametHttpError(404, "Kitchen ticket not found in this branch");
+    const proof = await kitchenTicketNeverReleased(
+      env.SERAMET_DB,
+      actor.tenantId,
+      obligation.branchId,
+      obligation.id,
+      KOT_RELEASE_WINDOW_MS,
+    );
+    if (!proof.proven) throw new SerametHttpError(409, proof.reason);
+  }
 
   // Hybrid Phase 4: the online system may not finalise a branch's day while a till of that branch
   // still holds transactions, or anything it uploaded waits for review or reconciliation
