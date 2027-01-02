@@ -120,6 +120,11 @@ export type IntegrationRepository = {
   ): Promise<IntegrationOutbox>;
   appendDeadLetter(record: IntegrationDeadLetter): Promise<void>;
   listDeadLetters(tenantId: string, connectionId?: string): Promise<IntegrationDeadLetter[]>;
+  /** Open dead letters of outbound messages for one connection, newest first. */
+  listOpenOutboxDeadLetters(
+    tenantId: string,
+    connectionId: string,
+  ): Promise<IntegrationDeadLetter[]>;
   updateDeadLetter(
     tenantId: string,
     id: string,
@@ -365,6 +370,14 @@ class MemoryIntegrationRepository implements IntegrationRepository {
     return this.list("DEAD_LETTER", tenantId).filter(
       (row) => !connectionId || row.connectionId === connectionId,
     );
+  }
+  async listOpenOutboxDeadLetters(tenantId: string, connectionId: string) {
+    return this.list("DEAD_LETTER", tenantId)
+      .filter(
+        (row) =>
+          row.connectionId === connectionId && row.sourceType === "OUTBOX" && row.status === "OPEN",
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
   async alertCounts(tenantId: string) {
     return {
@@ -877,6 +890,20 @@ class D1IntegrationRepository implements IntegrationRepository {
         "original_payload_json",
       )
     ).filter((row) => !connectionId || row.connectionId === connectionId);
+  }
+  async listOpenOutboxDeadLetters(tenantId: string, connectionId: string) {
+    await this.migrate();
+    const result = await this.db
+      .prepare(
+        `SELECT original_payload_json FROM integration_dead_letters
+         WHERE tenant_id = ? AND connection_id = ? AND source_type = 'OUTBOX' AND status = 'OPEN'
+         ORDER BY created_at DESC LIMIT 500`,
+      )
+      .bind(tenantId, connectionId)
+      .all<{ original_payload_json: string }>();
+    return (result.results ?? []).map(
+      (row) => JSON.parse(row.original_payload_json) as IntegrationDeadLetter,
+    );
   }
   async alertCounts(tenantId: string) {
     const [deadLetters, events] = await Promise.all([
