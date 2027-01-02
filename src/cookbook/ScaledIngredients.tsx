@@ -1,159 +1,103 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
-import { RotateCcw } from "lucide-react";
-import { useId, useState } from "react";
-import type { CookbookRecipe } from "@/cookbook/use-cookbook";
-import { quantityInput, scaleCookbook, sourceQuantityLabel, type ScaleRequest } from "./scaling";
+import { useId } from "react";
+import { Btn } from "@/components/app/ui";
+import { filterFieldClass, filterLabelClass } from "@/components/app/page-parts";
+import type { useScaledRecipe } from "@/cookbook/use-scaled-recipe";
+import { quantityInput } from "./scaling";
 
-export function ScaledIngredients({
-  recipe,
-}: {
-  recipe: Pick<CookbookRecipe, "yield_quantity_minor" | "yield_unit_symbol" | "ingredients">;
-}) {
+export function ScaledIngredients({ scale }: { scale: ReturnType<typeof useScaledRecipe> }) {
+  const { recipe, request, setRequest, error, lines, makes } = scale;
   const id = useId();
-  const initial: ScaleRequest = {
-    mode: "yield",
-    ingredientIndex: 0,
-    target: quantityInput(recipe.yield_quantity_minor),
-  };
-  const [request, setRequest] = useState(initial);
-  const scaled = scaleCookbook(recipe, request);
+  const byIngredient = request.mode === "ingredient";
   const anchor = recipe.ingredients[request.ingredientIndex];
-  const unit = request.mode === "yield" ? recipe.yield_unit_symbol : anchor?.["unit_symbol"];
-
+  const unit = byIngredient ? anchor?.["unit_symbol"] : recipe.yield_unit_symbol;
   return (
-    <section aria-label="Ingredient scaling" className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[12px] font-bold uppercase text-muted-foreground">Ingredients</h3>
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 text-[12px]"
-          onClick={() => setRequest(initial)}
-        >
-          <RotateCcw className="h-3.5 w-3.5" /> Reset
-        </button>
-      </div>
-      <fieldset className="flex flex-wrap gap-4 text-[12px]">
-        <legend className="sr-only">Scale by</legend>
-        {(["yield", "ingredient"] as const).map((mode) => (
-          <label key={mode} className="flex items-center gap-2">
-            <input
-              type="radio"
-              name={`${id}-mode`}
-              checked={request.mode === mode}
-              onChange={() =>
-                setRequest({
-                  ...request,
-                  mode,
-                  target: quantityInput(
-                    mode === "yield" ? recipe.yield_quantity_minor : anchor?.["quantity_minor"],
-                  ),
-                })
-              }
-            />
-            {mode === "yield" ? "Portions / yield" : "Ingredient amount"}
-          </label>
-        ))}
-      </fieldset>
+    <section aria-label="Ingredients" className="grid gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        {request.mode === "ingredient" ? (
-          <label className="grid min-w-0 gap-1 text-[12px]">
-            Base ingredient
+        {byIngredient && (
+          <label className={filterLabelClass}>
+            Ingredient
             <select
-              className={controlClass}
+              className={filterFieldClass}
               value={request.ingredientIndex}
               onChange={(event) => {
                 const ingredientIndex = Number(event.target.value);
                 setRequest({
-                  ...request,
+                  mode: "ingredient",
                   ingredientIndex,
                   target: quantityInput(recipe.ingredients[ingredientIndex]?.["quantity_minor"]),
                 });
               }}
             >
-              {recipe.ingredients.map((ingredient, index) => (
-                <option key={index} value={index}>
-                  {ingredientName(ingredient)} ({sourceQuantityLabel(ingredient["quantity_minor"])}{" "}
-                  {String(ingredient["unit_symbol"] ?? "unit unknown")})
+              {lines.map((line, index) => (
+                <option key={line.id} value={index}>
+                  {line.name}
                 </option>
               ))}
             </select>
           </label>
-        ) : null}
-        <label className="grid min-w-0 gap-1 text-[12px]">
-          Target {request.mode === "yield" ? "portions / yield" : "ingredient amount"} (
-          {String(unit ?? "unit unknown")})
+        )}
+        <label className={filterLabelClass}>
+          {byIngredient ? "How much do you have?" : "How many?"}
+          {unit ? ` (${String(unit)})` : ""}
           <input
-            className={controlClass}
+            className={filterFieldClass}
             type="number"
+            inputMode="decimal"
             min="0.000001"
             step="0.000001"
             value={request.target}
-            aria-invalid={Boolean(scaled.error)}
-            aria-describedby={scaled.error ? `${id}-error` : undefined}
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? `${id}-error` : undefined}
             onChange={(event) => setRequest({ ...request, target: event.target.value })}
           />
         </label>
       </div>
-      {scaled.error ? (
-        <p id={`${id}-error`} role="alert" className="text-[12px] text-danger">
-          {scaled.error}
+      {error && (
+        <p id={`${id}-error`} role="alert" className="text-[13px] text-danger">
+          {error}
         </p>
-      ) : null}
-      <div className="text-[12px] text-muted-foreground" aria-live="polite">
-        Source yield: {sourceQuantityLabel(recipe.yield_quantity_minor)}{" "}
-        {recipe.yield_unit_symbol ?? "unit unknown"}
-        {scaled.yieldQuantity !== null
-          ? ` | Scaled yield: ${quantityInput(scaled.yieldQuantity)} ${recipe.yield_unit_symbol ?? "unit unknown"}`
-          : ""}
-      </div>
-      <div className="overflow-x-auto">
-        <ResponsiveTable className="w-full text-left text-[12px]">
-          <thead>
-            <tr className="border-b border-border">
-              <th className="py-2 pr-3">Ingredient</th>
-              <th className="py-2 pr-3">Source</th>
-              <th className="py-2">Scaled</th>
-            </tr>
-          </thead>
-          <tbody>
-            {recipe.ingredients.map((ingredient, index) => (
-              <tr
-                key={String(ingredient["id"] ?? index)}
-                className="border-b border-border last:border-b-0"
-              >
-                <th scope="row" className="py-2 pr-3 font-medium break-words">
-                  {ingredientName(ingredient)}
-                  {Number(ingredient["waste_factor_bps"] ?? 0) > 0 ? (
-                    <span className="block font-normal text-muted-foreground">
-                      + {Number(ingredient["waste_factor_bps"]) / 100}% waste
-                    </span>
-                  ) : null}
-                </th>
-                <td className="py-2 pr-3">
-                  {sourceQuantityLabel(ingredient["quantity_minor"])}{" "}
-                  {String(ingredient["unit_symbol"] ?? "unit unknown")}
-                </td>
-                <td className="py-2">
-                  {scaled.quantities[index] === null
-                    ? "Unscaled"
-                    : `${quantityInput(scaled.quantities[index])} ${String(ingredient["unit_symbol"] ?? "unit unknown")}`}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </ResponsiveTable>
-      </div>
-      {!recipe.ingredients.length ? (
-        <p className="text-[12px] text-muted-foreground">No ingredients recorded.</p>
-      ) : null}
+      )}
+      {byIngredient && makes && (
+        <p className="text-[14px] font-semibold" aria-live="polite">
+          Makes {makes}
+        </p>
+      )}
+      {lines.length ? (
+        <ul className="divide-y divide-border border-y border-border text-[14px]">
+          {lines.map((line) => (
+            <li key={line.id} className="flex justify-between gap-3 py-2">
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {line.name}
+                {line.note && (
+                  <span className="block text-[12px] text-muted-foreground">{line.note}</span>
+                )}
+              </span>
+              <span className="num shrink-0 font-semibold">{line.amount}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">No ingredients yet.</p>
+      )}
+      {lines.length > 0 && (
+        <Btn
+          variant="ghost"
+          className="justify-self-start px-0"
+          onClick={() =>
+            setRequest({
+              mode: byIngredient ? "yield" : "ingredient",
+              ingredientIndex: 0,
+              target: quantityInput(
+                byIngredient
+                  ? recipe.yield_quantity_minor
+                  : recipe.ingredients[0]?.["quantity_minor"],
+              ),
+            })
+          }
+        >
+          {byIngredient ? "Use how many instead" : "Start from an ingredient"}
+        </Btn>
+      )}
     </section>
   );
 }
-
-function ingredientName(ingredient: Record<string, unknown>) {
-  return String(
-    ingredient["inventory_item_name"] ?? ingredient["sub_recipe_name"] ?? "Unknown ingredient",
-  );
-}
-
-const controlClass = "h-10 w-full min-w-0 rounded-md border border-border bg-card px-2 text-[13px]";

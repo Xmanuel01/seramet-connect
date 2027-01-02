@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 
@@ -93,48 +94,64 @@ export function useProductionControlCentre(enabled: boolean) {
     };
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
 
-  const refresh = useCallback(async () => {
-    if (!enabled) {
-      setStatus("idle");
-      setData([]);
-      return;
-    }
-    setStatus("loading");
-    setError("");
-    try {
-      const branchIds = branchKey.split("|").filter(Boolean);
-      const next = await Promise.all(
-        branchIds.map(async (selectedBranchId): Promise<ProductionBranchData> => {
-          const response = await fetch(
-            `/api/seramet/production/overview?branchId=${encodeURIComponent(selectedBranchId)}&limit=200`,
-            { headers },
-          );
-          const payload = (await response.json().catch(() => ({}))) as ProductionBranchData & {
-            message?: string;
-            error?: string;
-          };
-          if (!response.ok) {
-            throw new Error(
-              payload.message ?? payload.error ?? "Production didn't load. Press Refresh.",
+  // Only the newest answer counts, so a slow one can't bring back how things were.
+  const newest = useRef(0);
+  const refresh = useCallback(
+    async ({ quiet = false } = {}) => {
+      if (!enabled) {
+        setStatus("idle");
+        setData([]);
+        return;
+      }
+      const request = ++newest.current;
+      if (!quiet) {
+        setStatus("loading");
+        setError("");
+      }
+      try {
+        const branchIds = branchKey.split("|").filter(Boolean);
+        const next = await Promise.all(
+          branchIds.map(async (selectedBranchId): Promise<ProductionBranchData> => {
+            const response = await fetch(
+              `/api/seramet/production/overview?branchId=${encodeURIComponent(selectedBranchId)}&limit=200`,
+              { headers },
             );
-          }
-          if (payload.branchId !== selectedBranchId || !payload.production)
-            throw new Error("Production for this branch didn't load. Press Refresh.");
-          return payload;
-        }),
-      );
-      setData(next);
-      setStatus("ready");
-    } catch (cause) {
-      setData([]);
-      setError(cause instanceof Error ? cause.message : "Production didn't load. Press Refresh.");
-      setStatus("error");
-    }
-  }, [branchKey, enabled, headers]);
+            const payload = (await response.json().catch(() => ({}))) as ProductionBranchData & {
+              message?: string;
+              error?: string;
+            };
+            if (!response.ok) {
+              throw new Error(payload.message ?? payload.error ?? "Production didn't load.");
+            }
+            if (payload.production?.branchId !== selectedBranchId)
+              throw new Error("Production for this branch didn't load.");
+            return { ...payload, branchId: selectedBranchId };
+          }),
+        );
+        if (request !== newest.current) return;
+        setData(next);
+        setStatus("ready");
+        setError("");
+      } catch (cause) {
+        if (request !== newest.current) return;
+        const message = cause instanceof Error ? cause.message : "Production didn't load.";
+        if (quiet) {
+          // What is on the screen stays; a first load that was overtaken still has to end.
+          setStatus((current) => (current === "loading" ? "error" : current));
+          return;
+        }
+        setData([]);
+        setError(message);
+        setStatus("error");
+      }
+    },
+    [branchKey, enabled, headers],
+  );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useQuietRefresh(refresh, enabled);
 
   const command = useCallback(
     async <T>(path: string, body?: unknown): Promise<T> => {

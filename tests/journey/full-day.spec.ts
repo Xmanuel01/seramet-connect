@@ -400,7 +400,7 @@ test("full day: sign-up, onboarding, setup, trading and business-day close", asy
       .filter({ hasText: "Passion Juice" });
     await expect(drink).toBeVisible();
     await shot(page, "bar-order");
-    for (const action of ["Start", "Mark ready", "Mark served"]) {
+    for (const action of ["Start", "Mark ready", "Served"]) {
       await drink.getByRole("button", { name: action, exact: true }).click();
     }
     await expect(drink).toHaveCount(0);
