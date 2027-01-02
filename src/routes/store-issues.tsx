@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PackageMinus, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
-import { TotalsStrip } from "@/components/app/page-parts";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
 import { RecordFacts, RecordLines, RecordList, RecordSearch } from "@/components/app/RecordList";
-import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
+import { Btn, Status } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -13,6 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
+import { Field, FormDialog, PageNote, fieldClass, useRequestKey } from "@/inventory/inventory-ui";
+import { amount, dayWords, typedAmount, whenWords } from "@/inventory/inventory-words";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 import { formatMoney, toMajor } from "@/lib/currency";
@@ -107,16 +110,20 @@ const defaultDepartments = [
 
 const openStatuses = new Set(["REQUESTED", "APPROVED", "PENDING_REVIEW"]);
 const statusLabel: Record<string, string> = {
-  REQUESTED: "Awaiting approval",
-  APPROVED: "Approved",
-  ISSUED: "Issued",
-  PENDING_REVIEW: "Taken - to review",
+  REQUESTED: "To approve",
+  APPROVED: "To hand over",
+  ISSUED: "Given out",
+  PENDING_REVIEW: "To review",
   REVIEWED: "Confirmed",
   REJECTED: "Rejected",
   CANCELLED: "Cancelled",
 };
 
-type Tab = "open" | "history";
+const tabs = [
+  { key: "open", label: "Open" },
+  { key: "history", label: "Done" },
+] as const;
+type Tab = (typeof tabs)[number]["key"];
 type FormKind = "REQUEST" | "DIRECT";
 type Decision = { issue: Issue; action: "approve" | "issue" };
 
@@ -146,32 +153,39 @@ function StoreIssues() {
     };
   }, [activeTenantId, branchId]);
 
-  const load = useCallback(async () => {
-    const query = `branchId=${encodeURIComponent(branchId)}`;
-    setLoading(true);
-    try {
-      const [ws, list] = await Promise.all([
-        getJson<{ workspace: Workspace }>(
-          `/api/seramet/inventory/store-issues/workspace?${query}`,
-          headers,
-        ),
-        getJson<{ issues: Issue[] }>(
-          `/api/seramet/inventory/store-issues?${query}&limit=200`,
-          headers,
-        ),
-      ]);
-      if (active.current !== scope) return;
-      setWorkspace(ws.workspace);
-      setIssues(list.issues);
-    } catch (error) {
-      if (active.current === scope)
-        setNotice(
-          error instanceof Error ? error.message : "Store issues didn't load. Press Refresh.",
-        );
-    } finally {
-      if (active.current === scope) setLoading(false);
-    }
-  }, [branchId, headers, scope]);
+  const latest = useRef(0);
+  const load = useCallback(
+    async ({ quiet = false } = {}) => {
+      // Only the newest read is shown, so a slow older one can't put old records back.
+      const turn = ++latest.current;
+      const current = () => active.current === scope && latest.current === turn;
+      const query = `branchId=${encodeURIComponent(branchId)}`;
+      if (!quiet) setLoading(true);
+      try {
+        const [ws, list] = await Promise.all([
+          getJson<{ workspace: Workspace }>(
+            `/api/seramet/inventory/store-issues/workspace?${query}`,
+            headers,
+          ),
+          getJson<{ issues: Issue[] }>(
+            `/api/seramet/inventory/store-issues?${query}&limit=200`,
+            headers,
+          ),
+        ]);
+        if (!current()) return;
+        setWorkspace(ws.workspace);
+        setIssues(list.issues);
+      } catch (error) {
+        if (current() && !quiet)
+          setNotice(
+            error instanceof Error ? error.message : "Store issues didn't load. Try again.",
+          );
+      } finally {
+        if (current()) setLoading(false);
+      }
+    },
+    [branchId, headers, scope],
+  );
 
   useEffect(() => {
     active.current = scope;
@@ -187,6 +201,8 @@ function StoreIssues() {
     };
   }, [load, scope]);
 
+  useQuietRefresh(load, true);
+
   const post = async (path: string, body: unknown, success: string) => {
     setBusy(true);
     setNotice("");
@@ -197,7 +213,7 @@ function StoreIssues() {
         body: JSON.stringify(body),
       });
       const payload = (await response.json().catch(() => ({}))) as { message?: string };
-      if (!response.ok) throw new Error(payload.message ?? `Request failed (${response.status})`);
+      if (!response.ok) throw new Error(payload.message ?? "That didn't work. Try again.");
       setNotice(success);
       await load();
       return true;
@@ -256,131 +272,63 @@ function StoreIssues() {
   const ready = !!workspace && !loading;
 
   return (
-    <AppShell
-      title="Store issues"
-      subtitle={branchLabel}
-      actions={
-        <>
-          <Btn disabled={loading} onClick={() => void load()}>
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </Btn>
-          {canRequest && (
-            <>
-              <Btn disabled={!ready || busy} onClick={() => setForm("DIRECT")}>
-                <PackageMinus className="h-4 w-4" /> Record items taken
-              </Btn>
-              <Btn variant="primary" disabled={!ready || busy} onClick={() => setForm("REQUEST")}>
-                <Plus className="h-4 w-4" /> Request items
-              </Btn>
-            </>
-          )}
-        </>
-      }
-    >
+    <AppShell title="Store issues">
       {reasonDialog}
-      {isAllBranches && (
-        <Notice>
-          Showing {branchLabel}. Choose a branch to work with another branch's stores.
-        </Notice>
-      )}
-      {notice && <Notice>{notice}</Notice>}
-
-      <TotalsStrip
-        items={[
-          { label: "To approve", value: count("REQUESTED"), warn: count("REQUESTED") > 0 },
-          { label: "To hand over", value: count("APPROVED"), warn: count("APPROVED") > 0 },
-          {
-            label: "Taken, to review",
-            value: count("PENDING_REVIEW"),
-            warn: count("PENDING_REVIEW") > 0,
-          },
-        ]}
-      />
-
-      {form && workspace && (
-        <IssueForm
-          kind={form}
-          workspace={workspace}
-          busy={busy}
-          onCancel={() => setForm(null)}
-          onSubmit={async (body) => {
-            const ok = await post(
-              "/api/seramet/inventory/store-issues",
-              { ...body, branchId, kind: form, idempotencyKey: crypto.randomUUID() },
-              form === "DIRECT"
-                ? "Recorded. Stock has been reduced; a storekeeper will review it."
-                : "Request sent. Stock changes only when the items are issued.",
-            );
-            if (ok) setForm(null);
-          }}
-        />
-      )}
-
-      <Dialog open={Boolean(decision)} onOpenChange={(open) => !open && setDecision(null)}>
-        <DialogContent className="max-h-[90dvh] max-w-xl overflow-y-auto">
-          {decision && (
-            <DecisionForm
-              decision={decision}
-              busy={busy}
-              onCancel={() => setDecision(null)}
-              onSubmit={async (body) => {
-                const ok = await post(
-                  `/api/seramet/inventory/store-issues/${encodeURIComponent(decision.issue.id)}/${decision.action}`,
-                  body,
-                  decision.action === "issue"
-                    ? "Items issued. Stock and the expense account have been updated."
-                    : "Request approved. Issue the items when they are handed over.",
-                );
-                if (ok) setDecision(null);
-              }}
-            />
-          )}
-          {/* The page's own message is behind this pop-up. */}
-          {decision && !busy && notice && (
-            <p role="alert" className="text-[13px] text-danger">
-              {notice}
-            </p>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      <div
-        role="tablist"
-        aria-label="Store issue view"
-        className="mb-3 mt-4 flex flex-wrap items-center gap-1 border-b border-border"
-      >
-        {(
-          [
-            ["open", `Open (${openRows.length})`],
-            ["history", `History (${historyRows.length})`],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => {
-              setTab(id);
-              setOpenId("");
-            }}
-            className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors",
-              tab === id
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "To approve", value: count("REQUESTED"), warn: count("REQUESTED") > 0 },
+            { label: "To hand over", value: count("APPROVED"), warn: count("APPROVED") > 0 },
+            {
+              label: "To review",
+              value: count("PENDING_REVIEW"),
+              warn: count("PENDING_REVIEW") > 0,
+            },
+          ]}
+        />
+        {canRequest && (
+          <div className="grid grid-cols-2 gap-2 sm:flex">
+            <Btn
+              variant="primary"
+              disabled={!ready || busy}
+              onClick={() => {
+                setNotice("");
+                setForm("REQUEST");
+              }}
+            >
+              Ask for items
+            </Btn>
+            <Btn
+              disabled={!ready || busy}
+              onClick={() => {
+                setNotice("");
+                setForm("DIRECT");
+              }}
+            >
+              Already taken
+            </Btn>
+          </div>
+        )}
+        <PageNote>
+          {notice ||
+            (isAllBranches
+              ? `Showing ${branchLabel}. Choose a branch to see another branch's stores.`
+              : "")}
+        </PageNote>
         <RecordSearch
           label="store issues"
           placeholder="Item, reason or department"
           value={search}
           onChange={setSearch}
+        />
+        <ViewChips
+          label="Which issues"
+          views={tabs}
+          value={tab}
+          onChange={(next) => {
+            setTab(next);
+            setOpenId("");
+          }}
         />
         {workspace && !workspace.canViewAll && (
           <p className="text-xs text-muted-foreground">
@@ -411,21 +359,21 @@ function StoreIssues() {
             },
             {
               label: "Day",
-              cell: (row) => row.business_date,
-              className: "num whitespace-nowrap text-muted-foreground",
+              cell: (row) => dayWords(row.business_date),
+              className: "whitespace-nowrap text-muted-foreground",
             },
             { label: "Status", cell: statusOf },
             { label: "Cost", cell: costOf, right: true },
           ]}
           phone={(row) => ({
             title: itemsOf(row),
-            sub: `${row.issue_number} · ${row.department_name} · ${row.business_date}`,
+            sub: `${row.department_name} · ${whenWords(row.business_date)}`,
             amount: row.total_cost_minor ? costOf(row) : "",
             status: statusOf(row),
           })}
           heading={(row) => ({
             title: row.department_name,
-            description: `${row.issue_number} · ${row.kind === "DIRECT" ? "Already taken" : "Request"} · ${row.business_date}`,
+            description: `${row.issue_number} · ${row.kind === "DIRECT" ? "Already taken" : "Request"} · ${whenWords(row.business_date)}`,
           })}
           details={(row) => (
             <div className="space-y-3 text-[13px]">
@@ -481,9 +429,55 @@ function StoreIssues() {
                   : "No store issues yet."
           }
           notice={notice}
-          sheetHidden={Boolean(decision)}
+          sheetHidden={Boolean(decision || form)}
         />
       </div>
+      {form && workspace && (
+        <IssueForm
+          kind={form}
+          workspace={workspace}
+          busy={busy}
+          problem={busy ? "" : notice}
+          onCancel={() => setForm(null)}
+          onSubmit={async (body) => {
+            const ok = await post(
+              "/api/seramet/inventory/store-issues",
+              { ...body, branchId, kind: form },
+              form === "DIRECT"
+                ? "Recorded. Stock has gone down; a storekeeper will check it."
+                : "Sent. Stock goes down when the items are handed over.",
+            );
+            if (ok) setForm(null);
+          }}
+        />
+      )}
+      <Dialog open={Boolean(decision)} onOpenChange={(open) => !open && setDecision(null)}>
+        <DialogContent className="max-h-[90dvh] max-w-xl overflow-y-auto">
+          {decision && (
+            <DecisionForm
+              decision={decision}
+              busy={busy}
+              onCancel={() => setDecision(null)}
+              onSubmit={async (body) => {
+                const ok = await post(
+                  `/api/seramet/inventory/store-issues/${encodeURIComponent(decision.issue.id)}/${decision.action}`,
+                  body,
+                  decision.action === "issue"
+                    ? "Handed over. Stock is updated."
+                    : "Approved. Press Hand over when the items are given.",
+                );
+                if (ok) setDecision(null);
+              }}
+            />
+          )}
+          {/* The page's own message is behind this pop-up. */}
+          {decision && !busy && notice && (
+            <p role="alert" className="text-[13px] text-danger">
+              {notice}
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }
@@ -519,12 +513,10 @@ function RowActions({
   if (canApprove && row.status === "REQUESTED")
     buttons.push(link("approve", "Approve", () => onDecision("approve")));
   if (canApprove && (row.status === "REQUESTED" || row.status === "APPROVED"))
-    buttons.push(link("issue", "Issue", () => onDecision("issue")));
+    buttons.push(link("issue", "Hand over", () => onDecision("issue")));
   if (canApprove && row.status === "PENDING_REVIEW")
     buttons.push(
-      link("review", "Confirm", () =>
-        onAction("review", "Confirm items taken", "Confirmed. The issue is final."),
-      ),
+      link("review", "Confirm", () => onAction("review", "Confirm items taken", "Confirmed.")),
     );
   if (canApprove && ["REQUESTED", "APPROVED"].includes(row.status))
     buttons.push(
@@ -567,23 +559,29 @@ function IssueForm({
   kind,
   workspace,
   busy,
+  problem,
   onCancel,
   onSubmit,
 }: {
   kind: FormKind;
   workspace: Workspace;
   busy: boolean;
+  problem: string;
   onCancel: () => void;
   onSubmit: (body: Record<string, unknown>) => Promise<void>;
 }) {
   const departments = workspace.departments.length
     ? workspace.departments.map((row) => ({ value: `id:${row.id}`, label: row.name }))
     : defaultDepartments.map((row) => ({ value: `code:${row.code}`, label: row.name }));
-  const [warehouseId, setWarehouseId] = useState(workspace.warehouses[0]?.id ?? "");
+  const [warehouseId, setWarehouseId] = useState(
+    (workspace.warehouses.find((row) => row.location_type === "MAIN") ?? workspace.warehouses[0])
+      ?.id ?? "",
+  );
   const [department, setDepartment] = useState(departments[0]?.value ?? "");
   const [otherDepartment, setOtherDepartment] = useState("");
   const [reason, setReason] = useState(kind === "DIRECT" ? "Taken for service" : "");
   const [notes, setNotes] = useState("");
+  const keyFor = useRequestKey();
   const [lines, setLines] = useState<DraftLine[]>([
     { key: crypto.randomUUID(), itemId: "", quantity: "" },
   ]);
@@ -625,22 +623,35 @@ function IssueForm({
     };
   };
 
+  const body = {
+    warehouseId,
+    ...departmentBody(),
+    reason: reason.trim(),
+    ...(notes.trim() ? { notes: notes.trim() } : {}),
+    lines: chosen.map((line) => ({
+      inventoryItemId: line.itemId,
+      quantityMicro: typedAmount(line.quantity),
+    })),
+  };
+  const change = (key: string, next: Partial<DraftLine>) =>
+    setLines((current) =>
+      current.map((entry) => (entry.key === key ? { ...entry, ...next } : entry)),
+    );
+
   return (
-    <Panel className="my-4">
-      <PanelHead
-        title={
-          kind === "DIRECT" ? "Record items taken from the store" : "Request items from the store"
-        }
-        sub={
-          kind === "DIRECT"
-            ? "Stock reduces now at the store's average cost. A storekeeper reviews it afterwards."
-            : "A storekeeper or manager approves and issues the items. Stock reduces when issued."
-        }
-      />
-      <div className="grid gap-3 p-4 md:grid-cols-3">
-        <Field label="From store">
+    <FormDialog
+      title={kind === "DIRECT" ? "Items already taken" : "Ask for items"}
+      submit={kind === "DIRECT" ? "Save" : "Send"}
+      busy={busy}
+      problem={problem || (duplicate ? "Each item can be listed once." : "")}
+      ready={valid}
+      onClose={onCancel}
+      onSubmit={() => void onSubmit({ ...body, idempotencyKey: keyFor(body) })}
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="From">
           <select
-            className={inputClass}
+            className={fieldClass}
             value={warehouseId}
             onChange={(event) => setWarehouseId(event.target.value)}
           >
@@ -651,9 +662,9 @@ function IssueForm({
             ))}
           </select>
         </Field>
-        <Field label="For department">
+        <Field label="For">
           <select
-            className={inputClass}
+            className={fieldClass}
             value={department}
             onChange={(event) => setDepartment(event.target.value)}
           >
@@ -665,153 +676,106 @@ function IssueForm({
             <option value="other">Other…</option>
           </select>
         </Field>
-        {department === "other" ? (
-          <Field label="Department name">
-            <input
-              className={inputClass}
-              value={otherDepartment}
-              maxLength={60}
-              onChange={(event) => setOtherDepartment(event.target.value)}
-            />
-          </Field>
-        ) : (
-          <div />
-        )}
-        <Field label="Reason">
+      </div>
+      {department === "other" && (
+        <Field label="Which department?">
           <input
-            className={inputClass}
-            value={reason}
-            maxLength={160}
-            placeholder="e.g. Lunch prep, cleaning, event"
-            onChange={(event) => setReason(event.target.value)}
+            className={fieldClass}
+            value={otherDepartment}
+            maxLength={60}
+            onChange={(event) => setOtherDepartment(event.target.value)}
           />
         </Field>
-        <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground md:col-span-2">
-          Notes
-          <input
-            className={inputClass}
-            value={notes}
-            maxLength={500}
-            onChange={(event) => setNotes(event.target.value)}
-          />
-        </label>
-      </div>
-      <div className="grid gap-2 border-t border-border px-4 py-3">
+      )}
+      <div role="group" aria-label="Items" className="grid gap-2">
+        <span className="text-[12px] font-semibold">Items</span>
         {lines.map((line, index) => {
-          const row = balance(line.itemId);
-          const item = workspace.items.find((candidate) => candidate.id === line.itemId);
+          const held = balance(line.itemId)?.quantity_minor ?? 0;
+          const unit = workspace.items.find((item) => item.id === line.itemId)?.unit_symbol;
+          const over = Boolean(line.itemId) && (typedAmount(line.quantity) ?? 0) > held;
           return (
-            <div
-              key={line.key}
-              className="grid items-end gap-2 md:grid-cols-[minmax(0,1fr)_140px_auto]"
-            >
-              <Field label={index === 0 ? "Item" : ""}>
+            <div key={line.key} className="grid gap-1">
+              <div className="flex items-center gap-2">
                 <select
-                  className={inputClass}
+                  aria-label={`Item ${index + 1}`}
+                  className={fieldClass}
                   value={line.itemId}
-                  onChange={(event) =>
-                    setLines((current) =>
-                      current.map((entry) =>
-                        entry.key === line.key ? { ...entry, itemId: event.target.value } : entry,
-                      ),
-                    )
-                  }
+                  onChange={(event) => change(line.key, { itemId: event.target.value })}
                 >
-                  <option value="">Choose an item</option>
-                  {workspace.items.map((candidate) => {
-                    const stock = workspace.balances.find(
-                      (entry) =>
-                        entry.warehouse_id === warehouseId && entry.item_id === candidate.id,
-                    );
-                    return (
-                      <option key={candidate.id} value={candidate.id}>
-                        {candidate.name} · {formatQuantity(stock?.quantity_minor ?? 0)}{" "}
-                        {candidate.unit_symbol ?? "unit"} in store
-                      </option>
-                    );
-                  })}
+                  <option value="">Choose</option>
+                  {workspace.items.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · {amount(balance(item.id)?.quantity_minor, item.unit_symbol)}{" "}
+                      there
+                    </option>
+                  ))}
                 </select>
-              </Field>
-              <Field
-                label={
-                  index === 0 ? `Quantity${item?.unit_symbol ? ` (${item.unit_symbol})` : ""}` : ""
-                }
-              >
                 <input
-                  className={inputClass}
-                  type="number"
-                  min="0.001"
-                  step="0.001"
+                  aria-label={`Amount ${index + 1}`}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder={unit ?? "Amount"}
+                  className={cn(fieldClass, "num w-24 shrink-0")}
                   value={line.quantity}
-                  onChange={(event) =>
-                    setLines((current) =>
-                      current.map((entry) =>
-                        entry.key === line.key ? { ...entry, quantity: event.target.value } : entry,
-                      ),
-                    )
-                  }
+                  onChange={(event) => change(line.key, { quantity: event.target.value })}
                 />
-              </Field>
-              <div className="flex h-9 items-center gap-2">
-                {row && Number(line.quantity) * 1_000_000 > row.quantity_minor && (
-                  <span className="text-[11px] text-danger">More than in store</span>
-                )}
                 {lines.length > 1 && (
                   <button
                     type="button"
-                    aria-label="Remove item"
-                    className="text-muted-foreground hover:text-danger"
+                    aria-label={`Remove item ${index + 1}`}
+                    className="grid h-11 w-8 shrink-0 place-items-center text-muted-foreground hover:text-danger sm:h-10"
                     onClick={() =>
                       setLines((current) => current.filter((entry) => entry.key !== line.key))
                     }
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" aria-hidden />
                   </button>
                 )}
               </div>
+              {over && <p className="text-[12px] text-danger">More than is there.</p>}
             </div>
           );
         })}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Btn
-            disabled={lines.length >= 100}
-            onClick={() =>
-              setLines((current) => [
-                ...current,
-                { key: crypto.randomUUID(), itemId: "", quantity: "" },
-              ])
-            }
-          >
-            <Plus className="h-4 w-4" /> Add item
-          </Btn>
-          <span className="text-[12px] text-muted-foreground">
-            {duplicate ? "Each item can be listed once. " : ""}Estimated cost{" "}
-            <span className="num font-semibold text-foreground">{formatMoney(estimated)}</span>
-          </span>
-        </div>
-      </div>
-      <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-        <Btn onClick={onCancel}>Cancel</Btn>
         <Btn
-          variant="primary"
-          disabled={busy || !valid}
+          className="justify-self-start"
+          disabled={lines.length >= 100}
           onClick={() =>
-            void onSubmit({
-              warehouseId,
-              ...departmentBody(),
-              reason: reason.trim(),
-              ...(notes.trim() ? { notes: notes.trim() } : {}),
-              lines: chosen.map((line) => ({
-                inventoryItemId: line.itemId,
-                quantityMicro: Math.round(Number(line.quantity) * 1_000_000),
-              })),
-            })
+            setLines((current) => [
+              ...current,
+              { key: crypto.randomUUID(), itemId: "", quantity: "" },
+            ])
           }
         >
-          {kind === "DIRECT" ? "Record items taken" : "Send request"}
+          <Plus className="h-4 w-4" aria-hidden /> Add item
         </Btn>
       </div>
-    </Panel>
+      <Field label="Why?">
+        <input
+          className={fieldClass}
+          value={reason}
+          maxLength={160}
+          placeholder="Lunch prep, cleaning, event"
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </Field>
+      <Field label="Note (optional)">
+        <input
+          className={fieldClass}
+          value={notes}
+          maxLength={500}
+          onChange={(event) => setNotes(event.target.value)}
+        />
+      </Field>
+      {estimated > 0 && (
+        <p className="flex justify-between text-[13px]">
+          <span className="text-muted-foreground">Cost about</span>
+          <span className="num font-semibold">{formatMoney(estimated)}</span>
+        </p>
+      )}
+      {kind === "DIRECT" && (
+        <p className="text-[13px] text-muted-foreground">Stock goes down now.</p>
+      )}
+    </FormDialog>
   );
 }
 
@@ -846,11 +810,11 @@ function DecisionForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{`${action === "issue" ? "Issue" : "Approve"} ${issue.issue_number} · ${issue.department_name}`}</DialogTitle>
+        <DialogTitle>{`${action === "issue" ? "Hand over to" : "Approve for"} ${issue.department_name}`}</DialogTitle>
         <DialogDescription>
           {action === "issue"
-            ? "Enter what is handed over. Stock leaves the store now."
-            : "Approve the full request or reduce quantities. Stock moves when you issue."}
+            ? "Stock goes down now."
+            : "Change an amount to approve less. Stock goes down when the items are handed over."}
         </DialogDescription>
       </DialogHeader>
       <div className="grid gap-2">
@@ -865,7 +829,7 @@ function DecisionForm({
               </span>
             </div>
             <input
-              className={cn(inputClass, micro > limitOf(line) && "border-danger")}
+              className={cn(fieldClass, micro > limitOf(line) && "border-danger")}
               type="number"
               min="0"
               step="0.001"
@@ -879,7 +843,7 @@ function DecisionForm({
         ))}
         <Field label={action === "approve" ? "Approval note" : "Note (optional)"}>
           <input
-            className={inputClass}
+            className={fieldClass}
             value={reason}
             maxLength={160}
             onChange={(event) => setReason(event.target.value)}
@@ -898,7 +862,7 @@ function DecisionForm({
             })
           }
         >
-          {action === "issue" ? "Issue items" : "Approve"}
+          {action === "issue" ? "Hand over" : "Approve"}
         </Btn>
       </div>
     </>
@@ -908,30 +872,10 @@ function DecisionForm({
 async function getJson<T>(path: string, headers: Record<string, string>) {
   const response = await fetch(path, { headers, signal: AbortSignal.timeout(15000) });
   const payload = (await response.json().catch(() => ({}))) as T & { message?: string };
-  if (!response.ok) throw new Error(payload.message ?? `Request failed (${response.status})`);
+  if (!response.ok) throw new Error(payload.message ?? "Store issues didn't load. Try again.");
   return payload;
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
-      {label}
-      {children}
-    </label>
-  );
-}
-
-function Notice({ children }: { children: ReactNode }) {
-  return (
-    <div className="mb-4 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-[12px] text-muted-foreground">
-      {children}
-    </div>
-  );
 }
 
 function formatQuantity(value: number) {
   return (value / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
-
-const inputClass =
-  "h-9 w-full rounded-md border border-border bg-background px-3 text-[12px] text-foreground outline-none focus:border-primary";

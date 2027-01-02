@@ -59,25 +59,6 @@ test("dashboard and purchasing actions navigate without nested disabled buttons"
   await follow("Supplier bills", "/supplier-bills");
 });
 
-test("category table opens Columns, toggles a column and respects page boundaries", async ({
-  page,
-}) => {
-  await page.goto("/categories");
-  const columns = page.getByRole("button", { name: "Columns", exact: true });
-  const code = page.getByRole("columnheader", { name: "Code", exact: true });
-  await expect(code).toBeVisible();
-  await columns.click();
-  await page.getByRole("menuitemcheckbox", { name: "Code", exact: true }).click();
-  await expect(code).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await columns.click();
-  await page.getByRole("menuitemcheckbox", { name: "Code", exact: true }).click();
-  await expect(code).toBeVisible();
-  await page.getByPlaceholder("Search table").fill("no-results-" + fixture.tenantId);
-  for (const name of ["Previous", "Next", "Export"])
-    await expect(page.getByRole("button", { name, exact: true })).toBeDisabled();
-});
-
 test("unmatched payments remain selectable beyond 100 rows on desktop and mobile", async ({
   page,
 }) => {

@@ -1,247 +1,164 @@
-import { ResponsiveTable } from "@/components/app/ResponsiveTable";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Btn, Metric, Panel, PanelHead, Status, TD, TH } from "@/components/app/ui";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
+import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
+import { LevelStatus, PageNote, PlainList, useBranchNames } from "@/inventory/inventory-ui";
+import {
+  amount,
+  amountToBuy,
+  movementWords,
+  signedAmount,
+  stockLevel,
+  whenWords,
+} from "@/inventory/inventory-words";
+import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useAppContext } from "@/lib/app-context";
 import { formatMoney, toMajor } from "@/lib/currency";
 
 export const Route = createFileRoute("/inventory")({
   head: () => ({
     meta: [
-      { title: "Inventory Overview - Seramet" },
-      {
-        name: "description",
-        content:
-          "Authoritative inventory value, stock health, reorder exceptions and movement activity.",
-      },
+      { title: "Inventory - Seramet" },
+      { name: "description", content: "What to buy, and what changed in the stores." },
     ],
   }),
   component: InventoryOverview,
 });
 
+const views = [
+  { key: "BUY", label: "To buy" },
+  { key: "CHANGES", label: "Latest changes" },
+] as const;
+
 function InventoryOverview() {
-  const navigate = useNavigate();
-  const { branchLabel, isAllBranches } = useAppContext();
+  const { isAllBranches } = useAppContext();
+  const branchName = useBranchNames();
   const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
+  useQuietRefresh(control.refresh, authoritative, { eachMinute: false });
+  const [view, setView] = useState<(typeof views)[number]["key"]>("BUY");
 
-  const rows = control.data.flatMap((branchData) =>
-    branchData.items.map((item) => {
-      const unit =
-        item.base_unit_symbol ??
-        branchData.units.find((row) => row.id === item.base_unit_id)?.symbol ??
-        "unit";
-      const onHand = item.quantity_minor / 1_000_000;
-      const available = item.quantity_available_minor / 1_000_000;
-      const reorder = (item.reorder_point_minor ?? 0) / 1_000_000;
-      const target = (item.target_quantity_minor ?? item.reorder_point_minor ?? 0) / 1_000_000;
-      return {
+  const total = (pick: (summary: (typeof control.data)[number]["summary"]) => number) =>
+    control.data.reduce((sum, branch) => sum + pick(branch.summary), 0);
+  const low = control.data.flatMap((branch) =>
+    branch.items
+      .map((item) => ({
         ...item,
-        branchId: branchData.branchId,
-        unit,
-        onHand,
-        available,
-        reorder,
-        target,
-        value: toMajor(item.total_value_minor),
-        status:
-          onHand <= 0 ? "Out of stock" : reorder > 0 && onHand <= reorder ? "Low stock" : "Healthy",
-      };
-    }),
+        branchId: branch.branchId,
+        level: stockLevel(item.quantity_minor, item.reorder_point_minor),
+        buy: amountToBuy({
+          available: item.quantity_available_minor,
+          orderAt: item.reorder_point_minor,
+          fillTo: item.target_quantity_minor,
+        }),
+      }))
+      .filter((item) => item.level !== "OK"),
   );
-
-  const uniqueItemCount = new Set(rows.map((row) => row.id)).size;
-  const inventoryValue = control.data.reduce(
-    (sum, row) => sum + toMajor(row.summary.inventoryValueMinor),
-    0,
+  const toBuy = low.sort(
+    (a, b) =>
+      Number(a.level === "LOW") - Number(b.level === "LOW") ||
+      Number(b.buy > 0) - Number(a.buy > 0) ||
+      a.name.localeCompare(b.name),
   );
-  const lowStockCount = control.data.reduce((sum, row) => sum + row.summary.lowStockCount, 0);
-  const outOfStockCount = control.data.reduce((sum, row) => sum + row.summary.outOfStockCount, 0);
-  const nearExpiryCount = control.data.reduce((sum, row) => sum + row.summary.nearExpiryCount, 0);
-  const openPoCount = control.data.reduce(
-    (sum, row) => sum + row.summary.openPurchaseOrderCount,
-    0,
-  );
-
-  const exceptions = rows
-    .filter((row) => row.status !== "Healthy")
-    .sort((a, b) => {
-      if (a.status !== b.status) return a.status === "Out of stock" ? -1 : 1;
-      return a.available - b.available;
-    })
-    .slice(0, 12);
-
-  const movements = control.data
-    .flatMap((branchData) =>
-      branchData.controlCentre.movements.map((movement) => ({
+  const changes = control.data
+    .flatMap((branch) =>
+      branch.controlCentre.movements.map((movement) => ({
         ...movement,
-        branchId: branchData.branchId,
+        branchId: branch.branchId,
       })),
     )
     .sort((a, b) =>
-      String(b["occurred_at"] ?? b["business_date"] ?? "").localeCompare(
-        String(a["occurred_at"] ?? a["business_date"] ?? ""),
+      String(b.occurred_at ?? b.business_date ?? "").localeCompare(
+        String(a.occurred_at ?? a.business_date ?? ""),
       ),
     )
-    .slice(0, 10);
+    .slice(0, 50);
+  const expiring = total((summary) => summary.nearExpiryCount);
+  const orders = total((summary) => summary.openPurchaseOrderCount);
+  const loading = control.data.length ? false : control.status === "error" ? "failed" : true;
 
   return (
-    <AppShell
-      title="Inventory overview"
-      subtitle={branchLabel}
-      actions={
-        <>
-          <Btn onClick={() => void navigate({ to: "/inventory-items", search: { view: "items" } })}>
-            Items
-          </Btn>
-          <Btn
-            onClick={() => {
-              void control.recalculate().then(() => void control.refresh());
-            }}
-          >
-            Recalculate
-          </Btn>
-        </>
-      }
-    >
-      {!authoritative && (
-        <div className="mb-4 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-[12px]">
-          Can't reach Seramet right now, so stock levels may be out of date. Check your connection,
-          then refresh.
-        </div>
-      )}
-
-      {(control.error || control.status === "loading") && (
-        <div className="mb-4 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-[12px] text-muted-foreground">
-          {control.error || "Loading inventory…"}
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Metric label="Inventory value" value={inventoryValue} money />
-        <Metric label="Active items" value={uniqueItemCount} />
-        <Metric label="Low stock" value={lowStockCount} invert={lowStockCount > 0} />
-        <Metric label="Out of stock" value={outOfStockCount} invert={outOfStockCount > 0} />
-        <Metric label="Near expiry" value={nearExpiryCount} invert={nearExpiryCount > 0} />
-        <Metric label="Open POs" value={openPoCount} />
-      </div>
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-[1.3fr_1fr]">
-        <Panel>
-          <PanelHead
-            title="Stock exceptions"
-            sub={
-              exceptions.length
-                ? `${exceptions.length} highest-priority exceptions shown`
-                : "No low-stock or out-of-stock exceptions"
-            }
-            right={
-              <Btn
-                onClick={() => void navigate({ to: "/inventory-items", search: { view: "items" } })}
-              >
-                View all items
-              </Btn>
-            }
+    <AppShell title="Inventory">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            {
+              label: "Stock worth",
+              value: formatMoney(toMajor(total((summary) => summary.inventoryValueMinor))),
+            },
+            {
+              label: "Low",
+              value: low.filter((item) => item.level === "LOW").length,
+              warn: low.some((item) => item.level === "LOW"),
+            },
+            {
+              label: "Out",
+              value: low.filter((item) => item.level === "OUT").length,
+              warn: low.some((item) => item.level === "OUT"),
+            },
+          ]}
+          loading={loading}
+        />
+        <ViewChips label="What to show" views={views} value={view} onChange={setView} />
+        <PageNote>
+          {control.error || (authoritative ? "" : "No connection. Check the internet.")}
+        </PageNote>
+        {view === "BUY" ? (
+          <PlainList
+            label="To buy"
+            loading={loading}
+            emptyText="Nothing to buy."
+            rows={toBuy.map((item) => ({
+              id: `${item.branchId}:${item.id}`,
+              title: item.name,
+              sub: [
+                `${amount(item.quantity_minor, item.base_unit_symbol)} left`,
+                isAllBranches && branchName(item.branchId),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              right: item.buy ? `Buy ${amount(item.buy, item.base_unit_symbol)}` : "",
+              status: <LevelStatus level={item.level} />,
+              sku: item.sku ?? item.code,
+            }))}
           />
-          <div className="overflow-x-auto">
-            <ResponsiveTable className="w-full min-w-[720px]">
-              <thead>
-                <tr>
-                  <TH>Item</TH>
-                  {isAllBranches && <TH>Branch</TH>}
-                  <TH className="text-right">On hand</TH>
-                  <TH className="text-right">Available</TH>
-                  <TH className="text-right">Reorder</TH>
-                  <TH className="text-right">Value</TH>
-                  <TH>Status</TH>
-                </tr>
-              </thead>
-              <tbody>
-                {exceptions.map((row) => (
-                  <tr key={`${row.branchId}:${row.id}`} className="hover:bg-secondary/50">
-                    <TD>
-                      <Link
-                        to="/items/$sku"
-                        params={{ sku: row.sku ?? row.code }}
-                        className="font-semibold hover:text-primary"
-                      >
-                        {row.name}
-                      </Link>
-                      <div className="num text-[11px] text-muted-foreground">
-                        {row.sku ?? row.code}
-                      </div>
-                    </TD>
-                    {isAllBranches && <TD className="num text-muted-foreground">{row.branchId}</TD>}
-                    <TD className="num text-right">
-                      {formatQuantity(row.onHand)} {row.unit}
-                    </TD>
-                    <TD className="num text-right">
-                      {formatQuantity(row.available)} {row.unit}
-                    </TD>
-                    <TD className="num text-right text-muted-foreground">
-                      {formatQuantity(row.reorder)} {row.unit}
-                    </TD>
-                    <TD className="num text-right font-semibold">{formatMoney(row.value)}</TD>
-                    <TD>
-                      <Status>{row.status}</Status>
-                    </TD>
-                  </tr>
-                ))}
-                {!exceptions.length && control.status === "ready" && (
-                  <tr>
-                    <TD
-                      colSpan={isAllBranches ? 7 : 6}
-                      className="py-10 text-center text-[12px] text-muted-foreground"
-                    >
-                      Stock levels are currently above configured reorder points.
-                    </TD>
-                  </tr>
-                )}
-              </tbody>
-            </ResponsiveTable>
-          </div>
-        </Panel>
-
-        <Panel>
-          <PanelHead title="Recent movement" />
-          <ul className="divide-y divide-border">
-            {movements.map((movement) => (
-              <li key={String(movement["id"])} className="px-4 py-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-semibold">
-                      {String(movement["name"] ?? movement["sku"] ?? "Inventory item")}
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {String(movement["movement_type"] ?? "Movement")} ·{" "}
-                      {String(movement["source_type"] ?? "System")}
-                    </div>
-                  </div>
-                  <div className="num whitespace-nowrap text-right text-[12px] font-semibold">
-                    {formatQuantity(Number(movement["quantity_minor"] ?? 0) / 1_000_000)}{" "}
-                    {String(movement["unit_symbol"] ?? "")}
-                  </div>
-                </div>
-                <div className="mt-1 text-[10px] text-muted-foreground">
-                  {String(movement["occurred_at"] ?? movement["business_date"] ?? "")}
-                </div>
-              </li>
-            ))}
-            {!movements.length && control.status === "ready" && (
-              <li className="px-4 py-10 text-center text-[12px] text-muted-foreground">
-                No stock movement has been posted for this branch yet.
-              </li>
-            )}
-          </ul>
-        </Panel>
+        ) : (
+          <PlainList
+            label="Latest changes"
+            loading={loading}
+            emptyText="No changes yet."
+            rows={changes.map((movement) => ({
+              id: movement.id,
+              title: movement.name,
+              sub: [
+                movementWords(movement.movement_type),
+                whenWords(movement.occurred_at ?? movement.business_date),
+                isAllBranches && branchName(movement.branchId),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              right: signedAmount(movement.quantity_minor, movement.unit_symbol),
+              sku: movement.sku ?? movement.code,
+            }))}
+          />
+        )}
+        {view === "BUY" && expiring > 0 && (
+          <p className="max-w-3xl rounded-xl border border-warning/40 bg-warning-soft px-4 py-3 text-[13px] font-semibold">
+            {expiring === 1 ? "1 batch expires soon" : `${expiring} batches expire soon`}
+          </p>
+        )}
+        {view === "BUY" && orders > 0 && (
+          <Link
+            to="/purchase-orders"
+            className="min-h-11 max-w-3xl content-center text-[13px] font-semibold text-primary underline-offset-2 hover:underline"
+          >
+            {orders === 1 ? "1 order is open" : `${orders} orders are open`}
+          </Link>
+        )}
       </div>
     </AppShell>
   );
-}
-
-function formatQuantity(value: number) {
-  return value.toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
