@@ -333,6 +333,10 @@ const bridgeNotLinkedMessage =
   "Not printed. This browser isn't linked to the print bridge on this computer. " +
   "On the Printers page, choose Reconnect this PC.";
 
+/** Seramet never answered the bridge's release, so nothing went to the printer. */
+const releaseUnavailableMessage =
+  "Nothing printed: this PC couldn't reach Seramet to release the slip. Check its internet, then print again.";
+
 async function installedBridgeFeatures(endpoint: string): Promise<string[]> {
   const cached = bridgeFeatureCache.get(endpoint);
   if (cached && Date.now() - cached.at < 60000) return cached.features;
@@ -1082,6 +1086,7 @@ export const SerametLocalPrintBridge = {
         stage: string;
         bridgeJobId: string;
         message: string;
+        outcome?: string | null;
       };
       if (["BYTES_SUBMITTED", "SPOOL_ACCEPTED"].includes(payload.stage))
         return {
@@ -1089,6 +1094,9 @@ export const SerametLocalPrintBridge = {
           bridgeJobId: payload.bridgeJobId,
           message: "Sent to the printer. Check that it printed.",
         };
+      // Seramet never answered the bridge, so nothing went to the printer (bridge 3.12.0+).
+      if (payload.stage === "NOT_SENT" && payload.outcome === "RELEASE_UNAVAILABLE")
+        return { accepted: false, message: releaseUnavailableMessage };
       if (["NOT_SENT", "UNCERTAIN", "CANCELLED"].includes(payload.stage))
         return {
           accepted: false,
