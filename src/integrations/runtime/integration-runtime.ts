@@ -25,6 +25,15 @@ import {
   type AvailabilityOutcome,
 } from "@/integrations/marketplace/manual-actions";
 import {
+  RESENDS_PER_STORE_PER_RUN,
+  afterFailedDish,
+  dishResendState,
+  dishResendSuffix,
+  startDishResend,
+  withoutDishResend,
+  type DishResendKind,
+} from "@/integrations/runtime/dish-resend";
+import {
   CircuitOpenError,
   IntegrationError,
   IntegrationValidationError,
@@ -2474,9 +2483,54 @@ export class IntegrationRuntime {
     return { queued: availability.length, total: menu.items.length };
   }
 
+  /**
+   * A dish change as it should be queued now, or nothing while it must wait. One that failed for
+   * a passing reason is sent again later, a few per store at a time; a refused one is not.
+   */
+  private async dishChangeToSend(
+    mapping: ExternalResourceMapping,
+    kind: DishResendKind,
+    version: string,
+    at: Date,
+    resent: Map<string, number>,
+  ) {
+    const state = dishResendState(mapping, kind, version, at.getTime());
+    if (state === "ON_ITS_WAY")
+      return { mapping, suffix: dishResendSuffix(mapping, kind, version) };
+    const count = resent.get(mapping.connectionId) ?? 0;
+    if (state === "WAIT" || count >= RESENDS_PER_STORE_PER_RUN) return undefined;
+    const next = startDishResend(mapping, kind, version, at);
+    if (!(await this.dependencies.repository.replaceMapping(mapping, next))) return undefined;
+    resent.set(mapping.connectionId, count + 1);
+    return { mapping: next, suffix: dishResendSuffix(next, kind, version) };
+  }
+
+  /** What the restaurant itself says about a dish now: its own switch, and its stock. */
+  private async dishAvailableNow(
+    tenantId: string,
+    mapping: ExternalResourceMapping,
+    contexts: Map<string, ReturnType<IntegrationRuntime["marketplaceContext"]>>,
+  ) {
+    const connection = this.requireTenantConnection(tenantId, mapping.connectionId);
+    const loading = contexts.get(connection.id) ?? this.marketplaceContext(tenantId, connection);
+    contexts.set(connection.id, loading);
+    const context = await loading;
+    const product = context.catalog.find((item) => item.id === mapping.internalId);
+    if (mapping.resourceType === "MODIFIER") return true;
+    if (!product) return undefined;
+    return (
+      product.branchAvailability?.[context.branch.name] !== false &&
+      !product.out &&
+      TransactionEngine.getProductAvailability(context.state, context.branch.name, product.id)
+        .available
+    );
+  }
+
   async recoverMarketplaceAvailability(tenantId: string, at = new Date()) {
     const mappings = await this.dependencies.repository.listMappings(tenantId);
     const recovered: string[] = [];
+    const resent = new Map<string, number>();
+    const contexts = new Map<string, ReturnType<IntegrationRuntime["marketplaceContext"]>>();
     for (let mapping of mappings) {
       if (
         !["ITEM", "MODIFIER"].includes(mapping.resourceType) ||
@@ -2486,7 +2540,10 @@ export class IntegrationRuntime {
         continue;
       let override = mapping.metadata["availabilityOverride"] as
         { version: string; available: boolean; restoreAt?: string } | undefined;
-      if (!override?.version) continue;
+      const followsStock = !override?.version;
+      // A dish that follows stock is only looked at again when its last update failed.
+      if (followsStock && dishResendState(mapping, "availability", "", at.getTime()) !== "DUE")
+        continue;
       const connection = this.requireTenantConnection(tenantId, mapping.connectionId);
       if (
         !this.marketplaceConnections(tenantId, mapping.branchId).some(
@@ -2494,19 +2551,35 @@ export class IntegrationRuntime {
         )
       )
         continue;
+      if (!override?.version) {
+        const config = parseMarketplaceConnectionConfig(connection.configuration);
+        if (!config.availabilitySyncEnabled || !config.auto86Enabled) continue;
+        const available = await this.dishAvailableNow(tenantId, mapping, contexts);
+        if (available === undefined) continue;
+        if ((resent.get(connection.id) ?? 0) >= RESENDS_PER_STORE_PER_RUN) continue;
+        await this.enqueueOutbound({
+          tenantId,
+          branchId: mapping.branchId,
+          connectionId: connection.id,
+          eventType: "ITEM_AVAILABILITY",
+          resourceType: mapping.resourceType,
+          resourceId: mapping.externalId,
+          payload: {
+            externalItemId: mapping.externalId,
+            internalItemId: mapping.internalId,
+            available,
+          },
+          idempotencyKey: `availability:${connection.id}:${mapping.resourceType}:${mapping.internalId}:${crypto.randomUUID()}`,
+          coalescingKey: `availability:${connection.id}:${mapping.internalId}`,
+        });
+        // Marked after queueing: a stop in between sends it once more instead of never.
+        await this.dishChangeToSend(mapping, "availability", "", at, resent);
+        recovered.push(mapping.internalId);
+        continue;
+      }
       if (override.restoreAt && Date.parse(override.restoreAt) <= at.getTime()) {
-        const context = await this.marketplaceContext(tenantId, connection);
-        const product = context.catalog.find((item) => item.id === mapping.internalId);
-        if (!product && mapping.resourceType === "ITEM") continue;
-        const available =
-          mapping.resourceType === "MODIFIER" ||
-          (product!.branchAvailability?.[context.branch.name] !== false &&
-            !product!.out &&
-            TransactionEngine.getProductAvailability(
-              context.state,
-              context.branch.name,
-              product!.id,
-            ).available);
+        const available = await this.dishAvailableNow(tenantId, mapping, contexts);
+        if (available === undefined) continue;
         override = { version: crypto.randomUUID(), available };
         const next = {
           ...mapping,
@@ -2527,9 +2600,14 @@ export class IntegrationRuntime {
       const lastAvailability = (mapping.metadata["lastAvailabilitySync"] ??
         mapping.metadata["lastIncrementalSync"]) as { availabilityVersion?: string } | undefined;
       if (lastAvailability?.availabilityVersion === override.version) continue;
-      // The app refused this answer for good and staff see it as failed. Its queue entry already
-      // exists, so offering it again each minute sends nothing and only costs database time.
-      if (mapping.syncStatus === "FAILED") continue;
+      const sending = await this.dishChangeToSend(
+        mapping,
+        "availability",
+        override.version,
+        at,
+        resent,
+      );
+      if (!sending) continue;
       await this.enqueueOutbound({
         tenantId,
         branchId: mapping.branchId,
@@ -2543,7 +2621,7 @@ export class IntegrationRuntime {
           available: override.available,
           availabilityVersion: override.version,
         },
-        idempotencyKey: `availability:${connection.id}:${mapping.resourceType}:${mapping.internalId}:${override.version}`,
+        idempotencyKey: `availability:${connection.id}:${mapping.resourceType}:${mapping.internalId}:${override.version}${sending.suffix}`,
       });
       recovered.push(mapping.internalId);
     }
@@ -3103,7 +3181,8 @@ export class IntegrationRuntime {
       : { readFailed: read.message };
   }
 
-  async recoverMarketplaceEdits(tenantId: string) {
+  async recoverMarketplaceEdits(tenantId: string, at = new Date()) {
+    const resent = new Map<string, number>();
     for (const mapping of await this.dependencies.repository.listMappings(tenantId)) {
       if (!mapping.branchId || !["MAPPED", "AUTO_MATCHED"].includes(mapping.status)) continue;
       const connection = this.requireTenantConnection(tenantId, mapping.connectionId);
@@ -3118,6 +3197,8 @@ export class IntegrationRuntime {
         price &&
         mapping.metadata["confirmedPriceVersion"] !== price.version
       ) {
+        const sending = await this.dishChangeToSend(mapping, "price", price.version, at, resent);
+        if (!sending) continue;
         await this.enqueueOutbound({
           tenantId,
           branchId: mapping.branchId,
@@ -3132,7 +3213,7 @@ export class IntegrationRuntime {
             currency: price.currency,
             priceVersion: price.version,
           },
-          idempotencyKey: `price:${mapping.connectionId}:${mapping.internalId}:${price.version}`,
+          idempotencyKey: `price:${mapping.connectionId}:${mapping.internalId}:${price.version}${sending.suffix}`,
         });
       }
       if (
@@ -3449,6 +3530,7 @@ export class IntegrationRuntime {
         await this.recordOutboundFailure(
           record,
           processed.lastError ?? "Provider synchronization failed",
+          processed.lastErrorTemporary === true,
         );
       }
       return processed;
@@ -5702,10 +5784,11 @@ export class IntegrationRuntime {
         metadata: {
           ...mapping.metadata,
           ...(record.eventType === "ITEM_AVAILABILITY"
-            ? { lastAvailabilitySync: record.payload }
+            ? { lastAvailabilitySync: record.payload, ...withoutDishResend("availability") }
             : {
                 lastPriceSync: record.payload,
                 confirmedPriceVersion: (record.payload as { priceVersion?: string }).priceVersion,
+                ...withoutDishResend("price"),
               }),
           lastIncrementalSync: record.payload,
         },
@@ -5810,6 +5893,7 @@ export class IntegrationRuntime {
   private async recordOutboundFailure(
     record: import("@/integrations/runtime/models").IntegrationOutbox,
     error: string,
+    temporary: boolean,
   ) {
     const mappings = await this.dependencies.repository.listMappings(
       record.tenantId,
@@ -5848,6 +5932,24 @@ export class IntegrationRuntime {
         syncStatus: "FAILED",
         lastError: error,
         updatedAt: new Date().toISOString(),
+        metadata: {
+          ...mapping.metadata,
+          ...(record.eventType === "ITEM_AVAILABILITY"
+            ? afterFailedDish(
+                mapping,
+                "availability",
+                (record.payload as { availabilityVersion?: string }).availabilityVersion ?? "",
+                temporary,
+              )
+            : record.eventType === "ITEM_PRICE"
+              ? afterFailedDish(
+                  mapping,
+                  "price",
+                  (record.payload as { priceVersion?: string }).priceVersion ?? "",
+                  temporary,
+                )
+              : {}),
+        },
       });
     }
   }

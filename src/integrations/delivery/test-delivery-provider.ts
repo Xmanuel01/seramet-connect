@@ -191,10 +191,14 @@ export function createTestDeliveryAdapter(controls: TestDeliveryControls = {}): 
       (controls.dishCalls ??= []).push(availability.externalItemId);
       if (controls.dishesRateLimited)
         return { ok: false, code: "RATE_LIMITED", message: "Too many requests", retryable: true };
+      const failure = maybeFail();
+      if (failure) return failure;
       (controls.availabilitySyncs ??= []).push(availability);
       return { ok: true, value: { synced: true } };
     },
     updateItemPrice: async (item) => {
+      const failure = maybeFail();
+      if (failure) return failure;
       (controls.priceSyncs ??= []).push(item);
       return { ok: true, value: { synced: true } };
     },

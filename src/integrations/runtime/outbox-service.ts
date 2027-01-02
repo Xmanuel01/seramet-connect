@@ -145,6 +145,7 @@ export class IntegrationOutboxService {
         status: "DEAD_LETTER",
         attemptCount: lastAttempt,
         lastError: normalized.message,
+        lastErrorTemporary: normalized.retryable,
         nextAttemptAt: undefined,
       });
       const deadLetter: IntegrationDeadLetter = {
