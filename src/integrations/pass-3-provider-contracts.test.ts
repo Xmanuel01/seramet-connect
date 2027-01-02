@@ -481,6 +481,7 @@ describe("Pass 3 Uber Eats official contract", () => {
       delivery: {
         type: "RESTAURANT",
         address: "Sample Court, Test Road 4, Nairobi",
+        addressLines: ["Sample Court", "Test Road 4, Nairobi"],
         doorNumber: "B12",
         handover: "Deliver to door",
         instructions: "Call at the gate",
@@ -515,6 +516,36 @@ describe("Pass 3 Uber Eats official contract", () => {
     expect(live.ok && live.value.fulfilmentMetadata).not.toHaveProperty("providerFields");
   });
 
+  it("keeps the actual street when a provider title or business name differs only by case", async () => {
+    for (const alias of [{ title: "TEST ROAD 4" }, { business_name: "test road 4" }]) {
+      const result = await createUberEatsAdapter().normalizeIncomingOrder!(
+        {
+          ...structuredClone(uberOrderFixture),
+          type: "DELIVERY_BY_RESTAURANT",
+          eater: {
+            first_name: "Test",
+            delivery: {
+              type: "DELIVER_TO_DOOR",
+              location: {
+                ...alias,
+                type: "STREET_ADDRESS",
+                street_address: "Test Road 4",
+                city: "Nairobi",
+              },
+            },
+          },
+        },
+        connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" }),
+      );
+      if (!result.ok) throw new Error(result.message);
+      expect(result.value.delivery).toMatchObject({
+        address: "Test Road 4, Nairobi",
+        addressLines: ["Test Road 4", "Nairobi"],
+        addressIsComplete: true,
+      });
+    }
+  });
+
   it("gives the map for a building Uber sends without a written address", async () => {
     const result = await createUberEatsAdapter().normalizeIncomingOrder!(
       {
@@ -532,9 +563,44 @@ describe("Pass 3 Uber Eats official contract", () => {
     );
     if (!result.ok) throw new Error(result.message);
     expect(result.value.delivery.address).toBeUndefined();
+    expect(result.value.delivery.addressIsComplete).toBe(false);
     expect(result.value.delivery.mapUrl).toBe(
       "https://www.google.com/maps/search/?api=1&query=Delivery+address&query_place_id=place-1",
     );
+  });
+
+  it("preserves a partial building, door and instructions for an ID-only delivery", async () => {
+    const result = await createUberEatsAdapter().normalizeIncomingOrder!(
+      {
+        ...structuredClone(uberOrderFixture),
+        type: "DELIVERY_BY_RESTAURANT",
+        eater: {
+          first_name: "Test",
+          last_name: "R.",
+          delivery: {
+            type: "CURBSIDE",
+            instructions: "Call at the gate",
+            location: {
+              type: "GOOGLE_PLACE",
+              google_place_id: "sample-place",
+              business_name: "Sample Court",
+              unit_number: "B12",
+            },
+          },
+        },
+      },
+      connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" }),
+    );
+    if (!result.ok) throw new Error(result.message);
+    expect(result.value.delivery).toMatchObject({
+      address: "Sample Court",
+      addressLines: ["Sample Court"],
+      addressIsComplete: false,
+      doorNumber: "B12",
+      handover: "Meet outside",
+      instructions: "Call at the gate",
+    });
+    expect(result.value.customer.name).toBe("Test R.");
   });
 
   it("knows an order the customer scheduled, as Uber sends one", async () => {
