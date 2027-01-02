@@ -399,6 +399,14 @@ test("categories, stores and items are added, changed and moved on their short l
   await expect(page.locator("main")).toContainText(`Dry store ${suffix}`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
+  // Another branch doesn't have this item, so nothing of it stays on screen.
+  await page.route("**/api/seramet/inventory/items/*", (route) =>
+    route.fulfill({ status: 404, json: { ok: false } }),
+  );
+  await page.goto(page.url());
+  await expect(page.getByText("This item isn't in this branch.")).toBeVisible();
+  await page.unroute("**/api/seramet/inventory/items/*");
+
   // A category with items stays; an empty one can go.
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/categories");

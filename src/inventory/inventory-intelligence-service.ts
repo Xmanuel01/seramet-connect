@@ -173,13 +173,16 @@ export class InventoryIntelligenceService {
     }
     const id = input.id ?? crypto.randomUUID();
     const stamp = new Date().toISOString();
+    // A category closed this very moment leaves the item without one, never in a closed one.
     await this.db
       .prepare(
         `INSERT INTO inventory_items
           (tenant_id,id,sku,name,unit,active,payload_json,code,description,category_id,
            base_unit_id,purchase_unit_id,storage_unit_id,issue_unit_id,track_inventory,
            track_expiry,preferred_supplier_id,default_warehouse_id,barcode,updated_at)
-         VALUES (?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES (?,?,?,?,?,1,?,?,?,
+           (SELECT id FROM inventory_categories WHERE tenant_id=? AND id=? AND active=1),
+           ?,?,?,?,?,?,?,?,?,?)`,
       )
       .bind(
         this.actor.tenantId,
@@ -190,6 +193,7 @@ export class InventoryIntelligenceService {
         JSON.stringify(input.metadata ?? {}),
         requiredCode(input.code, "item code"),
         input.description ?? null,
+        this.actor.tenantId,
         input.categoryId ?? null,
         input.baseUnitId,
         input.purchaseUnitId ?? input.baseUnitId,
@@ -7346,7 +7350,8 @@ export class InventoryIntelligenceService {
     this.requirePermission(permissions.inventoryAdjust);
     await this.requireActiveCategory(id);
     const stamp = new Date().toISOString();
-    // The items are checked in the same statement, so one added just now keeps it open.
+    // Writes run one after the other (SERIALIZABLE on PostgreSQL), so checking the items in the
+    // same statement is enough: an item added just now keeps the category open.
     const closed = await this.db
       .prepare(
         `UPDATE inventory_categories SET active=0,updated_at=?
@@ -7379,20 +7384,29 @@ export class InventoryIntelligenceService {
     }
     if (categoryId) await this.requireActiveCategory(categoryId);
     const stamp = new Date().toISOString();
-    await this.db.batch([
-      this.db
-        .prepare(
-          "UPDATE inventory_items SET category_id=?,updated_at=? WHERE tenant_id=? AND id=? AND active=1",
-        )
-        .bind(categoryId, stamp, this.actor.tenantId, itemId),
-      this.auditStatement(
-        "INVENTORY_ITEM_CATEGORY_CHANGED",
-        "INVENTORY_ITEM",
-        itemId,
+    // Checked again in the write, in case the category is being closed at this moment.
+    const moved = await this.db
+      .prepare(
+        `UPDATE inventory_items SET category_id=?,updated_at=?
+            WHERE tenant_id=? AND id=? AND active=1${
+              categoryId
+                ? ` AND EXISTS (SELECT 1 FROM inventory_categories
+                     WHERE tenant_id=? AND id=? AND active=1)`
+                : ""
+            }`,
+      )
+      .bind(
+        categoryId,
         stamp,
-        crypto.randomUUID(),
-      ),
-    ]);
+        this.actor.tenantId,
+        itemId,
+        ...(categoryId ? [this.actor.tenantId, categoryId] : []),
+      )
+      .run();
+    if (moved.meta?.changes !== 1) {
+      throw new ServerOperationError("CONFLICT", 409, "This category was just closed");
+    }
+    await this.audit("INVENTORY_ITEM_CATEGORY_CHANGED", "INVENTORY_ITEM", itemId, stamp);
     return { id: itemId, categoryId };
   }
 

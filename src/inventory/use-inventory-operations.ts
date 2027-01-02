@@ -216,6 +216,8 @@ export function useInventoryOperations(enabled: boolean) {
   );
 
   useEffect(() => {
+    // Another branch: its own records, or none, never the last branch's.
+    setData([]);
     void refreshOperations();
   }, [refreshOperations]);
 

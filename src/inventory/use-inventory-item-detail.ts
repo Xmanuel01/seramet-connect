@@ -102,6 +102,9 @@ export function useInventoryItemDetail(enabled: boolean, sku: string) {
     }
     let cancelled = false;
     if (loaded.current !== shown) {
+      // Another item or branch: nothing of the last one may stay on screen.
+      loaded.current = "";
+      setData([]);
       setStatus("loading");
       setError("");
     }

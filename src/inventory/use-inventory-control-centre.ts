@@ -390,7 +390,11 @@ export function useInventoryControlCentre(enabled: boolean) {
         setData(entry.data);
         setStatus("ready");
         if (options.ifStale && Date.now() - entry.loadedAt < INVENTORY_FRESH_MS) return;
-      } else setStatus("loading");
+      } else {
+        // Nothing known for these branches yet, so the last ones' stock leaves the screen.
+        setData([]);
+        setStatus("loading");
+      }
       setError("");
       // Join a load that is already running for the same business and branches.
       let pending = entry.inflight;
