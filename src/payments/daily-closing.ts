@@ -383,7 +383,8 @@ function context(tenantId: string, branchId: string) {
  * The business day a drawer is reconciled on. Normally the day it was opened. A drawer that was
  * left open across days and then ended holds cash from all of them, so it belongs to the last
  * day it took cash: its earlier days can then close without it, and its one count is checked
- * when that last day closes.
+ * when that last day closes. It is worked out once, when the drawer is ended, and stored on the
+ * drawer, so the close, its report and the financial summary all read the same day.
  */
 function drawerCloseDay(
   state: TransactionState,
@@ -411,7 +412,12 @@ export function drawersForDay(
     (d) =>
       d.tenantId === tenantId &&
       d.branchId === branchId &&
-      drawerCloseDay(state, d, accounting) === businessDate,
+      (d.businessDate ??
+        businessDateForTimestamp(
+          d.openedAt,
+          accounting.timeZone,
+          accounting.businessDayCutoffMinutes,
+        )) === businessDate,
   );
 }
 
