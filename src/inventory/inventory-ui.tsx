@@ -122,7 +122,11 @@ const levels = {
   OK: { label: "OK", tone: "bg-success-soft text-success" },
 } as const;
 export function LevelStatus({ level }: { level: StockLevel }) {
-  return <Status className={levels[level].tone}>{levels[level].label}</Status>;
+  return (
+    <Status className={levels[level].tone}>
+      <>{levels[level].label}</>
+    </Status>
+  );
 }
 
 /** One press at a time, and what came of it in words. */

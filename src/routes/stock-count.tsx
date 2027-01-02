@@ -18,7 +18,7 @@ import {
   useBranchNames,
   useRequestKey,
 } from "@/inventory/inventory-ui";
-import { amount, countReasons, reasonWords, whenWords } from "@/inventory/inventory-words";
+import { amount, countReasons, reasonWords, dayWords } from "@/inventory/inventory-words";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useStockCounts, type CountDetail, type CountSummary } from "@/inventory/use-stock-counts";
 import { useAppContext } from "@/lib/app-context";
@@ -220,7 +220,7 @@ function StockCounts() {
           columns={[
             {
               label: "Day",
-              cell: (row) => whenWords(row.business_date),
+              cell: (row) => dayWords(row.business_date),
               className: "text-muted-foreground",
             },
             ...(isAllBranches
@@ -233,7 +233,7 @@ function StockCounts() {
           phone={(row) => ({
             title: row.warehouse_name,
             sub: [
-              whenWords(row.business_date),
+              dayWords(row.business_date),
               isAllBranches && branchName(row.branch_id),
               progress(row),
             ]
@@ -244,7 +244,7 @@ function StockCounts() {
           })}
           heading={(row) => ({
             title: row.warehouse_name,
-            description: whenWords(row.business_date),
+            description: dayWords(row.business_date),
           })}
           emptyText="No stock counts yet."
           loading={loading}

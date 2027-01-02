@@ -29,6 +29,7 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { formatDate, formatMoney, toMajor } from "@/lib/currency";
 import { permissions } from "@/platform/permissions";
+import { cn } from "@/lib/utils";
 import { matchesSearch } from "@/lib/matches-search";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
@@ -467,7 +468,16 @@ function TransferRequestForm({
   const start =
     branches.find((row) => row.items.some((item) => item.id === startItemId)) ?? branches[0];
   const [fromBranch, setFromBranch] = useState(start?.branchId ?? "");
-  const [fromStore, setFromStore] = useState(storesOf(fromBranch)[0]?.id ?? "");
+  // The item's own store, or else the main one.
+  const usual = start?.items.find((item) => item.id === startItemId)?.default_warehouse_id;
+  const [fromStore, setFromStore] = useState(() => {
+    const stores = storesOf(fromBranch);
+    const first =
+      stores.find((store) => store.id === usual) ??
+      stores.find((store) => store.location_type === "MAIN") ??
+      stores[0];
+    return first?.id ?? "";
+  });
   const [toBranch, setToBranch] = useState(
     storesOf(fromBranch).length > 1
       ? fromBranch
@@ -593,7 +603,7 @@ function TransferRequestForm({
               inputMode="decimal"
               autoComplete="off"
               placeholder={items.find((item) => item.id === line.itemId)?.base_unit_symbol ?? ""}
-              className={`${fieldClass} num max-w-24 shrink-0`}
+              className={cn(fieldClass, "num w-24 shrink-0")}
               value={line.quantity}
               onChange={(event) => change(line.key, { quantity: event.target.value })}
             />

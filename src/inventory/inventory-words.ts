@@ -112,6 +112,12 @@ export const codeFrom = (name: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
 
+/** The same words at the start of a line. */
+export const dayWords = (value: string | null | undefined) => {
+  const words = whenWords(value);
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 /** "today 10:20", "yesterday", then the date. */
 export function whenWords(value: string | null | undefined, now = new Date()) {
   if (!value) return "";

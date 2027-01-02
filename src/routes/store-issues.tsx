@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
 import { Field, FormDialog, PageNote, fieldClass, useRequestKey } from "@/inventory/inventory-ui";
-import { amount, typedAmount, whenWords } from "@/inventory/inventory-words";
+import { amount, dayWords, typedAmount, whenWords } from "@/inventory/inventory-words";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 import { formatMoney, toMajor } from "@/lib/currency";
@@ -359,7 +359,7 @@ function StoreIssues() {
             },
             {
               label: "Day",
-              cell: (row) => whenWords(row.business_date),
+              cell: (row) => dayWords(row.business_date),
               className: "whitespace-nowrap text-muted-foreground",
             },
             { label: "Status", cell: statusOf },
@@ -573,7 +573,10 @@ function IssueForm({
   const departments = workspace.departments.length
     ? workspace.departments.map((row) => ({ value: `id:${row.id}`, label: row.name }))
     : defaultDepartments.map((row) => ({ value: `code:${row.code}`, label: row.name }));
-  const [warehouseId, setWarehouseId] = useState(workspace.warehouses[0]?.id ?? "");
+  const [warehouseId, setWarehouseId] = useState(
+    (workspace.warehouses.find((row) => row.location_type === "MAIN") ?? workspace.warehouses[0])
+      ?.id ?? "",
+  );
   const [department, setDepartment] = useState(departments[0]?.value ?? "");
   const [otherDepartment, setOtherDepartment] = useState("");
   const [reason, setReason] = useState(kind === "DIRECT" ? "Taken for service" : "");

@@ -4,7 +4,7 @@ import { TotalsStrip } from "@/components/app/page-parts";
 import { RecordFacts, RecordList, RecordSearch } from "@/components/app/RecordList";
 import { Btn, Status } from "@/components/app/ui";
 import { PageNote, type useAction } from "@/inventory/inventory-ui";
-import { whenWords } from "@/inventory/inventory-words";
+import { dayWords, whenWords } from "@/inventory/inventory-words";
 import type { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { formatMoney, toMajor } from "@/lib/currency";
 import { matchesSearch } from "@/lib/matches-search";
@@ -143,7 +143,7 @@ export function LossList({
         columns={[
           { label: "Amount", right: true, cell: (row) => row.quantity },
           { label: "Why", cell: (row) => row.reason },
-          { label: "Day", cell: (row) => whenWords(row.day), className: "text-muted-foreground" },
+          { label: "Day", cell: (row) => dayWords(row.day), className: "text-muted-foreground" },
           { label: "Cost", right: true, cell: value },
           { label: "Status", cell: status },
         ]}
@@ -153,7 +153,7 @@ export function LossList({
           amount: value(row),
           status: status(row),
         })}
-        heading={(row) => ({ title: row.name, description: whenWords(row.day) })}
+        heading={(row) => ({ title: row.name, description: dayWords(row.day) })}
         emptyText={rows.length ? "Nothing matches this search." : "Nothing recorded yet."}
         loading={loading}
         notice={action.notice || action.problem}

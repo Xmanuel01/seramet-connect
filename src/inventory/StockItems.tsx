@@ -247,7 +247,7 @@ export function StockItems({ openCategory }: { openCategory: string }) {
           value={category}
           onChange={(event) => narrow(() => setCategory(event.target.value))}
         >
-          <option value="">Categories</option>
+          <option value="">Category</option>
           {categories.map(([id, name]) => (
             <option key={id} value={id}>
               {name}
