@@ -27,6 +27,7 @@ import {
 import { appReceiptJobId, appReceiptOf } from "@/integrations/marketplace/app-receipt";
 import { defaultTypography } from "@/printing/receipt-payment";
 import { renderAppReceipt } from "@/printing/documents/app-receipt";
+import { resolveUberReceiptAddress } from "@/server/uber-receipt-address";
 import { printablePaymentQr, type PrintPaymentQrInput } from "@/server/print-payment-qr";
 import {
   EtimsError,
@@ -1405,10 +1406,16 @@ export async function handlePrintingApi(
       actor.branchId,
       actor.tenantId,
     ).printIdentity;
+    const resolvedPlace = await resolveUberReceiptAddress(receipt, actor, env);
     const document = renderAppReceipt(
       {
         receipt,
-        business: identity.businessName,
+        ...(resolvedPlace ? { resolvedPlace } : {}),
+        business:
+          identity.branchName &&
+          !identity.businessName.toLowerCase().includes(identity.branchName.toLowerCase())
+            ? `${identity.businessName}, ${identity.branchName}`
+            : identity.businessName,
         currency: getConfigurationRepository().getTenant(actor.tenantId).defaultCurrency,
         timeZone: identity.timeZone,
         font: (identity.receiptContact?.typography ?? defaultTypography).family,
