@@ -379,6 +379,28 @@ function context(tenantId: string, branchId: string) {
   };
 }
 
+/**
+ * The business day a drawer is reconciled on. Normally the day it was opened. A drawer that was
+ * left open across days and then ended holds cash from all of them, so it belongs to the last
+ * day it took cash: its earlier days can then close without it, and its one count is checked
+ * when that last day closes. It is worked out once, when the drawer is ended, and stored on the
+ * drawer, so the close, its report and the financial summary all read the same day.
+ */
+function drawerCloseDay(
+  state: TransactionState,
+  drawer: CashDrawerSession,
+  accounting: { timeZone: string; businessDayCutoffMinutes: number },
+) {
+  const day = (at: string) =>
+    businessDateForTimestamp(at, accounting.timeZone, accounting.businessDayCutoffMinutes);
+  const opened = drawer.businessDate ?? day(drawer.openedAt);
+  if (drawer.status === "OPEN") return opened;
+  return (state.paymentOperations?.cashMovements ?? [])
+    .filter((movement) => movement.drawerSessionId === drawer.id)
+    .map((movement) => day(movement.timestamp))
+    .reduce((latest, date) => (date > latest ? date : latest), opened);
+}
+
 export function drawersForDay(
   state: TransactionState,
   tenantId: string,
@@ -470,6 +492,8 @@ function finalizeDrawer(
   }
   const closed = next.paymentOperations!.drawerSessions.find((d) => d.id === drawer.id)!;
   if (hasVariance && !materialVariance) closed.status = "CLOSED";
+  // A drawer left open across days is reconciled on its last day of cash, with all its cash.
+  closed.businessDate = drawerCloseDay(next, closed, context(actor.tenantId, actor.branchId));
   if (hasVariance) closed.varianceReason = count.varianceReason!.trim();
   const legacy = next.cashDrawers.find((d) => `MIGRATED-${d.id}` === closed.id);
   if (legacy) {
@@ -677,7 +701,7 @@ export function closeBusinessDay(
     )
   ) {
     throw new DailyClosingError(
-      "A drawer spans accounting periods; reconcile its later-period cash before closing this business date",
+      "This day's drawer also holds cash from later days. Count and end that drawer on its own first: its cash is then counted on its last day of cash, and this day can close",
     );
   }
   const open = drawers.filter((d) => d.status === "OPEN");
