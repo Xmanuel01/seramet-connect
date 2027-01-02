@@ -104,6 +104,13 @@ import {
 } from "@/lib/transaction-engine";
 import type { TransactionState } from "@/lib/transaction-engine";
 import { allPermissionCodes } from "@/platform/permissions";
+import {
+  answeredDishLetters,
+  cancelledByApp,
+  dishChangeOf,
+  isOrderFollowUp,
+  type DishChange,
+} from "@/integrations/runtime/stale-letters";
 import type { IntegrationHealthService } from "@/integrations/runtime/health-service";
 import type { StoreFactsReader } from "@/integrations/marketplace/store-facts";
 import type { MenuCatalogReader } from "@/integrations/marketplace/menu-catalog-reader";
@@ -3255,6 +3262,24 @@ export class IntegrationRuntime {
     const connection = this.requireTenantConnection(tenantId, record.connectionId);
     if (record.status === "PROCESSED") return record;
     this.assertConnectionEnabled(connection);
+    if (
+      isOrderFollowUp(record) &&
+      cancelledByApp(
+        await this.dependencies.repository.getMapping(
+          tenantId,
+          connection.id,
+          "ORDER",
+          record.resourceId,
+        ),
+      )
+    )
+      // The app cancelled the order itself, so it would refuse this as a bad request.
+      return this.dependencies.repository.updateOutbox(tenantId, record.id, {
+        status: "PROCESSED",
+        processedAt: new Date().toISOString(),
+        lastError: undefined,
+        nextAttemptAt: undefined,
+      });
     if (record.eventType === "ITEM_AVAILABILITY" || record.eventType === "STORE_STATUS")
       this.assertMarketplaceProviderEnabled(connection);
     const scheduledStart = (record.payload as { startsAt?: string }).startsAt;
@@ -5730,6 +5755,7 @@ export class IntegrationRuntime {
         record.tenantId,
         record.connectionId,
       );
+      const confirmed = new Map<string, Set<DishChange>>();
       for (const item of menu.items) {
         const mapping = mappings.find(
           (candidate) =>
@@ -5743,6 +5769,10 @@ export class IntegrationRuntime {
           { price: number; version: string } | undefined;
         const availabilityMatches = !availability || availability.available === item.available;
         const priceMatches = !price || price.price === item.price;
+        const sent = new Set<DishChange>();
+        if (availabilityMatches) sent.add("availability");
+        if (priceMatches) sent.add("price");
+        if (sent.size) confirmed.set(mapping.externalId, sent);
         const { lastError: _lastError, ...mappingWithoutError } = mapping;
         await this.dependencies.repository.replaceMapping(mapping, {
           ...mappingWithoutError,
@@ -5767,6 +5797,7 @@ export class IntegrationRuntime {
           updatedAt: stamp,
         });
       }
+      await this.closeAnsweredDishLetters(record, confirmed, "The published menu carried it");
       return;
     }
     if (record.eventType === "ITEM_AVAILABILITY" || record.eventType === "ITEM_PRICE") {
@@ -5808,6 +5839,43 @@ export class IntegrationRuntime {
         },
         updatedAt: stamp,
       });
+      await this.closeAnsweredDishLetters(
+        record,
+        new Map([[record.resourceId, new Set([dishChangeOf(record.eventType)])]]),
+        "Sent again and confirmed by the app",
+      );
+    }
+  }
+
+  /**
+   * Closes "the app did not take an update" warnings that a later confirmed send has answered:
+   * the app now holds that dish's current stock or price. Bookkeeping only, so a failure here
+   * never turns the confirmed send into a retry.
+   */
+  private async closeAnsweredDishLetters(
+    record: IntegrationOutbox,
+    confirmed: ReadonlyMap<string, ReadonlySet<DishChange>>,
+    reason: string,
+  ) {
+    if (!confirmed.size) return;
+    try {
+      const letters = answeredDishLetters(
+        await this.dependencies.repository.listOpenOutboxDeadLetters(
+          record.tenantId,
+          record.connectionId,
+        ),
+        confirmed,
+      );
+      const stamp = new Date().toISOString();
+      for (const letter of letters)
+        await this.dependencies.repository.updateDeadLetter(record.tenantId, letter.id, {
+          status: "RESOLVED",
+          resolvedAt: stamp,
+          resolvedBy: "system:integration-sync",
+          resolutionReason: reason,
+        });
+    } catch {
+      // The warning stays open; the next confirmed send of the dish closes it.
     }
   }
 

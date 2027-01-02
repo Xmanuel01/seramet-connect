@@ -17,7 +17,7 @@ import {
   createIntegrationRepository,
   resetIntegrationMemoryForTests,
 } from "@/integrations/runtime/integration-repository";
-import type { ExternalResourceMapping } from "@/integrations/runtime/models";
+import type { ExternalResourceMapping, IntegrationDeadLetter } from "@/integrations/runtime/models";
 import { ProviderHttpClient } from "@/integrations/runtime/provider-http-client";
 import {
   redactSensitive,
@@ -3378,6 +3378,195 @@ describe("Marketplace order delivery hardening", () => {
     });
     expect(menu.items[0]).toMatchObject({ id: "SKU-1", external_data: "product-1" });
     expect(menu.categories[0]?.entities).toEqual([{ id: "SKU-1", type: "ITEM" }]);
+  });
+});
+
+describe("warnings that no longer need anyone", () => {
+  // Shaped like the dish updates Uber refused as too many on 1 January.
+  const refused = (id: string, payload: Record<string, unknown>): IntegrationDeadLetter => ({
+    id,
+    tenantId: DEMO_TENANT_ID,
+    branchId: DEMO_WESTLANDS_BRANCH_ID,
+    connectionId,
+    providerId: testDeliveryDefinition.id,
+    sourceType: "OUTBOX",
+    sourceId: `outbox-${id}`,
+    originalPayload: payload,
+    error: "Provider rate limit reached",
+    attemptCount: 4,
+    correlationId: `corr-${id}`,
+    status: "OPEN",
+    createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+  });
+  const statusOf = async (f: Fixture) =>
+    Object.fromEntries(
+      (await f.repository.listDeadLetters(DEMO_TENANT_ID)).map((row) => [row.id, row.status]),
+    );
+
+  it("closes a dish's refused update once the dish is sent again and confirmed", async () => {
+    const controls: TestDeliveryControls = {};
+    const f = fixture(controls);
+    await f.ready;
+    const productId = products[0]!.id;
+    const linked = await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    );
+    await f.repository.upsertMapping({ ...linked!, internalId: productId });
+    await f.repository.appendDeadLetter(
+      refused("stock", { externalItemId, internalItemId: productId, available: true }),
+    );
+    await f.repository.appendDeadLetter(
+      refused("price", {
+        externalItemId,
+        internalItemId: productId,
+        price: 650,
+        currency: "KES",
+        priceVersion: "old",
+      }),
+    );
+    await f.repository.appendDeadLetter(
+      refused("other-dish", { externalItemId: "another-dish", available: true }),
+    );
+
+    const stock = await f.runtime.queueAvailabilitySync({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      internalItemId: productId,
+      available: false,
+      manual: true,
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, stock[0]!.record.id);
+    expect(controls.availabilitySyncs).toHaveLength(1);
+    expect(await statusOf(f)).toEqual({ stock: "RESOLVED", price: "OPEN", "other-dish": "OPEN" });
+
+    const price = await f.runtime.queuePriceSync({
+      tenantId: DEMO_TENANT_ID,
+      connectionId,
+      internalItemId: productId,
+      price: 700,
+      currency: "KES",
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, price.record.id);
+    expect(await statusOf(f)).toEqual({
+      stock: "RESOLVED",
+      price: "RESOLVED",
+      "other-dish": "OPEN",
+    });
+    expect(
+      (await f.repository.listDeadLetters(DEMO_TENANT_ID)).find((row) => row.id === "stock"),
+    ).toMatchObject({
+      resolvedBy: "system:integration-sync",
+      resolutionReason: "Sent again and confirmed by the app",
+    });
+  });
+
+  it("keeps the warning while the dish is still refused", async () => {
+    const controls: TestDeliveryControls = { dishesRateLimited: true };
+    const f = fixture(controls);
+    await f.ready;
+    const productId = products[0]!.id;
+    const linked = await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    );
+    await f.repository.upsertMapping({ ...linked!, internalId: productId });
+    await f.repository.appendDeadLetter(refused("stock", { externalItemId, available: true }));
+    const stock = await f.runtime.queueAvailabilitySync({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      internalItemId: productId,
+      available: true,
+      manual: true,
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, stock[0]!.record.id);
+    expect(await statusOf(f)).toEqual({ stock: "OPEN" });
+  });
+
+  it("closes the refused updates of every dish a published menu carried", async () => {
+    const controls: TestDeliveryControls = {};
+    const f = fixture(controls);
+    await f.ready;
+    for (const row of await f.repository.listMappings(DEMO_TENANT_ID, connectionId))
+      if (row.resourceType.startsWith("MODIFIER"))
+        await f.repository.deleteMapping(DEMO_TENANT_ID, row.id);
+    const { menu, preview } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+    await f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
+      confirmedMenuHash: preview.menuHash,
+      allowDestructive: true,
+    });
+    const published = (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+      (row) => row.resourceType === "ITEM" && row.internalId === menu.items[0]!.internalId,
+    )!;
+    await f.repository.appendDeadLetter(
+      refused("published", { externalItemId: published.externalId, available: true }),
+    );
+    await f.repository.appendDeadLetter(
+      refused("not-on-menu", { externalItemId: "not-on-this-menu", available: true }),
+    );
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.menuSyncs).toHaveLength(1);
+    expect(await statusOf(f)).toEqual({ published: "RESOLVED", "not-on-menu": "OPEN" });
+  });
+
+  it("does not send a refusal for an order the app has already cancelled", async () => {
+    // Without the app's cancellation the refusal is sent as before.
+    const sent: TestDeliveryControls = {};
+    const before = fixture(sent, { itemMapping: false });
+    await before.ready;
+    await expect(before.runtime.handleWebhook(webhook())).rejects.toMatchObject({
+      code: "MAPPING",
+    });
+    await before.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(sent.rejectedOrders).toEqual(["external-order-001"]);
+    resetIntegrationMemoryForTests();
+
+    const controls: TestDeliveryControls = {};
+    const f = fixture(controls, { itemMapping: false });
+    await f.ready;
+    await expect(f.runtime.handleWebhook(webhook())).rejects.toMatchObject({ code: "MAPPING" });
+    await f.runtime.handleWebhook(webhook(order(), "cancelled-by-app", "ORDER_CANCELLED"));
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.rejectedOrders ?? []).toEqual([]);
+    expect(
+      (await f.repository.listOutbox(DEMO_TENANT_ID)).find(
+        (row) => row.eventType === "ORDER_REJECTED",
+      ),
+    ).toMatchObject({ status: "PROCESSED" });
+    expect(
+      (await f.repository.listDeadLetters(DEMO_TENANT_ID)).filter(
+        (row) => row.sourceType === "OUTBOX",
+      ),
+    ).toEqual([]);
+  });
+
+  it("does not mark ready an order the app has already cancelled, but still sends others", async () => {
+    const controls: TestDeliveryControls = {};
+    const f = fixture(controls);
+    await f.ready;
+    const ready = (resourceId: string) =>
+      f.runtime.enqueueOutbound({
+        tenantId: DEMO_TENANT_ID,
+        branchId: DEMO_WESTLANDS_BRANCH_ID,
+        connectionId,
+        eventType: "ORDER_READY",
+        resourceType: "ORDER",
+        resourceId,
+        payload: {},
+        idempotencyKey: `ready:${resourceId}`,
+      });
+    await f.runtime.handleWebhook(webhook());
+    await f.runtime.handleWebhook(webhook(order(), "cancelled-by-app", "ORDER_CANCELLED"));
+    const cancelled = await ready("external-order-001");
+    const skipped = await f.runtime.processOutboxRecord(DEMO_TENANT_ID, cancelled.record.id);
+    expect(skipped.status).toBe("PROCESSED");
+    const other = await ready("still-cooking");
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, other.record.id);
+    expect(controls.readyOrders).toEqual(["still-cooking"]);
   });
 });
 
