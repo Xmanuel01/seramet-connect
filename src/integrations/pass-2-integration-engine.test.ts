@@ -1450,6 +1450,45 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(controls.menuSyncs).toHaveLength(3);
   });
 
+  it("confirms every dish when the upload finishes while the press is still marking them", async () => {
+    const f = fixture();
+    await f.ready;
+    await f.repository.deleteMapping(DEMO_TENANT_ID, "mapping-modifier");
+    const { preview, menu } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+    const upload = await f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
+      confirmedMenuHash: preview.menuHash,
+      allowDestructive: true,
+    });
+    // Live, the press was still marking dishes as waiting when the upload came back, so the
+    // dishes read after the upload were changed again before their confirmation was written.
+    let racing = false;
+    vi.spyOn(f.registry.get(testDeliveryDefinition.id), "syncMenu").mockImplementationOnce(
+      async () => {
+        racing = true;
+        return { ok: true, value: { synced: true } };
+      },
+    );
+    const list = f.repository.listMappings.bind(f.repository);
+    vi.spyOn(f.repository, "listMappings").mockImplementation(async (...args) => {
+      const read = await list(...args);
+      if (!racing) return read;
+      racing = false;
+      for (const mapping of read.filter((row) => row.resourceType === "ITEM"))
+        await f.repository.replaceMapping(mapping, {
+          ...mapping,
+          updatedAt: new Date(Date.now() + 1000).toISOString(),
+        });
+      return read;
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, upload.queued.record.id);
+    const sent = new Set(menu.items.map((item) => item.internalId));
+    const dishes = (await list(DEMO_TENANT_ID, connectionId)).filter(
+      (mapping) => mapping.resourceType === "ITEM" && sent.has(mapping.internalId),
+    );
+    expect(dishes.length).toBeGreaterThan(0);
+    expect(dishes.every((mapping) => mapping.syncStatus === "SYNCED")).toBe(true);
+  });
+
   it("does not confirm newer edits when an older menu upload finishes", async () => {
     const f = fixture();
     await f.ready;

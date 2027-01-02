@@ -1,5 +1,13 @@
 # Known issues and evidence
 
+## KI-MENU-SYNC-HALF-CONFIRMED: After a whole-menu upload, part of the menu still showed as sending
+
+- 2027-01-02, P2, fix in candidate, not released. Owner: marketplace. Found on `main` at `de285870` after two successful Uber uploads of 342 dishes (Test Store 02 at 05:04Z, Test Store 01 at 05:08Z).
+- Verified read-only in production: each upload was processed once and succeeded, but only the first 166 and 226 dishes in the menu's order were marked as sent; every later dish kept the waiting mark written by the press, and its last-changed time is the press's. The sent dishes all carry one confirmation time, 11 seconds after the press.
+- Cause: the press queues the upload first and then marks every dish as waiting, one write at a time. The upload left and came back before that loop finished, so the confirmation read the later dishes before their waiting mark was written. Its compare-and-swap write then failed for each of them, and a failed write was silently dropped.
+- Fix: a dish whose write fails is read again, up to three rounds, and confirmed only when its record still describes the dish that was sent; a newer edit keeps waiting. Evidence: `confirms every dish when the upload finishes while the press is still marking them` in `src/integrations/pass-2-integration-engine.test.ts`.
+- Not changed: the dishes already stuck in production. Uber already has the whole menu; after release, one more whole-menu send per store, or a deliberate data repair, is needed to clear the marks. Either waits for the owner's yes.
+
 ## KI-513-APP-RECEIPT-DETAILS: Merchant delivery slips omit available address/contact details
 
 - 2027-01-02, P2, candidate, not released. Owner: marketplace/printing. [#513](https://github.com/Xmanuel01/seramet-connect/issues/513); inspected main `3aac9d609bcc8d276342edf888f20d31f7cda101`. Owner supplied a current Seramet slip and two original Uber slips (prepaid and cash due); no customer data is retained in this entry.
