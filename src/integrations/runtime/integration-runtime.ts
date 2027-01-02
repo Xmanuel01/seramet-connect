@@ -2527,6 +2527,9 @@ export class IntegrationRuntime {
       const lastAvailability = (mapping.metadata["lastAvailabilitySync"] ??
         mapping.metadata["lastIncrementalSync"]) as { availabilityVersion?: string } | undefined;
       if (lastAvailability?.availabilityVersion === override.version) continue;
+      // The app refused this answer for good and staff see it as failed. Its queue entry already
+      // exists, so offering it again each minute sends nothing and only costs database time.
+      if (mapping.syncStatus === "FAILED") continue;
       await this.enqueueOutbound({
         tenantId,
         branchId: mapping.branchId,
@@ -3794,7 +3797,12 @@ export class IntegrationRuntime {
       if (event.kind === "READY" && (order.status === "CANCELLED" || order.status === "REFUNDED"))
         continue;
       if (event.kind === "CANCELLED" && order.status !== "CANCELLED") continue;
-      const connection = this.requireTenantConnection(tenantId, source.connectionId);
+      // An app order typed in by hand belongs to a channel, not to a connected app: there is
+      // nobody to tell, and failing here would also lose the stock changes below.
+      const connection = this.dependencies.configuration
+        .listConnections(tenantId)
+        .find((item) => item.id === source.connectionId);
+      if (!connection) continue;
       const adapter = this.dependencies.registry.resolve(connection);
       if (event.kind === "READY" && adapter.definition.capabilities.includes("MARK_ORDER_READY")) {
         const orderMapping = await this.mappings.resolveExternal(

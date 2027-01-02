@@ -1510,6 +1510,83 @@ describe("Pass 3 marketplace acceptance", () => {
     });
   });
 
+  it("does not offer a refused availability change again every minute", async () => {
+    const f = fixture();
+    await f.ready;
+    const internalItemId = products[0]!.id;
+    const linked = await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    );
+    await f.repository.upsertMapping({ ...linked!, internalId: internalItemId });
+    await f.runtime.queueAvailabilitySync({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      internalItemId,
+      available: true,
+      manual: true,
+    });
+    const pending = await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    );
+    expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID)).recovered).toContain(
+      internalItemId,
+    );
+    await f.repository.upsertMapping({ ...pending!, syncStatus: "FAILED" });
+    expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID)).recovered).toEqual([]);
+
+    // A new answer from staff is still sent.
+    await f.runtime.queueAvailabilitySync({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      internalItemId,
+      available: false,
+      manual: true,
+    });
+    expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID)).recovered).toContain(
+      internalItemId,
+    );
+  });
+
+  it("follows up a hand-typed app order without a connected app, and still sends stock", async () => {
+    const f = fixture();
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    const internalItemId = products[0]!.id;
+    const linked = await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    );
+    await f.repository.upsertMapping({ ...linked!, internalId: internalItemId });
+    const order = f.transactions.state.orders[0]!;
+    order.externalSource = { ...order.externalSource!, connectionId: "manual:phone-app" };
+    const result = await f.runtime.dispatchTransactionDomainEvents(
+      DEMO_TENANT_ID,
+      {
+        orderEvents: [
+          {
+            orderId: order.id,
+            branchId: order.branchId!,
+            connectionId: "manual:phone-app",
+            externalOrderId: order.externalSource.externalOrderId,
+            kind: "READY",
+            changedAt: new Date().toISOString(),
+          },
+        ],
+        availability: [{ branchId: order.branchId!, productId: internalItemId }],
+      },
+      f.transactions.state,
+    );
+    expect(result).toEqual({ readyQueued: 0, availabilityQueued: 1, cancellationsQueued: 0 });
+  });
+
   it("keeps the latest channel price and availability independently confirmed", async () => {
     const controls: TestDeliveryControls = { priceSyncs: [] };
     const f = fixture(controls);
