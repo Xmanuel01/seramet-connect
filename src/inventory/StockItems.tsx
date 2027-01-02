@@ -52,7 +52,6 @@ export function StockItems({ openCategory }: { openCategory: string }) {
   const navigate = useNavigate();
   const branchName = useBranchNames();
   const wide = useWideScreen(1024);
-  const atTop = useWideScreen(640);
   const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
@@ -209,8 +208,6 @@ export function StockItems({ openCategory }: { openCategory: string }) {
           value={search}
           onChange={(value) => narrow(() => setSearch(value))}
         />
-        {atTop && importButton}
-        {atTop && exportButton}
         {mayChange && (
           <Btn
             variant="primary"
@@ -224,6 +221,11 @@ export function StockItems({ openCategory }: { openCategory: string }) {
             <Plus className="h-4 w-4" aria-hidden /> New
           </Btn>
         )}
+      </div>
+      {/* Under the list on a phone. One place in the page, so turning the phone keeps an import open. */}
+      <div className="flex gap-2 max-sm:order-last max-sm:justify-center">
+        {importButton}
+        {exportButton}
       </div>
       <div className="grid max-w-3xl grid-cols-3 gap-2">
         <select
@@ -345,12 +347,6 @@ export function StockItems({ openCategory }: { openCategory: string }) {
           Show more ({found.length - shown.length} left)
         </Btn>
       )}
-      {!atTop && (
-        <div className="flex justify-center gap-2">
-          {importButton}
-          {exportButton}
-        </div>
-      )}
       {adding && (
         <NewItem
           data={control.data}
@@ -375,15 +371,22 @@ export function StockItems({ openCategory }: { openCategory: string }) {
 /** Correct and Move, for people who may, with the item already chosen. */
 export function ItemLinks({ id }: { id: string }) {
   const { hasPermission } = useAppContext();
-  if (!hasPermission(permissions.inventoryAdjust)) return null;
   return (
     <>
-      <Link to="/stock-losses" search={{ tab: "corrections", item: id }} className={buttonClass()}>
-        Correct stock
-      </Link>
-      <Link to="/transfers" search={{ item: id }} className={buttonClass()}>
-        Move stock
-      </Link>
+      {hasPermission(permissions.inventoryAdjust) && (
+        <Link
+          to="/stock-losses"
+          search={{ tab: "corrections", item: id }}
+          className={buttonClass()}
+        >
+          Correct stock
+        </Link>
+      )}
+      {hasPermission(permissions.inventoryTransfer) && (
+        <Link to="/transfers" search={{ item: id }} className={buttonClass()}>
+          Move stock
+        </Link>
+      )}
     </>
   );
 }
