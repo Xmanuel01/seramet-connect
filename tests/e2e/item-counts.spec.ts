@@ -124,10 +124,7 @@ test("portions are counted, sold down, warned about and stopped at zero", async 
 
   // Bought goods work the same way inside Inventory Items, apart from the food.
   await page.goto("/inventory-items");
-  await expect(page.getByRole("tab", { name: "Drinks & goods" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await page.getByRole("button", { name: "Drinks & goods", exact: true }).click();
   await page.getByRole("button", { name: "Add an item", exact: true }).click();
   await sheet.getByRole("searchbox", { name: "Search the menu" }).fill(suffix);
   await sheet.getByRole("checkbox", { name: /Show the whole menu/ }).check();

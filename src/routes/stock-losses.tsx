@@ -1,72 +1,68 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
-import { useAppContext } from "@/lib/app-context";
-import { permissions } from "@/platform/permissions";
-import { cn } from "@/lib/utils";
+import { ViewChips } from "@/components/app/page-parts";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
+import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { BreakagesPanel } from "@/inventory/losses/BreakagesPanel";
 import { CorrectionsPanel } from "@/inventory/losses/CorrectionsPanel";
 import { WastagePanel } from "@/inventory/losses/WastagePanel";
+import { useInventoryOperations } from "@/inventory/use-inventory-operations";
+import { useAppContext } from "@/lib/app-context";
+import { permissions } from "@/platform/permissions";
 
-type Tab = "wastage" | "breakages" | "corrections";
-const tabs: { id: Tab; label: string }[] = [
-  { id: "wastage", label: "Wastage" },
-  { id: "breakages", label: "Breakages" },
-  { id: "corrections", label: "Corrections" },
-];
+const tabs = [
+  { key: "wastage", label: "Wastage" },
+  { key: "breakages", label: "Breakages" },
+  { key: "corrections", label: "Corrections" },
+] as const;
+type Tab = (typeof tabs)[number]["key"];
 
 export const Route = createFileRoute("/stock-losses")({
-  validateSearch: (search: Record<string, unknown>): { tab?: Tab } => ({
-    tab: tabs.some((tab) => tab.id === search.tab) ? (search.tab as Tab) : undefined,
+  validateSearch: (search: Record<string, unknown>): { tab?: Tab; item?: string } => ({
+    tab: tabs.find((tab) => tab.key === search.tab)?.key,
+    ...(typeof search.item === "string" && search.item ? { item: search.item } : {}),
   }),
-  head: () => ({ meta: [{ title: "Losses & Corrections - Seramet" }] }),
+  head: () => ({ meta: [{ title: "Losses - Seramet" }] }),
   component: StockLosses,
 });
 
 /**
- * Everything that takes stock out or corrects it, recorded the same way: someone logs it and
- * a manager approves it before stock changes. Each tab shows only to people allowed to use it.
+ * Everything that takes stock out or corrects it, recorded the same way: someone records it and
+ * a manager approves it before stock changes. Each kind shows only to people allowed to use it.
  */
 function StockLosses() {
-  const { branchLabel, hasPermission } = useAppContext();
+  const { hasPermission } = useAppContext();
   const navigate = useNavigate({ from: "/stock-losses" });
-  const allowed = tabs.filter((tab) =>
-    tab.id === "corrections"
-      ? hasPermission(permissions.inventoryAdjust)
-      : hasPermission(permissions.wasteRecord),
+  const { tab, item = "" } = Route.useSearch();
+  const { persistenceMode } = useTransactionEngine({ records: "open" });
+  const authoritative = persistenceMode === "authoritative";
+  const operations = useInventoryOperations(authoritative);
+  useQuietRefresh(operations.refresh, authoritative);
+  const allowed = tabs.filter(({ key }) =>
+    hasPermission(key === "corrections" ? permissions.inventoryAdjust : permissions.wasteRecord),
   );
-  const requested = Route.useSearch().tab;
-  const active = allowed.find((tab) => tab.id === requested) ?? allowed[0];
+  const active = (allowed.find(({ key }) => key === tab) ?? allowed[0])?.key;
 
   return (
-    <AppShell title="Losses & corrections" subtitle={branchLabel}>
+    <AppShell title="Losses">
       {active ? (
-        <>
-          <div
-            role="tablist"
-            aria-label="Type"
-            className="mb-4 flex flex-wrap items-center gap-1 border-b border-border"
-          >
-            {allowed.map((tab) => (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={tab.id === active.id}
-                onClick={() => void navigate({ search: { tab: tab.id }, replace: true })}
-                className={cn(
-                  "-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors",
-                  tab.id === active.id
-                    ? "border-primary text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-          {active.id === "wastage" && <WastagePanel />}
-          {active.id === "breakages" && <BreakagesPanel />}
-          {active.id === "corrections" && <CorrectionsPanel />}
-        </>
+        <div className="grid gap-3">
+          <ViewChips
+            label="Kind"
+            views={allowed}
+            value={active}
+            onChange={(next) => void navigate({ search: { tab: next }, replace: true })}
+          />
+          {active === "wastage" && <WastagePanel operations={operations} />}
+          {active === "breakages" && <BreakagesPanel operations={operations} />}
+          {active === "corrections" && (
+            <CorrectionsPanel
+              operations={operations}
+              startItemId={item}
+              onStarted={() => void navigate({ search: { tab: "corrections" }, replace: true })}
+            />
+          )}
+        </div>
       ) : (
         <p className="text-[13px] text-muted-foreground">
           Ask the owner to give your role access to stock losses.

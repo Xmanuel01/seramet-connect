@@ -19,7 +19,9 @@ import {
   inventoryAdjustmentRequestSchema,
   inventoryBreakageRequestSchema,
   inventoryCategorySchema,
+  inventoryCategoryUpdateSchema,
   inventoryDecisionSchema,
+  inventoryItemCategorySchema,
   inventoryItemSchema,
   inventoryWastageRequestSchema,
   movementSchema,
@@ -366,6 +368,40 @@ export async function handleInventoryApi(
       },
       201,
     );
+  }
+  const categoryRoute = /^\/api\/seramet\/inventory\/categories\/([^/]+)(\/close)?$/.exec(
+    url.pathname,
+  );
+  if (categoryRoute && request.method === "POST") {
+    const id = decodeURIComponent(categoryRoute[1]!);
+    return json({
+      ok: true,
+      category: categoryRoute[2]
+        ? await service.closeInventoryCategory(id)
+        : await service.updateInventoryCategory(
+            id,
+            await parse<z.infer<typeof inventoryCategoryUpdateSchema>>(
+              request,
+              inventoryCategoryUpdateSchema,
+            ),
+          ),
+    });
+  }
+  const itemCategoryRoute = /^\/api\/seramet\/inventory\/items\/([^/]+)\/category$/.exec(
+    url.pathname,
+  );
+  if (itemCategoryRoute && request.method === "POST") {
+    const body = await parse<z.infer<typeof inventoryItemCategorySchema>>(
+      request,
+      inventoryItemCategorySchema,
+    );
+    return json({
+      ok: true,
+      item: await service.setInventoryItemCategory(
+        decodeURIComponent(itemCategoryRoute[1]!),
+        body.categoryId,
+      ),
+    });
   }
   if (url.pathname === "/api/seramet/inventory/stock-counts/start" && request.method === "POST") {
     const body = await parse<z.infer<typeof stockCountStartSchema>>(request, stockCountStartSchema);
