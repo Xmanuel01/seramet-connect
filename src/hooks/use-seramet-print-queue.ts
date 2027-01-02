@@ -382,16 +382,16 @@ async function sendInstalledBridgeJob(
     });
     outcome = "BRIDGE_ACCEPTED";
   } catch (error) {
-    // A fetch that fails outright (TypeError) or times out never reached the print app.
+    // Failed HTTP requests may follow an accepted submission. Never infer physical output.
     detail =
       error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")
-        ? "The print app on this till didn't answer"
+        ? "BRIDGE_REQUEST_UNCONFIRMED: The print request did not answer; reconcile output"
         : error instanceof Error
           ? error.message
           : "Local print bridge request failed";
     updateJob(setJobs, job.id, {
       status: "Failed",
-      failureReason: error instanceof Error ? error.message : "Local print bridge request failed",
+      failureReason: detail,
     });
   } finally {
     // Local HTTP success is bridge acceptance only. Ambiguous outcomes remain

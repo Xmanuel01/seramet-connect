@@ -13,10 +13,11 @@ import { verifyPrintAuthorization } from "./authorization.mjs";
 import { encodePrintDocument } from "./raster-renderer.mjs";
 import { sendTcp, sendWindows, deliverWithFallback } from "./transports.mjs";
 import { createRawSpooler } from "./raw-spooler.mjs";
+import { createBridgeReporter } from "./bridge-reporter.mjs";
 import { createReserveClient } from "./reserve-client.mjs";
 import { createPrinterDiscovery } from "./printer-discovery.mjs";
 
-export const BRIDGE_VERSION = "3.12.0";
+export const BRIDGE_VERSION = "3.13.0";
 /**
  * Optional abilities the Seramet server may use, reported on /health so the
  * POS can tell the server what this bridge accepts. RICH_LOGO: the receipt
@@ -65,20 +66,35 @@ export async function createBridge(
     .digest("hex");
   const dataDir = join(config.dataDir ?? join(homedir(), ".seramet-print-bridge"), scope);
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
-  const store = new PrintJobStore(join(dataDir, "print-jobs.sqlite"));
+  const store = new PrintJobStore(join(dataDir, "print-jobs.sqlite"), { version: BRIDGE_VERSION });
   await chmod(join(dataDir, "print-jobs.sqlite"), 0o600);
+  const reporter = reserveClient
+    ? createBridgeReporter(config, BRIDGE_VERSION, store, (envelope) =>
+        reserveClient.report(envelope),
+      )
+    : undefined;
+  if (reporter) store.onDiagnostic = reporter.notify;
   const spooler = createRawSpooler();
   const runner = new PrintJobRunner(
     store,
     async (job) => {
-      const verified = verifyPrintAuthorization(job.authorization, config);
+      let verified;
+      try {
+        verified = verifyPrintAuthorization(job.authorization, config);
+      } catch {
+        // No consume or transport took place in this attempt; the server still
+        // decides whether a previous attempt was released.
+        return { stage: "NOT_SENT", code: "BRIDGE_AUTHORIZATION_INVALID_OR_EXPIRED" };
+      }
       try {
         await consume(job.authorization);
       } catch (error) {
         // Seramet never answered, so nothing went to the printer. A refusal stays uncertain:
         // the slip was released before, maybe to another PC.
         if (error?.message === "RELEASE_UNAVAILABLE")
-          return { stage: "NOT_SENT", code: "RELEASE_UNAVAILABLE" };
+          return { stage: "NOT_SENT", code: error.diagnosticCode ?? "RELEASE_UNAVAILABLE" };
+        if (error?.message === "DELIVERY_REQUIRES_RECONCILIATION")
+          return { stage: "UNCERTAIN", code: error.diagnosticCode ?? "RELEASE_REFUSED" };
         throw error;
       }
       return (
@@ -234,6 +250,7 @@ export async function createBridge(
       await new Promise((resolve) => server.close(resolve));
       await runner.stop();
       spooler.close();
+      await reporter?.close();
       reserveClient?.close();
       store.close();
     },

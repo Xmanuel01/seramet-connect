@@ -3,7 +3,8 @@ import https from "node:https";
 
 const IDLE_MS = 5 * 60_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const unavailable = (cause) => Object.assign(new Error("RELEASE_UNAVAILABLE"), { cause });
+const unavailable = (cause, diagnosticCode = "RELEASE_UNAVAILABLE") =>
+  Object.assign(new Error("RELEASE_UNAVAILABLE"), { cause, diagnosticCode });
 
 /**
  * Asks Seramet to release each print, over one connection that stays open between slips. A new
@@ -68,32 +69,60 @@ export function createReserveClient(
         } catch (error) {
           // An idle connection closed at the other end fails at once: ask again straight away.
           const wait = error.reusedSocket && attempt === 0 ? 0 : retryDelays[attempt];
-          if (wait === undefined || Date.now() + wait >= deadline) throw unavailable(error);
+          if (wait === undefined || Date.now() + wait >= deadline)
+            throw unavailable(
+              error,
+              error?.name === "AbortError" || error?.name === "TimeoutError"
+                ? "RELEASE_TIMEOUT"
+                : "RELEASE_NETWORK_ERROR",
+            );
           await sleep(wait);
           continue;
         }
         if (answer.status >= 500 || answer.status === 429) {
           const wait = retryDelays[attempt];
-          if (wait === undefined || Date.now() + wait >= deadline) throw unavailable();
+          if (wait === undefined || Date.now() + wait >= deadline)
+            throw unavailable(undefined, `RELEASE_HTTP_${answer.status}`);
           await sleep(wait);
           continue;
         }
         let reserved = false;
+        let diagnosticCode =
+          answer.status === 200 ? "RELEASE_INVALID_RESPONSE" : `RELEASE_HTTP_${answer.status}`;
         try {
-          reserved = answer.status === 200 && JSON.parse(answer.text).reserved === true;
+          const parsed = JSON.parse(answer.text);
+          reserved = answer.status === 200 && parsed.reserved === true;
+          if (
+            answer.status !== 200 &&
+            typeof parsed.code === "string" &&
+            /^RELEASE_[A-Z0-9_]{1,65}$/.test(parsed.code)
+          )
+            diagnosticCode = parsed.code;
         } catch {
           reserved = false;
         }
-        if (!reserved) throw new Error("DELIVERY_REQUIRES_RECONCILIATION");
+        if (!reserved)
+          throw Object.assign(new Error("DELIVERY_REQUIRES_RECONCILIATION"), { diagnosticCode });
         return;
       }
+    },
+    async report(envelope) {
+      const url = new URL("/api/seramet/printing/bridge-report", endpoint);
+      const answer = await send(
+        url,
+        "POST",
+        JSON.stringify(envelope),
+        AbortSignal.timeout(timeoutMs),
+      );
+      if (answer.status !== 200) throw new Error("BRIDGE_REPORT_UNAVAILABLE");
+      return JSON.parse(answer.text);
     },
     /** Opens the connection ahead of a print the till is about to send. */
     warm() {
       if (Date.now() - lastUsed < IDLE_MS / 5) return;
       lastUsed = Date.now();
       const url = new URL("/api/seramet/health/live", endpoint);
-      send(url, "GET", undefined, AbortSignal.timeout(timeoutMs)).catch(() => {
+      return send(url, "GET", undefined, AbortSignal.timeout(timeoutMs)).catch(() => {
         lastUsed = 0;
       });
     },

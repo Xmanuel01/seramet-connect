@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export class PrintJobStore {
-  constructor(path, { maxPending = 100, maxUnresolved = 1000 } = {}) {
+  constructor(path, { maxPending = 100, maxUnresolved = 1000, version = null } = {}) {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000");
     this.db.exec(`CREATE TABLE IF NOT EXISTS jobs (
@@ -17,13 +17,19 @@ export class PrintJobStore {
       CREATE TABLE IF NOT EXISTS recovery_authorizations (
       job_id TEXT NOT NULL, recovery_id TEXT NOT NULL,
       PRIMARY KEY(job_id,recovery_id));
-      INSERT OR IGNORE INTO recovery_authorizations SELECT id,recovery_id FROM jobs WHERE recovery_id IS NOT NULL;`);
+      INSERT OR IGNORE INTO recovery_authorizations SELECT id,recovery_id FROM jobs WHERE recovery_id IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS diagnostic_outbox (
+        id TEXT PRIMARY KEY, job_id TEXT NOT NULL, recovery_id_hash TEXT, stage TEXT NOT NULL,
+        code TEXT NOT NULL, at TEXT NOT NULL, version TEXT);
+      CREATE INDEX IF NOT EXISTS diagnostic_outbox_at ON diagnostic_outbox(at);`);
+    this.version = version;
     this.maxPending = maxPending;
     this.maxUnresolved = maxUnresolved;
     // A process exit during transmission cannot establish non-delivery.
-    this.db.exec(
-      "UPDATE jobs SET stage='UNCERTAIN', outcome='CRASH_DURING_SEND' WHERE stage='TRANSMITTING'",
-    );
+    this.transaction(() => {
+      for (const row of this.db.prepare("SELECT id FROM jobs WHERE stage='TRANSMITTING'").all())
+        this.recordInside(row.id, "UNCERTAIN", "CRASH_DURING_SEND");
+    });
   }
   enqueue(job) {
     return this.transaction(() => this.enqueueInside(job));
@@ -132,6 +138,43 @@ export class PrintJobStore {
     return this.transaction(() => this.recordInside(id, stage, code));
   }
   recordInside(id, stage, code) {
+    const at = new Date().toISOString();
+    const safeCode =
+      typeof code === "string" && /^[A-Z0-9_]{1,80}$/.test(code)
+        ? code
+        : "UNCLASSIFIED_BRIDGE_OUTCOME";
+    if (
+      [
+        "QUEUED",
+        "TRANSMITTING",
+        "NOT_SENT",
+        "UNCERTAIN",
+        "BYTES_SUBMITTED",
+        "SPOOL_ACCEPTED",
+        "CANCELLED",
+      ].includes(stage)
+    ) {
+      const row = this.get(id);
+      if (
+        /^[A-Za-z0-9:_-]{1,300}$/.test(id) &&
+        (!row?.recovery_id || /^[A-Za-z0-9:_-]{1,160}$/.test(row.recovery_id))
+      ) {
+        this.db
+          .prepare(
+            "INSERT INTO diagnostic_outbox(id,job_id,recovery_id_hash,stage,code,at,version) VALUES (?,?,?,?,?,?,?)",
+          )
+          .run(
+            randomUUID(),
+            id,
+            row?.recovery_id ? createHash("sha256").update(row.recovery_id).digest("hex") : null,
+            stage,
+            safeCode,
+            at,
+            this.version,
+          );
+        this.onDiagnostic?.();
+      }
+    }
     this.db
       .prepare("INSERT INTO attempts(job_id,stage,code,at) VALUES (?,?,?,?)")
       .run(id, stage, code, new Date().toISOString());
@@ -169,6 +212,19 @@ export class PrintJobStore {
       .prepare("UPDATE jobs SET recovery_id=?,payload=? WHERE id=?")
       .run(recoveryId, JSON.stringify(refreshedJob ?? JSON.parse(row.payload)), id);
     this.recordInside(id, "QUEUED", "AUTHORIZED_RETRY");
+  }
+  pendingReports() {
+    return this.db
+      .prepare(
+        "SELECT id,job_id AS jobId,recovery_id_hash AS recoveryIdHash,stage,code,at,version FROM diagnostic_outbox ORDER BY rowid LIMIT 50",
+      )
+      .all();
+  }
+  ackReports(ids) {
+    this.transaction(() => {
+      const remove = this.db.prepare("DELETE FROM diagnostic_outbox WHERE id=?");
+      for (const id of ids) remove.run(id);
+    });
   }
   close() {
     this.db.close();

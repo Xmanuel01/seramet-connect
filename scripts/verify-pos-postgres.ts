@@ -9,6 +9,8 @@ import {
   authorizeDelivery,
   deriveBridgeSigningKey,
   handlePrintingApi,
+  kitchenClaimGate,
+  fenceUnsentKitchenTicket,
   signPrintJob,
 } from "../src/server/printing-api";
 import {
@@ -619,6 +621,28 @@ async function verifyPrintingReservations(raster = false) {
   console.log(
     `Printing PostgreSQL ${raster ? "raster v2" : "legacy text v1"} two-connection reservation, replay and attempt limit: PASS`,
   );
+  // Compete through separate real PostgreSQL pools, not a process-local lock.
+  // Unique audit ID must forbid the losing side, across workers and copies.
+  const obligation = `KOT:PRINT-CI:${randomUUID()}`;
+  const claim = randomUUID();
+  const pair = await Promise.all([
+    kitchenClaimGate(firstDb, actor(), obligation, claim, "RELEASE"),
+    kitchenClaimGate(secondDb, actor(), obligation, claim, "RECOVERY"),
+  ]);
+  assert.equal(pair.filter(Boolean).length, 1);
+  assert.equal(await kitchenClaimGate(secondDb, actor(), obligation, claim, "RELEASE"), pair[0]);
+  assert.equal(await kitchenClaimGate(firstDb, actor(), obligation, claim, "RECOVERY"), pair[1]);
+  const neverClaim = randomUUID();
+  const neverObligation = `KOT:PRINT-CI:${randomUUID()}`;
+  assert.deepEqual(
+    await fenceUnsentKitchenTicket(firstDb, actor(), neverObligation, neverClaim, 120_000),
+    { proven: true },
+  );
+  assert.equal(
+    await kitchenClaimGate(secondDb, actor(), neverObligation, neverClaim, "RELEASE"),
+    false,
+  );
+  console.log("Printing PostgreSQL two-connection claim release/recovery fence: PASS");
 }
 
 function command(

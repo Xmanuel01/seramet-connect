@@ -49,6 +49,8 @@ export type SerametEnv = ProviderRuntimeEnv &
   ProductionRuntimeEnv & {
     SERAMET_DB?: D1Database;
     SERAMET_PRINT_SIGNING_KEY?: string;
+    /** Emergency/rolling-upgrade stop for automatic release of uncertain KOTs. */
+    SERAMET_PRINT_AUTO_RECOVERY_DISABLED?: string;
     SERAMET_GOOGLE_PLACES_API_KEY?: string;
     SERAMET_GOOGLE_PLACES_RECEIPT_BRANCHES?: string;
   };
@@ -57,6 +59,7 @@ export class SerametHttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code?: string,
   ) {
     super(message);
   }

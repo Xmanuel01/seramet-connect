@@ -5,6 +5,8 @@ import {
   printSigningMaster,
   authorizeDelivery,
   kitchenTicketNeverReleased,
+  kitchenClaimGate,
+  fenceUnsentKitchenTicket,
   signPrintJob,
 } from "@/server/printing-api";
 import { authenticateSerametRequest, type ServerActor } from "@/lib/seramet-auth";
@@ -927,6 +929,14 @@ it("authorizes only the exact claimed immutable station obligation and renders i
   const decode = (result: { authorization: { payload: string } }) =>
     JSON.parse(Buffer.from(result.authorization.payload, "base64url").toString("utf8"));
   expect(decode(first).content).toBe(decode(second).content);
+  expect(decode(first).expiresAt).toBe(decode(second).expiresAt);
+  const extended = await signPrintJob(
+    { ...decode(first), expiresAt: decode(first).expiresAt + 1_000 },
+    await deriveBridgeSigningKey(signingKey, actor.tenantId, branchId, printer.bridgeId),
+  );
+  await expect(
+    handlePrintingApi(request("consume", { authorization: extended }), env(), repository),
+  ).rejects.toMatchObject({ status: 403 });
   expect(decode(first).id).toBe(`${obligationId}:0`);
   expect(decode(first).content).toMatch(/^2 x Persisted meal$/im);
   expect(decode(first).content).toContain("TYPE: Takeaway\n\n");
@@ -973,6 +983,25 @@ it("authorizes only the exact claimed immutable station obligation and renders i
     env(),
     repository,
   );
+  const fencedId = crypto.randomUUID();
+  const fencedClaim = crypto.randomUUID();
+  state.kitchenPrintObligations!.push({
+    ...state.kitchenPrintObligations![0]!,
+    id: fencedId,
+    sourceId: crypto.randomUUID(),
+    claimToken: fencedClaim,
+    reviewReason: undefined,
+  });
+  await repository.saveState(state, actor, "Disposable fenced release");
+  const late = await (await handlePrintingApi(
+    request("authorize", { ...input, recordId: fencedId, claimToken: fencedClaim }),
+    env(),
+    repository,
+  ))!.json();
+  expect(await kitchenClaimGate(db, actor, fencedId, fencedClaim, "RECOVERY")).toBe(true);
+  await expect(
+    handlePrintingApi(request("consume", { authorization: late.authorization }), env(), repository),
+  ).rejects.toMatchObject({ status: 409 });
   const reprintId = crypto.randomUUID();
   const reprintClaim = crypto.randomUUID();
   actor.name = "Reviewing manager";
@@ -1607,4 +1636,152 @@ it("proves a ticket never reached a printer only with no release and every appro
     proven: false,
     reason: "A copy of this ticket was released to a printer",
   });
+});
+
+it("atomically excludes a late release and automatic recovery across all copies of a claim", async () => {
+  const ticket = "KOT:race";
+  const claim = crypto.randomUUID();
+  const [release, recovery] = await Promise.all([
+    kitchenClaimGate(db, actor, ticket, claim, "RELEASE"),
+    kitchenClaimGate(db, actor, ticket, claim, "RECOVERY"),
+  ]);
+  expect(Number(release) + Number(recovery)).toBe(1);
+  expect(await kitchenClaimGate(db, actor, ticket, claim, "RELEASE")).toBe(release);
+  expect(await kitchenClaimGate(db, actor, ticket, claim, "RECOVERY")).toBe(recovery);
+  const second = crypto.randomUUID();
+  const safeTicket = "KOT:safe";
+  expect(await fenceUnsentKitchenTicket(db, actor, safeTicket, second, 120_000)).toEqual({
+    proven: true,
+  });
+  expect(await kitchenClaimGate(db, actor, safeTicket, second, "RELEASE")).toBe(false);
+  expect(await kitchenClaimGate(db, actor, safeTicket, second, "RECOVERY")).toBe(true);
+  // A different claim does not bypass the copy reservation; that is independently unique.
+  expect(await kitchenClaimGate(db, actor, ticket, "local:hub", "RECOVERY")).toBe(false);
+  expect(await kitchenClaimGate(db, actor, "KOT:other", second, "RELEASE")).toBe(true);
+  expect(
+    await fenceUnsentKitchenTicket(db, actor, "KOT:other", crypto.randomUUID(), 120_000),
+  ).toMatchObject({ proven: false });
+});
+
+it("accepts signed branch bridge versions and idempotent diagnostics, rejects replay regression and forgery", async () => {
+  const printer = (
+    await (await handlePrintingApi(request("printers", configuration()), env(), repository))!.json()
+  ).printer;
+  const bridgeKey = await deriveBridgeSigningKey(
+    signingKey,
+    actor.tenantId,
+    branchId,
+    printer.bridgeId,
+  );
+  const signReport = async (body: Record<string, unknown>, key = bridgeKey) => {
+    const payload = JSON.stringify(body);
+    const cryptoKey = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(key),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const signature = Array.from(
+      new Uint8Array(
+        await crypto.subtle.sign(
+          "HMAC",
+          cryptoKey,
+          new TextEncoder().encode("seramet-bridge-report-v1:" + payload),
+        ),
+      ),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    return { payload, signature };
+  };
+  const stamp = Date.now();
+  const event = {
+    id: crypto.randomUUID(),
+    jobId: "KOT:ORDER:0",
+    recoveryIdHash: null,
+    stage: "UNCERTAIN",
+    code: "RELEASE_HTTP_409",
+    at: new Date(stamp).toISOString(),
+  };
+  const body = {
+    tenantId: actor.tenantId,
+    branchId,
+    bridgeId: printer.bridgeId,
+    version: "3.13.0",
+    sentAt: stamp,
+    events: [event],
+  };
+  const report = async (data: Record<string, unknown>, key?: string) =>
+    handlePrintingApi(request("bridge-report", await signReport(data, key)), env(), repository);
+  expect(await (await report(body))!.json()).toEqual({ accepted: [event.id] });
+  expect(await (await report(body))!.json()).toEqual({ accepted: [event.id] });
+  expect(
+    await db
+      .prepare("SELECT COUNT(*) n FROM audit_events WHERE action='PRINT_BRIDGE_STAGE'")
+      .first(),
+  ).toEqual({ n: 1 });
+  await report({ ...body, version: "3.12.0", sentAt: stamp - 1000, events: [] });
+  const reports = await (await handlePrintingApi(
+    request("bridge-reports"),
+    env(),
+    repository,
+  ))!.json();
+  expect(reports.bridges).toEqual([
+    expect.objectContaining({ bridgeId: printer.bridgeId, version: "3.13.0", status: "RECENT" }),
+  ]);
+  expect(reports.events).toEqual([
+    expect.objectContaining({
+      jobId: event.jobId,
+      code: event.code,
+      stage: event.stage,
+      bridgeVersion: "3.13.0",
+    }),
+  ]);
+  await expect(report({ ...body, branchId: crypto.randomUUID() })).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(report({ ...body, sentAt: stamp - 180000 })).rejects.toMatchObject({ status: 403 });
+  await expect(
+    report({ ...body, events: [{ ...event, code: "customer phone 123" }] }),
+  ).rejects.toMatchObject({ status: 400 });
+  await db
+    .prepare(
+      "UPDATE hardware_devices SET trust_status='REVOKED' WHERE tenant_id=? AND device_type='PRINTER_BRIDGE'",
+    )
+    .bind(actor.tenantId)
+    .run();
+  await expect(report({ ...body, sentAt: stamp + 1000 })).rejects.toMatchObject({ status: 403 });
+});
+
+it("records bounded client failure evidence separately from signed bridge results", async () => {
+  const body = {
+    recordId: crypto.randomUUID(),
+    copyIndex: 0,
+    documentType: "TEST",
+    code: "AUTHORIZATION_HTTP_409",
+  };
+  await handlePrintingApi(request("client-failure", body), env(), repository);
+  await handlePrintingApi(request("client-failure", body), env(), repository);
+  const current = await (await handlePrintingApi(
+    request("bridge-reports"),
+    env(),
+    repository,
+  ))!.json();
+  expect(current.events).toHaveLength(1);
+  expect(current.events[0]).toMatchObject({
+    source: "CLIENT_REPORTED",
+    stage: "CLIENT_UNCONFIRMED",
+    code: body.code,
+  });
+  await expect(
+    handlePrintingApi(
+      request("client-failure", { ...body, documentType: "FOOD_KOT" }),
+      env(),
+      repository,
+    ),
+  ).rejects.toMatchObject({ status: 403 });
+  actor.permissions = [];
+  await expect(
+    handlePrintingApi(request("bridge-reports"), env(), repository),
+  ).rejects.toMatchObject({ status: 403 });
 });
