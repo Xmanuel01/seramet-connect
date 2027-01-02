@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ExecutionMode } from "@/lib/hybrid-execution-router";
 import type { BackendStatus } from "@/hooks/use-transaction-engine";
 
@@ -48,4 +49,41 @@ export function syncActivityLabel(
     return pending ? `Saving · ${pending}` : "Saving";
   }
   return pending || null;
+}
+
+type Presentation = ReturnType<typeof connectionPresentation>;
+
+/** How long a worse connection state must last before the till shows it. */
+export const CONNECTION_SETTLE_MS = 8_000;
+
+/**
+ * What the till shows, with short blips held back: a worse state (offline, reconnecting,
+ * unstable) appears only once it has lasted {@link CONNECTION_SETTLE_MS}, while a recovery shows
+ * at once. A single slow answer or a Wi-Fi hiccup no longer flips the pill back and forth.
+ * Display only: offline sales and saving still follow the live connection.
+ */
+export function useSteadyConnection(live: Presentation, settleMs = CONNECTION_SETTLE_MS) {
+  const [shown, setShown] = useState(live);
+  useEffect(() => {
+    const wait = connectionSettleDelay(shown, live, settleMs);
+    if (wait === null) return;
+    if (wait === 0) {
+      setShown(live);
+      return;
+    }
+    const timer = setTimeout(() => setShown(live), wait);
+    return () => clearTimeout(timer);
+  }, [live.label, live.health, shown.label, shown.health, settleMs]); // eslint-disable-line react-hooks/exhaustive-deps
+  return shown;
+}
+
+/** null: nothing to change; 0: show the new state now; otherwise how long it must last first. */
+export function connectionSettleDelay(
+  shown: Presentation,
+  live: Presentation,
+  settleMs = CONNECTION_SETTLE_MS,
+) {
+  if (live.label === shown.label && live.health === shown.health) return null;
+  // A recovery, and a sync conflict that needs staff, show at once.
+  return live.health === "online" || live.label === "Sync conflict" ? 0 : settleMs;
 }
