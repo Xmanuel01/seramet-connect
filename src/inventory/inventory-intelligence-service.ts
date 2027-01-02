@@ -9937,7 +9937,7 @@ export class InventoryIntelligenceService {
       throw new ServerOperationError(
         "VALIDATION_FAILED",
         409,
-        "Inventory accounting mappings must be configured before posting",
+        "Stock can't change yet, because the accounts for stock aren't linked",
       );
     }
     return mapping;

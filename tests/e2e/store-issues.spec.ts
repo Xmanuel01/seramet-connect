@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fixture } from "./pos-stability-helpers";
+import { linkStockAccounts } from "./stock-accounts";
 
 // Disposable local acceptance for store issues: a chef asks for items, the manager approves and
 // issues them, stock and the COGS ledger move once; a chef records items taken, the manager
@@ -20,6 +21,7 @@ test.beforeAll(() => {
     !/^e2e-[a-f0-9-]+$/.test(fixture.tenantId)
   )
     throw new Error("Disposable loopback store issue acceptance only");
+  linkStockAccounts();
   const db = new DatabaseSync(resolve(".seramet", "development.sqlite"));
   // This disposable fixture shares SQLite with the running Worker. Wait for a short
   // concurrent write to finish instead of failing immediately with SQLITE_BUSY.
@@ -27,35 +29,6 @@ test.beforeAll(() => {
   try {
     const t = fixture.tenantId;
     const stamp = new Date().toISOString();
-    for (const [id, type] of [
-      ["inventory", "ASSET"],
-      ["cogs", "COGS"],
-      ["waste", "EXPENSE"],
-      ["variance", "EXPENSE"],
-      ["payable", "LIABILITY"],
-      ["opening", "EQUITY"],
-    ])
-      db.prepare(
-        `INSERT INTO accounts (tenant_id,id,code,name,account_type,currency,active,payload_json)
-         VALUES (?,?,?,?,?,'KES',1,'{}') ON CONFLICT DO NOTHING`,
-      ).run(t, `e2e-si-${id}`, `SI-${id.toUpperCase()}`, `Store issue ${id}`, type);
-    db.prepare(
-      `INSERT INTO inventory_account_mappings
-        (tenant_id,id,inventory_account_id,opening_balance_account_id,accounts_payable_account_id,
-         cogs_account_id,wastage_account_id,variance_account_id,accounting_mode,active,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,'PERPETUAL',1,?,?) ON CONFLICT DO NOTHING`,
-    ).run(
-      t,
-      "e2e-si-mapping",
-      "e2e-si-inventory",
-      "e2e-si-opening",
-      "e2e-si-payable",
-      "e2e-si-cogs",
-      "e2e-si-waste",
-      "e2e-si-variance",
-      stamp,
-      stamp,
-    );
     db.prepare(
       `INSERT INTO warehouses (tenant_id,id,branch_id,code,name,active,payload_json,location_type,created_at,updated_at)
        VALUES (?,?,?,?,?,1,'{}','MAIN',?,?)`,
@@ -177,8 +150,10 @@ async function signInAs(context: BrowserContext, page: Page, token: string, user
 }
 
 async function fillIssueForm(page: Page, quantity: string, reason: string) {
-  await page.getByLabel("From", { exact: true }).selectOption({ label: `Dry store ${suffix}` });
-  await page.getByLabel("For", { exact: true }).selectOption({ label: "Kitchen" });
+  await page
+    .getByRole("combobox", { name: "From", exact: true })
+    .selectOption({ label: `Dry store ${suffix}` });
+  await page.getByRole("combobox", { name: "For", exact: true }).selectOption({ label: "Kitchen" });
   await page.getByLabel("Why?").fill(reason);
   await page.getByRole("combobox", { name: "Item 1" }).selectOption({ value: itemId });
   await page.getByLabel("Amount 1").fill(quantity);

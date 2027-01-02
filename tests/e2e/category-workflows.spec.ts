@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./pos-stability-helpers";
+import { linkStockAccounts } from "./stock-accounts";
 
 test.beforeAll(() => {
   if (
@@ -372,8 +373,12 @@ test("categories, stores and items are added, changed and moved on their short l
   await press("New item");
   await dialog.getByLabel("Name").fill(`Beans ${suffix}`);
   const pick = async (label: string, text: string | RegExp) => {
-    const select = dialog.getByLabel(label, { exact: true });
-    const value = await select.locator("option").filter({ hasText: text }).getAttribute("value");
+    const select = dialog.getByRole("combobox", { name: label, exact: true });
+    const value = await select
+      .locator("option")
+      .filter({ hasText: text })
+      .first()
+      .getAttribute("value");
     await select.selectOption(value!);
   };
   await pick("Counted in", /\(kg\)/);
@@ -444,6 +449,7 @@ test("stock is corrected, wasted, levelled, moved and counted on the short Inven
         locationType: "MAIN",
       })
     ).warehouse as { id: string };
+  linkStockAccounts();
   const main = await store("Main");
   const bar = await store("Bar");
   const { units } = await api("inventory/units");
@@ -500,7 +506,7 @@ test("stock is corrected, wasted, levelled, moved and counted on the short Inven
 
   await page.goto("/inventory-items?view=reorder");
   await page.getByRole("searchbox", { name: "Search order levels" }).fill(suffix);
-  await row(`Main ${suffix}`).click();
+  await row(`Sugar ${suffix}`).click();
   await chosen("item").getByRole("button", { name: "Change level" }).click();
   await dialog.getByLabel(/^Order at/).fill("25");
   await dialog.getByLabel(/^Fill to/).fill("10");
@@ -508,7 +514,7 @@ test("stock is corrected, wasted, levelled, moved and counted on the short Inven
   await dialog.getByLabel(/^Fill to/).fill("40");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Level saved.").first()).toBeVisible();
-  await expect(row(`Main ${suffix}`)).toContainText("22 kg");
+  await expect(row(`Sugar ${suffix}`)).toContainText("22 kg");
   await page.goto("/inventory");
   const change = page.getByRole("link").filter({ hasText: `Sugar ${suffix}` });
   await expect(change).toContainText("Buy 22 kg");
@@ -517,8 +523,8 @@ test("stock is corrected, wasted, levelled, moved and counted on the short Inven
 
   await page.goto(`/items/SUGAR-${suffix}`);
   await page.getByRole("link", { name: "Move stock" }).click();
-  await dialog.getByLabel("From", { exact: true }).selectOption(main.id);
-  await dialog.getByLabel("To", { exact: true }).selectOption(bar.id);
+  await dialog.getByRole("combobox", { name: "From", exact: true }).selectOption(main.id);
+  await dialog.getByRole("combobox", { name: "To", exact: true }).selectOption(bar.id);
   await dialog.getByLabel("Amount 1").fill("3");
   await expect(dialog.getByRole("button", { name: "Ask for transfer" })).toBeEnabled();
   await page.keyboard.press("Escape");
