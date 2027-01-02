@@ -456,7 +456,11 @@ export async function findTenantsWithSweepWork(
          UNION SELECT DISTINCT tenant_id FROM provider_mappings
          WHERE ${activeTenantFilter} AND status IN ('MAPPED','AUTO_MATCHED') AND (
            (resource_type IN ('ITEM','MODIFIER') AND metadata_json LIKE '%availabilityOverride%'
-             AND (sync_status = 'PENDING' OR metadata_json LIKE '%restoreAt%'))
+             AND (sync_status = 'PENDING' OR metadata_json LIKE '%restoreAt%'
+               OR (sync_status = 'FAILED' AND metadata_json NOT LIKE '%availabilityResend%'
+                 AND json_extract(metadata_json,'$.lastError') = 'Provider rate limit reached')))
+           OR (resource_type IN ('ITEM','MODIFIER') AND metadata_json LIKE '%availabilityResend%'
+             AND json_extract(metadata_json,'$.metadata.availabilityResend.at') <= ?)
            OR (resource_type = 'STORE' AND status = 'MAPPED' AND metadata_json LIKE '%storeOverride%'
              AND (sync_status = 'PENDING' OR metadata_json LIKE '%resumeAt%'))
            OR (resource_type = 'ITEM' AND metadata_json LIKE '%priceOverride%'
@@ -466,6 +470,7 @@ export async function findTenantsWithSweepWork(
              AND json_extract(metadata_json,'$.metadata.readyTimeOverride.version') <>
                COALESCE(json_extract(metadata_json,'$.metadata.confirmedReadyVersion'),''))
          )`,
+      [now],
     ),
     INTEGRATION_OUTBOX_RECOVERY: check(
       `SELECT DISTINCT tenant_id FROM integration_outbox
