@@ -116,14 +116,14 @@
 
 ## KI-508-PRODUCTION-NOT-LOADING: The Production page never loaded
 
-- 2027-01-01, P1, fix in [#508](https://github.com/Xmanuel01/seramet-connect/pull/508), not released. Owner: inventory. Found on `main` at `092461a6` while shortening the Kitchen pages.
+- 2027-01-01, P1, fix in [#508](https://github.com/Xmanuel01/seramet-connect/pull/508), released 2027-01-02 as `a7f314e9`; not yet confirmed on the live page. Owner: inventory. Found on `main` at `092461a6` while shortening the Kitchen pages.
 - Verified in code and in a browser: `useProductionControlCentre` required `branchId` at the top of the answer, but `/api/seramet/production/overview` puts it under `production`. Every load failed with "Production for this branch didn't load" since `8614464b` (2026-12-15), so no run could be planned, started or finished there.
 - Fix: the page checks the branch where the server puts it. Evidence: "prep and production are made from start to finish on their short lists".
 - Also fixed there: amounts of 1,000 or more were written with a comma into number boxes, which left them empty when finishing a run or editing a recipe; a started run offered Cancel, which the server always refuses.
 
 ## KI-508-RECIPE-MARGIN: Recipes compared a whole batch's cost with the price of one portion
 
-- 2027-01-01, P2, fix in [#508](https://github.com/Xmanuel01/seramet-connect/pull/508), not released. Owner: inventory. Found on `main` at `092461a6`.
+- 2027-01-01, P2, fix in [#508](https://github.com/Xmanuel01/seramet-connect/pull/508), released 2027-01-02 as `a7f314e9`; not yet confirmed on the live page. Owner: inventory. Found on `main` at `092461a6`.
 - Verified in code: `cost_minor` is for everything the recipe makes, and menu costing divides it by the yield, but the Recipes page did not. A 25-portion recipe showed a large loss. A read-only query found no recipes in production yet, so nobody was shown a wrong figure.
 - Fix: `src/inventory/recipe-margin.ts` divides by the yield; a recipe without a cost for an ingredient shows "Needs a check" and no figure. Evidence: `src/inventory/recipe-margin.test.ts`.
 
