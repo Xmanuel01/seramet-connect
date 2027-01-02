@@ -602,10 +602,6 @@ function uberDropOff(order: unknown, details: unknown) {
     at("country"),
   ]
     .filter((part): part is string => Boolean(part))
-    .filter(
-      (part, index, parts) =>
-        parts.findIndex((other) => other.toLowerCase() === part.toLowerCase()) === index,
-    )
     .filter((part) => part === street || !street?.toLowerCase().startsWith(part.toLowerCase()))
     .filter(
       (part) =>
@@ -614,6 +610,12 @@ function uberDropOff(order: unknown, details: unknown) {
           ?.toLowerCase()
           .split(",")
           .some((component) => component.trim() === part.toLowerCase()),
+    )
+    // Remove aliases of the street before deduplicating case-insensitively, so the
+    // provider's actual street wins over an earlier title with different casing.
+    .filter(
+      (part, index, parts) =>
+        parts.findIndex((other) => other.toLowerCase() === part.toLowerCase()) === index,
     );
   const address = addressLines.join(", ");
   const type = text(

@@ -516,6 +516,36 @@ describe("Pass 3 Uber Eats official contract", () => {
     expect(live.ok && live.value.fulfilmentMetadata).not.toHaveProperty("providerFields");
   });
 
+  it("keeps the actual street when a provider title or business name differs only by case", async () => {
+    for (const alias of [{ title: "TEST ROAD 4" }, { business_name: "test road 4" }]) {
+      const result = await createUberEatsAdapter().normalizeIncomingOrder!(
+        {
+          ...structuredClone(uberOrderFixture),
+          type: "DELIVERY_BY_RESTAURANT",
+          eater: {
+            first_name: "Test",
+            delivery: {
+              type: "DELIVER_TO_DOOR",
+              location: {
+                ...alias,
+                type: "STREET_ADDRESS",
+                street_address: "Test Road 4",
+                city: "Nairobi",
+              },
+            },
+          },
+        },
+        connection("provider-delivery-uber-eats", { externalStoreId: "uber-store-1" }),
+      );
+      if (!result.ok) throw new Error(result.message);
+      expect(result.value.delivery).toMatchObject({
+        address: "Test Road 4, Nairobi",
+        addressLines: ["Test Road 4", "Nairobi"],
+        addressIsComplete: true,
+      });
+    }
+  });
+
   it("gives the map for a building Uber sends without a written address", async () => {
     const result = await createUberEatsAdapter().normalizeIncomingOrder!(
       {

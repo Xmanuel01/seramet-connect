@@ -33,7 +33,7 @@ it("looks up only the place ID for an opted-in branch; does not mutate the recei
     "https://places.googleapis.com/v1/places/sample-place",
     expect.objectContaining({
       headers: { "X-Goog-Api-Key": "test-key", "X-Goog-FieldMask": "displayName,formattedAddress" },
-      redirect: "error",
+      redirect: "manual",
     }),
   );
   expect(JSON.stringify(fetcher.mock.calls)).not.toMatch(/Test Customer|254700|Call at the gate/);
@@ -66,4 +66,19 @@ it("fails open for a network failure, refused request or missing address", async
   fetcher.mockResolvedValueOnce(Response.json({ displayName: { text: "No address" } }));
   for (let i = 0; i < 3; i++)
     expect(await resolveUberReceiptAddress(receipt, scope, enabled, fetcher)).toBeUndefined();
+});
+
+it("rejects a redirect without following it or using its response body", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    new Response(JSON.stringify({ formattedAddress: "Untrusted address" }), {
+      status: 302,
+      headers: { Location: "https://example.com/redirect" },
+    }),
+  );
+  expect(await resolveUberReceiptAddress(receipt, scope, enabled, fetcher)).toBeUndefined();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher).toHaveBeenCalledWith(
+    "https://places.googleapis.com/v1/places/sample-place",
+    expect.objectContaining({ redirect: "manual" }),
+  );
 });

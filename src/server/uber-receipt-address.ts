@@ -53,7 +53,8 @@ export async function resolveUberReceiptAddress(
           "X-Goog-Api-Key": key,
           "X-Goog-FieldMask": "displayName,formattedAddress",
         },
-        redirect: "error",
+        // Workers rejects redirect mode "error". Never follow a redirect with the API key.
+        redirect: "manual",
         signal: AbortSignal.timeout(1500),
       },
     );
