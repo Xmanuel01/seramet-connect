@@ -589,19 +589,46 @@ function uberDropOff(order: unknown, details: unknown) {
   ];
   const at = (...fields: string[]) =>
     text(...fields.flatMap((field) => places.map((place) => [...place, field])));
+  // Keep the provider's building and street as separate receipt lines. Never use an
+  // inferred address or a different customer's delivery as a fallback.
   const street = at("street_address", "formatted_address", "street_address_line_one");
-  const address = [at("business_name"), at("title"), street]
-    .filter((part, index, parts): part is string => Boolean(part) && parts.indexOf(part) === index)
-    // A title that repeats the start of the address adds nothing.
+  const addressLines = [
+    at("business_name"),
+    at("title"),
+    street,
+    at("street_address_line_two"),
+    at("city", "locality"),
+    at("postal_code"),
+    at("country"),
+  ]
+    .filter((part): part is string => Boolean(part))
     .filter((part) => part === street || !street?.toLowerCase().startsWith(part.toLowerCase()))
-    .join(", ");
-  const type = text(["eater", "delivery", "type"], ["deliveries", "0", "interaction_type"]);
+    .filter(
+      (part) =>
+        part === street ||
+        !street
+          ?.toLowerCase()
+          .split(",")
+          .some((component) => component.trim() === part.toLowerCase()),
+    )
+    // Remove aliases of the street before deduplicating case-insensitively, so the
+    // provider's actual street wins over an earlier title with different casing.
+    .filter(
+      (part, index, parts) =>
+        parts.findIndex((other) => other.toLowerCase() === part.toLowerCase()) === index,
+    );
+  const address = addressLines.join(", ");
+  const type = text(
+    ["eater", "delivery", "type"],
+    ["deliveries", "0", "interaction_type"],
+    ["delivery", "interaction_type"],
+  );
   const label = type?.toLowerCase().replaceAll("_", " ");
   const handover =
     type &&
     (handoverLabels[type.toUpperCase()] ?? label!.charAt(0).toUpperCase() + label!.slice(1));
-  const doorNumber = at("unit_number");
-  // Uber sends a known building as a Google place id alone, which only a map can open.
+  const doorNumber = at("unit_number", "door_number", "apartment_number");
+  // A place ID is not a street address. Keep the map as an independent, actionable fallback.
   const placeId =
     at("google_place_id") ??
     (at("type") === "GOOGLE_PLACE" ? at("location_type_value") : undefined);
@@ -610,14 +637,18 @@ function uberDropOff(order: unknown, details: unknown) {
     `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: address || "Delivery address", query_place_id: placeId })}`;
   const instructions = text(
     ["eater", "delivery", "notes"],
+    ["eater", "delivery", "instructions"],
     ["deliveries", "0", "instructions"],
     ["deliveries", "0", "notes"],
+    ["delivery", "instructions"],
+    ["delivery", "notes"],
   );
   const trackingUrl =
     uberTrackingUrl(recordValue(order)["order_tracking_metadata"]) ??
     uberTrackingUrl(recordValue(details)["order_tracking_metadata"]);
   return {
-    ...(address ? { address } : {}),
+    ...(address ? { address, addressLines } : {}),
+    ...(address || placeId ? { addressIsComplete: Boolean(street) } : {}),
     ...(doorNumber ? { doorNumber } : {}),
     ...(mapUrl ? { mapUrl } : {}),
     ...(handover ? { handover } : {}),
