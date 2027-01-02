@@ -292,6 +292,16 @@
 - Still true: the closing snapshot's Collections counts till bills only, so it can be lower than the report's money in.
 - Evidence: `src/server/end-of-day.test.ts`.
 
+## KI-521-KOT-UNPRINTED: Kitchen tickets no till printed, and uncertain ones nobody retried
+
+- 2027-01-02, P1, fixed in [PR #521](https://github.com/Xmanuel01/seramet-connect/pull/521), not released. Owner: printing. Found on `main` at `0dc39bd1`, after an outside report the owner shared.
+- Observed (production audit, read only, 1 to 2 Jan UTC): 4 of 82 print approvals were never released to a print app: Ngong ORD-00061 and ORD-00070 kitchen tickets and BILL-00072, and Rooftop ORD-00059 (Bolt, approved 10:36:07, settled uncertain 1.2 s later). Rooftop ORD-00045 and ORD-00050 are paid QR orders whose kitchen tickets were never claimed and are still `PENDING`. Every uncertain ticket says "One or more bridge routes could not confirm delivery".
+- Causes in code: in cloud mode only the browser that sent an order claims and prints its tickets (`src/routes/pos.tsx`); a QR order accepted in `src/components/app/GuestOrderReview.tsx` is never claimed. An uncertain ticket returns to print only after a manager's review (`reviewKitchenPrintObligation`). `src/lib/kitchen-print-recovery.ts` retired tickets once the order was billed or paid, so prepaid orders' tickets left the Printers page (KI-521-RECOVERY-PAID-HIDDEN). After a station with no print job the dispatch loop stopped, leaving later stations' tickets claimed and unsent (no such ticket is in production now). The till saved one fixed failure reason and no print app version.
+- Why ORD-00059 wasn't released is not known: Seramet kept no print app version or reason, and bridge logs were not read. Print app 3.12.0 was published 80 minutes earlier; a release with no answer takes at least 3.8 s on 3.12.0, so 1.2 s points to an older print app or a refusal (hypothesis).
+- Fix: tills print today's unclaimed tickets after 20 s (one till wins the claim); an uncertain ticket returns to print at most twice when `kitchenTicketNeverReleased` finds no release for any copy and every approval older than 2 minutes (approvals live 90 s); billing and payment no longer retire a ticket; the loop carries on; the reason and the print app version are saved.
+- Still open: a ticket prints only while some till has Seramet's POS open (TD-521-BROWSER-ONLY, ROADMAP-521-PRINT-AGENT); physical printer and endurance tests (R-4); ORD-00045 and ORD-00050 are from 1 Jan, so the fix won't print them, and whether to print them is the owner's call.
+- Evidence: `src/lib/kitchen-print-retry.test.ts`, `src/server/printing-api.test.ts` ("proves a ticket never reached a printer"), `src/lib/kitchen-print-recovery.test.ts`. Acceptance: on a day after release, every approval is released or its ticket printed by an automatic retry, a QR order's ticket prints within about 35 s of acceptance, and no ticket prints twice.
+
 ## KI-492-RELEASE-UNANSWERED: A slip the cloud didn't answer for was reported as "may have printed" and never printed
 
 - 2027-01-01, P1, fixed in [PR #492](https://github.com/Xmanuel01/seramet-connect/pull/492), not released; needs Print Bridge 3.12.0 on each till PC. Owner: printing. Found on `main` at `846f2394`.

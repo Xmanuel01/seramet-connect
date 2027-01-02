@@ -57,6 +57,9 @@ acknowledgement against sandbox state and reconcile before issuing a new action.
 2026-12-15 ([#335](https://github.com/Xmanuel01/seramet-connect/issues/335)):
 **TD-335-order-update-line-defaults** (medium, open) — [integration-runtime.ts processIncomingOrderUpdate](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/runtime/integration-runtime.ts) gives lines added by a provider update category "External order" and station "MAIN KITCHEN" when no existing line matches, instead of the catalogue item's own station. Now reachable from Uber fulfilment resolutions. Remediation: resolve station and category from the catalogue; acceptance: added line routes to the item's configured station.
 
+2027-01-02 ([PR #521](https://github.com/Xmanuel01/seramet-connect/pull/521)):
+**TD-521-BROWSER-ONLY** (high, open) — in cloud mode every print starts in a browser: the POS page sends an order's tickets, and `src/hooks/use-kitchen-print-sweeper.ts` prints tickets nobody claimed, but only while some till has the POS open with the print app linked. A ticket for an order taken when every till is closed waits until one opens (only today's are printed then). The print app cannot pull work from Seramet, and the server cannot reach a print app (it listens on 127.0.0.1). Remediation: ROADMAP-521-PRINT-AGENT. Acceptance: a QR order placed with every POS page closed prints within a minute.
+
 ## Hybrid Phase 2 follow-up — PR #366 (2026-12-19)
 
 Inspected at `33696189` (branch `feature/hybrid-phase-2-cloud-event-foundation`). Details:

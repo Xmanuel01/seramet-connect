@@ -3,7 +3,7 @@ import type { KitchenPrintObligation, OrderStatus } from "@/lib/transaction-engi
 /**
  * Once an order is ready, served or closed out, its food was clearly made or the order is over,
  * so an unconfirmed ticket no longer needs action. Billing and payment don't count: QR, delivery
- * and app orders are often paid before the kitchen cooks them (KI-RECOVERY-PAID-HIDDEN).
+ * and app orders are often paid before the kitchen cooks them (KI-521-RECOVERY-PAID-HIDDEN).
  */
 const PAST_KITCHEN: ReadonlySet<OrderStatus> = new Set([
   "READY",
