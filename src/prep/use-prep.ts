@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 
@@ -128,45 +129,64 @@ export function usePrep(enabled: boolean) {
     };
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
 
-  const refresh = useCallback(async (): Promise<PrepLibrary | null> => {
-    if (!enabled) {
-      setStatus("idle");
-      setError("");
-      setData(null);
-      return null;
-    }
-    setStatus("loading");
-    setError("");
-    setData((current) => (current?.branchId === branchId ? current : null));
-    try {
-      const response = await fetch(
-        "/api/seramet/prep/library?branchId=" + encodeURIComponent(branchId),
-        { headers },
-      );
-      const payload = (await response.json().catch(() => ({}))) as {
-        prep?: PrepLibrary;
-        message?: string;
-        error?: string;
-      };
-      if (!response.ok) {
-        throw new Error(
-          payload.message ?? payload.error ?? "Prep query failed (" + response.status + ")",
-        );
+  // Only the newest answer counts, so a slow one can't bring back how things were.
+  const newest = useRef(0);
+  const refresh = useCallback(
+    async ({ quiet = false } = {}): Promise<PrepLibrary | null> => {
+      if (!enabled) {
+        setStatus("idle");
+        setError("");
+        setData(null);
+        return null;
       }
-      setData(payload.prep ?? null);
-      setStatus("ready");
-      return payload.prep ?? null;
-    } catch (cause) {
-      setData(null);
-      setError(cause instanceof Error ? cause.message : "Prep query failed");
-      setStatus("error");
-      return null;
-    }
-  }, [branchId, enabled, headers]);
+      const request = ++newest.current;
+      if (!quiet) {
+        setStatus("loading");
+        setError("");
+      }
+      setData((current) => (current?.branchId === branchId ? current : null));
+      try {
+        const response = await fetch(
+          "/api/seramet/prep/library?branchId=" + encodeURIComponent(branchId),
+          { headers },
+        );
+        const payload = (await response.json().catch(() => ({}))) as {
+          prep?: PrepLibrary;
+          message?: string;
+          error?: string;
+        };
+        if (!response.ok) {
+          throw new Error(
+            payload.message ?? payload.error ?? "Prep query failed (" + response.status + ")",
+          );
+        }
+        if (request === newest.current) {
+          setData(payload.prep ?? null);
+          setStatus("ready");
+          setError("");
+        }
+        return payload.prep ?? null;
+      } catch (cause) {
+        if (request !== newest.current) return null;
+        const message = cause instanceof Error ? cause.message : "Prep query failed";
+        if (quiet) {
+          // What is on the screen stays; a first load that was overtaken still has to end.
+          setStatus((current) => (current === "loading" ? "error" : current));
+          return null;
+        }
+        setData(null);
+        setError(message);
+        setStatus("error");
+        return null;
+      }
+    },
+    [branchId, enabled, headers],
+  );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useQuietRefresh(refresh, enabled);
 
   const command = useCallback(
     async <T>(path: string, body: unknown): Promise<T> => {
@@ -215,8 +235,8 @@ export function usePrep(enabled: boolean) {
       if (latest && latest !== before) return "Prep list updated.";
     }
     return payload.queued?.duplicate
-      ? "This hour's prep list was already requested. Press Refresh shortly to see it."
-      : "A new list is being made. Press Refresh in a minute to see it.";
+      ? "This hour's prep list was already requested. It will show here shortly."
+      : "A new list is being made. It will show here in a minute.";
   }, [branchId, data, enabled, headers, refresh]);
 
   return { data, status, error, refresh, command, regenerate };

@@ -219,3 +219,38 @@ export function useWideScreen(minWidth: number) {
   }, [query]);
   return wide;
 }
+
+/** An on/off choice that shows which it is. */
+export function Toggle({
+  label,
+  on,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className="grid min-h-11 shrink-0 place-items-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 md:min-h-8"
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "flex h-6 w-11 items-center rounded-full p-0.5 transition-colors",
+          on ? "justify-end bg-primary" : "justify-start bg-muted-foreground/40",
+        )}
+      >
+        <span className="h-5 w-5 rounded-full bg-card shadow-sm" />
+      </span>
+    </button>
+  );
+}

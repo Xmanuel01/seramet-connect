@@ -551,7 +551,7 @@ test("Sales subviews and authoritative table setup", async ({ browser }) => {
     await page.goto(path);
     await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
     if (path === "/marketplace")
-      for (const label of ["Orders", "Menu", "Stores", "History"]) {
+      for (const label of ["Scheduled", "Done", "Stores", "Orders"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
         evidence.push({ path, subview: label });
       }

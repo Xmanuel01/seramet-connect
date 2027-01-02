@@ -148,7 +148,7 @@ export const navGroups: NavGroup[] = [
         permission: permissions.reservationView,
       },
       {
-        label: "QR Management",
+        label: "Table QR codes",
         to: "/qr-management",
         icon: QrCode,
         permission: permissions.qrManage,

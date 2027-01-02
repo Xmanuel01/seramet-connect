@@ -105,6 +105,7 @@ import { handleHybridSyncApi } from "@/server/hybrid-sync-api";
 import { DatabaseRateLimiter, sensitiveRateLimits } from "@/server/rate-limit";
 import { PosIdentityService, requireFullAuthentication } from "@/server/pos-auth-service";
 import { waitingAppOrders } from "@/integrations/marketplace/attention";
+import { sendOutboxNow } from "@/server/workers";
 import { appReceiptsToPrint } from "@/server/app-receipt-printing";
 import { validActionKey } from "@/integrations/marketplace/manual-actions";
 import { handleInventoryApi } from "@/server/inventory-api";
@@ -698,7 +699,12 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         ...(input.prepMinutes !== undefined ? { prepMinutes: input.prepMinutes } : {}),
         ...(input.reason ? { reason: input.reason } : {}),
       });
-      return json({ ok: true, queued }, 202);
+      // Someone at the till and the customer are both waiting for the app to hear this. Nitro's
+      // Cloudflare handler puts waitUntil on the request: it finishes even if the till closes.
+      const sending = sendOutboxNow(env, queued.record);
+      (request as Request & { waitUntil?: (work: Promise<unknown>) => void }).waitUntil?.(sending);
+      const sent = await sending;
+      return json({ ok: true, queued: sent ? { ...queued, record: sent } : queued }, 202);
     }
 
     if (
@@ -947,6 +953,37 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
         },
       );
       return json({ ok: true, queued }, 202);
+    }
+
+    if (
+      url.pathname === "/api/seramet/integrations/marketplace/store-busy" &&
+      request.method === "POST"
+    ) {
+      const actor = await requirePermission(request, env, permissions.integrationsStoreManage);
+      const input = await readJson<{
+        connectionId?: string;
+        extraMinutes?: unknown;
+        durationMinutes?: unknown;
+        end?: unknown;
+        idempotencyKey?: unknown;
+      }>(request);
+      if (!input.connectionId) throw new SerametHttpError(400, "connectionId is required");
+      authorizeMarketplaceConnection(actor, input.connectionId);
+      const delay =
+        input.end === true
+          ? null
+          : {
+              extraMinutes: Number(input.extraMinutes),
+              durationMinutes: Number(input.durationMinutes),
+            };
+      const result = await createIntegrationRuntime(env).setMarketplaceStoreBusy(
+        actor.tenantId,
+        input.connectionId,
+        delay,
+        actor.id,
+        marketplaceActionKey(request, input.idempotencyKey),
+      );
+      return json({ ok: true, ...result });
     }
 
     if (url.pathname === "/api/seramet/integrations/workers/outbox" && request.method === "POST") {

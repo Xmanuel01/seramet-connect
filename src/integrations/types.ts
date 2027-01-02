@@ -240,6 +240,19 @@ export type RecoverableExternalOrder = {
   payload?: unknown;
 };
 
+/** Busy mode: this much extra preparation time, for this long. */
+export type StorePrepDelay = { extraMinutes: number; durationMinutes: number };
+
+/** A marketplace's own view of whether a store takes orders, in words staff can act on. */
+export type ProviderStoreAvailability = {
+  online: boolean;
+  /** The app's own reason code, kept for support. Staff see `reason`. */
+  reasonCode?: string;
+  reason?: string;
+  /** When the app expects the store back online. */
+  offlineUntil?: string;
+};
+
 export type ProviderAdapter = {
   definition: ProviderDefinition;
   healthCheck: (
@@ -311,6 +324,20 @@ export type ProviderAdapter = {
     externalStoreId: string,
     context: ProviderExecutionContext,
   ) => Promise<ProviderOperationResult>;
+  /**
+   * Busy mode: extra preparation time on the app for a while, without taking the store offline.
+   * `null` ends it early.
+   */
+  setStorePrepDelay?: (
+    externalStoreId: string,
+    delay: StorePrepDelay | null,
+    context: ProviderExecutionContext,
+  ) => Promise<ProviderOperationResult>;
+  /** The store's status as the app itself sees it, whoever changed it. */
+  getStoreAvailability?: (
+    externalStoreId: string,
+    context: ProviderExecutionContext,
+  ) => Promise<ProviderOperationResult<ProviderStoreAvailability>>;
   setStoreStatus?: (
     externalStoreId: string,
     status: MarketplaceStoreStatus,

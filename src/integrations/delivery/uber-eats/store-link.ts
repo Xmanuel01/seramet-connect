@@ -377,6 +377,52 @@ export async function configureUberStoreIntegration(input: {
   }
 }
 
+/**
+ * Stops Uber sending a store's orders to Seramet: Uber's Update POS Status with
+ * `integration_enabled: false`, on the app's own token (eats.store), the same call that turned
+ * it on. Uber's tablet or Manager takes the store's orders again.
+ */
+export async function disableUberStoreIntegration(input: {
+  fetch: FetchLike;
+  environment: UberEnvironment;
+  clientId: string;
+  clientSecret: string;
+  storeId: string;
+}) {
+  const tokenResponse = await callUber(
+    input.fetch,
+    `${uberLoginBaseUrls[input.environment]}/oauth/v2/token`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: input.clientId,
+        client_secret: input.clientSecret,
+        grant_type: "client_credentials",
+        scope: "eats.store",
+      }).toString(),
+    },
+  );
+  const token = parseJson<{ access_token?: string }>(await tokenResponse.text())?.access_token;
+  if (!tokenResponse.ok || !token)
+    throw new UberLinkError(`Uber did not issue the app token (HTTP ${tokenResponse.status})`);
+  const response = await callUber(
+    input.fetch,
+    `${uberApiBaseUrls[input.environment]}/v1/eats/stores/${encodeURIComponent(input.storeId)}/pos_data`,
+    {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ integration_enabled: false }),
+    },
+  );
+  if (!response.ok) {
+    const detail = parseJson<{ message?: string }>(await response.text())?.message;
+    throw new UberLinkError(
+      `Uber did not switch off Seramet for the store (HTTP ${response.status})${detail ? `: ${detail}` : ""}`,
+    );
+  }
+}
+
 /** Undoes an activation Seramet could not finish saving, so Uber does not wait on Seramet. */
 export async function deprovisionUberStore(input: {
   fetch: FetchLike;

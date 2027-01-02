@@ -640,7 +640,11 @@ describe("Pass 3 Uber Eats official contract", () => {
               payment_detail: { fees: { total: { gross: { amount_e5: 3800000 } } } },
               tax_reporting: {
                 breakdown: {
-                  fees: [{ description: "SERVICE_FEE", gross_amount: { amount_e5: 3800000 } }],
+                  fees: [
+                    // Once per dish.
+                    { description: "SERVICE_FEE", gross_amount: { amount_e5: 2000000 } },
+                    { description: "SERVICE_FEE", gross_amount: { amount_e5: 1800000 } },
+                  ],
                 },
               },
             },

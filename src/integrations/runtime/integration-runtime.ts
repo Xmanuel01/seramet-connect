@@ -60,12 +60,15 @@ import type {
   ProviderAdapter,
   ProviderExecutionContext,
   ProviderOperationResult,
+  StorePrepDelay,
+  ProviderStoreAvailability,
 } from "@/integrations/types";
 import {
   buildMarketplaceMenu,
   itemSyncHash,
   previewMarketplaceMenuSync,
   snapshot as marketplaceItemSnapshot,
+  storeMenuChanges,
   unconfirmedDishes,
 } from "@/integrations/marketplace/marketplace-service";
 import {
@@ -80,6 +83,7 @@ import type {
 } from "@/platform/types";
 import {
   loadLiveState,
+  loadStateRecords,
   TransactionConflictError,
   type TransactionRepository,
 } from "@/lib/seramet-repository";
@@ -1756,9 +1760,17 @@ export class IntegrationRuntime {
     const problem = adapter.menuProblem?.(menu);
     if (problem) throw new IntegrationValidationError(problem);
     const preview = await previewMarketplaceMenuSync(connection, menu, context.mappings);
+    const [sent] = (await this.dependencies.repository.listOutbox(tenantId, connectionId))
+      .filter((record) => record.eventType === "MENU_SYNC" && record.status !== "DEAD_LETTER")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return {
       menu,
       preview,
+      changes: storeMenuChanges(
+        menu,
+        context.mappings,
+        (sent?.payload as { menu?: typeof menu } | undefined)?.menu,
+      ),
       unconfirmedPrices: unconfirmedDishes(menu, context.mappings).price.map(
         ({ item }) => item.internalId,
       ),
@@ -2137,6 +2149,14 @@ export class IntegrationRuntime {
       throw new IntegrationValidationError("Removed items require explicit confirmation");
     const branchId = connection.branchId;
     if (!branchId) throw new MappingError("Connection has no branch assignment");
+    // A second press while this menu is on its way changes nothing, but a menu the store had
+    // before (a dish taken off and put back), or one that failed, has to go out again.
+    const finished = (await this.dependencies.repository.listOutbox(tenantId, connectionId))
+      .filter(
+        (record) =>
+          record.eventType === "MENU_SYNC" && ["PROCESSED", "DEAD_LETTER"].includes(record.status),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const queued = await this.enqueueOutbound({
       tenantId,
       branchId,
@@ -2145,7 +2165,7 @@ export class IntegrationRuntime {
       resourceType: "MENU",
       resourceId: menu.storeId,
       payload: { menu, preview },
-      idempotencyKey: `menu:${connectionId}:${preview.menuHash}`,
+      idempotencyKey: `menu:${connectionId}:${preview.menuHash}${finished[0] ? `:${finished.length}:${finished[0].id}` : ""}`,
       coalescingKey: `menu:${connectionId}`,
     });
     const stamp = new Date().toISOString();
@@ -2507,6 +2527,9 @@ export class IntegrationRuntime {
       const lastAvailability = (mapping.metadata["lastAvailabilitySync"] ??
         mapping.metadata["lastIncrementalSync"]) as { availabilityVersion?: string } | undefined;
       if (lastAvailability?.availabilityVersion === override.version) continue;
+      // The app refused this answer for good and staff see it as failed. Its queue entry already
+      // exists, so offering it again each minute sends nothing and only costs database time.
+      if (mapping.syncStatus === "FAILED") continue;
       await this.enqueueOutbound({
         tenantId,
         branchId: mapping.branchId,
@@ -2770,6 +2793,129 @@ export class IntegrationRuntime {
     });
   }
 
+  /**
+   * Busy mode: asks the app to add preparation time for a while, keeping the store online.
+   * It is sent at once so staff see the app's answer; the app ends it by itself when the time is
+   * up, and `delay: null` ends it early.
+   */
+  async setMarketplaceStoreBusy(
+    tenantId: string,
+    connectionId: string,
+    delay: StorePrepDelay | null,
+    actorId: string,
+    actionKey: string,
+    at = new Date(),
+  ) {
+    const connection = this.requireTenantConnection(tenantId, connectionId);
+    this.assertConnectionEnabled(connection);
+    this.assertMarketplaceProviderEnabled(connection);
+    const adapter = this.dependencies.registry.resolve(connection, "UPDATE_STORE_STATUS");
+    if (!adapter.setStorePrepDelay)
+      throw new UnsupportedCapabilityError(
+        `${adapter.definition.displayName} busy mode is not available from Seramet`,
+      );
+    if (!validActionKey(actionKey))
+      throw new IntegrationValidationError("A valid busy mode action key is required");
+    if (
+      delay &&
+      (!Number.isInteger(delay.extraMinutes) ||
+        delay.extraMinutes < 1 ||
+        delay.extraMinutes > BUSY_MODE_MAX_EXTRA_MINUTES ||
+        !Number.isInteger(delay.durationMinutes) ||
+        delay.durationMinutes < 1 ||
+        delay.durationMinutes > BUSY_MODE_MAX_DURATION_MINUTES)
+    )
+      throw new IntegrationValidationError(
+        `Choose up to ${BUSY_MODE_MAX_EXTRA_MINUTES} extra minutes for up to ${BUSY_MODE_MAX_DURATION_MINUTES} minutes`,
+      );
+    const findMapping = async () =>
+      (await this.dependencies.repository.listMappings(tenantId, connectionId)).find(
+        (row) =>
+          row.resourceType === "STORE" &&
+          row.status === "MAPPED" &&
+          (!connection.branchId || row.branchId === connection.branchId),
+      );
+    const stamp = at.toISOString();
+    const credentials = await this.resolveCredentials(connection);
+    // Claim the store before calling the app, so a retried press is answered from the record
+    // and two terminals cannot send busy mode changes to the app at the same time.
+    let claimed: ExternalResourceMapping | undefined;
+    for (let tries = 0; tries < 8 && !claimed; tries += 1) {
+      const current = await findMapping();
+      if (!current) throw new MappingError("Store mapping is required");
+      const done = current.metadata["busyModeKeys"];
+      if (Array.isArray(done) && done.includes(actionKey))
+        return { busyMode: (current.metadata["busyMode"] as BusyModeRecord | undefined) ?? null };
+      const pending = current.metadata["busyModeRequest"] as BusyModeRequest | undefined;
+      if (pending && at.getTime() - Date.parse(pending.at) < BUSY_MODE_REQUEST_HOLD_MS)
+        throw new IntegrationError(
+          pending.key === actionKey
+            ? "This busy mode change is still being sent. Check again in a moment."
+            : "Another busy mode change is being sent. Try again in a moment.",
+          "CONFLICT",
+          true,
+          409,
+        );
+      const next = {
+        ...current,
+        metadata: { ...current.metadata, busyModeRequest: { key: actionKey, at: stamp } },
+        updatedAt: stamp,
+      };
+      if (await this.dependencies.repository.replaceMapping(current, next)) claimed = next;
+    }
+    if (!claimed) throw new IntegrationError("The store record is busy", "CONFLICT", true, 409);
+    const sent = await adapter
+      .setStorePrepDelay(claimed.externalId, delay, {
+        connection: {
+          ...connection,
+          configuration: { ...connection.configuration, externalStoreId: claimed.externalId },
+        },
+        credentials,
+        correlationId: crypto.randomUUID(),
+      })
+      .catch((error: unknown) => ({ error }));
+    const busyMode: BusyModeRecord | undefined =
+      "ok" in sent && sent.ok && delay
+        ? {
+            extraMinutes: delay.extraMinutes,
+            until: new Date(at.getTime() + delay.durationMinutes * 60_000).toISOString(),
+            actorId,
+            setAt: stamp,
+          }
+        : undefined;
+    const succeeded = "ok" in sent && sent.ok;
+    // Release the claim; on success also record the new state, even if the row moved meanwhile.
+    for (let tries = 0; tries < 8; tries += 1) {
+      const latest = await findMapping();
+      if (!latest) break;
+      const request = latest.metadata["busyModeRequest"] as BusyModeRequest | undefined;
+      if (request?.key !== actionKey) break;
+      const { busyModeRequest: _claim, busyMode: previous, ...rest } = latest.metadata;
+      const done = Array.isArray(latest.metadata["busyModeKeys"])
+        ? (latest.metadata["busyModeKeys"] as string[])
+        : [];
+      const metadata = succeeded
+        ? {
+            ...rest,
+            ...(busyMode ? { busyMode } : {}),
+            busyModeKeys: [actionKey, ...done].slice(0, BUSY_MODE_KEYS_KEPT),
+            lastBusyModeChange: { on: Boolean(delay), actorId, at: stamp },
+          }
+        : { ...rest, ...(previous ? { busyMode: previous } : {}) };
+      if (
+        await this.dependencies.repository.replaceMapping(latest, {
+          ...latest,
+          metadata,
+          updatedAt: stamp,
+        })
+      )
+        break;
+    }
+    if ("error" in sent) throw sent.error;
+    if (!sent.ok) throw resultToError(sent);
+    return { busyMode: busyMode ?? null };
+  }
+
   async recoverMarketplaceStores(tenantId: string, at = new Date()) {
     for (const mapping of await this.dependencies.repository.listMappings(tenantId)) {
       if (mapping.resourceType !== "STORE" || mapping.status !== "MAPPED") continue;
@@ -2804,6 +2950,157 @@ export class IntegrationRuntime {
         });
       }
     }
+  }
+
+  /**
+   * Runs every few minutes for each linked marketplace store. It imports orders the app is
+   * holding whose notice never reached Seramet, before the app cancels them for want of an
+   * answer, and reads the app's own status for the store. A store that fails is recorded on its
+   * mapping and never stops the others.
+   */
+  async sweepMarketplaceStores(tenantId: string, at = new Date()) {
+    const results: Array<{
+      connectionId: string;
+      externalStoreId: string;
+      imported: number;
+      online?: boolean;
+      errors: string[];
+      /** Reading or importing orders failed for a passing reason, so the sweep runs again soon. */
+      retryOrders: boolean;
+    }> = [];
+    for (const mapping of await this.dependencies.repository.listMappings(tenantId)) {
+      if (mapping.resourceType !== "STORE" || mapping.status !== "MAPPED") continue;
+      const connection = this.dependencies.configuration
+        .listConnections(tenantId)
+        .find((row) => row.id === mapping.connectionId);
+      if (
+        !connection ||
+        ["DISABLED", "UNCONFIGURED", "CREDENTIALS_REQUIRED"].includes(connection.status) ||
+        (connection.branchId && mapping.branchId && connection.branchId !== mapping.branchId)
+      )
+        continue;
+      const adapter = this.dependencies.registry.resolve(connection);
+      const canRecover =
+        adapter.definition.capabilities.includes("RECOVER_ACTIVE_ORDERS") &&
+        Boolean(adapter.recoverActiveOrders);
+      const canRead =
+        adapter.definition.capabilities.includes("READ_STORE_STATUS") &&
+        Boolean(adapter.getStoreAvailability);
+      if (!canRecover && !canRead) continue;
+      const result: (typeof results)[number] = {
+        connectionId: connection.id,
+        externalStoreId: mapping.externalId,
+        imported: 0,
+        errors: [],
+        retryOrders: false,
+      };
+      results.push(result);
+      let credentials: Record<string, string>;
+      try {
+        credentials = await this.resolveCredentials(connection);
+      } catch (error) {
+        result.errors.push(normalizeIntegrationError(error).message);
+        continue;
+      }
+      const context = storeExecutionContext(connection, mapping.externalId, credentials);
+      if (canRecover) {
+        const found = await adapter.recoverActiveOrders!(mapping.externalId, context);
+        if (!found.ok) {
+          result.errors.push(found.message);
+          if (found.retryable) result.retryOrders = true;
+        } else
+          for (const candidate of found.value) {
+            const placedAt = candidate.placedAt ? Date.parse(candidate.placedAt) : Number.NaN;
+            // A new order's own notice is usually moments away: it gets the first chance.
+            if (placedAt > at.getTime() - MARKETPLACE_SWEEP_GRACE_MS) continue;
+            try {
+              const ingested = await this.ingestRecoveredOrder(
+                tenantId,
+                connection,
+                adapter,
+                credentials,
+                candidate,
+              );
+              if (ingested.orderId && !ingested.duplicate) result.imported += 1;
+            } catch (error) {
+              const failure = normalizeIntegrationError(error);
+              result.errors.push(failure.message);
+              if (failure.retryable) result.retryOrders = true;
+            }
+          }
+      }
+      if (canRead) {
+        const read = await this.refreshStoreAvailability(tenantId, mapping, adapter, context, at);
+        if (read.ok) result.online = read.value.online;
+        else result.errors.push(read.message);
+      }
+    }
+    return results;
+  }
+
+  /** Reads the app's own status for a store and keeps it on the store mapping for staff. */
+  private async refreshStoreAvailability(
+    tenantId: string,
+    mapping: ExternalResourceMapping,
+    adapter: ProviderAdapter,
+    context: ProviderExecutionContext,
+    at = new Date(),
+  ): Promise<ProviderOperationResult<ProviderStoreAvailability>> {
+    const read = await adapter.getStoreAvailability!(mapping.externalId, context);
+    const current =
+      (await this.dependencies.repository.listMappings(tenantId, mapping.connectionId)).find(
+        (row) => row.id === mapping.id,
+      ) ?? mapping;
+    const checkedAt = at.toISOString();
+    const previous = current.metadata["providerStoreStatus"] as
+      (ProviderStoreAvailability & { since?: string; checkedAt?: string }) | undefined;
+    const providerStoreStatus = read.ok
+      ? {
+          ...read.value,
+          checkedAt,
+          // When the app last changed it, as far as Seramet has seen.
+          since:
+            previous?.online === read.value.online && previous.since ? previous.since : checkedAt,
+        }
+      : { ...previous, lastCheckError: read.message, lastCheckFailedAt: checkedAt };
+    // Another writer may have changed the mapping meanwhile; the next check writes again.
+    await this.dependencies.repository.replaceMapping(current, {
+      ...current,
+      metadata: { ...current.metadata, providerStoreStatus },
+      updatedAt: checkedAt,
+    });
+    return read;
+  }
+
+  /** The app says a store's status changed: read what it is now. */
+  private async processStoreStatusNotice(
+    event: IntegrationEvent,
+    parsed: ParsedProviderEvent,
+    connection: IntegrationConnection,
+    adapter: ProviderAdapter,
+    credentials: Record<string, string>,
+  ) {
+    const storeId = parsed.externalStoreId ?? parsed.externalResourceId;
+    const mapping = (
+      await this.dependencies.repository.listMappings(event.tenantId, connection.id)
+    ).find(
+      (row) =>
+        row.resourceType === "STORE" &&
+        row.status === "MAPPED" &&
+        row.externalId.toLowerCase() === storeId?.toLowerCase(),
+    );
+    if (!mapping || !adapter.getStoreAvailability)
+      return { ignored: true, reason: mapping ? "status not readable" : "store not mapped" };
+    const read = await this.refreshStoreAvailability(
+      event.tenantId,
+      mapping,
+      adapter,
+      storeExecutionContext(connection, mapping.externalId, credentials),
+    );
+    // A failed read is kept on the mapping, and the next sweep reads it again.
+    return read.ok
+      ? { online: read.value.online, reason: read.value.reasonCode }
+      : { readFailed: read.message };
   }
 
   async recoverMarketplaceEdits(tenantId: string) {
@@ -2873,10 +3170,11 @@ export class IntegrationRuntime {
     )
       return record;
     const adapter = this.dependencies.registry.resolve(connection);
-    const credentials = await this.resolveCredentials(connection);
-    const storeMapping = (
-      await this.dependencies.repository.listMappings(tenantId, connection.id)
-    ).find(
+    const [credentials, mappings] = await Promise.all([
+      this.resolveCredentials(connection),
+      this.dependencies.repository.listMappings(tenantId, connection.id),
+    ]);
+    const storeMapping = mappings.find(
       (mapping) =>
         mapping.resourceType === "STORE" &&
         mapping.status === "MAPPED" &&
@@ -2916,6 +3214,14 @@ export class IntegrationRuntime {
       alreadyConfirmed = claim.record.status === "COMPLETED";
       if (!claim.claimed && !alreadyConfirmed) {
         if (record.status === "DEAD_LETTER") return record;
+        // Whoever was sending it stopped part-way. The app may have heard it, so it is not sent
+        // again by itself: staff answer again, and the app is first asked what it knows.
+        if (Date.now() - Date.parse(claim.record.createdAt) > ABANDONED_ANSWER_MS)
+          return this.dependencies.repository.updateOutbox(tenantId, record.id, {
+            status: "DEAD_LETTER",
+            lastError: "The app's confirmation never arrived",
+            nextAttemptAt: undefined,
+          });
         return { ...record, status: "PROCESSING" as const };
       }
     }
@@ -3071,7 +3377,13 @@ export class IntegrationRuntime {
           }
         }
         if (record.eventType === "ORDER_ACCEPTED" && !alreadyConfirmed) {
-          const state = await this.dependencies.transactions.loadState(tenantId);
+          const orderId = (record.payload as { orderId?: unknown }).orderId;
+          const state =
+            typeof orderId === "string"
+              ? await loadStateRecords(this.dependencies.transactions, tenantId, [
+                  { collection: "orders", id: orderId },
+                ])
+              : await this.dependencies.transactions.loadState(tenantId);
           const order = state.orders.find(
             (row) =>
               row.externalSource?.connectionId === connection.id &&
@@ -3485,7 +3797,12 @@ export class IntegrationRuntime {
       if (event.kind === "READY" && (order.status === "CANCELLED" || order.status === "REFUNDED"))
         continue;
       if (event.kind === "CANCELLED" && order.status !== "CANCELLED") continue;
-      const connection = this.requireTenantConnection(tenantId, source.connectionId);
+      // An app order typed in by hand belongs to a channel, not to a connected app: there is
+      // nobody to tell, and failing here would also lose the stock changes below.
+      const connection = this.dependencies.configuration
+        .listConnections(tenantId)
+        .find((item) => item.id === source.connectionId);
+      if (!connection) continue;
       const adapter = this.dependencies.registry.resolve(connection);
       if (event.kind === "READY" && adapter.definition.capabilities.includes("MARK_ORDER_READY")) {
         const orderMapping = await this.mappings.resolveExternal(
@@ -3671,7 +3988,7 @@ export class IntegrationRuntime {
         mapping.branchId === connection.branchId &&
         mapping.status === "MAPPED",
     );
-    if (!store) throw new MappingError("Connection has no mapped external store");
+    if (!store) throw new MappingError("Link this store to the delivery app in Settings first");
     return {
       tenant: this.dependencies.configuration.getTenant(tenantId),
       branch: this.dependencies.configuration.getBranch(tenantId, connection.branchId),
@@ -3802,6 +4119,8 @@ export class IntegrationRuntime {
       parsed.eventType === "STORE_DISCONNECTED"
     ) {
       result = await this.processStoreLifecycle(event, parsed, connection);
+    } else if (parsed.eventType === "STORE_STATUS_CHANGED") {
+      result = await this.processStoreStatusNotice(event, parsed, connection, adapter, credentials);
     }
     await this.events.updateStatus(event.tenantId, event.id, {
       status: "PROCESSED",
@@ -5272,118 +5591,36 @@ export class IntegrationRuntime {
       return;
     }
     if (["ORDER_ACCEPTED", "ORDER_REJECTED"].includes(record.eventType)) {
-      const state = await this.dependencies.transactions.loadState(record.tenantId);
-      const order = state.orders.find(
-        (row) =>
-          row.externalSource?.connectionId === record.connectionId &&
-          row.externalSource.externalOrderId === record.resourceId,
-      );
-      if (!order?.externalSource) {
-        if (
-          record.eventType === "ORDER_REJECTED" ||
-          !(record.payload as Record<string, unknown>)?.["decisionKey"]
-        )
-          return;
-        throw new IntegrationValidationError("Confirmed marketplace order is missing locally");
-      }
-      const payload = record.payload as Record<string, unknown>;
-      if (record.eventType === "ORDER_ACCEPTED" && payload["repeatAcceptance"] === true) {
-        // The second acceptance of a scheduled order: the order itself was settled by the first.
-        await commitOnLatest(
-          this.dependencies.transactions,
+      const branchId =
+        record.branchId ??
+        this.requireTenantConnection(record.tenantId, record.connectionId).branchId;
+      if (!branchId) throw new MappingError("Confirmed marketplace order has no branch");
+      // A till may save while the app answers, so the answer goes onto the newest records.
+      const answered = await commitOnLatest(
+        this.dependencies.transactions,
+        record.tenantId,
+        (state) => {
+          const next = this.withConfirmedDecision(state, record, stamp);
+          return next
+            ? { state: next, value: next.orders.find((row) => answers(row, record)) }
+            : { value: undefined };
+        },
+        systemActor(
           record.tenantId,
-          (latest) => {
-            const source = latest.orders.find((row) => row.id === order.id)?.externalSource;
-            if (!source || source.metadata["preparationAcceptanceConfirmedAt"])
-              return { value: undefined };
-            source.metadata["preparationAcceptanceConfirmedAt"] = stamp;
-            return { state: latest, value: undefined };
-          },
-          systemActor(record.tenantId, order.branchId!, order.branch),
-          "Confirmed the app's second acceptance of a scheduled order",
-        );
-        return;
-      }
-      const dueNoticeWaiting =
-        record.eventType === "ORDER_ACCEPTED" &&
-        order.externalSource.isScheduled &&
-        Boolean(order.externalSource.metadata["preparationNoticeAt"]);
-      let next = state;
-      if (record.eventType === "ORDER_ACCEPTED") {
-        if (order.status === "CANCELLED")
-          throw new IntegrationValidationError(
-            "Provider accepted an order cancelled locally. Resolve the conflict without replaying acceptance.",
-          );
-        order.externalSource.metadata["acceptanceConfirmedAt"] ??= stamp;
-        order.externalSource.acceptedAt ??= stamp;
-        if (typeof payload["estimatedReadyAt"] === "string")
-          order.externalSource.estimatedReadyAt = payload["estimatedReadyAt"];
-        const pending = order.externalSource.metadata["pendingMarketplaceFinancials"] as
-          | {
-              platformExpectedAmount: number;
-              cashAmountDue: number;
-              merchantCashPortion: number;
-              marketplaceFeeDue: number;
-              unclassifiedCashDue: number;
-              collectionMode: string;
-              externallyPaid: boolean;
-              providerPaymentReference?: string;
-              charges: NonNullable<NormalizedExternalOrder["charges"]>;
-            }
-          | undefined;
-        if (pending) {
-          // Booked when staff send the order from the cart to the kitchen (see
-          // accepted-order-booking), so they can still change its items first.
-          const connection = this.requireTenantConnection(record.tenantId, record.connectionId);
-          const config = parseMarketplaceConnectionConfig(connection.configuration);
-          const booking: MarketplaceBooking = {
-            connectionId: record.connectionId,
-            providerId: record.providerId,
-            externalOrderId: record.resourceId,
-            currency: this.dependencies.configuration.getTenant(record.tenantId).defaultCurrency,
-            receivableAccount:
-              pending.externallyPaid || pending.cashAmountDue > 0
-                ? this.marketplaceReceivableAccount(
-                    record.tenantId,
-                    config.settlementAccountId,
-                    config.externalPaymentMethodId,
-                  )
-                : "",
-            cashDueAccounts: (connection.configuration["cashDueAccounts"] ?? {}) as Record<
-              string,
-              string
-            >,
-          };
-          const waiting = next.orders.find((row) => row.id === order.id);
-          if (waiting?.externalSource) waiting.externalSource.metadata[BOOKING_KEY] = booking;
-        }
-        if (
-          order.status === "HELD" &&
-          (!order.externalSource.scheduledReleaseAt ||
-            Date.parse(order.externalSource.scheduledReleaseAt) <= Date.now())
-        ) {
-          // Into the till's cart, not the kitchen: staff send it once any change is made.
-          next = TransactionEngine.releaseHeldOrder(
-            next,
-            order.id,
-            String(payload["actorId"] ?? "Marketplace"),
-          );
-        }
-      } else if (order.status !== "CANCELLED") {
-        next = TransactionEngine.cancelOrder(next, order.id, {
-          user: String(payload["actorId"] ?? "Marketplace"),
-          reason: String(payload["reasonDetail"] ?? payload["reason"] ?? "Rejected by marketplace"),
-          affectedItems: order.lines.map((line) => line.id),
-        });
-      }
-      await this.dependencies.transactions.saveState(
-        next,
-        systemActor(record.tenantId, order.branchId!, order.branch),
+          branchId,
+          this.dependencies.configuration.getBranch(record.tenantId, branchId).name,
+        ),
         `Confirmed marketplace ${record.eventType}`,
       );
       // The app's "cook it now" notice came before staff accepted, so it is answered now.
-      if (dueNoticeWaiting)
-        await this.queuePreparationAcceptance(record.tenantId, record.connectionId, order);
+      const source = answered?.externalSource;
+      if (
+        record.eventType === "ORDER_ACCEPTED" &&
+        !repeatsAcceptance(record) &&
+        source?.isScheduled &&
+        source.metadata["preparationNoticeAt"]
+      )
+        await this.queuePreparationAcceptance(record.tenantId, record.connectionId, answered!);
       return;
     }
     if (record.eventType === "MENU_SYNC") {
@@ -5477,6 +5714,99 @@ export class IntegrationRuntime {
     }
   }
 
+  /** The order once its app has confirmed the restaurant's answer; nothing when it isn't here. */
+  private withConfirmedDecision(
+    state: TransactionState,
+    record: IntegrationOutbox,
+    stamp: string,
+  ): TransactionState | undefined {
+    const order = state.orders.find((row) => answers(row, record));
+    if (!order?.externalSource) {
+      if (
+        record.eventType === "ORDER_REJECTED" ||
+        !(record.payload as Record<string, unknown>)?.["decisionKey"]
+      )
+        return undefined;
+      throw new IntegrationValidationError("Confirmed marketplace order is missing locally");
+    }
+    if (record.eventType === "ORDER_ACCEPTED" && repeatsAcceptance(record)) {
+      // The second acceptance of a scheduled order: the order itself was settled by the first.
+      if (order.externalSource.metadata["preparationAcceptanceConfirmedAt"]) return undefined;
+      order.externalSource.metadata["preparationAcceptanceConfirmedAt"] = stamp;
+      return state;
+    }
+    const payload = record.payload as Record<string, unknown>;
+    let next = state;
+    if (record.eventType === "ORDER_ACCEPTED") {
+      if (order.status === "CANCELLED")
+        throw new IntegrationValidationError(
+          "Provider accepted an order cancelled locally. Resolve the conflict without replaying acceptance.",
+        );
+      order.externalSource.metadata["acceptanceConfirmedAt"] ??= stamp;
+      order.externalSource.acceptedAt ??= stamp;
+      if (typeof payload["estimatedReadyAt"] === "string")
+        order.externalSource.estimatedReadyAt = payload["estimatedReadyAt"];
+      const pending = order.externalSource.metadata["pendingMarketplaceFinancials"] as
+        | {
+            platformExpectedAmount: number;
+            cashAmountDue: number;
+            merchantCashPortion: number;
+            marketplaceFeeDue: number;
+            unclassifiedCashDue: number;
+            collectionMode: string;
+            externallyPaid: boolean;
+            providerPaymentReference?: string;
+            charges: NonNullable<NormalizedExternalOrder["charges"]>;
+          }
+        | undefined;
+      if (pending) {
+        // Booked when staff send the order from the cart to the kitchen (see
+        // accepted-order-booking), so they can still change its items first.
+        const connection = this.requireTenantConnection(record.tenantId, record.connectionId);
+        const config = parseMarketplaceConnectionConfig(connection.configuration);
+        const booking: MarketplaceBooking = {
+          connectionId: record.connectionId,
+          providerId: record.providerId,
+          externalOrderId: record.resourceId,
+          currency: this.dependencies.configuration.getTenant(record.tenantId).defaultCurrency,
+          receivableAccount:
+            pending.externallyPaid || pending.cashAmountDue > 0
+              ? this.marketplaceReceivableAccount(
+                  record.tenantId,
+                  config.settlementAccountId,
+                  config.externalPaymentMethodId,
+                )
+              : "",
+          cashDueAccounts: (connection.configuration["cashDueAccounts"] ?? {}) as Record<
+            string,
+            string
+          >,
+        };
+        const waiting = next.orders.find((row) => row.id === order.id);
+        if (waiting?.externalSource) waiting.externalSource.metadata[BOOKING_KEY] = booking;
+      }
+      if (
+        order.status === "HELD" &&
+        (!order.externalSource.scheduledReleaseAt ||
+          Date.parse(order.externalSource.scheduledReleaseAt) <= Date.now())
+      ) {
+        // Into the till's cart, not the kitchen: staff send it once any change is made.
+        next = TransactionEngine.releaseHeldOrder(
+          next,
+          order.id,
+          String(payload["actorId"] ?? "Marketplace"),
+        );
+      }
+    } else if (order.status !== "CANCELLED") {
+      next = TransactionEngine.cancelOrder(next, order.id, {
+        user: String(payload["actorId"] ?? "Marketplace"),
+        reason: String(payload["reasonDetail"] ?? payload["reason"] ?? "Rejected by marketplace"),
+        affectedItems: order.lines.map((line) => line.id),
+      });
+    }
+    return next;
+  }
+
   private async recordOutboundFailure(
     record: import("@/integrations/runtime/models").IntegrationOutbox,
     error: string,
@@ -5549,6 +5879,8 @@ export class IntegrationRuntime {
   }
 }
 
+/** Longer than every attempt at sending one answer takes, with its pauses. */
+const ABANDONED_ANSWER_MS = 3 * 60_000;
 /** Attempts for one inbound event before a temporary failure is dead-lettered. */
 export const INBOUND_MAX_ATTEMPTS = 5;
 /**
@@ -5560,6 +5892,24 @@ export const INBOUND_MAX_ATTEMPTS = 5;
 export const INBOUND_CLAIM_LEASE_MS = 5 * 60_000;
 /** The recovery sweep leaves inbound events older than this to staff replay. */
 export const INBOUND_RECOVERY_WINDOW_MS = 24 * 60 * 60_000;
+
+/** An order the app lists this soon after it was placed is left for its own notice. */
+export const MARKETPLACE_SWEEP_GRACE_MS = 2 * 60_000;
+
+function storeExecutionContext(
+  connection: IntegrationConnection,
+  externalStoreId: string,
+  credentials: Record<string, string>,
+): ProviderExecutionContext {
+  return {
+    connection: {
+      ...connection,
+      configuration: { ...connection.configuration, externalStoreId },
+    },
+    credentials,
+    correlationId: crypto.randomUUID(),
+  };
+}
 const inboundOrderEventTypes: string[] = ["ORDER_CREATED", "ORDER_UPDATED", "ORDER_CANCELLED"];
 
 function managedInboundEvent(connection: IntegrationConnection, eventType: string) {
@@ -5637,6 +5987,16 @@ function storedOrderEvent(event: IntegrationEvent, adapter: ProviderAdapter): Pa
     ...(requiresOrderFetch ? { requiresOrderFetch: true } : {}),
   };
 }
+
+/** Limits on a busy-mode request Seramet sends; the app may allow less. */
+export const BUSY_MODE_MAX_EXTRA_MINUTES = 120;
+export const BUSY_MODE_MAX_DURATION_MINUTES = 12 * 60;
+/** How long a busy mode change holds the store before another may be sent. */
+const BUSY_MODE_REQUEST_HOLD_MS = 60_000;
+/** How many finished busy mode presses are remembered, so a retried press is not sent twice. */
+const BUSY_MODE_KEYS_KEPT = 10;
+type BusyModeRecord = { extraMinutes: number; until: string; actorId: string; setAt: string };
+type BusyModeRequest = { key: string; at: string };
 
 /** Order states that mean no food is wanted. Uber spells it with one L. */
 const DECLINED = ["REJECTED", "DENIED", "CANCELLED", "CANCELED"];
@@ -5796,6 +6156,12 @@ function asExternalOrderItems(value: unknown) {
       : [];
   });
 }
+const answers = (order: TransactionOrder, record: IntegrationOutbox) =>
+  order.externalSource?.connectionId === record.connectionId &&
+  order.externalSource.externalOrderId === record.resourceId;
+const repeatsAcceptance = (record: IntegrationOutbox) =>
+  (record.payload as { repeatAcceptance?: unknown } | undefined)?.repeatAcceptance === true;
+
 function systemActor(tenantId: string, branchId: string, branch: string) {
   return {
     id: "integration-runtime",

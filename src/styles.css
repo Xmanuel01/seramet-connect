@@ -699,6 +699,37 @@
   }
 }
 
+/* A card printed on its own, such as a table's QR code: nothing else on the page prints. */
+@media print {
+  body:has(> [data-print-card]) > :not([data-print-card]) {
+    display: none !important;
+  }
+  [data-print-card] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.5rem;
+    padding-top: 4rem;
+    text-align: center;
+  }
+  [data-print-card="page"] {
+    display: block;
+    padding: 0;
+    text-align: left;
+  }
+  [data-print-card="page"] > * {
+    margin-bottom: 1rem;
+  }
+  [data-print-card="page"] ol {
+    list-style: decimal;
+    padding-left: 1.5rem;
+  }
+  [data-print-card="page"] li {
+    break-inside: avoid;
+    padding-block: 0.25rem;
+  }
+}
+
 /* Shared mobile presentation: the business components, form handlers, and theme stay intact. */
 .seramet-matrix-scroll,
 .seramet-record-wrapper,

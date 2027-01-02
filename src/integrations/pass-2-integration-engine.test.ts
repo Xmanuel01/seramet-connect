@@ -583,13 +583,20 @@ describe("Pass 2 acceptance A-V", () => {
       for (const row of await f.repository.listMappings(DEMO_TENANT_ID, connectionId))
         if (row.resourceType.startsWith("MODIFIER"))
           await f.repository.deleteMapping(DEMO_TENANT_ID, row.id);
-      const { menu, preview } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+      const first = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+      const { menu, preview } = first;
+      expect(first.changes.length).toBeGreaterThan(0);
       await f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
         confirmedMenuHash: preview.menuHash,
         allowDestructive: true,
       });
+      const changes = async () =>
+        (await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId)).changes;
+      // On its way, then confirmed: nothing is left to send, also for dishes taken off.
+      expect(await changes()).toEqual([]);
       await f.runtime.processDueOutbox(DEMO_TENANT_ID);
       expect(controls.menuSyncs).toHaveLength(1);
+      expect(await changes()).toEqual([]);
       expect(await f.runtime.queueAvailabilityDifferences(DEMO_TENANT_ID, connectionId)).toEqual({
         queued: 0,
         total: menu.items.length,
@@ -608,6 +615,9 @@ describe("Pass 2 acceptance A-V", () => {
           lastAvailabilitySync: { available: !menu.items[0]!.available },
         },
       });
+      expect(await changes()).toEqual([
+        { internalId: menu.items[0]!.internalId, name: menu.items[0]!.name, kind: "STOCK" },
+      ]);
       expect(
         (await f.runtime.queueAvailabilityDifferences(DEMO_TENANT_ID, connectionId)).queued,
       ).toBe(1);
@@ -1416,6 +1426,30 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(controls.priceSyncs).toEqual([]);
   });
 
+  it("sends a menu the store had before, and a failed one, again", async () => {
+    const controls: TestDeliveryControls = {};
+    const f = fixture(controls);
+    await f.ready;
+    await f.repository.deleteMapping(DEMO_TENANT_ID, "mapping-modifier");
+    const send = async () => {
+      const { preview } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+      return f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
+        confirmedMenuHash: preview.menuHash,
+        allowDestructive: true,
+      });
+    };
+    await send();
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    const first = await send();
+    // Pressed twice before it left: still one message.
+    expect((await send()).queued.record.id).toBe(first.queued.record.id);
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.menuSyncs).toHaveLength(2);
+    await send();
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.menuSyncs).toHaveLength(3);
+  });
+
   it("does not confirm newer edits when an older menu upload finishes", async () => {
     const f = fixture();
     await f.ready;
@@ -1474,6 +1508,83 @@ describe("Pass 3 marketplace acceptance", () => {
       price: 701,
       available: false,
     });
+  });
+
+  it("does not offer a refused availability change again every minute", async () => {
+    const f = fixture();
+    await f.ready;
+    const internalItemId = products[0]!.id;
+    const linked = await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    );
+    await f.repository.upsertMapping({ ...linked!, internalId: internalItemId });
+    await f.runtime.queueAvailabilitySync({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      internalItemId,
+      available: true,
+      manual: true,
+    });
+    const pending = await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    );
+    expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID)).recovered).toContain(
+      internalItemId,
+    );
+    await f.repository.upsertMapping({ ...pending!, syncStatus: "FAILED" });
+    expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID)).recovered).toEqual([]);
+
+    // A new answer from staff is still sent.
+    await f.runtime.queueAvailabilitySync({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      internalItemId,
+      available: false,
+      manual: true,
+    });
+    expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID)).recovered).toContain(
+      internalItemId,
+    );
+  });
+
+  it("follows up a hand-typed app order without a connected app, and still sends stock", async () => {
+    const f = fixture();
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    const internalItemId = products[0]!.id;
+    const linked = await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    );
+    await f.repository.upsertMapping({ ...linked!, internalId: internalItemId });
+    const order = f.transactions.state.orders[0]!;
+    order.externalSource = { ...order.externalSource!, connectionId: "manual:phone-app" };
+    const result = await f.runtime.dispatchTransactionDomainEvents(
+      DEMO_TENANT_ID,
+      {
+        orderEvents: [
+          {
+            orderId: order.id,
+            branchId: order.branchId!,
+            connectionId: "manual:phone-app",
+            externalOrderId: order.externalSource.externalOrderId,
+            kind: "READY",
+            changedAt: new Date().toISOString(),
+          },
+        ],
+        availability: [{ branchId: order.branchId!, productId: internalItemId }],
+      },
+      f.transactions.state,
+    );
+    expect(result).toEqual({ readyQueued: 0, availabilityQueued: 1, cancellationsQueued: 0 });
   });
 
   it("keeps the latest channel price and availability independently confirmed", async () => {
@@ -1630,6 +1741,41 @@ describe("Pass 3 marketplace acceptance", () => {
     } finally {
       capabilities.splice(index, 0, "REJECT_ORDER");
     }
+  });
+
+  it("lets staff answer again when a send stopped part-way, without sending twice by itself", async () => {
+    const controls: TestDeliveryControls = { acceptedOrders: [], ordersById: {} };
+    const f = fixture(controls, { acceptancePolicy: "MANUAL" });
+    await f.ready;
+    await f.runtime.handleWebhook(webhook());
+    const { record } = await f.runtime.decideMarketplaceOrder({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      orderId: f.transactions.state.orders[0]!.id,
+      actorId: "manager",
+      decision: "ACCEPT",
+      prepMinutes: 20,
+    });
+    // The server that claimed the send was stopped before the app answered.
+    const claim = (at: number) => ({
+      id: "claim",
+      tenantId: DEMO_TENANT_ID,
+      connectionId,
+      key: `outbound-confirmation:${record.id}`,
+      eventId: record.id,
+      status: "PROCESSING" as const,
+      createdAt: new Date(at).toISOString(),
+      updatedAt: new Date(at).toISOString(),
+    });
+    const claimed = await f.repository.claimIdempotency(claim(Date.now()));
+    const again = () => f.runtime.processOutboxRecord(DEMO_TENANT_ID, record.id);
+    expect((await again()).status).toBe("PROCESSING");
+    await f.repository.replaceIdempotency(claimed.record, {
+      ...claimed.record,
+      createdAt: new Date(Date.now() - 4 * 60_000).toISOString(),
+    });
+    expect((await again()).status).toBe("DEAD_LETTER");
+    expect(controls.acceptedOrders).toEqual([]);
   });
 
   it("holds uncertain staff decisions instead of blindly repeating acceptance", async () => {
@@ -2335,7 +2481,11 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(app()).toHaveLength(1);
     expect(new Set(f.transactions.state.orders.map((row) => row.id)).size).toBe(5);
 
+    // Two more sales while the app is being told the order is accepted.
+    tillSavesAfterRead(f, 2);
     await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(sales()).toHaveLength(6);
+    expect(app()[0]!.status).toBe("OPEN");
     sendFromCart(f, f.transactions.state.orders.indexOf(app()[0]!));
     tillSavesAfterRead(f, 3);
     await f.runtime.handleWebhook(
@@ -2360,11 +2510,11 @@ describe("Pass 3 marketplace acceptance", () => {
     );
     expect(app()[0]!.total).toBe(1500);
     expect(appReceiptOf(app()[0]!)).toMatchObject({ subtotal: 1500, items: [{ quantity: 3 }] });
-    expect(sales()).toHaveLength(7);
+    expect(sales()).toHaveLength(9);
 
     tillSavesAfterRead(f, 3);
     await f.runtime.handleWebhook(webhook(order(), "cancel-busy", "ORDER_CANCELLED"));
-    expect(sales()).toHaveLength(10);
+    expect(sales()).toHaveLength(12);
     expect(app()[0]!.status).toBe("CANCELLED");
   });
 
@@ -2383,6 +2533,184 @@ describe("Pass 3 marketplace acceptance", () => {
     expect(first).toMatchObject({ found: 1, imported: 1, failed: 0 });
     expect(second).toMatchObject({ found: 1, duplicates: 1, failed: 0 });
     expect(f.transactions.state.orders).toHaveLength(1);
+  });
+
+  describe("busy mode", () => {
+    const storeMapping = async (f: Fixture) =>
+      (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+        (row) => row.resourceType === "STORE",
+      )!;
+
+    it("asks the app for extra preparation time and records until when", async () => {
+      const controls: TestDeliveryControls = {};
+      const f = fixture(controls);
+      await f.ready;
+      const at = new Date("2027-01-01T12:00:00.000Z");
+      const delay = { extraMinutes: 15, durationMinutes: 60 };
+      const busy = (change: typeof delay | null, key: string) =>
+        f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, change, "manager", key, at);
+      await busy(delay, "busy-on");
+      expect(controls.prepDelays).toEqual([delay]);
+      expect((await storeMapping(f)).metadata["busyMode"]).toEqual({
+        extraMinutes: 15,
+        until: "2027-01-01T13:00:00.000Z",
+        actorId: "manager",
+        setAt: at.toISOString(),
+      });
+      await busy(null, "busy-off");
+      expect(controls.prepDelays).toEqual([delay, null]);
+      expect((await storeMapping(f)).metadata["busyMode"]).toBeUndefined();
+      // A retried press is answered from the record; the app is not asked again.
+      await expect(busy(delay, "busy-on")).resolves.toEqual({ busyMode: null });
+      expect(controls.prepDelays).toEqual([delay, null]);
+    });
+
+    it("refuses a second change while another is still being sent", async () => {
+      const controls: TestDeliveryControls = {};
+      const f = fixture(controls);
+      await f.ready;
+      const at = new Date("2027-01-01T12:00:00.000Z");
+      const store = await storeMapping(f);
+      await f.repository.replaceMapping(store, {
+        ...store,
+        metadata: {
+          ...store.metadata,
+          busyModeRequest: { key: "other-terminal", at: "2027-01-01T11:59:40.000Z" },
+        },
+      });
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(
+          DEMO_TENANT_ID,
+          connectionId,
+          null,
+          "manager",
+          "this-terminal",
+          at,
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(controls.prepDelays).toBeUndefined();
+      // A claim left by a request that never finished stops holding the store after a minute.
+      await f.runtime.setMarketplaceStoreBusy(
+        DEMO_TENANT_ID,
+        connectionId,
+        null,
+        "manager",
+        "this-terminal",
+        new Date("2027-01-01T12:01:00.000Z"),
+      );
+      expect(controls.prepDelays).toEqual([null]);
+      expect((await storeMapping(f)).metadata["busyModeRequest"]).toBeUndefined();
+    });
+
+    it("records nothing when the app refuses, and refuses silly times itself", async () => {
+      const controls: TestDeliveryControls = { failuresRemaining: 1, failureCode: "VALIDATION" };
+      const f = fixture(controls);
+      await f.ready;
+      const delay = { extraMinutes: 15, durationMinutes: 60 };
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(DEMO_TENANT_ID, connectionId, delay, "manager", "k1"),
+      ).rejects.toMatchObject({ code: "VALIDATION" });
+      expect((await storeMapping(f)).metadata["busyMode"]).toBeUndefined();
+      expect((await storeMapping(f)).metadata["busyModeRequest"]).toBeUndefined();
+      await expect(
+        f.runtime.setMarketplaceStoreBusy(
+          DEMO_TENANT_ID,
+          connectionId,
+          { extraMinutes: 0, durationMinutes: 60 },
+          "manager",
+          "k2",
+        ),
+      ).rejects.toThrow("extra minutes");
+      expect(controls.prepDelays).toBeUndefined();
+    });
+  });
+
+  describe("store sweep", () => {
+    const storeMapping = async (f: Fixture) =>
+      (await f.repository.listMappings(DEMO_TENANT_ID, connectionId)).find(
+        (row) => row.resourceType === "STORE",
+      )!;
+
+    it("imports an order the app holds whose notice never came, but not a brand-new one", async () => {
+      const missed = order({ providerOrderId: "missed-order" });
+      const fresh = order({ providerOrderId: "fresh-order" });
+      const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+      const controls: TestDeliveryControls = {
+        recoverableOrders: [
+          { externalOrderId: missed.providerOrderId, placedAt: minutesAgo(4) },
+          { externalOrderId: fresh.providerOrderId, placedAt: minutesAgo(0.5) },
+        ],
+        ordersById: { [missed.providerOrderId]: missed, [fresh.providerOrderId]: fresh },
+        storeAvailabilityReads: [],
+      };
+      const f = fixture(controls);
+      await f.ready;
+      const [first] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(first).toMatchObject({ imported: 1, online: true, errors: [] });
+      expect(f.transactions.state.orders.map((row) => row.externalSource?.externalOrderId)).toEqual(
+        ["missed-order"],
+      );
+      // The next sweep finds the same order again and changes nothing.
+      const [second] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(second).toMatchObject({ imported: 0 });
+      expect(f.transactions.state.orders).toHaveLength(1);
+      expect(controls.storeAvailabilityReads).toEqual([externalStoreId, externalStoreId]);
+    });
+
+    it("keeps the app's own store status, and when it changed", async () => {
+      const controls: TestDeliveryControls = {
+        storeAvailability: {
+          online: false,
+          reasonCode: "PAUSED_BY_UBER",
+          reason: "Paused by Uber",
+        },
+      };
+      const f = fixture(controls);
+      await f.ready;
+      const first = new Date("2027-01-01T10:00:00.000Z");
+      await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID, first);
+      await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID, new Date("2027-01-01T10:05:00.000Z"));
+      expect((await storeMapping(f)).metadata["providerStoreStatus"]).toEqual({
+        online: false,
+        reasonCode: "PAUSED_BY_UBER",
+        reason: "Paused by Uber",
+        checkedAt: "2027-01-01T10:05:00.000Z",
+        since: first.toISOString(),
+      });
+    });
+
+    it("reads the status again when the app says it changed", async () => {
+      const controls: TestDeliveryControls = { storeAvailability: { online: true } };
+      const f = fixture(controls);
+      await f.ready;
+      await f.runtime.handleWebhook(webhook(order(), "store-status-event", "STORE_STATUS_CHANGED"));
+      expect((await storeMapping(f)).metadata["providerStoreStatus"]).toMatchObject({
+        online: true,
+      });
+    });
+
+    it("asks to run again soon when the app's order list fails for a passing reason", async () => {
+      const controls: TestDeliveryControls = { recoverableOrdersUnavailable: true };
+      const f = fixture(controls);
+      await f.ready;
+      const [result] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(result).toMatchObject({ retryOrders: true, online: true });
+      controls.recoverableOrdersUnavailable = false;
+      const [next] = await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID);
+      expect(next).toMatchObject({ retryOrders: false, errors: [] });
+    });
+
+    it("leaves a disabled connection alone", async () => {
+      const controls: TestDeliveryControls = { storeAvailabilityReads: [] };
+      const f = fixture(controls);
+      await f.ready;
+      const connection = f.configuration
+        .listConnections(DEMO_TENANT_ID)
+        .find((row) => row.id === connectionId)!;
+      f.configuration.upsertConnection(DEMO_TENANT_ID, { ...connection, status: "DISABLED" });
+      expect(await f.runtime.sweepMarketplaceStores(DEMO_TENANT_ID)).toEqual([]);
+      expect(controls.storeAvailabilityReads).toEqual([]);
+    });
   });
 
   it("R. exports the configured channel price instead of a provider-name multiplier", async () => {
