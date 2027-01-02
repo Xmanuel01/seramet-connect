@@ -104,6 +104,8 @@ export type IntegrationOutbox = {
   createdAt: string;
   processedAt?: string | undefined;
   lastError?: string | undefined;
+  /** The last failure was temporary (a timeout, an outage), not a refusal. */
+  lastErrorTemporary?: boolean | undefined;
 };
 
 export type IntegrationDeadLetter = {

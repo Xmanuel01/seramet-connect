@@ -357,6 +357,38 @@ describe("frequent sweeps write a job only when there is work", () => {
     },
   );
 
+  it("wakes up for a failed dish change only when it is due to be sent again", async () => {
+    await db
+      .prepare(
+        `INSERT INTO provider_mappings (tenant_id,id,branch_id,connection_id,provider_id,resource_type,internal_id,external_id,status,sync_status,metadata_json,created_at,updated_at)
+      VALUES (?,'dish',?,'connection','provider','ITEM','item','external','MAPPED','FAILED','{}',?,?)`,
+      )
+      .bind(busy, branch, minutesFrom(-5), minutesFrom(-5))
+      .run();
+    const wakes = async (document: object) => {
+      await db
+        .prepare("UPDATE provider_mappings SET metadata_json=? WHERE id='dish'")
+        .bind(JSON.stringify(document))
+        .run();
+      return (await sweepTenants(db)).SCHEDULED_ORDER_RELEASE;
+    };
+    const availabilityOverride = { version: "v1", available: true };
+    const resend = (at?: string) => ({
+      lastError: "Provider rate limit reached",
+      metadata: { availabilityOverride, availabilityResend: { version: "v1", count: 1, at } },
+    });
+    expect(await wakes(resend(minutesFrom(-1)))).toEqual([busy]);
+    expect(await wakes(resend(minutesFrom(10)))).toEqual([]);
+    expect(await wakes(resend())).toEqual([]);
+    // Failed before resends were kept.
+    expect(
+      await wakes({ lastError: "Provider rate limit reached", metadata: { availabilityOverride } }),
+    ).toEqual([busy]);
+    expect(
+      await wakes({ lastError: "Provider returned HTTP 400", metadata: { availabilityOverride } }),
+    ).toEqual([]);
+  });
+
   it("checks the end-of-day summary only for restaurants with recipients", async () => {
     await record(db, "payments:closingPolicies", "empty", "", { recipientUserIds: [] });
     expect((await sweepTenants(db, { dailySummary: true })).DAILY_SUMMARY_DISPATCH).toEqual([]);

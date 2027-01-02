@@ -1553,6 +1553,164 @@ describe("Pass 3 marketplace acceptance", () => {
     );
   });
 
+  it("sends a dish change again after a passing failure, but not a refused one", async () => {
+    const controls: TestDeliveryControls = { availabilitySyncs: [], priceSyncs: [] };
+    const f = fixture(controls);
+    await f.ready;
+    const internalItemId = products[0]!.id;
+    const dish = () =>
+      f.repository.getMapping(DEMO_TENANT_ID, connectionId, "ITEM", externalItemId);
+    await f.repository.upsertMapping({ ...(await dish())!, internalId: internalItemId });
+    const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+    const change = { tenantId: DEMO_TENANT_ID, internalItemId, manual: true } as const;
+
+    controls.failuresRemaining = 100;
+    const off = await f.runtime.queueAvailabilitySync({
+      ...change,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      available: false,
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, off[0]!.record.id);
+    expect((await dish())?.syncStatus).toBe("FAILED");
+
+    // Not at once, then once, and never the same resend twice.
+    controls.failuresRemaining = 0;
+    expect(
+      (await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID, later(5))).recovered,
+    ).toEqual([]);
+    await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID, later(16));
+    await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID, later(17));
+    const waiting = (await f.repository.listOutbox(DEMO_TENANT_ID)).filter(
+      (row) => row.eventType === "ITEM_AVAILABILITY" && row.status === "PENDING",
+    );
+    expect(waiting).toHaveLength(1);
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, waiting[0]!.id);
+    expect(controls.availabilitySyncs).toHaveLength(1);
+    expect((await dish())?.syncStatus).toBe("SYNCED");
+
+    // A refusal is final: staff see it, and it is not repeated.
+    controls.failuresRemaining = 1;
+    controls.failureCode = "VALIDATION";
+    const price = await f.runtime.queuePriceSync({
+      tenantId: DEMO_TENANT_ID,
+      connectionId,
+      internalItemId,
+      price: 650,
+      currency: "KES",
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, price.record.id);
+    expect((await dish())?.syncStatus).toBe("FAILED");
+    const before = (await f.repository.listOutbox(DEMO_TENANT_ID)).length;
+    await f.runtime.recoverMarketplaceEdits(DEMO_TENANT_ID, later(24 * 60));
+    expect(await f.repository.listOutbox(DEMO_TENANT_ID)).toHaveLength(before);
+    expect(controls.priceSyncs).toEqual([]);
+  });
+
+  it("sends a failed stock update again with the stock of that moment", async () => {
+    const controls: TestDeliveryControls = { availabilitySyncs: [] };
+    const f = fixture(controls);
+    await f.ready;
+    const internalItemId = products[0]!.id;
+    const dish = () =>
+      f.repository.getMapping(DEMO_TENANT_ID, connectionId, "ITEM", externalItemId);
+    await f.repository.upsertMapping({ ...(await dish())!, internalId: internalItemId });
+    controls.failuresRemaining = 100;
+    const sent = await f.runtime.queueAvailabilitySync({
+      tenantId: DEMO_TENANT_ID,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      internalItemId,
+      available: false,
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, sent[0]!.record.id);
+    expect((await dish())?.syncStatus).toBe("FAILED");
+    controls.failuresRemaining = 0;
+    const portions = vi
+      .spyOn(TransactionEngine, "getProductAvailability")
+      .mockReturnValue({ available: true, portions: 7 } as never);
+    const due = new Date(Date.now() + 16 * 60_000);
+    expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID, due)).recovered).toEqual(
+      [internalItemId],
+    );
+    expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID, due)).recovered).toEqual(
+      [],
+    );
+    portions.mockRestore();
+    await f.runtime.processDueOutbox(DEMO_TENANT_ID);
+    expect(controls.availabilitySyncs).toEqual([
+      expect.objectContaining({ available: true, quantityAvailable: 7 }),
+    ]);
+    expect((await dish())?.syncStatus).toBe("SYNCED");
+    // It still follows stock: nothing was marked as set by hand.
+    expect((await dish())?.metadata["availabilityOverride"]).toBeUndefined();
+  });
+
+  it("does not send a price again once staff switched price sending off", async () => {
+    const controls: TestDeliveryControls = { priceSyncs: [], failuresRemaining: 100 };
+    const f = fixture(controls);
+    await f.ready;
+    const linked = (await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    ))!;
+    const internalItemId = products[0]!.id;
+    await f.repository.upsertMapping({ ...linked, internalId: internalItemId });
+    const price = await f.runtime.queuePriceSync({
+      tenantId: DEMO_TENANT_ID,
+      connectionId,
+      internalItemId,
+      price: 650,
+      currency: "KES",
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, price.record.id);
+    controls.failuresRemaining = 0;
+    const queued = async () => (await f.repository.listOutbox(DEMO_TENANT_ID)).length;
+    const before = await queued();
+    const due = new Date(Date.now() + 16 * 60_000);
+    const switchedOff = vi.spyOn(f.configuration, "listConnections").mockReturnValue(
+      f.configuration.listConnections(DEMO_TENANT_ID).map((row) => ({
+        ...row,
+        configuration: { ...row.configuration, priceSyncEnabled: false },
+      })),
+    );
+    await f.runtime.recoverMarketplaceEdits(DEMO_TENANT_ID, due);
+    expect(await queued()).toBe(before);
+    switchedOff.mockRestore();
+    await f.runtime.recoverMarketplaceEdits(DEMO_TENANT_ID, due);
+    expect(await queued()).toBe(before + 1);
+  });
+
+  it("sends changes refused before resends were kept, a few each minute", async () => {
+    const f = fixture();
+    await f.ready;
+    const linked = (await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    ))!;
+    for (let index = 0; index < 25; index += 1)
+      await f.repository.upsertMapping({
+        ...linked,
+        id: `limited-${index}`,
+        internalId: `limited-${index}`,
+        externalId: `limited-${index}`,
+        syncStatus: "FAILED",
+        lastError: "Provider rate limit reached",
+        metadata: { availabilityOverride: { version: `version-${index}`, available: true } },
+      });
+    const started = async () =>
+      (await f.repository.listMappings(DEMO_TENANT_ID)).filter(
+        (row) => row.syncStatus === "PENDING",
+      ).length;
+    await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID);
+    expect(await started()).toBe(10);
+    await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID);
+    await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID);
+    expect(await started()).toBe(25);
+  });
+
   it("follows up a hand-typed app order without a connected app, and still sends stock", async () => {
     const f = fixture();
     await f.ready;
