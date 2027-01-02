@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 
 export type AdjustmentRow = {
@@ -41,6 +41,7 @@ export type WastageRow = {
   quantity_minor: number | null;
   reason_code: string | null;
   estimated_cost_minor: number | null;
+  notes: string | null;
   status: string;
   requested_by: string | null;
   approved_by: string | null;
@@ -63,6 +64,7 @@ export type BreakageRow = {
   unit_label: string | null;
   reason_code: string | null;
   estimated_value_minor: number | null;
+  notes: string | null;
   status: string;
   requested_by: string | null;
   approved_by: string | null;
@@ -146,60 +148,72 @@ export function useInventoryOperations(enabled: boolean) {
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [error, setError] = useState("");
 
-  const refreshOperations = useCallback(async () => {
-    if (!enabled || !branchKey) {
-      setData([]);
-      setStatus("idle");
-      return;
-    }
-    setStatus("loading");
-    setError("");
-    try {
-      const next = await Promise.all(
-        branchKey
-          .split("|")
-          .filter(Boolean)
-          .map(async (branchId): Promise<BranchOperations> => {
-            const query = `branchId=${encodeURIComponent(branchId)}&limit=200`;
-            const [adjustments, wastage, breakages, par, transfers] = await Promise.all([
-              fetchJson<{ adjustments: AdjustmentRow[] }>(
-                `/api/seramet/inventory/adjustments?${query}`,
-                control.headers,
-              ),
-              fetchJson<{ wastage: WastageRow[] }>(
-                `/api/seramet/inventory/wastage?${query}`,
-                control.headers,
-              ),
-              fetchJson<{ breakages: BreakageRow[] }>(
-                `/api/seramet/inventory/breakages?${query}`,
-                control.headers,
-              ),
-              fetchJson<{ policies: ParPolicyRow[] }>(
-                `/api/seramet/inventory/par-policies?branchId=${encodeURIComponent(branchId)}`,
-                control.headers,
-              ),
-              fetchJson<{ transfers: TransferRow[] }>(
-                `/api/seramet/inventory/transfers?${query}`,
-                control.headers,
-              ),
-            ]);
-            return {
-              branchId,
-              adjustments: adjustments.adjustments,
-              wastage: wastage.wastage,
-              breakages: breakages.breakages,
-              parPolicies: par.policies,
-              transfers: transfers.transfers,
-            };
-          }),
-      );
-      setData(next);
-      setStatus("ready");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Inventory operations query failed");
-      setStatus("error");
-    }
-  }, [branchKey, control.headers, enabled]);
+  const latest = useRef(0);
+
+  const refreshOperations = useCallback(
+    async ({ quiet = false } = {}) => {
+      // Only the newest read is shown, so a slow older one can't put old figures back.
+      const turn = ++latest.current;
+      if (!enabled || !branchKey) {
+        setData([]);
+        setStatus("idle");
+        return;
+      }
+      if (!quiet) {
+        setStatus("loading");
+        setError("");
+      }
+      try {
+        const next = await Promise.all(
+          branchKey
+            .split("|")
+            .filter(Boolean)
+            .map(async (branchId): Promise<BranchOperations> => {
+              const query = `branchId=${encodeURIComponent(branchId)}&limit=200`;
+              const [adjustments, wastage, breakages, par, transfers] = await Promise.all([
+                fetchJson<{ adjustments: AdjustmentRow[] }>(
+                  `/api/seramet/inventory/adjustments?${query}`,
+                  control.headers,
+                ),
+                fetchJson<{ wastage: WastageRow[] }>(
+                  `/api/seramet/inventory/wastage?${query}`,
+                  control.headers,
+                ),
+                fetchJson<{ breakages: BreakageRow[] }>(
+                  `/api/seramet/inventory/breakages?${query}`,
+                  control.headers,
+                ),
+                fetchJson<{ policies: ParPolicyRow[] }>(
+                  `/api/seramet/inventory/par-policies?branchId=${encodeURIComponent(branchId)}`,
+                  control.headers,
+                ),
+                fetchJson<{ transfers: TransferRow[] }>(
+                  `/api/seramet/inventory/transfers?${query}`,
+                  control.headers,
+                ),
+              ]);
+              return {
+                branchId,
+                adjustments: adjustments.adjustments,
+                wastage: wastage.wastage,
+                breakages: breakages.breakages,
+                parPolicies: par.policies,
+                transfers: transfers.transfers,
+              };
+            }),
+        );
+        if (latest.current !== turn) return;
+        setData(next);
+        setError("");
+        setStatus("ready");
+      } catch (cause) {
+        if (latest.current !== turn) return;
+        setError(cause instanceof Error ? cause.message : "Stock records didn't load. Try again.");
+        setStatus("error");
+      }
+    },
+    [branchKey, control.headers, enabled],
+  );
 
   useEffect(() => {
     void refreshOperations();
@@ -207,7 +221,7 @@ export function useInventoryOperations(enabled: boolean) {
 
   const command = useCallback(
     async <T>(path: string, body: unknown): Promise<T> => {
-      if (!enabled) throw new Error("Authoritative inventory commands require the server database");
+      if (!enabled) throw new Error("No connection. Check the internet.");
       const response = await fetch(path, {
         method: "POST",
         headers: control.headers,
@@ -218,9 +232,7 @@ export function useInventoryOperations(enabled: boolean) {
         error?: string;
       };
       if (!response.ok) {
-        throw new Error(
-          payload.message ?? payload.error ?? `Inventory command failed (${response.status})`,
-        );
+        throw new Error(payload.message ?? payload.error ?? "That didn't work. Try again.");
       }
       await Promise.all([control.refresh(), refreshOperations()]);
       return payload;
@@ -245,9 +257,7 @@ async function fetchJson<T>(path: string, headers: Record<string, string>) {
     error?: string;
   };
   if (!response.ok) {
-    throw new Error(
-      payload.message ?? payload.error ?? `Inventory query failed (${response.status})`,
-    );
+    throw new Error(payload.message ?? payload.error ?? "Stock records didn't load. Try again.");
   }
   return payload;
 }

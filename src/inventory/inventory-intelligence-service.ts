@@ -4999,7 +4999,7 @@ export class InventoryIntelligenceService {
                 i.code,i.sku,i.name AS item_name,u.symbol AS unit_symbol,w.quantity_minor,
                 w.reason_code,w.estimated_cost_minor,w.status,w.requested_by,w.approved_by,
                 w.rejected_by,w.decision_reason,w.movement_id,w.business_date,w.created_at,
-                w.updated_at,w.decided_at
+                w.updated_at,w.decided_at,w.payload_json
            FROM wastage w
            LEFT JOIN warehouses wh ON wh.tenant_id=w.tenant_id AND wh.id=w.warehouse_id
            LEFT JOIN inventory_items i ON i.tenant_id=w.tenant_id AND i.id=w.inventory_item_id
@@ -5009,7 +5009,7 @@ export class InventoryIntelligenceService {
       )
       .bind(this.actor.tenantId, branchId, Math.min(200, Math.max(1, limit)))
       .all<Record<string, unknown>>();
-    return result.results ?? [];
+    return (result.results ?? []).map(withNotes);
   }
 
   async requestWastage(input: {
@@ -5230,7 +5230,7 @@ export class InventoryIntelligenceService {
         `SELECT b.id,b.branch_id,b.warehouse_id,w.name AS warehouse_name,b.asset_name,
                 b.quantity_minor,b.unit_label,b.reason_code,b.estimated_value_minor,b.status,
                 b.requested_by,b.approved_by,b.rejected_by,b.decision_reason,b.business_date,
-                b.created_at,b.updated_at,b.decided_at
+                b.created_at,b.updated_at,b.decided_at,b.payload_json
            FROM breakages b
            LEFT JOIN warehouses w ON w.tenant_id=b.tenant_id AND w.id=b.warehouse_id
           WHERE b.tenant_id=? AND b.branch_id=?
@@ -5238,7 +5238,7 @@ export class InventoryIntelligenceService {
       )
       .bind(this.actor.tenantId, branchId, Math.min(200, Math.max(1, limit)))
       .all<Record<string, unknown>>();
-    return result.results ?? [];
+    return (result.results ?? []).map(withNotes);
   }
 
   async requestBreakage(input: {
@@ -7273,34 +7273,148 @@ export class InventoryIntelligenceService {
     description?: string;
   }) {
     this.requirePermission(permissions.inventoryAdjust);
-    const id = input.id ?? crypto.randomUUID();
+    const code = requiredCode(input.code, "category code");
+    const name = requiredText(input.name, "category name");
+    const description = input.description?.trim() || null;
     const stamp = new Date().toISOString();
+    const taken = await this.categoryNamed(name);
+    if (taken?.active) throw categoryNameTaken(name);
+    const sameCode = await this.db
+      .prepare("SELECT id FROM inventory_categories WHERE tenant_id=? AND code=? AND id<>?")
+      .bind(this.actor.tenantId, code, taken?.id ?? "")
+      .first<{ id: string }>();
+    if (sameCode) {
+      throw new ServerOperationError("CONFLICT", 409, `Another category uses the code ${code}`);
+    }
+    // A closed category keeps its name, so adding it again opens it.
+    const id = taken?.id ?? input.id ?? crypto.randomUUID();
     await this.db.batch([
-      this.db
-        .prepare(
-          `INSERT INTO inventory_categories
-            (tenant_id,id,code,name,description,active,created_by,created_at,updated_at)
-           VALUES (?,?,?,?,?,1,?,?,?)`,
-        )
-        .bind(
-          this.actor.tenantId,
-          id,
-          requiredCode(input.code, "category code"),
-          requiredText(input.name, "category name"),
-          input.description?.trim() || null,
-          this.actor.id,
-          stamp,
-          stamp,
-        ),
+      taken
+        ? this.db
+            .prepare(
+              `UPDATE inventory_categories SET code=?,name=?,description=?,active=1,updated_at=?
+                WHERE tenant_id=? AND id=?`,
+            )
+            .bind(code, name, description, stamp, this.actor.tenantId, id)
+        : this.db
+            .prepare(
+              `INSERT INTO inventory_categories
+                (tenant_id,id,code,name,description,active,created_by,created_at,updated_at)
+               VALUES (?,?,?,?,?,1,?,?,?)`,
+            )
+            .bind(this.actor.tenantId, id, code, name, description, this.actor.id, stamp, stamp),
       this.auditStatement(
-        "INVENTORY_CATEGORY_CREATED",
+        taken ? "INVENTORY_CATEGORY_REOPENED" : "INVENTORY_CATEGORY_CREATED",
         "INVENTORY_CATEGORY",
         id,
         stamp,
         crypto.randomUUID(),
       ),
     ]);
-    return { id, ...input, active: true };
+    return { ...input, id, active: true };
+  }
+
+  /** Changes what people read. The code stays, because imports find the category by it. */
+  async updateInventoryCategory(id: string, input: { name: string; description?: string }) {
+    this.requirePermission(permissions.inventoryAdjust);
+    const name = requiredText(input.name, "category name");
+    const description = input.description?.trim() || null;
+    await this.requireActiveCategory(id);
+    const taken = await this.categoryNamed(name, id);
+    if (taken) throw categoryNameTaken(name, !taken.active);
+    const stamp = new Date().toISOString();
+    await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE inventory_categories SET name=?,description=?,updated_at=?
+            WHERE tenant_id=? AND id=? AND active=1`,
+        )
+        .bind(name, description, stamp, this.actor.tenantId, id),
+      this.auditStatement(
+        "INVENTORY_CATEGORY_UPDATED",
+        "INVENTORY_CATEGORY",
+        id,
+        stamp,
+        crypto.randomUUID(),
+      ),
+    ]);
+    return { id, name, description };
+  }
+
+  /** Takes an empty category off the lists. Items in any branch keep it open. */
+  async closeInventoryCategory(id: string) {
+    this.requirePermission(permissions.inventoryAdjust);
+    await this.requireActiveCategory(id);
+    const stamp = new Date().toISOString();
+    // The items are checked in the same statement, so one added just now keeps it open.
+    const closed = await this.db
+      .prepare(
+        `UPDATE inventory_categories SET active=0,updated_at=?
+          WHERE tenant_id=? AND id=? AND active=1 AND NOT EXISTS (
+            SELECT 1 FROM inventory_items
+             WHERE tenant_id=? AND category_id=? AND active=1)`,
+      )
+      .bind(stamp, this.actor.tenantId, id, this.actor.tenantId, id)
+      .run();
+    if (closed.meta?.changes !== 1) {
+      throw new ServerOperationError(
+        "CONFLICT",
+        409,
+        "This category still has items, maybe in another branch. Move them to another category first",
+      );
+    }
+    await this.audit("INVENTORY_CATEGORY_CLOSED", "INVENTORY_CATEGORY", id, stamp);
+    return { id, active: false };
+  }
+
+  /** Moves an item to another category, or to none. */
+  async setInventoryItemCategory(itemId: string, categoryId: string | null) {
+    this.requirePermission(permissions.inventoryAdjust);
+    const item = await this.db
+      .prepare("SELECT id FROM inventory_items WHERE tenant_id=? AND id=? AND active=1")
+      .bind(this.actor.tenantId, itemId)
+      .first<{ id: string }>();
+    if (!item) {
+      throw new ServerOperationError("VALIDATION_FAILED", 404, "Inventory item not found");
+    }
+    if (categoryId) await this.requireActiveCategory(categoryId);
+    const stamp = new Date().toISOString();
+    await this.db.batch([
+      this.db
+        .prepare(
+          "UPDATE inventory_items SET category_id=?,updated_at=? WHERE tenant_id=? AND id=? AND active=1",
+        )
+        .bind(categoryId, stamp, this.actor.tenantId, itemId),
+      this.auditStatement(
+        "INVENTORY_ITEM_CATEGORY_CHANGED",
+        "INVENTORY_ITEM",
+        itemId,
+        stamp,
+        crypto.randomUUID(),
+      ),
+    ]);
+    return { id: itemId, categoryId };
+  }
+
+  private categoryNamed(name: string, exceptId = "") {
+    return this.db
+      .prepare(
+        `SELECT id,active FROM inventory_categories
+          WHERE tenant_id=? AND UPPER(name)=UPPER(?) AND id<>?
+          ORDER BY active DESC LIMIT 1`,
+      )
+      .bind(this.actor.tenantId, name, exceptId)
+      .first<{ id: string; active: number }>();
+  }
+
+  private async requireActiveCategory(id: string) {
+    const category = await this.db
+      .prepare("SELECT id FROM inventory_categories WHERE tenant_id=? AND id=? AND active=1")
+      .bind(this.actor.tenantId, id)
+      .first<{ id: string }>();
+    if (!category) {
+      throw new ServerOperationError("VALIDATION_FAILED", 404, "This category is closed or gone");
+    }
   }
 
   async listInventoryCategories(branchId: string) {
@@ -10182,6 +10296,27 @@ function assertMovementSign(type: string, quantity: number) {
   if (outgoingMovementTypes.has(type) && quantity > 0) {
     throw new Error(`${type} must have a negative quantity`);
   }
+}
+
+const categoryNameTaken = (name: string, closed = false) =>
+  new ServerOperationError(
+    "CONFLICT",
+    409,
+    closed
+      ? `A closed category is called ${name}. Use another name`
+      : `You already have a category called ${name}`,
+  );
+
+/** The note typed with a loss, without the rest of its stored payload. */
+function withNotes({ payload_json, ...row }: Record<string, unknown>) {
+  let notes: string | null = null;
+  try {
+    const payload = JSON.parse(String(payload_json ?? "{}")) as { notes?: unknown } | null;
+    if (typeof payload?.notes === "string") notes = payload.notes;
+  } catch {
+    // Older records may hold something else there.
+  }
+  return { ...row, notes };
 }
 
 function movementPermission(type: string) {

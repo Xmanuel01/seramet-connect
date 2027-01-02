@@ -1,329 +1,195 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable } from "@/components/app/Tabs";
-import { useInventoryOperations } from "@/inventory/use-inventory-operations";
-import { useTransactionEngine } from "@/hooks/use-transaction-engine";
-import { formatMoney, toMajor, toMinor } from "@/lib/currency";
+import { useState } from "react";
+import {
+  Field,
+  FormDialog,
+  ReasonPick,
+  fieldClass,
+  useAction,
+  useRequestKey,
+} from "@/inventory/inventory-ui";
+import {
+  correctionReasons,
+  reasonWords,
+  signedAmount,
+  typedAmount,
+} from "@/inventory/inventory-words";
+import { LossList } from "@/inventory/losses/LossList";
+import { useStockPlace } from "@/inventory/losses/StockPlace";
+import type { useInventoryOperations } from "@/inventory/use-inventory-operations";
 import { useAppContext } from "@/lib/app-context";
-import { useReasonPrompt } from "@/components/app/ReasonDialog";
+import { toMinor } from "@/lib/currency";
+import { permissions } from "@/platform/permissions";
 
-export function CorrectionsPanel() {
-  const { persistenceMode } = useTransactionEngine({ records: "open" });
-  const authoritative = persistenceMode === "authoritative";
-  const operations = useInventoryOperations(authoritative);
-  const [showForm, setShowForm] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [askReason, reasonDialog] = useReasonPrompt();
+type Operations = ReturnType<typeof useInventoryOperations>;
 
-  const rows = useMemo(
-    () => operations.data.flatMap((branch) => branch.adjustments),
-    [operations.data],
-  );
-  const pending = rows.filter((row) => row.status === "PENDING").length;
-  const rejected = rows.filter((row) => row.status === "REJECTED").length;
-  const approved = rows.filter((row) => row.status === "APPROVED");
-  const netImpact = approved.reduce((sum, row) => sum + Number(row.estimated_value_minor ?? 0), 0);
-
-  const decide = async (id: string, action: "approve" | "reject") => {
-    const reason = await askReason({
-      title: action === "approve" ? "Approve correction" : "Reject correction",
-      defaultValue: action === "approve" ? "Reviewed and confirmed" : "",
-      confirmLabel: action === "approve" ? "Approve" : "Reject",
-      destructive: action === "reject",
-    });
-    if (!reason) return;
-    setNotice("");
-    try {
-      await operations.command(
-        `/api/seramet/inventory/adjustments/${encodeURIComponent(id)}/${action}`,
-        { reason: reason.trim() },
-      );
-      setNotice(`Adjustment ${action === "approve" ? "approved and posted" : "rejected"}.`);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Adjustment decision failed");
-    }
+export function CorrectionsPanel({
+  operations,
+  startItemId,
+  onStarted,
+}: {
+  operations: Operations;
+  /** Opens the form on this item, for "Correct stock" on the item's page. */
+  startItemId: string;
+  onStarted: () => void;
+}) {
+  const { hasPermission } = useAppContext();
+  const action = useAction();
+  const [pressed, setPressed] = useState(false);
+  const adding = pressed || Boolean(startItemId);
+  const close = () => {
+    setPressed(false);
+    onStarted();
   };
-
   return (
-    <>
-      {reasonDialog}
-      <div className="mb-3 flex justify-end">
-        <Btn
-          variant="primary"
-          disabled={!authoritative || operations.control.status !== "ready"}
-          onClick={() => setShowForm((value) => !value)}
-        >
-          {showForm ? "Close form" : "New adjustment"}
-        </Btn>
-      </div>
-      {(notice || operations.error || operations.control.error) && (
-        <Notice>{notice || operations.error || operations.control.error}</Notice>
-      )}
-
-      {showForm && (
-        <AdjustmentForm
-          branches={operations.control.data}
-          busy={operations.status === "loading"}
-          onCancel={() => setShowForm(false)}
-          onSubmit={async (body) => {
-            setNotice("");
-            try {
-              await operations.command("/api/seramet/inventory/adjustments", body);
-              setNotice("Adjustment request created. Stock will change only after approval.");
-              setShowForm(false);
-            } catch (error) {
-              setNotice(error instanceof Error ? error.message : "Adjustment request failed");
-            }
-          }}
-        />
-      )}
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Adjustments" value={rows.length} />
-        <Metric label="Awaiting approval" value={pending} invert={pending > 0} />
-        <Metric
-          label="Net approved impact"
-          value={toMajor(netImpact)}
-          money
-          invert={netImpact < 0}
-        />
-        <Metric label="Rejected" value={rejected} />
-      </div>
-
-      <Panel className="mt-4">
-        <PanelHead title="Adjustment register" sub="Stock changes only after a manager approves." />
-        <DataTable
-          cols={[
-            "Item",
-            "Store",
-            { l: "Quantity", r: true },
-            { l: "Est. value", r: true },
-            "Reason",
-            "Business date",
-            "Status",
-            "Action",
-          ]}
-        >
-          {rows.map((row) => (
-            <tr key={row.id} className="hover:bg-secondary/50">
-              <TD>
-                <div className="font-semibold">{row.item_name}</div>
-                <div className="num text-[10px] text-muted-foreground">{row.sku ?? row.code}</div>
-              </TD>
-              <TD className="text-muted-foreground">{row.warehouse_name}</TD>
-              <TD
-                className={
-                  "num text-right font-semibold " +
-                  (row.quantity_minor > 0 ? "text-success" : "text-danger")
-                }
-              >
-                {formatQuantity(row.quantity_minor)} {row.unit_symbol ?? "unit"}
-              </TD>
-              <TD className="num text-right">
-                {formatMoney(toMajor(Number(row.estimated_value_minor ?? 0)))}
-              </TD>
-              <TD className="text-muted-foreground">{row.reason_code}</TD>
-              <TD className="num text-muted-foreground">{row.business_date}</TD>
-              <TD>
-                <Status>{row.status}</Status>
-              </TD>
-              <TD>
-                {row.status === "PENDING" ? (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void decide(row.id, "approve")}
-                      className="text-[12px] font-semibold text-primary hover:underline"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void decide(row.id, "reject")}
-                      className="text-[12px] font-semibold text-danger hover:underline"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                ) : (
-                  <span className="text-[11px] text-muted-foreground">
-                    {row.decision_reason || "Final"}
-                  </span>
-                )}
-              </TD>
-            </tr>
-          ))}
-        </DataTable>
-        {!rows.length && operations.status === "ready" && (
-          <Empty>No adjustment requests yet.</Empty>
-        )}
-      </Panel>
-    </>
+    <LossList
+      kind="correction"
+      path="adjustments"
+      valueLabel="Changed"
+      record="New correction"
+      operations={operations}
+      action={action}
+      mayDecide={hasPermission(permissions.inventoryAdjustApprove)}
+      onRecord={() => {
+        action.clear();
+        setPressed(true);
+      }}
+      rows={operations.data
+        .flatMap((branch) => branch.adjustments)
+        .map((row) => ({
+          id: row.id,
+          name: row.item_name,
+          quantity: signedAmount(row.quantity_minor, row.unit_symbol),
+          reason: reasonWords(correctionReasons, row.reason_code),
+          store: row.warehouse_name,
+          valueMinor: Number(row.estimated_value_minor ?? 0),
+          notes: row.notes ?? "",
+          day: row.business_date,
+          status: row.status,
+          decision: row.decision_reason ?? "",
+        }))}
+      form={
+        adding && operations.control.data.length ? (
+          <CorrectionForm
+            startItemId={startItemId}
+            branches={operations.control.data}
+            busy={action.busy}
+            problem={action.problem}
+            onClose={close}
+            onSave={async (body) => {
+              const saved = await action.run(
+                () => operations.command("/api/seramet/inventory/adjustments", body),
+                "Sent for approval. Stock changes once it is approved.",
+              );
+              if (saved) close();
+            }}
+          />
+        ) : null
+      }
+    />
   );
 }
 
-function AdjustmentForm({
+function CorrectionForm({
+  startItemId,
   branches,
   busy,
-  onCancel,
-  onSubmit,
+  problem,
+  onClose,
+  onSave,
 }: {
-  branches: ReturnType<typeof useInventoryOperations>["control"]["data"];
+  startItemId: string;
+  branches: Operations["control"]["data"];
   busy: boolean;
-  onCancel: () => void;
-  onSubmit: (body: Record<string, unknown>) => Promise<void>;
+  problem: string;
+  onClose: () => void;
+  onSave: (body: object) => Promise<void>;
 }) {
   const { currency } = useAppContext();
-  const [branchId, setBranchId] = useState(branches[0]?.branchId ?? "");
-  const branch = branches.find((row) => row.branchId === branchId) ?? branches[0];
-  const [warehouseId, setWarehouseId] = useState(branch?.warehouses[0]?.id ?? "");
-  const [itemId, setItemId] = useState(branch?.items[0]?.id ?? "");
+  const place = useStockPlace(branches, startItemId);
+  const keyFor = useRequestKey();
+  const [direction, setDirection] = useState("");
   const [quantity, setQuantity] = useState("");
   const [unitCost, setUnitCost] = useState("");
-  const [reasonCode, setReasonCode] = useState("COUNT_CORRECTION");
+  const [reasonCode, setReasonCode] = useState("");
   const [notes, setNotes] = useState("");
-
-  const setBranch = (next: string) => {
-    setBranchId(next);
-    const selected = branches.find((row) => row.branchId === next);
-    setWarehouseId(selected?.warehouses[0]?.id ?? "");
-    setItemId(selected?.items[0]?.id ?? "");
-  };
-
-  const valid =
-    Boolean(branchId && warehouseId && itemId && reasonCode.trim()) &&
-    Number.isFinite(Number(quantity)) &&
-    Number(quantity) !== 0;
-
+  const micro = typedAmount(quantity);
+  const cost = unitCost.trim() ? Number(unitCost) : null;
+  const unit = place.item?.base_unit_symbol;
   return (
-    <Panel className="mb-4">
-      <PanelHead title="Request stock adjustment" sub="Positive adds stock, negative removes it" />
-      <div className="grid gap-3 p-4 md:grid-cols-3">
-        <Field label="Branch">
-          <select
-            value={branchId}
-            onChange={(event) => setBranch(event.target.value)}
-            className={inputClass}
-          >
-            {branches.map((row) => (
-              <option key={row.branchId} value={row.branchId}>
-                {row.branchId}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Warehouse">
-          <select
-            value={warehouseId}
-            onChange={(event) => setWarehouseId(event.target.value)}
-            className={inputClass}
-          >
-            {(branch?.warehouses ?? []).map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Item">
-          <select
-            value={itemId}
-            onChange={(event) => setItemId(event.target.value)}
-            className={inputClass}
-          >
-            {(branch?.items ?? []).map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.name} · {row.base_unit_symbol ?? "unit"}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Signed quantity">
+    <FormDialog
+      title="New correction"
+      submit="Send for approval"
+      busy={busy}
+      problem={problem}
+      ready={Boolean(
+        place.itemId &&
+        place.storeId &&
+        direction &&
+        micro &&
+        reasonCode &&
+        (cost === null || cost >= 0),
+      )}
+      onClose={onClose}
+      onSubmit={() => {
+        const body = {
+          branchId: place.branchId,
+          warehouseId: place.storeId,
+          inventoryItemId: place.itemId,
+          quantityMicro: direction === "LESS" ? -Number(micro) : micro,
+          ...(cost === null ? {} : { unitCostMinor: toMinor(cost) }),
+          reasonCode,
+          ...(notes.trim() ? { notes: notes.trim() } : {}),
+        };
+        void onSave({ ...body, idempotencyKey: keyFor(body) });
+      }}
+    >
+      {place.branchField}
+      {place.itemField}
+      {place.storeField}
+      <ReasonPick
+        label="What should change?"
+        reasons={[
+          { value: "MORE", label: "Add stock" },
+          { value: "LESS", label: "Take off" },
+        ]}
+        value={direction}
+        onChange={setDirection}
+      />
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={unit ? `By how much (${unit})` : "By how much"}>
           <input
-            className={inputClass}
-            type="number"
-            step="0.001"
+            inputMode="decimal"
+            autoComplete="off"
+            className={`${fieldClass} num`}
             value={quantity}
             onChange={(event) => setQuantity(event.target.value)}
-            placeholder="-1.5 or 2"
           />
         </Field>
-        <Field label={`Unit cost (${currency}, optional)`}>
+        <Field label={`Cost of one (${currency})`}>
           <input
-            className={inputClass}
-            type="number"
-            min="0"
-            step="0.01"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="As now"
+            className={`${fieldClass} num`}
             value={unitCost}
             onChange={(event) => setUnitCost(event.target.value)}
-            placeholder="Uses current cost if blank"
           />
         </Field>
-        <Field label="Reason code">
-          <input
-            className={inputClass}
-            value={reasonCode}
-            onChange={(event) => setReasonCode(event.target.value.toUpperCase())}
-          />
-        </Field>
-        <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground md:col-span-3">
-          Notes
-          <textarea
-            className="min-h-20 rounded-md border border-border bg-background px-3 py-2 text-[12px] text-foreground outline-none focus:border-primary"
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-          />
-        </label>
       </div>
-      <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-        <Btn onClick={onCancel}>Cancel</Btn>
-        <Btn
-          variant="primary"
-          disabled={!valid || busy}
-          onClick={() =>
-            void onSubmit({
-              branchId,
-              warehouseId,
-              inventoryItemId: itemId,
-              quantityMicro: Math.round(Number(quantity) * 1_000_000),
-              ...(unitCost.trim() ? { unitCostMinor: toMinor(Number(unitCost)) } : {}),
-              reasonCode: reasonCode.trim().toUpperCase(),
-              ...(notes.trim() ? { notes: notes.trim() } : {}),
-              idempotencyKey: crypto.randomUUID(),
-            })
-          }
-        >
-          Submit for approval
-        </Btn>
-      </div>
-    </Panel>
+      <ReasonPick
+        label="Why?"
+        reasons={correctionReasons}
+        value={reasonCode}
+        onChange={setReasonCode}
+      />
+      <Field label="Note (optional)">
+        <input
+          maxLength={500}
+          className={fieldClass}
+          value={notes}
+          onChange={(event) => setNotes(event.target.value)}
+        />
+      </Field>
+    </FormDialog>
   );
 }
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
-      {label}
-      {children}
-    </label>
-  );
-}
-
-function Notice({ children }: { children: ReactNode }) {
-  return (
-    <div className="mb-4 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-[12px] text-muted-foreground">
-      {children}
-    </div>
-  );
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return <div className="px-4 py-12 text-center text-[12px] text-muted-foreground">{children}</div>;
-}
-
-function formatQuantity(value: number) {
-  return (value / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 3 });
-}
-
-const inputClass =
-  "h-9 w-full rounded-md border border-border bg-background px-3 text-[12px] text-foreground outline-none focus:border-primary";

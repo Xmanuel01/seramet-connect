@@ -1,9 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState, type ReactNode } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { TotalsStrip, ViewChips } from "@/components/app/page-parts";
 import { RecordFacts, RecordLines, RecordList, RecordSearch } from "@/components/app/RecordList";
-import { Btn, Panel, PanelHead, Status } from "@/components/app/ui";
+import { Btn, Status } from "@/components/app/ui";
 import {
   Dialog,
   DialogContent,
@@ -11,14 +11,30 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Plus, Trash2 } from "lucide-react";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
+import {
+  BranchField,
+  Field,
+  FormDialog,
+  PageNote,
+  fieldClass,
+  openStores,
+  useAction,
+  useRequestKey,
+} from "@/inventory/inventory-ui";
+import { amount, typedAmount } from "@/inventory/inventory-words";
 import { useInventoryOperations, type TransferRow } from "@/inventory/use-inventory-operations";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { useAppContext } from "@/lib/app-context";
 import { formatDate, formatMoney, toMajor } from "@/lib/currency";
+import { permissions } from "@/platform/permissions";
 import { matchesSearch } from "@/lib/matches-search";
 import { useReasonPrompt } from "@/components/app/ReasonDialog";
 
 export const Route = createFileRoute("/transfers")({
+  validateSearch: (search: Record<string, unknown>): { item?: string } =>
+    typeof search.item === "string" && search.item ? { item: search.item } : {},
   head: () => ({
     meta: [
       { title: "Stock Transfers - Seramet" },
@@ -61,11 +77,20 @@ const transferViews = [
 type TransferView = (typeof transferViews)[number]["key"];
 
 function Transfers() {
-  const { branchLabel } = useAppContext();
+  const { hasPermission } = useAppContext();
+  const navigate = useNavigate({ from: "/transfers" });
+  const { item: startItemId = "" } = Route.useSearch();
   const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const operations = useInventoryOperations(authoritative);
-  const [showForm, setShowForm] = useState(false);
+  useQuietRefresh(operations.refresh, authoritative);
+  const asking = useAction();
+  const [pressed, setPressed] = useState(false);
+  const showForm = pressed || Boolean(startItemId);
+  const closeForm = () => {
+    setPressed(false);
+    if (startItemId) void navigate({ search: {}, replace: true });
+  };
   const [selected, setSelected] = useState<TransferRow | null>(null);
   const [detail, setDetail] = useState<TransferDetail | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
@@ -162,40 +187,7 @@ function Transfers() {
   };
 
   return (
-    <AppShell
-      title="Stock transfers"
-      subtitle={branchLabel}
-      actions={
-        <Btn
-          variant="primary"
-          disabled={!authoritative || operations.control.status !== "ready"}
-          onClick={() => setShowForm((value) => !value)}
-        >
-          {showForm ? "Close form" : "New transfer"}
-        </Btn>
-      }
-    >
-      {(notice || operations.error || operations.control.error) && (
-        <Notice>{notice || operations.error || operations.control.error}</Notice>
-      )}
-
-      {showForm && (
-        <TransferRequestForm
-          branches={operations.control.data}
-          busy={operations.status === "loading"}
-          onCancel={() => setShowForm(false)}
-          onSubmit={async (body) => {
-            try {
-              await operations.command("/api/seramet/inventory/transfers/request", body);
-              setNotice("Transfer requested. No stock has moved yet.");
-              setShowForm(false);
-            } catch (error) {
-              setNotice(error instanceof Error ? error.message : "That wasn't saved. Try again.");
-            }
-          }}
-        />
-      )}
-
+    <AppShell title="Transfers">
       <div className="grid gap-3">
         <TotalsStrip
           items={[
@@ -204,6 +196,21 @@ function Transfers() {
             { label: "On the way", value: inTransit, warn: inTransit > 0 },
           ]}
         />
+        {hasPermission(permissions.inventoryTransfer) && (
+          <Btn
+            variant="primary"
+            className="sm:justify-self-start"
+            disabled={!authoritative || operations.control.status !== "ready"}
+            onClick={() => {
+              setNotice("");
+              asking.clear();
+              setPressed(true);
+            }}
+          >
+            New transfer
+          </Btn>
+        )}
+        <PageNote>{notice || operations.error || operations.control.error}</PageNote>
         <RecordSearch
           label="transfers"
           placeholder="Transfer, store or branch"
@@ -327,9 +334,27 @@ function Transfers() {
           )}
           emptyText={rows.length ? "No transfers match this view." : "No stock transfers yet."}
           notice={notice}
-          sheetHidden={showReceipt}
+          sheetHidden={showReceipt || showForm}
         />
       </div>
+      {showForm && operations.control.data.length > 0 && (
+        <TransferRequestForm
+          branches={operations.control.data}
+          startItemId={startItemId}
+          busy={asking.busy}
+          problem={asking.problem}
+          onClose={closeForm}
+          onSubmit={async (body) => {
+            const asked = await asking.run(
+              () => operations.command("/api/seramet/inventory/transfers/request", body),
+              "",
+            );
+            if (!asked) return;
+            setNotice("Asked. Nothing has moved yet.");
+            closeForm();
+          }}
+        />
+      )}
       <Dialog
         open={showReceipt && Boolean(current?.shipment_id && shownDetail)}
         onOpenChange={setShowReceipt}
@@ -421,191 +446,179 @@ const itemCount = (row: TransferRow) => {
 
 function TransferRequestForm({
   branches,
+  startItemId,
   busy,
-  onCancel,
+  problem,
+  onClose,
   onSubmit,
 }: {
   branches: ReturnType<typeof useInventoryOperations>["control"]["data"];
+  /** Already on the list, for "Move stock" on the item's page. */
+  startItemId: string;
   busy: boolean;
-  onCancel: () => void;
-  onSubmit: (body: Record<string, unknown>) => Promise<void>;
+  problem: string;
+  onClose: () => void;
+  onSubmit: (body: object) => Promise<void>;
 }) {
-  const [sourceBranchId, setSourceBranchId] = useState(branches[0]?.branchId ?? "");
-  const sourceBranch = branches.find((row) => row.branchId === sourceBranchId) ?? branches[0];
-  const [sourceWarehouseId, setSourceWarehouseId] = useState(sourceBranch?.warehouses[0]?.id ?? "");
-  const initialDestination = branches[1]?.branchId ?? branches[0]?.branchId ?? "";
-  const [destinationBranchId, setDestinationBranchId] = useState(initialDestination);
-  const destinationBranch =
-    branches.find((row) => row.branchId === destinationBranchId) ?? branches[0];
-  const [destinationWarehouseId, setDestinationWarehouseId] = useState(
-    destinationBranch?.warehouses[0]?.id ?? "",
+  const keyFor = useRequestKey();
+  const branchIds = branches.map((row) => row.branchId);
+  const dataOf = (branchId: string) => branches.find((row) => row.branchId === branchId);
+  const storesOf = (branchId: string) => openStores(dataOf(branchId)?.warehouses);
+  const start =
+    branches.find((row) => row.items.some((item) => item.id === startItemId)) ?? branches[0];
+  const [fromBranch, setFromBranch] = useState(start?.branchId ?? "");
+  const [fromStore, setFromStore] = useState(storesOf(fromBranch)[0]?.id ?? "");
+  const [toBranch, setToBranch] = useState(
+    storesOf(fromBranch).length > 1
+      ? fromBranch
+      : (branchIds.find((id) => id !== fromBranch) ?? fromBranch),
   );
-  const [lines, setLines] = useState<Array<{ inventoryItemId: string; quantity: string }>>([
-    { inventoryItemId: sourceBranch?.items[0]?.id ?? "", quantity: "" },
+  const [toStore, setToStore] = useState(
+    storesOf(toBranch).find((store) => store.id !== fromStore)?.id ?? "",
+  );
+  const items = dataOf(fromBranch)?.items ?? [];
+  const [lines, setLines] = useState([
+    {
+      key: crypto.randomUUID(),
+      itemId: items.some((item) => item.id === startItemId) ? startItemId : "",
+      quantity: "",
+    },
   ]);
-
-  const setSourceBranch = (next: string) => {
-    setSourceBranchId(next);
-    const selected = branches.find((row) => row.branchId === next);
-    setSourceWarehouseId(selected?.warehouses[0]?.id ?? "");
-    setLines([{ inventoryItemId: selected?.items[0]?.id ?? "", quantity: "" }]);
-  };
-  const setDestinationBranch = (next: string) => {
-    setDestinationBranchId(next);
-    const selected = branches.find((row) => row.branchId === next);
-    setDestinationWarehouseId(selected?.warehouses[0]?.id ?? "");
-  };
-  const valid =
-    Boolean(sourceBranchId && sourceWarehouseId && destinationBranchId && destinationWarehouseId) &&
-    (sourceBranchId !== destinationBranchId || sourceWarehouseId !== destinationWarehouseId) &&
-    lines.length > 0 &&
-    lines.every((line) => line.inventoryItemId && Number(line.quantity) > 0) &&
-    new Set(lines.map((line) => line.inventoryItemId)).size === lines.length;
+  const change = (key: string, next: { itemId?: string; quantity?: string }) =>
+    setLines((current) => current.map((row) => (row.key === key ? { ...row, ...next } : row)));
+  const duplicate = new Set(lines.map((line) => line.itemId)).size !== lines.length;
+  const storeSelect = (
+    label: string,
+    branchId: string,
+    value: string,
+    onChange: (id: string) => void,
+  ) => (
+    <Field label={label}>
+      <select
+        className={fieldClass}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Choose</option>
+        {storesOf(branchId).map((store) => (
+          <option key={store.id} value={store.id}>
+            {store.name}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
 
   return (
-    <Panel className="mb-4">
-      <PanelHead title="Request stock transfer" sub="Stock moves only when the transfer is sent." />
-      <div className="grid gap-3 p-4 md:grid-cols-4">
-        <Field label="Source branch">
-          <select
-            value={sourceBranchId}
-            onChange={(event) => setSourceBranch(event.target.value)}
-            className={inputClass}
-          >
-            {branches.map((row) => (
-              <option key={row.branchId} value={row.branchId}>
-                {row.branchId}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Source warehouse">
-          <select
-            value={sourceWarehouseId}
-            onChange={(event) => setSourceWarehouseId(event.target.value)}
-            className={inputClass}
-          >
-            {(sourceBranch?.warehouses ?? []).map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Destination branch">
-          <select
-            value={destinationBranchId}
-            onChange={(event) => setDestinationBranch(event.target.value)}
-            className={inputClass}
-          >
-            {branches.map((row) => (
-              <option key={row.branchId} value={row.branchId}>
-                {row.branchId}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Destination warehouse">
-          <select
-            value={destinationWarehouseId}
-            onChange={(event) => setDestinationWarehouseId(event.target.value)}
-            className={inputClass}
-          >
-            {(destinationBranch?.warehouses ?? []).map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-      <div className="border-t border-border px-4 py-3">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="text-[12px] font-semibold">Transfer items</div>
-          <Btn
-            onClick={() =>
-              setLines((current) => [
-                ...current,
-                { inventoryItemId: sourceBranch?.items[0]?.id ?? "", quantity: "" },
-              ])
-            }
-          >
-            Add item
-          </Btn>
+    <FormDialog
+      title="New transfer"
+      submit="Ask for transfer"
+      busy={busy}
+      problem={
+        problem ||
+        (fromStore && fromStore === toStore
+          ? "Choose two different stores."
+          : duplicate && lines.every((line) => line.itemId)
+            ? "Each item can be listed once."
+            : "")
+      }
+      ready={
+        Boolean(fromStore && toStore) &&
+        fromStore !== toStore &&
+        !duplicate &&
+        lines.every((line) => line.itemId && typedAmount(line.quantity))
+      }
+      onClose={onClose}
+      onSubmit={() => {
+        const body = {
+          sourceBranchId: fromBranch,
+          sourceWarehouseId: fromStore,
+          destinationBranchId: toBranch,
+          destinationWarehouseId: toStore,
+          lines: lines.map((line) => ({
+            inventoryItemId: line.itemId,
+            quantityMicro: typedAmount(line.quantity),
+          })),
+        };
+        void onSubmit({ ...body, idempotencyKey: keyFor(body) });
+      }}
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <div className="grid content-start gap-3">
+          <BranchField
+            label="From branch"
+            branchIds={branchIds}
+            value={fromBranch}
+            onChange={(next) => {
+              setFromBranch(next);
+              setFromStore(storesOf(next)[0]?.id ?? "");
+              setLines([{ key: crypto.randomUUID(), itemId: "", quantity: "" }]);
+            }}
+          />
+          {storeSelect("From", fromBranch, fromStore, setFromStore)}
         </div>
-        <div className="grid gap-2">
-          {lines.map((line, index) => (
-            <div key={index} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_160px_auto]">
-              <select
-                value={line.inventoryItemId}
-                onChange={(event) =>
-                  setLines((current) =>
-                    current.map((value, rowIndex) =>
-                      rowIndex === index
-                        ? { ...value, inventoryItemId: event.target.value }
-                        : value,
-                    ),
-                  )
-                }
-                className={inputClass}
-              >
-                {(sourceBranch?.items ?? []).map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} · {qty(item.quantity_available_minor)}{" "}
-                    {item.base_unit_symbol ?? "unit"} available
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                min="0.001"
-                step="0.001"
-                value={line.quantity}
-                onChange={(event) =>
-                  setLines((current) =>
-                    current.map((value, rowIndex) =>
-                      rowIndex === index ? { ...value, quantity: event.target.value } : value,
-                    ),
-                  )
-                }
-                className={inputClass}
-                placeholder="Quantity"
-              />
-              <Btn
-                disabled={lines.length === 1}
-                onClick={() =>
-                  setLines((current) => current.filter((_, rowIndex) => rowIndex !== index))
-                }
-              >
-                Remove
-              </Btn>
-            </div>
-          ))}
+        <div className="grid content-start gap-3">
+          <BranchField
+            label="To branch"
+            branchIds={branchIds}
+            value={toBranch}
+            onChange={(next) => {
+              setToBranch(next);
+              setToStore(storesOf(next).find((store) => store.id !== fromStore)?.id ?? "");
+            }}
+          />
+          {storeSelect("To", toBranch, toStore, setToStore)}
         </div>
       </div>
-      <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-        <Btn onClick={onCancel}>Cancel</Btn>
+      <div role="group" aria-label="Items" className="grid gap-2">
+        <span className="text-[12px] font-semibold">Items</span>
+        {lines.map((line, index) => (
+          <div key={line.key} className="flex items-center gap-2">
+            <select
+              aria-label={`Item ${index + 1}`}
+              className={fieldClass}
+              value={line.itemId}
+              onChange={(event) => change(line.key, { itemId: event.target.value })}
+            >
+              <option value="">Choose</option>
+              {items.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} · {amount(item.quantity_available_minor, item.base_unit_symbol)} in
+                  stock
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label={`Amount ${index + 1}`}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder={items.find((item) => item.id === line.itemId)?.base_unit_symbol ?? ""}
+              className={`${fieldClass} num max-w-24 shrink-0`}
+              value={line.quantity}
+              onChange={(event) => change(line.key, { quantity: event.target.value })}
+            />
+            {lines.length > 1 && (
+              <button
+                type="button"
+                aria-label={`Remove item ${index + 1}`}
+                className="grid h-11 w-8 shrink-0 place-items-center text-muted-foreground hover:text-danger sm:h-10"
+                onClick={() => setLines((rows) => rows.filter((row) => row.key !== line.key))}
+              >
+                <Trash2 className="h-4 w-4" aria-hidden />
+              </button>
+            )}
+          </div>
+        ))}
         <Btn
-          variant="primary"
-          disabled={!valid || busy}
+          className="justify-self-start"
           onClick={() =>
-            void onSubmit({
-              sourceBranchId,
-              sourceWarehouseId,
-              destinationBranchId,
-              destinationWarehouseId,
-              idempotencyKey: crypto.randomUUID(),
-              lines: lines.map((line) => ({
-                inventoryItemId: line.inventoryItemId,
-                quantityMicro: Math.round(Number(line.quantity) * 1_000_000),
-              })),
-            })
+            setLines((rows) => [...rows, { key: crypto.randomUUID(), itemId: "", quantity: "" }])
           }
         >
-          Create transfer request
+          <Plus className="h-4 w-4" aria-hidden /> Add item
         </Btn>
       </div>
-    </Panel>
+    </FormDialog>
   );
 }
 
@@ -672,7 +685,7 @@ function ReceiptForm({
     <div>
       <Field label="Receipt reference">
         <input
-          className={inputClass}
+          className={fieldClass}
           value={receiptReference}
           onChange={(event) => setReceiptReference(event.target.value)}
         />
@@ -761,26 +774,11 @@ function MiniField({
         type="number"
         min="0"
         step="0.001"
-        className={inputClass}
+        className={fieldClass}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
     </label>
-  );
-}
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
-      {label}
-      {children}
-    </label>
-  );
-}
-function Notice({ children }: { children: ReactNode }) {
-  return (
-    <div className="mb-4 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-[12px] text-muted-foreground">
-      {children}
-    </div>
   );
 }
 function qty(value: number) {
@@ -789,5 +787,3 @@ function qty(value: number) {
 function micro(value: string) {
   return Math.round(Math.max(0, Number(value || 0)) * 1_000_000);
 }
-const inputClass =
-  "h-9 w-full rounded-md border border-border bg-background px-3 text-[12px] text-foreground outline-none focus:border-primary";

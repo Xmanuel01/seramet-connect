@@ -106,6 +106,7 @@ export function ItemNumbersSheet({
                 {mayChange && canAccessPath(moduleAccess, page) && (
                   <Link
                     to={page}
+                    search={kind === "GOODS" ? { view: "goods" } : {}}
                     onClick={() => onOpenChange(false)}
                     className="text-[13px] font-semibold text-primary hover:underline"
                   >

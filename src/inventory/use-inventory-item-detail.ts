@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 
@@ -74,6 +74,9 @@ export function useInventoryItemDetail(enabled: boolean, sku: string) {
   const [data, setData] = useState<InventoryItemDetailPayload[]>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  /** Reads the item again, leaving what is shown until the answer comes. */
+  const refresh = useCallback(async () => setRevision((value) => value + 1), []);
 
   const headers = useMemo<Record<string, string>>(() => {
     const token = getSerametAccessToken();
@@ -88,6 +91,9 @@ export function useInventoryItemDetail(enabled: boolean, sku: string) {
     };
   }, [activeTenantId, branchId, currentUser.id, currentUser.name, role]);
 
+  const shown = `${branchKey}:${sku}`;
+  const loaded = useRef("");
+
   useEffect(() => {
     if (!enabled || !sku) {
       setData([]);
@@ -95,8 +101,10 @@ export function useInventoryItemDetail(enabled: boolean, sku: string) {
       return;
     }
     let cancelled = false;
-    setStatus("loading");
-    setError("");
+    if (loaded.current !== shown) {
+      setStatus("loading");
+      setError("");
+    }
     void Promise.all(
       branchKey
         .split("|")
@@ -114,9 +122,7 @@ export function useInventoryItemDetail(enabled: boolean, sku: string) {
             error?: string;
           };
           if (!response.ok || !body.detail) {
-            throw new Error(
-              body.message ?? body.error ?? `Inventory item query failed (${response.status})`,
-            );
+            throw new Error(body.message ?? body.error ?? "This item didn't load. Try again.");
           }
           return body.detail;
         }),
@@ -124,17 +130,20 @@ export function useInventoryItemDetail(enabled: boolean, sku: string) {
       .then((rows) => {
         if (cancelled) return;
         setData(rows.filter((row): row is InventoryItemDetailPayload => Boolean(row)));
+        loaded.current = shown;
+        setError("");
         setStatus("ready");
       })
       .catch((cause) => {
-        if (cancelled) return;
-        setError(cause instanceof Error ? cause.message : "Inventory item query failed");
+        // What is already shown stays when a later read fails.
+        if (cancelled || loaded.current === shown) return;
+        setError(cause instanceof Error ? cause.message : "This item didn't load. Try again.");
         setStatus("error");
       });
     return () => {
       cancelled = true;
     };
-  }, [branchKey, enabled, headers, sku]);
+  }, [branchKey, enabled, headers, revision, shown, sku]);
 
-  return { data, status, error };
+  return { data, status, error, refresh, headers };
 }
