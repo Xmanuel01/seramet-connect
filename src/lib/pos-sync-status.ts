@@ -58,12 +58,17 @@ export const CONNECTION_SETTLE_MS = 8_000;
 
 /**
  * What the till shows, with short blips held back: a worse state (offline, reconnecting,
- * unstable) appears only once it has lasted {@link CONNECTION_SETTLE_MS}, while a recovery shows
+ * unstable, connecting) appears only once it has lasted {@link CONNECTION_SETTLE_MS}, while a recovery shows
  * at once. A single slow answer or a Wi-Fi hiccup no longer flips the pill back and forth.
  * Display only: offline sales and saving still follow the live connection.
  */
 export function useSteadyConnection(live: Presentation, settleMs = CONNECTION_SETTLE_MS) {
-  const [shown, setShown] = useState(live);
+  // Opening another page reloads the branch's sales, which starts as "Connecting". Carry the
+  // last shown state over instead, so moving between pages does not flash the pill.
+  const [shown, setShown] = useState(() => lastShownConnection ?? live);
+  useEffect(() => {
+    lastShownConnection = shown;
+  }, [shown]);
   useEffect(() => {
     const wait = connectionSettleDelay(shown, live, settleMs);
     if (wait === null) return;
@@ -76,6 +81,9 @@ export function useSteadyConnection(live: Presentation, settleMs = CONNECTION_SE
   }, [live.label, live.health, shown.label, shown.health, settleMs]); // eslint-disable-line react-hooks/exhaustive-deps
   return shown;
 }
+
+/** The pill's last shown state in this window, kept across page changes. */
+let lastShownConnection: Presentation | undefined;
 
 /** null: nothing to change; 0: show the new state now; otherwise how long it must last first. */
 export function connectionSettleDelay(
