@@ -1624,6 +1624,9 @@ describe("Pass 3 marketplace acceptance", () => {
     await f.runtime.processOutboxRecord(DEMO_TENANT_ID, sent[0]!.record.id);
     expect((await dish())?.syncStatus).toBe("FAILED");
     controls.failuresRemaining = 0;
+    const portions = vi
+      .spyOn(TransactionEngine, "getProductAvailability")
+      .mockReturnValue({ available: true, portions: 7 } as never);
     const due = new Date(Date.now() + 16 * 60_000);
     expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID, due)).recovered).toEqual(
       [internalItemId],
@@ -1631,11 +1634,49 @@ describe("Pass 3 marketplace acceptance", () => {
     expect((await f.runtime.recoverMarketplaceAvailability(DEMO_TENANT_ID, due)).recovered).toEqual(
       [],
     );
+    portions.mockRestore();
     await f.runtime.processDueOutbox(DEMO_TENANT_ID);
-    expect(controls.availabilitySyncs).toEqual([expect.objectContaining({ available: true })]);
+    expect(controls.availabilitySyncs).toEqual([
+      expect.objectContaining({ available: true, quantityAvailable: 7 }),
+    ]);
     expect((await dish())?.syncStatus).toBe("SYNCED");
     // It still follows stock: nothing was marked as set by hand.
     expect((await dish())?.metadata["availabilityOverride"]).toBeUndefined();
+  });
+
+  it("does not send a price again once staff switched price sending off", async () => {
+    const controls: TestDeliveryControls = { priceSyncs: [], failuresRemaining: 100 };
+    const f = fixture(controls);
+    await f.ready;
+    const linked = (await f.repository.getMapping(
+      DEMO_TENANT_ID,
+      connectionId,
+      "ITEM",
+      externalItemId,
+    ))!;
+    const internalItemId = products[0]!.id;
+    await f.repository.upsertMapping({ ...linked, internalId: internalItemId });
+    const price = await f.runtime.queuePriceSync({
+      tenantId: DEMO_TENANT_ID,
+      connectionId,
+      internalItemId,
+      price: 650,
+      currency: "KES",
+    });
+    await f.runtime.processOutboxRecord(DEMO_TENANT_ID, price.record.id);
+    controls.failuresRemaining = 0;
+    const connection = f.configuration
+      .listConnections(DEMO_TENANT_ID)
+      .find((row) => row.id === connectionId)!;
+    const queued = async () => (await f.repository.listOutbox(DEMO_TENANT_ID)).length;
+    const before = await queued();
+    const due = new Date(Date.now() + 16 * 60_000);
+    connection.configuration["priceSyncEnabled"] = false;
+    await f.runtime.recoverMarketplaceEdits(DEMO_TENANT_ID, due);
+    expect(await queued()).toBe(before);
+    connection.configuration["priceSyncEnabled"] = true;
+    await f.runtime.recoverMarketplaceEdits(DEMO_TENANT_ID, due);
+    expect(await queued()).toBe(before + 1);
   });
 
   it("sends changes refused before resends were kept, a few each minute", async () => {

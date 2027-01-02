@@ -2499,6 +2499,12 @@ export class IntegrationRuntime {
       return { mapping, suffix: dishResendSuffix(mapping, kind, version) };
     const count = resent.get(mapping.connectionId) ?? 0;
     if (state === "WAIT" || count >= RESENDS_PER_STORE_PER_RUN) return undefined;
+    // Staff may have switched this kind of update off while the resend was waiting.
+    const config = parseMarketplaceConnectionConfig(
+      this.requireTenantConnection(mapping.tenantId, mapping.connectionId).configuration,
+    );
+    if (!(kind === "price" ? config.priceSyncEnabled : config.availabilitySyncEnabled))
+      return undefined;
     const next = startDishResend(mapping, kind, version, at);
     if (!(await this.dependencies.repository.replaceMapping(mapping, next))) return undefined;
     resent.set(mapping.connectionId, count + 1);
@@ -2516,14 +2522,22 @@ export class IntegrationRuntime {
     contexts.set(connection.id, loading);
     const context = await loading;
     const product = context.catalog.find((item) => item.id === mapping.internalId);
-    if (mapping.resourceType === "MODIFIER") return true;
+    if (mapping.resourceType === "MODIFIER") return { available: true };
     if (!product) return undefined;
-    return (
-      product.branchAvailability?.[context.branch.name] !== false &&
-      !product.out &&
-      TransactionEngine.getProductAvailability(context.state, context.branch.name, product.id)
-        .available
+    const stock = TransactionEngine.getProductAvailability(
+      context.state,
+      context.branch.name,
+      product.id,
     );
+    return {
+      available:
+        product.branchAvailability?.[context.branch.name] !== false &&
+        !product.out &&
+        stock.available,
+      ...(stock.portions === undefined
+        ? {}
+        : { quantityAvailable: Math.max(0, Math.floor(stock.portions)) }),
+    };
   }
 
   async recoverMarketplaceAvailability(tenantId: string, at = new Date()) {
@@ -2554,8 +2568,8 @@ export class IntegrationRuntime {
       if (!override?.version) {
         const config = parseMarketplaceConnectionConfig(connection.configuration);
         if (!config.availabilitySyncEnabled || !config.auto86Enabled) continue;
-        const available = await this.dishAvailableNow(tenantId, mapping, contexts);
-        if (available === undefined) continue;
+        const now = await this.dishAvailableNow(tenantId, mapping, contexts);
+        if (!now) continue;
         if ((resent.get(connection.id) ?? 0) >= RESENDS_PER_STORE_PER_RUN) continue;
         await this.enqueueOutbound({
           tenantId,
@@ -2567,7 +2581,7 @@ export class IntegrationRuntime {
           payload: {
             externalItemId: mapping.externalId,
             internalItemId: mapping.internalId,
-            available,
+            ...now,
           },
           idempotencyKey: `availability:${connection.id}:${mapping.resourceType}:${mapping.internalId}:${crypto.randomUUID()}`,
           coalescingKey: `availability:${connection.id}:${mapping.internalId}`,
@@ -2578,9 +2592,9 @@ export class IntegrationRuntime {
         continue;
       }
       if (override.restoreAt && Date.parse(override.restoreAt) <= at.getTime()) {
-        const available = await this.dishAvailableNow(tenantId, mapping, contexts);
-        if (available === undefined) continue;
-        override = { version: crypto.randomUUID(), available };
+        const now = await this.dishAvailableNow(tenantId, mapping, contexts);
+        if (!now) continue;
+        override = { version: crypto.randomUUID(), available: now.available };
         const next = {
           ...mapping,
           syncStatus: "PENDING" as const,
