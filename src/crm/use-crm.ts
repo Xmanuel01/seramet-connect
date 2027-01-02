@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getSerametAccessToken } from "@/lib/access-token";
+import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { useAppContext } from "@/lib/app-context";
 
 type QueryStatus = "idle" | "loading" | "ready" | "error";
@@ -27,17 +28,7 @@ export function useCrmApi() {
   }, [activeTenantId, branch, branchId, currentUser.id, currentUser.name, isAllBranches, role]);
 
   const request = useCallback(
-    async <T>(path: string, init?: RequestInit): Promise<T> => {
-      const response = await fetch(path, {
-        ...init,
-        headers: { ...headers, ...(init?.headers ?? {}) },
-      });
-      const body = (await response.json().catch(() => ({}))) as T & ApiErrorBody;
-      if (!response.ok) {
-        throw new Error(body.message ?? body.error ?? `CRM request failed (${response.status})`);
-      }
-      return body;
-    },
+    <T>(path: string, init?: RequestInit) => crmRequest<T>(path, headers, init),
     [headers],
   );
 
@@ -90,4 +81,25 @@ export function useCrmQuery<T>(path: string | null, enabled = true) {
   }, [refresh]);
 
   return { data, status, error, refresh };
+}
+
+/**
+ * Sends a request with the staff member's sign-in. The sign-in cookie lasts an hour, so when it
+ * has just run out the sign-in is renewed and the request sent again, as everywhere else in the
+ * app, instead of showing staff "Bearer authentication required".
+ */
+export async function crmRequest<T>(
+  path: string,
+  headers: Record<string, string>,
+  init?: RequestInit,
+): Promise<T> {
+  const response = await authenticatedFetch(path, {
+    ...init,
+    headers: { ...headers, ...(init?.headers ?? {}) },
+  });
+  const body = (await response.json().catch(() => ({}))) as T & ApiErrorBody;
+  if (!response.ok) {
+    throw new Error(body.message ?? body.error ?? `CRM request failed (${response.status})`);
+  }
+  return body;
 }
