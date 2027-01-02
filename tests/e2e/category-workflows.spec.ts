@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { fixture } from "./pos-stability-helpers";
+import { linkStockAccounts } from "./stock-accounts";
 
 test.beforeAll(() => {
   if (
@@ -87,9 +88,9 @@ test("inventory spreadsheet is scanned, reviewed, published once and visible aft
   ).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.reload();
-  await page.getByPlaceholder("Search name, SKU, code or supplier").fill(code);
+  await page.getByRole("searchbox", { name: "Search items" }).fill(code);
   await expect(
-    page.locator("main").getByRole("link", { name: `Imported rice ${suffix}`, exact: true }),
+    page.locator("main").getByRole("button", { name: `Imported rice ${suffix}`, exact: true }),
   ).toBeVisible();
   const after = await context.request.get(
     `/api/seramet/inventory/items?branchId=${fixture.firstBranchId}&limit=500`,
@@ -330,58 +331,257 @@ test("table setup feeds QR selection; generated QR opens a real guest session an
   expect(denied.status()).toBe(403);
 });
 
-test("inventory item, category and location controls save authoritative records", async ({
+test("categories, stores and items are added, changed and moved on their short lists", async ({
   context,
   page,
 }) => {
+  test.setTimeout(240_000);
   await signIn(context, page);
-  await page.goto("/categories");
-  await page.getByRole("button", { name: "Add category", exact: true }).click();
-  await page.getByLabel("Category name", { exact: true }).fill("Acceptance store category");
-  await page.getByLabel("Code", { exact: true }).fill("ACCEPT-CAT");
-  await page.getByRole("button", { name: "Create category", exact: true }).click();
-  await expect(
-    page.getByText("Inventory category created successfully.", { exact: true }),
-  ).toBeVisible();
+  const suffix = randomUUID().slice(0, 6).toUpperCase();
+  const dialog = page.getByRole("dialog");
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  const save = () => dialog.getByRole("button", { name: "Save", exact: true }).click();
+  const chosen = (one: string) => page.getByRole("complementary", { name: `Selected ${one}` });
+
   await page.goto("/warehouses");
-  await page.getByRole("button", { name: "New location", exact: true }).click();
-  await page.getByLabel("Location name", { exact: true }).fill("Acceptance store");
-  await page.getByLabel("Code", { exact: true }).fill("ACCEPT-STORE");
-  await page.getByRole("button", { name: "Create location", exact: true }).click();
-  await expect(page.getByText("Warehouse created.", { exact: true })).toBeVisible();
-  await page.goto("/inventory-items?view=items");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
-  await page.getByLabel("Item name", { exact: true }).fill("Acceptance store item");
-  await page.getByLabel("Item code", { exact: true }).fill("ACCEPT-ITEM");
-  const warehouse = page.getByRole("combobox", { name: "Default warehouse", exact: true });
-  await warehouse.selectOption(
-    (await warehouse
+  await press("New store");
+  await dialog.getByLabel("Name").fill(`Acceptance store ${suffix}`);
+  await save();
+  await expect(page.getByText(`Acceptance store ${suffix} saved.`)).toBeVisible();
+
+  await page.goto("/categories");
+  for (const name of [`Dry goods ${suffix}`, `Meat ${suffix}`]) {
+    await press("New category");
+    await dialog.getByLabel("Name").fill(name);
+    await save();
+    await expect(page.getByText(`${name} saved.`)).toBeVisible();
+  }
+  // The same name again is refused inside the pop-up.
+  await press("New category");
+  await dialog.getByLabel("Name").fill(`Meat ${suffix}`);
+  await save();
+  await expect(dialog.getByRole("alert")).toContainText("You already have a category called");
+  await page.keyboard.press("Escape");
+  await press(`Dry goods ${suffix}`);
+  await chosen("category").getByRole("button", { name: "Edit", exact: true }).click();
+  await dialog.getByLabel("Name").fill(`Dry store ${suffix}`);
+  await dialog.getByLabel("Description (optional)").fill("Rice, flour and beans");
+  await save();
+  await expect(chosen("category")).toContainText("Rice, flour and beans");
+
+  await page.goto("/inventory-items");
+  await press("New item");
+  await dialog.getByLabel("Name").fill(`Beans ${suffix}`);
+  const pick = async (label: string, text: string | RegExp) => {
+    const select = dialog.getByRole("combobox", { name: label, exact: true });
+    const value = await select
       .locator("option")
-      .filter({ hasText: "Acceptance store" })
-      .getAttribute("value"))!,
+      .filter({ hasText: text })
+      .first()
+      .getAttribute("value");
+    await select.selectOption(value!);
+  };
+  await pick("Counted in", /\(kg\)/);
+  await pick("Store", `Acceptance store ${suffix}`);
+  await pick("Category", `Meat ${suffix}`);
+  await save();
+  await expect(page.getByText(`Beans ${suffix} saved.`)).toBeVisible();
+
+  // Move the item to the right category from its own page, on a phone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("searchbox", { name: "Search items" }).fill(suffix);
+  await page.getByRole("button", { name: new RegExp(`^Beans ${suffix}`) }).click();
+  await expect(page).toHaveURL(/\/items\//);
+  await press("Change category");
+  await pick(`Category of Beans ${suffix}`, `Dry store ${suffix}`);
+  await save();
+  await expect(page.getByText("Category changed.")).toBeVisible();
+  await expect(page.locator("main")).toContainText(`Dry store ${suffix}`);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  // Another branch doesn't have this item, so nothing of it stays on screen.
+  await page.route("**/api/seramet/inventory/items/*", (route) =>
+    route.fulfill({ status: 404, json: { ok: false } }),
   );
-  const category = page.getByRole("combobox", { name: "Category", exact: true });
-  await category.selectOption(
-    (await category
-      .locator("option")
-      .filter({ hasText: "Acceptance store category" })
-      .getAttribute("value"))!,
+  await page.goto(page.url());
+  await expect(page.getByText("This item isn't in this branch.")).toBeVisible();
+  await page.unroute("**/api/seramet/inventory/items/*");
+
+  // A category with items stays; an empty one can go.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/categories");
+  await press(`Dry store ${suffix}`);
+  await chosen("category").getByRole("button", { name: "Close category" }).click();
+  await dialog.getByRole("button", { name: "Close category" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("still has items");
+  await page.keyboard.press("Escape");
+  await press(`Meat ${suffix}`);
+  await chosen("category").getByRole("button", { name: "Close category" }).click();
+  await dialog.getByRole("button", { name: "Close category" }).click();
+  await expect(page.getByText(`Meat ${suffix} closed.`)).toBeVisible();
+  await expect(page.getByRole("button", { name: `Meat ${suffix}`, exact: true })).toHaveCount(0);
+
+  const { items } = await (
+    await context.request.get(
+      `/api/seramet/inventory/items?branchId=${fixture.firstBranchId}&limit=200`,
+      { headers },
+    )
+  ).json();
+  expect(items.find((row: { name: string }) => row.name === `Beans ${suffix}`)).toMatchObject({
+    category_name: `Dry store ${suffix}`,
+  });
+});
+
+test("stock is corrected, wasted, levelled, moved and counted on the short Inventory pages", async ({
+  context,
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await signIn(context, page);
+  const suffix = randomUUID().slice(0, 6).toUpperCase();
+  const api = async (path: string, data?: unknown) => {
+    const response = await context.request.fetch(`/api/seramet/${path}`, {
+      headers,
+      method: data ? "POST" : "GET",
+      ...(data ? { data } : {}),
+    });
+    expect(response.ok(), `${path}: ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const store = async (name: string) =>
+    (
+      await api("inventory/warehouses", {
+        branchId: fixture.firstBranchId,
+        name: `${name} ${suffix}`,
+        code: `${name}-${suffix}`.toUpperCase(),
+        locationType: "MAIN",
+      })
+    ).warehouse as { id: string };
+  linkStockAccounts();
+  const main = await store("Main");
+  const bar = await store("Bar");
+  const { units } = await api("inventory/units");
+  await api("inventory/items", {
+    name: `Sugar ${suffix}`,
+    code: `SUGAR-${suffix}`,
+    baseUnitId: units.find((row: { symbol: string }) => row.symbol === "kg").id,
+    defaultWarehouseId: main.id,
+    trackInventory: true,
+  });
+  const held = async () => {
+    const { detail } = await api(
+      `inventory/stock-detail?branchId=${fixture.firstBranchId}&warehouseId=${main.id}`,
+    );
+    return detail.rows[0].quantity_minor / 1_000_000;
+  };
+  const dialog = page.getByRole("dialog");
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  const send = () => dialog.getByRole("button", { name: "Send for approval", exact: true }).click();
+  const chosen = (one: string) => page.getByRole("complementary", { name: `Selected ${one}` });
+  const row = (name: string) => page.getByRole("row").filter({ hasText: name });
+
+  // Correct stock opens the form with the item already chosen. Nothing moves before approval.
+  await page.goto(`/items/SUGAR-${suffix}`);
+  await page.getByRole("link", { name: "Correct stock" }).click();
+  await expect(dialog.getByLabel("Item").locator("option:checked")).toContainText(
+    `Sugar ${suffix}`,
   );
-  await page.getByRole("button", { name: "Create item", exact: true }).click();
-  await expect(
-    page.getByText("Inventory item created successfully.", { exact: true }),
-  ).toBeVisible();
-  await page.reload();
-  await expect(
-    page.getByRole("cell", { name: "Acceptance store item", exact: true }),
-  ).toBeVisible();
-  const response = await context.request.get(
-    `/api/seramet/inventory/items?branchId=${fixture.firstBranchId}&limit=100`,
-    { headers },
+  await dialog.getByRole("button", { name: "Add stock" }).click();
+  await dialog.getByLabel(/^By how much/).fill("20");
+  await dialog.getByLabel(/^Cost of one/).fill("150");
+  await dialog.getByRole("button", { name: "Counted again" }).click();
+  await send();
+  await expect(page.getByText(/^Sent for approval/).first()).toBeVisible();
+  expect(await held()).toBe(0);
+  await row(`Sugar ${suffix}`).click();
+  await chosen("correction").getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByText("Approved. Stock is updated.").first()).toBeVisible();
+  expect(await held()).toBe(20);
+
+  await press("Wastage");
+  await press("Record wastage");
+  await dialog.getByLabel("Item").selectOption({ label: `Sugar ${suffix} · 20 kg in stock` });
+  await dialog.getByLabel(/^How much/).fill("2");
+  await dialog.getByRole("button", { name: "Spoiled" }).click();
+  await dialog.getByLabel("Note (optional)").fill("Left out overnight");
+  await send();
+  await row(`Sugar ${suffix}`).click();
+  await expect(chosen("wastage")).toContainText("Left out overnight");
+  await expect(chosen("wastage")).toContainText("300");
+  await chosen("wastage").getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByText("Approved. Stock is updated.").first()).toBeVisible();
+  expect(await held()).toBe(18);
+
+  await page.goto("/inventory-items?view=reorder");
+  await page.getByRole("searchbox", { name: "Search order levels" }).fill(suffix);
+  await row(`Sugar ${suffix}`).click();
+  await chosen("item").getByRole("button", { name: "Change level" }).click();
+  await dialog.getByLabel(/^Order at/).fill("25");
+  await dialog.getByLabel(/^Fill to/).fill("10");
+  await expect(dialog.getByRole("alert")).toContainText("at least Order at");
+  await dialog.getByLabel(/^Fill to/).fill("40");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Level saved.").first()).toBeVisible();
+  await expect(row(`Sugar ${suffix}`)).toContainText("22 kg");
+  await page.goto("/inventory");
+  const change = page.getByRole("link").filter({ hasText: `Sugar ${suffix}` });
+  await expect(change).toContainText("Buy 22 kg");
+  await press("Latest changes");
+  await expect(change.filter({ hasText: "Wasted" })).toContainText("-2 kg");
+
+  await page.goto(`/items/SUGAR-${suffix}`);
+  await page.getByRole("link", { name: "Move stock" }).click();
+  await dialog.getByRole("combobox", { name: "From", exact: true }).selectOption(main.id);
+  await dialog.getByRole("combobox", { name: "To", exact: true }).selectOption(bar.id);
+  await dialog.getByLabel("Amount 1").fill("3");
+  await expect(dialog.getByRole("button", { name: "Ask for transfer" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // Counting on a phone: going back keeps what was typed.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/stock-count");
+  await press("Start count");
+  await dialog.getByLabel("Store").selectOption(main.id);
+  await dialog.getByRole("button", { name: "Start", exact: true }).click();
+  const box = page.getByLabel(`Sugar ${suffix}, counted`);
+  await box.fill("17");
+  await press("All counts");
+  await expect(page.getByText("Count saved. You can finish it later.")).toBeVisible();
+  const count = page.getByRole("button", { name: new RegExp(`^Main ${suffix}`) });
+  await count.click();
+  await expect(box).toHaveValue("17");
+  await press("Send for approval");
+  await expect(page.getByText("Sent for approval.")).toBeVisible();
+  expect(await held()).toBe(18);
+  await count.click();
+  const sheet = page.getByRole("dialog", { name: `Main ${suffix}` });
+  await expect(sheet.getByRole("list", { name: "Differences" })).toContainText(
+    "17 kg, expected 18",
   );
-  expect(response.ok()).toBe(true);
-  const body = await response.json();
-  expect(body.items.some((row: { code: string }) => row.code === "ACCEPT-ITEM")).toBe(true);
+  await sheet.getByRole("button", { name: "Approve", exact: true }).click();
+  const why = page.getByRole("dialog", { name: "Why do they differ?" });
+  await why.getByRole("button", { name: "Counted again, it is right" }).click();
+  await why.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(sheet.getByText("Approved. Stock is updated.")).toBeVisible();
+  expect(await held()).toBe(17);
+  for (const path of [
+    "/inventory",
+    "/inventory-items",
+    "/inventory-items?view=reorder",
+    "/categories",
+    "/warehouses",
+    "/stock-losses",
+    "/store-issues",
+    "/transfers",
+  ]) {
+    await page.goto(path);
+    await expect(page.locator("main dl").first()).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      `${path} fits a phone`,
+    ).toBe(true);
+  }
 });
 
 test("requisition export downloads authorized server rows and requested quantities", async ({

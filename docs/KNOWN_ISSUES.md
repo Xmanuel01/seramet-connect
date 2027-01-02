@@ -135,16 +135,36 @@
 
 ## KI-508-PRODUCTION-NOT-LOADING: The Production page never loaded
 
-- 2027-01-01, P1, fix in [#508](https://github.com/Xmanuel01/seramet-connect/pull/508), not released. Owner: inventory. Found on `main` at `092461a6` while shortening the Kitchen pages.
+- 2027-01-01, P1, fix in [#508](https://github.com/Xmanuel01/seramet-connect/pull/508), released 2027-01-02 as `a7f314e9`; not yet confirmed on the live page. Owner: inventory. Found on `main` at `092461a6` while shortening the Kitchen pages.
 - Verified in code and in a browser: `useProductionControlCentre` required `branchId` at the top of the answer, but `/api/seramet/production/overview` puts it under `production`. Every load failed with "Production for this branch didn't load" since `8614464b` (2026-12-15), so no run could be planned, started or finished there.
 - Fix: the page checks the branch where the server puts it. Evidence: "prep and production are made from start to finish on their short lists".
 - Also fixed there: amounts of 1,000 or more were written with a comma into number boxes, which left them empty when finishing a run or editing a recipe; a started run offered Cancel, which the server always refuses.
 
 ## KI-508-RECIPE-MARGIN: Recipes compared a whole batch's cost with the price of one portion
 
-- 2027-01-01, P2, fix in [#508](https://github.com/Xmanuel01/seramet-connect/pull/508), not released. Owner: inventory. Found on `main` at `092461a6`.
+- 2027-01-01, P2, fix in [#508](https://github.com/Xmanuel01/seramet-connect/pull/508), released 2027-01-02 as `a7f314e9`; not yet confirmed on the live page. Owner: inventory. Found on `main` at `092461a6`.
 - Verified in code: `cost_minor` is for everything the recipe makes, and menu costing divides it by the yield, but the Recipes page did not. A 25-portion recipe showed a large loss. A read-only query found no recipes in production yet, so nobody was shown a wrong figure.
 - Fix: `src/inventory/recipe-margin.ts` divides by the yield; a recipe without a cost for an ingredient shows "Needs a check" and no figure. Evidence: `src/inventory/recipe-margin.test.ts`.
+
+## KI-512-STOCK-ACCOUNTS: No business can post stock, because nothing links its stock accounts
+
+- 2027-01-02, P1, open. Owner: inventory and finance; needs the owner's decision. Found on `main` at `a7f314e9` while testing the Inventory pages.
+- Verified in code: every stock posting (delivery, correction, wastage, count, transfer, store issue, production) calls `accountMapping()` in `src/inventory/inventory-intelligence-service.ts`, which refuses when `inventory_account_mappings` has no active row. Only test fixtures and `scripts/verify-phase3-financial-postgres.ts` insert one; no page, setup step or migration does. `configureAccountMapping` in onboarding writes a different table.
+- Verified in production by a read-only query on 2027-01-02: 0 active mappings. There are no stock items or movements yet, so nothing was lost.
+- Impact: requests can be made, but approving one is refused. The refusal now says "Stock can't change yet, because the accounts for stock aren't linked".
+- Attempted: nothing in production. Linking also turns on ledger entries for stock (PERPETUAL mode), so it is a finance choice.
+- Next: the owner decides whether stock posts to the accounts. Then link the standard accounts (1200 Inventory, 5000 Cost of goods sold, 5100 Wastage, 5110 Inventory variance, 2000 Supplier payables, 3000 Opening balance equity, 1300 Recoverable input tax) in setup for new and existing businesses, by migration or an audited setup command.
+- Acceptance: in a new business, a correction is approved without any database work, stock changes, and the journal balances.
+
+## KI-512-ORDER-LEVEL-MODE: The order level's mode is stored but does nothing
+
+- 2027-01-02, P3, open. Owner: inventory. Verified on `a7f314e9`: `recommendation_mode` (manual, recommend, automatic requisition) is only written and read back; no worker or service acts on it.
+- [#512](https://github.com/Xmanuel01/seramet-connect/pull/512) no longer offers the choice and keeps whatever was saved. Next: build automatic requests, or drop the column. Acceptance: an item that reaches its level creates one request, once.
+
+## KI-512-INVENTORY-FORMS: Inventory forms showed ids, offered closed stores and could save twice
+
+- 2027-01-02, P2, fix in [#512](https://github.com/Xmanuel01/seramet-connect/pull/512), not released. Owner: inventory. Verified in code on `a7f314e9`: branch choices printed the branch id; store choices included closed stores; each press made a new idempotency key, so pressing again after no answer recorded a second request.
+- Fix: names, open stores only, and one key while the same request is sent again (`useRequestKey` in `src/inventory/inventory-ui.tsx`). Late answers for an older read or another branch are ignored. Evidence: the two Inventory tests in `tests/e2e/category-workflows.spec.ts`; the repeated press is checked in code only.
 
 ## KI-490-UBER-SIGN-INS: An accepted Uber order never reached Uber
 

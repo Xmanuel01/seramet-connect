@@ -1,271 +1,250 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState, type ReactNode } from "react";
+import { useState } from "react";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status, TD } from "@/components/app/ui";
-import { DataTable } from "@/components/app/Tabs";
-import { useInventoryOperations } from "@/inventory/use-inventory-operations";
+import { useReasonPrompt } from "@/components/app/ReasonDialog";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { RecordFacts, RecordList } from "@/components/app/RecordList";
+import { Btn, Status } from "@/components/app/ui";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
+import {
+  BranchField,
+  Field,
+  FormDialog,
+  PageNote,
+  fieldClass,
+  useAction,
+  useBranchNames,
+} from "@/inventory/inventory-ui";
+import { codeFrom, storeTypes, storeTypeWords, type StoreType } from "@/inventory/inventory-words";
+import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useAppContext } from "@/lib/app-context";
 import { formatMoney, toMajor } from "@/lib/currency";
-import { useReasonPrompt } from "@/components/app/ReasonDialog";
+import { permissions } from "@/platform/permissions";
 
 export const Route = createFileRoute("/warehouses")({
   head: () => ({
-    meta: [
-      { title: "Stores - Seramet" },
-      {
-        name: "description",
-        content: "Authoritative branch warehouse configuration with archive safety controls.",
-      },
-    ],
+    meta: [{ title: "Stores - Seramet" }, { name: "description", content: "Where stock is kept." }],
   }),
-  component: Warehouses,
+  component: Stores,
 });
 
-function Warehouses() {
-  const { branchLabel } = useAppContext();
+function Stores() {
+  const { hasPermission, isAllBranches } = useAppContext();
+  const branchName = useBranchNames();
   const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
-  const operations = useInventoryOperations(authoritative);
-  const [showForm, setShowForm] = useState(false);
-  const [notice, setNotice] = useState("");
+  const control = useInventoryControlCentre(authoritative);
+  useQuietRefresh(control.refresh, authoritative, { eachMinute: false });
+  const action = useAction();
+  const [openId, setOpenId] = useState("");
+  const [adding, setAdding] = useState(false);
   const [askReason, reasonDialog] = useReasonPrompt();
+  const mayChange = authoritative && hasPermission(permissions.inventoryAdjust);
 
-  const rows = useMemo(
-    () =>
-      operations.control.data.flatMap((branch) =>
-        branch.warehouses.map((warehouse) => ({ ...warehouse, branchId: branch.branchId })),
-      ),
-    [operations.control.data],
-  );
-  const totalValue = rows.reduce((sum, row) => sum + Number(row.stock_value_minor ?? 0), 0);
+  const rows = control.data
+    .flatMap((branch) => branch.warehouses)
+    .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+  type Store = (typeof rows)[number];
+  const open = rows.filter((row) => Number(row.active) === 1);
+  const valueMinor = rows.reduce((sum, row) => sum + Number(row.stock_value_minor ?? 0), 0);
+  const worth = (row: Store) => formatMoney(toMajor(Number(row.stock_value_minor ?? 0)));
+  const items = (row: Store) => Number(row.stocked_item_count ?? 0);
+  const closed = (row: Store) => (Number(row.active) === 1 ? null : <Status>Closed</Status>);
+  const loading = control.data.length ? false : control.status === "error" ? "failed" : true;
 
-  const archive = async (id: string, name: string) => {
+  const close = async (row: Store) => {
     const reason = await askReason({
-      title: `Archive ${name}?`,
-      description: "Archiving is blocked while stock or open workflows still use this location.",
-      confirmLabel: "Archive",
+      title: `Close ${row.name}?`,
+      description: "You can't open it again. It has to be empty first.",
+      confirmLabel: "Close store",
       destructive: true,
     });
     if (!reason) return;
-    try {
-      await operations.command(
-        `/api/seramet/inventory/warehouses/${encodeURIComponent(id)}/archive`,
-        { reason: reason.trim() },
-      );
-      setNotice(`${name} archived.`);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Warehouse could not be archived");
-    }
+    await action.run(
+      () =>
+        control.command(`/api/seramet/inventory/warehouses/${encodeURIComponent(row.id)}/archive`, {
+          reason,
+        }),
+      `${row.name} closed.`,
+    );
   };
 
   return (
-    <AppShell
-      title="Stores"
-      subtitle={branchLabel}
-      actions={
-        <Btn
-          variant="primary"
-          disabled={!authoritative || operations.control.status !== "ready"}
-          onClick={() => setShowForm((value) => !value)}
-        >
-          {showForm ? "Close form" : "New location"}
-        </Btn>
-      }
-    >
-      {(notice || operations.error || operations.control.error) && (
-        <Notice>{notice || operations.error || operations.control.error}</Notice>
-      )}
-
-      {showForm && (
-        <WarehouseForm
-          branches={operations.control.data}
-          busy={operations.control.status === "loading"}
-          onCancel={() => setShowForm(false)}
-          onSubmit={async (body) => {
-            try {
-              await operations.command("/api/seramet/inventory/warehouses", body);
-              setNotice("Warehouse created.");
-              setShowForm(false);
-            } catch (error) {
-              setNotice(error instanceof Error ? error.message : "Warehouse could not be created");
-            }
+    <AppShell title="Stores">
+      {reasonDialog}
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "Stores", value: open.length },
+            {
+              label: "Items",
+              value: new Set(
+                control.data.flatMap((branch) =>
+                  branch.items.filter((item) => item.quantity_minor > 0).map((item) => item.id),
+                ),
+              ).size,
+            },
+            { label: "Worth", value: formatMoney(toMajor(valueMinor)) },
+          ]}
+          loading={loading}
+        />
+        {mayChange && (
+          <Btn
+            variant="primary"
+            className="sm:justify-self-start"
+            disabled={control.status !== "ready"}
+            onClick={() => {
+              action.clear();
+              setAdding(true);
+            }}
+          >
+            New store
+          </Btn>
+        )}
+        <PageNote>{action.notice || action.problem || control.error}</PageNote>
+        <RecordList
+          label="Stores"
+          one="store"
+          rows={rows}
+          name={(row) => row.name}
+          openId={openId}
+          onOpen={(id) => {
+            action.clear();
+            setOpenId(id);
+          }}
+          columns={[
+            { label: "Type", cell: (row) => storeTypeWords(row.location_type) },
+            ...(isAllBranches
+              ? [{ label: "Branch", cell: (row: Store) => branchName(row.branch_id) }]
+              : []),
+            { label: "Items", right: true, cell: items },
+            { label: "Worth", right: true, cell: worth },
+            ...(open.length < rows.length ? [{ label: "Status", cell: closed }] : []),
+          ]}
+          phone={(row) => ({
+            title: row.name,
+            sub: [
+              storeTypeWords(row.location_type),
+              `${items(row)} ${items(row) === 1 ? "item" : "items"}`,
+              isAllBranches && branchName(row.branch_id),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            amount: worth(row),
+            status: closed(row),
+          })}
+          heading={(row) => ({
+            title: row.name,
+            description: isAllBranches ? branchName(row.branch_id) : "",
+          })}
+          emptyText="No stores yet."
+          loading={loading}
+          notice={action.notice || action.problem}
+          details={(row) => (
+            <RecordFacts
+              facts={[
+                ["Type", storeTypeWords(row.location_type)],
+                ["Items", String(items(row))],
+                ["Worth", worth(row)],
+                ["Code", row.code],
+              ]}
+            />
+          )}
+          actions={(row) =>
+            mayChange && Number(row.active) === 1 ? (
+              <Btn variant="danger" disabled={action.busy} onClick={() => void close(row)}>
+                Close store
+              </Btn>
+            ) : null
+          }
+        />
+      </div>
+      {adding && (
+        <StoreForm
+          branchIds={control.data.map((branch) => branch.branchId)}
+          busy={action.busy}
+          problem={action.problem}
+          onClose={() => setAdding(false)}
+          onSave={async (body) => {
+            const saved = await action.run(
+              () => control.command("/api/seramet/inventory/warehouses", body),
+              `${body.name} saved.`,
+            );
+            if (saved) setAdding(false);
           }}
         />
       )}
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Storage locations" value={rows.length} />
-        <Metric
-          label="Main stores"
-          value={rows.filter((row) => row.location_type === "MAIN").length}
-        />
-        <Metric
-          label="Stocked locations"
-          value={rows.filter((row) => Number(row.stocked_item_count ?? 0) > 0).length}
-        />
-        <Metric label="Stock value" value={toMajor(totalValue)} money />
-      </div>
-
-      <Panel className="mt-4">
-        <PanelHead title="Locations" />
-        <DataTable
-          cols={[
-            "Location",
-            "Code",
-            "Branch",
-            "Type",
-            { l: "Stocked items", r: true },
-            { l: "Stock value", r: true },
-            "Status",
-            "Action",
-          ]}
-        >
-          {rows.map((row) => (
-            <tr key={row.id} className="hover:bg-secondary/50">
-              <TD className="font-semibold">{row.name}</TD>
-              <TD className="num">{row.code}</TD>
-              <TD className="text-muted-foreground">{row.branchId}</TD>
-              <TD>{row.location_type}</TD>
-              <TD className="num text-right">{Number(row.stocked_item_count ?? 0)}</TD>
-              <TD className="num text-right font-semibold">
-                {formatMoney(toMajor(Number(row.stock_value_minor ?? 0)))}
-              </TD>
-              <TD>
-                <Status>{Number(row.active) === 1 ? "Active" : "Archived"}</Status>
-              </TD>
-              <TD>
-                {Number(row.active) === 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => void archive(row.id, row.name)}
-                    className="text-[12px] font-semibold text-danger hover:underline"
-                  >
-                    Archive
-                  </button>
-                ) : (
-                  <span className="text-[11px] text-muted-foreground">Final</span>
-                )}
-              </TD>
-            </tr>
-          ))}
-        </DataTable>
-      </Panel>
-      {reasonDialog}
     </AppShell>
   );
 }
 
-function WarehouseForm({
-  branches,
+function StoreForm({
+  branchIds,
   busy,
-  onCancel,
-  onSubmit,
+  problem,
+  onClose,
+  onSave,
 }: {
-  branches: ReturnType<typeof useInventoryOperations>["control"]["data"];
+  branchIds: string[];
   busy: boolean;
-  onCancel: () => void;
-  onSubmit: (body: Record<string, unknown>) => Promise<void>;
+  problem: string;
+  onClose: () => void;
+  onSave: (body: {
+    branchId: string;
+    name: string;
+    code: string;
+    locationType: StoreType;
+  }) => Promise<void>;
 }) {
-  const [branchId, setBranchId] = useState(branches[0]?.branchId ?? "");
+  const [branchId, setBranchId] = useState(branchIds[0] ?? "");
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [locationType, setLocationType] = useState<
-    "MAIN" | "KITCHEN" | "BAR" | "COLD" | "TRANSIT" | "OTHER"
-  >("MAIN");
-
+  const [typedCode, setTypedCode] = useState<string | null>(null);
+  const [locationType, setLocationType] = useState<StoreType>("MAIN");
+  const code = typedCode ?? codeFrom(name);
   return (
-    <Panel className="mb-4">
-      <PanelHead title="Create storage location" />
-      <div className="grid gap-3 p-4 md:grid-cols-4">
-        <Field label="Branch">
+    <FormDialog
+      title="New store"
+      submit="Save"
+      busy={busy}
+      problem={problem}
+      ready={Boolean(branchId && name.trim() && code.trim())}
+      onClose={onClose}
+      onSubmit={() => void onSave({ branchId, name: name.trim(), code: code.trim(), locationType })}
+    >
+      <BranchField branchIds={branchIds} value={branchId} onChange={setBranchId} />
+      <Field label="Name">
+        <input
+          autoFocus
+          maxLength={160}
+          className={fieldClass}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Type">
           <select
-            value={branchId}
-            onChange={(event) => setBranchId(event.target.value)}
-            className={inputClass}
+            className={fieldClass}
+            value={locationType}
+            onChange={(event) => setLocationType(event.target.value as StoreType)}
           >
-            {branches.map((row) => (
-              <option key={row.branchId} value={row.branchId}>
-                {row.branchId}
+            {storeTypes.map((type) => (
+              <option key={type.value} value={type.value}>
+                {type.label}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="Location name">
-          <input
-            className={inputClass}
-            value={name}
-            onChange={(event) => {
-              const next = event.target.value;
-              setName(next);
-              if (!code) setCode(slugCode(next));
-            }}
-            placeholder="Main Store"
-          />
-        </Field>
         <Field label="Code">
           <input
-            className={inputClass}
+            maxLength={40}
+            className={fieldClass}
             value={code}
-            onChange={(event) => setCode(event.target.value.toUpperCase())}
-            placeholder="MAIN"
+            onChange={(event) => setTypedCode(event.target.value.toUpperCase())}
           />
         </Field>
-        <Field label="Type">
-          <select
-            value={locationType}
-            onChange={(event) => setLocationType(event.target.value as typeof locationType)}
-            className={inputClass}
-          >
-            {(["MAIN", "KITCHEN", "BAR", "COLD", "TRANSIT", "OTHER"] as const).map((type) => (
-              <option key={type}>{type}</option>
-            ))}
-          </select>
-        </Field>
       </div>
-      <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-        <Btn onClick={onCancel}>Cancel</Btn>
-        <Btn
-          variant="primary"
-          disabled={busy || !branchId || !name.trim() || !code.trim()}
-          onClick={() =>
-            void onSubmit({
-              branchId,
-              name: name.trim(),
-              code: code.trim().toUpperCase(),
-              locationType,
-            })
-          }
-        >
-          Create location
-        </Btn>
-      </div>
-    </Panel>
+    </FormDialog>
   );
 }
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
-      {label}
-      {children}
-    </label>
-  );
-}
-function Notice({ children }: { children: ReactNode }) {
-  return (
-    <div className="mb-4 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-[12px] text-muted-foreground">
-      {children}
-    </div>
-  );
-}
-function slugCode(value: string) {
-  return value
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 40);
-}
-const inputClass =
-  "h-9 w-full rounded-md border border-border bg-background px-3 text-[12px] text-foreground outline-none focus:border-primary";
