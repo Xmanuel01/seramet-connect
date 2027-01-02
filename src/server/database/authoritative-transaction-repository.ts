@@ -1289,7 +1289,18 @@ export class D1AuthoritativeTransactionRepository implements TransactionReposito
       entityId: input.idempotencyKey,
       eventType: input.action,
       correlationId: input.correlationId,
-      payload: { revision: newRevision },
+      payload: {
+        revision: newRevision,
+        ...(nextEntities.some(
+          (row) =>
+            row.entityType === "state:kitchenPrintObligations" &&
+            row.branchId === input.actor.branchId &&
+            row.status === "PENDING" &&
+            currentByKey.get(row.entityType + ":" + row.entityId)?.status !== "PENDING",
+        )
+          ? { printPending: true }
+          : {}),
+      },
       createdAt: stamp,
     };
     statements.push(

@@ -37,6 +37,7 @@ export function createBridgeReporter(
   { receive = undefined, heartbeatMs = 300_000, flushMs = 2_000, maxBackoffMs = 300_000 } = {},
 ) {
   let offset = 0;
+  let urgent = false;
   let more = false;
   let timer;
   let timerAt = 0;
@@ -48,9 +49,13 @@ export function createBridgeReporter(
     timerAt = Date.now() + delay;
     timer = setTimeout(() => {
       timer = undefined;
+      urgent = false;
       running = flush().finally(() => {
         running = undefined;
-        schedule(backoff || (more || store.pendingReports().length ? flushMs : heartbeatMs));
+        schedule(
+          backoff ||
+            (urgent ? 200 : more ? 210 : store.pendingReports().length ? flushMs : heartbeatMs),
+        );
       });
     }, delay);
     timer.unref?.();
@@ -88,10 +93,85 @@ export function createBridgeReporter(
   schedule(0);
   return {
     notify,
+    wake() {
+      if (stopped || backoff || urgent) return;
+      urgent = true;
+      if (running) return;
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      offset = 0;
+      // Give the originating till a brief head start on a multi-station claim.
+      schedule(200);
+    },
     async close() {
       stopped = true;
       if (timer) clearTimeout(timer);
       await running;
     },
+  };
+}
+
+// The socket carries a wake signal only. Signed pulls and copy reservations stay authoritative.
+export function watchPrintWake(config, version, wake, Socket = globalThis.WebSocket) {
+  let stopped = false,
+    socket,
+    retry,
+    heartbeat,
+    failures = 0;
+  function connect() {
+    if (stopped) return;
+    const url = new URL("/api/seramet/printing/wake", config.authorizationEndpoint);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const payload = signBridgeReport(config, version, []).payload;
+    url.searchParams.set("payload", payload);
+    url.searchParams.set(
+      "signature",
+      createHmac("sha256", config.signingKey)
+        .update("seramet-print-wake-v1:" + payload)
+        .digest("hex"),
+    );
+    function reconnect() {
+      clearInterval(heartbeat);
+      if (stopped || retry) return;
+      retry = setTimeout(
+        () => {
+          retry = undefined;
+          connect();
+        },
+        Math.min(60000, 2000 * 2 ** Math.min(5, failures++)),
+      );
+      retry.unref?.();
+    }
+    try {
+      socket = new Socket(url);
+      let alive = true;
+      socket.onmessage = ({ data }) => {
+        alive = true;
+        if (data === "print") {
+          failures = 0;
+          wake();
+        }
+      };
+      socket.onerror = () => socket.close();
+      socket.onclose = reconnect;
+      heartbeat = setInterval(() => {
+        if (!alive || socket.readyState !== 1) {
+          socket.close();
+          return;
+        }
+        alive = false;
+        socket.send("ping");
+      }, 20000);
+      heartbeat.unref?.();
+    } catch {
+      reconnect();
+    }
+  }
+  connect();
+  return () => {
+    stopped = true;
+    clearInterval(heartbeat);
+    clearTimeout(retry);
+    socket?.close();
   };
 }

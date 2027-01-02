@@ -2,7 +2,7 @@
 // Windows CI runner. All signed requests go to a disposable loopback TLS authority,
 // never production. --source runs the same protocol/restart test without Windows.
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
@@ -27,6 +27,9 @@ const token = randomBytes(32).toString("hex");
 const reports = [];
 let rejectEvents = false;
 let consumes = 0;
+let wakeAt = 0;
+let delayMs = 0;
+let wakeSocket;
 let child;
 let authority;
 let env;
@@ -187,6 +190,7 @@ try {
         const body = JSON.parse(Buffer.concat(parts).toString("utf8"));
         if (req.url === "/api/seramet/printing/consume") {
           consumes++;
+          delayMs = performance.now() - wakeAt;
           assert.ok(body.authorization);
           return reply(409, { code });
         }
@@ -210,7 +214,7 @@ try {
         assert.equal(report.pull, true);
         return reply(200, {
           accepted: report.events.map((event) => event.id),
-          work: reports.length === 1 ? [{ authorization }] : [],
+          work: wakeAt && !consumes ? [{ authorization }] : [],
         });
       } catch (error) {
         failure = error;
@@ -218,6 +222,30 @@ try {
       }
     },
   );
+  authority.on("upgrade", (req, socket) => {
+    const url = new URL(req.url, "https://localhost");
+    assert.equal(url.pathname, "/api/seramet/printing/wake");
+    const payload = url.searchParams.get("payload");
+    assert.equal(
+      url.searchParams.get("signature"),
+      createHmac("sha256", signingKey)
+        .update("seramet-print-wake-v1:" + payload)
+        .digest("hex"),
+    );
+    const accept = createHash("sha1")
+      .update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64");
+    socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+        accept +
+        "\r\n\r\n",
+    );
+    socket.on("error", () => socket.destroy());
+    socket.on("data", (data) => {
+      if ((data[0] & 15) === 8) socket.end(Buffer.from([136, 0]));
+    });
+    wakeSocket = socket;
+  });
   await new Promise((res) => authority.listen(0, "127.0.0.1", res));
   origin = "https://127.0.0.1:" + authority.address().port;
   env = {
@@ -264,7 +292,12 @@ try {
     console.log("Printers visible to the bridge:", (await printers.json()).printers.length);
   }
 
+  await until(() => wakeSocket, "signed print subscription");
+  wakeAt = performance.now();
+  wakeSocket.write(Buffer.from([129, 5, ...Buffer.from("print")]));
   await until(() => consumes === 1, "browser-free work delivery");
+  console.log("Signal to reservation request (ms)", delayMs);
+  assert.ok(delayMs < 1000);
   console.log("PASS background bridge fetched and attempted a signed ticket without a POS page");
   const submit = () =>
     call("/jobs", {

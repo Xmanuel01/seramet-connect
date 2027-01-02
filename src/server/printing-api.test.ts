@@ -1,4 +1,6 @@
 import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
+import { createServer } from "node:net";
+import { once } from "node:events";
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -1834,7 +1836,22 @@ it("records bounded client failure evidence separately from signed bridge result
 });
 
 it("pulls one branch ticket without a browser and waits for both signed copy outcomes", async () => {
-  const repository = new D1AuthoritativeTransactionRepository(db);
+  const notifications: Record<string, unknown>[] = [];
+  const repository = new D1AuthoritativeTransactionRepository(db, {
+    realtimeHub: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (_url, init) => {
+          notifications.push(
+            ...JSON.parse(String(init?.body)).events.map(
+              (e: { payload: Record<string, unknown> }) => e.payload,
+            ),
+          );
+          return Response.json({});
+        },
+      }),
+    },
+  });
   await db
     .prepare(
       "INSERT INTO stations(tenant_id,id,branch_id,code,name,station_type,payload_json) VALUES (?,?,?,?,?,'KITCHEN','{}')",
@@ -1858,7 +1875,7 @@ it("pulls one branch ticket without a browser and waits for both signed copy out
   const orderId = crypto.randomUUID();
   const obligationId = crypto.randomUUID();
 
-  const stamp = new Date(Date.now() - 40000).toISOString();
+  const stamp = new Date().toISOString();
   const lines = [
     {
       id: crypto.randomUUID(),
@@ -1908,7 +1925,10 @@ it("pulls one branch ticket without a browser and waits for both signed copy out
 
   await hydrateSeededTenantsForTests(db, env());
 
+  const started = performance.now();
   await repository.saveState(state, actor, "Disposable print acceptance");
+  expect(notifications[0]).toMatchObject({ printPending: true });
+  await new Promise((resolve) => setTimeout(resolve, 200));
   const key = await deriveBridgeSigningKey(signingKey, actor.tenantId, branchId, printer.bridgeId);
   const poll = async (events: unknown[] = []) => {
     const payload = JSON.stringify({
@@ -1934,6 +1954,7 @@ it("pulls one branch ticket without a browser and waits for both signed copy out
   expect(first.work).toHaveLength(2);
   expect((await poll()).work).toEqual([]);
   const outcomes = [];
+  const times: number[] = [];
   for (const item of first.work) {
     const job = JSON.parse(Buffer.from(item.authorization.payload, "base64url").toString());
     expect(job.content).toContain("Persisted meal");
@@ -1942,6 +1963,32 @@ it("pulls one branch ticket without a browser and waits for both signed copy out
       env(),
       repository,
     );
+    if (process.env["SERAMET_PRINT_SPEED"] === "1") {
+      const bytes = encodePrintDocument(job, job.profile);
+      const printer = createServer();
+      printer.listen(0, "127.0.0.1");
+      await once(printer, "listening");
+      try {
+        const address = printer.address();
+        if (!address || typeof address === "string") throw new Error("TCP printer unavailable");
+        const received = once(printer, "connection").then(async ([socket]) => {
+          const chunks: Buffer[] = [];
+          for await (const chunk of socket) chunks.push(chunk);
+          expect(Buffer.concat(chunks)).toEqual(bytes);
+          times.push(performance.now() - started);
+        });
+        // @ts-expect-error Production bridge transport is plain JavaScript.
+        const { sendTcp } = await import("../../local-print-bridge/transports.mjs");
+        await sendTcp(
+          bytes,
+          { transport: "TCP", host: "127.0.0.1", port: address.port },
+          { localTest: true },
+        );
+        await received;
+      } finally {
+        printer.close();
+      }
+    }
     await expect(
       handlePrintingApi(
         request("consume", { authorization: item.authorization }),
@@ -1957,6 +2004,10 @@ it("pulls one branch ticket without a browser and waits for both signed copy out
       recoveryIdHash: createHash("sha256").update(job.recoveryId).digest("hex"),
       at: new Date().toISOString(),
     });
+  }
+  if (times.length) {
+    console.log("Server save to complete TCP bytes (ms)", times);
+    expect(Math.max(...times)).toBeLessThan(1000);
   }
   const status = async () =>
     (await repository.loadState(actor.tenantId)).kitchenPrintObligations![0]!.status;

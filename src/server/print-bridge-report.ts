@@ -81,71 +81,7 @@ export async function acceptBridgeReport(
     deviceId: string,
   ) => Promise<{ work: unknown[]; nextOffset?: number }>,
 ) {
-  const envelope = envelopeSchema.safeParse(raw);
-  if (!envelope.success) throw new SerametHttpError(400, "Invalid print bridge report");
-  let decoded: unknown;
-  try {
-    decoded = JSON.parse(envelope.data.payload);
-  } catch {
-    throw new SerametHttpError(400, "Invalid print bridge report");
-  }
-  const parsed = reportSchema.safeParse(decoded);
-  if (!parsed.success) throw new SerametHttpError(400, "Invalid print bridge report");
-  const r = parsed.data;
-  if (
-    Math.abs(now - r.sentAt) > 120_000 ||
-    r.events.some((event) => Date.parse(event.at) > r.sentAt + 120_000)
-  )
-    throw new SerametHttpError(403, "Stale print bridge report");
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(await signingKey(r.tenantId, r.branchId, r.bridgeId)),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
-  const valid = await crypto.subtle.verify(
-    "HMAC",
-    key,
-    Uint8Array.from(envelope.data.signature.match(/../g)!, (s) => parseInt(s, 16)),
-    new TextEncoder().encode(REPORT_PREFIX + envelope.data.payload),
-  );
-  if (!valid) throw new SerametHttpError(403, "Invalid print bridge signature");
-  const id = await bridgeDeviceId(r.tenantId, r.branchId, r.bridgeId);
-  const [existing, enrollment, configured] = await Promise.all([
-    db
-      .prepare(
-        "SELECT trust_status,lifecycle_state FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=? AND device_type='PRINTER_BRIDGE'",
-      )
-      .bind(r.tenantId, r.branchId, id)
-      .first<{ trust_status: string; lifecycle_state: string }>(),
-    db
-      .prepare(
-        "SELECT id FROM audit_events WHERE tenant_id=? AND branch_id=? AND action='PRINT_BRIDGE_ENROLLED' AND reason=? LIMIT 1",
-      )
-      .bind(r.tenantId, r.branchId, r.bridgeId)
-      .first(),
-    db
-      .prepare(
-        "SELECT payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND device_type='PRINTER' AND trust_status='ACTIVE'",
-      )
-      .bind(r.tenantId, r.branchId)
-      .all<{ payload_json: string }>(),
-  ]);
-  const assigned = (configured.results ?? []).some((row) => {
-    const p = printerConfigurationSchema.safeParse(JSON.parse(row.payload_json).printing);
-    return p.success && p.data.enabled && p.data.bridgeId === r.bridgeId;
-  });
-  if (
-    (!enrollment && !assigned) ||
-    (existing && (existing.trust_status !== "ACTIVE" || existing.lifecycle_state !== "ACTIVE"))
-  )
-    throw new SerametHttpError(403, "Print bridge enrollment is unavailable or revoked");
-  await new DatabaseRateLimiter(db).consume(id, {
-    bucket: "print-bridge-report",
-    limit: 40,
-    windowSeconds: 60,
-  });
+  const { r, id, assigned } = await verifyBridgeRequest(db, raw, signingKey, now, false);
   const seenAt = new Date(r.sentAt).toISOString();
   // The signed timestamp is monotonic: a captured/replayed report cannot extend
   // liveness or restore an older version. No receipt payloads or secrets stored.
@@ -270,4 +206,84 @@ export async function readBridgeReports(db: D1Database, actor: ServerActor, now 
       ...JSON.parse(e.metadata_json),
     })),
   };
+}
+
+export async function verifyBridgeRequest(
+  db: D1Database,
+  raw: unknown,
+  signingKey: (tenant: string, branch: string, bridge: string) => Promise<string>,
+  now: number,
+  wake: boolean,
+) {
+  const envelope = envelopeSchema.safeParse(raw);
+  if (!envelope.success) throw new SerametHttpError(400, "Invalid print bridge report");
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(envelope.data.payload);
+  } catch {
+    throw new SerametHttpError(400, "Invalid print bridge report");
+  }
+  const parsed = reportSchema.safeParse(decoded);
+  if (!parsed.success) throw new SerametHttpError(400, "Invalid print bridge report");
+  const r = parsed.data;
+  if (
+    Math.abs(now - r.sentAt) > 120_000 ||
+    r.events.some((event) => Date.parse(event.at) > r.sentAt + 120_000)
+  )
+    throw new SerametHttpError(403, "Stale print bridge report");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(await signingKey(r.tenantId, r.branchId, r.bridgeId)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const valid = await crypto.subtle.verify(
+    "HMAC",
+    key,
+    Uint8Array.from(envelope.data.signature.match(/../g)!, (s) => parseInt(s, 16)),
+    new TextEncoder().encode(
+      (wake ? "seramet-print-wake-v1:" : REPORT_PREFIX) + envelope.data.payload,
+    ),
+  );
+  if (!valid) throw new SerametHttpError(403, "Invalid print bridge signature");
+  const id = await bridgeDeviceId(r.tenantId, r.branchId, r.bridgeId);
+  const [existing, enrollment, configured] = await Promise.all([
+    db
+      .prepare(
+        "SELECT trust_status,lifecycle_state FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND id=? AND device_type='PRINTER_BRIDGE'",
+      )
+      .bind(r.tenantId, r.branchId, id)
+      .first<{ trust_status: string; lifecycle_state: string }>(),
+    db
+      .prepare(
+        "SELECT id FROM audit_events WHERE tenant_id=? AND branch_id=? AND action='PRINT_BRIDGE_ENROLLED' AND reason=? LIMIT 1",
+      )
+      .bind(r.tenantId, r.branchId, r.bridgeId)
+      .first(),
+    db
+      .prepare(
+        "SELECT payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND device_type='PRINTER' AND trust_status='ACTIVE'",
+      )
+      .bind(r.tenantId, r.branchId)
+      .all<{ payload_json: string }>(),
+  ]);
+  const assigned = (configured.results ?? []).some((row) => {
+    const p = printerConfigurationSchema.safeParse(JSON.parse(row.payload_json).printing);
+    return p.success && p.data.enabled && p.data.bridgeId === r.bridgeId;
+  });
+  if (
+    (!enrollment && !assigned) ||
+    (existing && (existing.trust_status !== "ACTIVE" || existing.lifecycle_state !== "ACTIVE"))
+  )
+    throw new SerametHttpError(403, "Print bridge enrollment is unavailable or revoked");
+  await new DatabaseRateLimiter(db).consume(id, {
+    bucket: wake ? "print-wake" : "print-bridge-report",
+    limit: wake ? 20 : r.pull ? 300 : 40,
+    windowSeconds: 60,
+  });
+
+  if (wake && (!assigned || r.events.length || r.pull || Math.abs(now - r.sentAt) > 30000))
+    throw new SerametHttpError(403, "Invalid wake subscription");
+  return { r, id, assigned };
 }

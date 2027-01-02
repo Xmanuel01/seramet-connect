@@ -13,7 +13,7 @@ import { verifyPrintAuthorization } from "./authorization.mjs";
 import { encodePrintDocument } from "./raster-renderer.mjs";
 import { sendReserved, sendTcp, sendWindows, deliverWithFallback } from "./transports.mjs";
 import { createRawSpooler } from "./raw-spooler.mjs";
-import { createBridgeReporter } from "./bridge-reporter.mjs";
+import { createBridgeReporter, watchPrintWake } from "./bridge-reporter.mjs";
 import { createReserveClient } from "./reserve-client.mjs";
 import { createPrinterDiscovery } from "./printer-discovery.mjs";
 
@@ -93,6 +93,7 @@ export async function createBridge(
         { receive, heartbeatMs: 25000 },
       )
     : undefined;
+  const stopWake = reporter ? watchPrintWake(config, BRIDGE_VERSION, reporter.wake) : undefined;
   if (reporter) store.onDiagnostic = reporter.notify;
   const spooler = createRawSpooler();
   const runner = new PrintJobRunner(
@@ -259,6 +260,7 @@ export async function createBridge(
     runner,
     async close() {
       await new Promise((resolve) => server.close(resolve));
+      stopWake?.();
       await reporter?.close();
       await runner.stop();
       spooler.close();

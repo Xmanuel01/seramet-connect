@@ -65,7 +65,12 @@ import {
 import { activeVatRatesBps } from "@/server/vat-rates";
 import type { D1Database } from "@/server/database/d1";
 import { resolveRuntimeConfiguration } from "@/server/environment";
-import { acceptBridgeReport, readBridgeReports } from "@/server/print-bridge-report";
+import { connectToRealtimeHub } from "@/server/realtime-hub";
+import {
+  verifyBridgeRequest,
+  acceptBridgeReport,
+  readBridgeReports,
+} from "@/server/print-bridge-report";
 import { pairableBridgeId } from "@/lib/print-bridge-client-config";
 import { invalidateAuthoritativeConfiguration } from "@/server/database/authoritative-configuration";
 import {
@@ -748,6 +753,34 @@ export async function handlePrintingApi(
   if (!url.pathname.startsWith("/api/seramet/printing/")) return null;
   const db = env.SERAMET_DB;
   if (!db) throw new SerametHttpError(503, "Authoritative printer configuration is unavailable");
+  if (url.pathname === "/api/seramet/printing/wake") {
+    if (
+      !env.SERAMET_REALTIME_HUB ||
+      request.method !== "GET" ||
+      request.headers.get("upgrade")?.toLowerCase() !== "websocket"
+    )
+      return respond({}, 404);
+    const { r, id } = await verifyBridgeRequest(
+      db,
+      { payload: url.searchParams.get("payload"), signature: url.searchParams.get("signature") },
+      async (tenant, branch, bridge) =>
+        deriveBridgeSigningKey(await printSigningMaster(env), tenant, branch, bridge),
+      Date.now(),
+      true,
+    );
+    return connectToRealtimeHub(
+      env.SERAMET_REALTIME_HUB,
+      request,
+      {
+        tenantId: r.tenantId,
+        actorId: id,
+        branchId: r.branchId,
+        branches: [r.branchId],
+        printWakeOnly: true,
+      },
+      { events: [], truncated: false },
+    );
+  }
   // This endpoint consumes an issued, signed capability, not browser scope headers.
   if (url.pathname === "/api/seramet/printing/consume" && request.method === "POST")
     return reserveDelivery(request, env, repository);
@@ -2311,7 +2344,7 @@ async function bridgeWork(
         (t.claimedBy === actor.id ||
           now - Date.parse(t.updatedAt) >=
             (t.status === "PENDING"
-              ? 20000
+              ? 150
               : t.status === "CLAIMED"
                 ? ABANDONED_KOT_MS
                 : KOT_RELEASE_WINDOW_MS)) &&
