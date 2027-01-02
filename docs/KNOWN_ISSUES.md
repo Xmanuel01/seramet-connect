@@ -1,5 +1,15 @@
 # Known issues and evidence
 
+## KI-NNN-LIVE-CHECK: Two faults in background work, found while checking the live system
+
+- 2027-01-02, owner asked for a check that nothing could make Seramet unusable. Read-only on production, build `a7f314e`. Found at `a7f314e`. Owner: integrations.
+- Verified healthy: sign-in pages load, database 143 MB with 21 of 60 connections, no stuck transactions, waiting locks or deadlocks. Startup, busy till, stability, till cash, daily closing, app order and simpler-pages browser tests pass locally on `a7f314e` (three that failed when run together pass when their files run alone: they meet each other's data).
+- **KI-NNN-REFUSED-AVAILABILITY** (P2, fixed in the same PR, not released). `recoverMarketplaceAvailability` (`src/integrations/runtime/integration-runtime.ts`) offered 145 refused availability changes of one test restaurant to the queue again every minute. Their queue entries already existed, so nothing was sent, but the job took about 24 seconds of every minute (longest 52) since 2027-01-01. Refused changes (`syncStatus` `FAILED`) are now skipped; a new answer from staff is still sent.
+- **KI-NNN-HAND-TYPED-FOLLOWUP** (P2, fixed in the same PR, not released). Marking an app order typed in by hand as ready, or cancelling it, failed its background follow-up with "Unknown integration connection" after eight tries (five times on 2027-01-01, in two restaurants). The sale itself was not affected. A stock change in the same follow-up was lost for the connected apps. Such an order has no app to tell and is now skipped.
+- **KI-NNN-REFUSED-NOT-RESENT** (P2, open). The same 145 dishes, all "available", were refused because of Uber's request limit and nothing sends them again by itself. Next: send them again slowly after the limit passes. Acceptance: a change refused for the limit reaches the app without staff pressing anything.
+- **KI-NNN-HEALTH-PHOTO-BACKLOG** (P3, open). `/api/seramet/health/ready` answers 503 `WORKER_BACKLOG_STALE` while menu photo searches wait on their providers' limits (`src/server/worker-health.ts`); 321 were waiting. Sales do not use this page, but it can hide a real backlog. Owner decision: leave optional photo searches out of this check or report them apart.
+- Evidence: "does not offer a refused availability change again every minute" and "follows up a hand-typed app order without a connected app, and still sends stock" in `src/integrations/pass-2-integration-engine.test.ts`; both fail without the fix. Acceptance after release: the job finishes in a few seconds and no new "Unknown integration connection" appears.
+
 ## KI-504-UBER-DISCONNECT: A linked Uber store could not be disconnected
 
 - 2027-01-01, P2, fixed in [#504](https://github.com/Xmanuel01/seramet-connect/pull/504), not released. Owner: integrations / setup. Found on `main` at `5272c96`.
