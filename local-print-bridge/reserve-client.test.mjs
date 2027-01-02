@@ -79,3 +79,50 @@ test("a dropped idle connection is asked again once, and a released slip stays r
   await assert.rejects(client.reserve({}), /DELIVERY_REQUIRES_RECONCILIATION/);
   assert.equal(seen.requests.length, 3);
 });
+
+test("a server error or dropped line is asked again, and only a clear yes releases", async (t) => {
+  const { client, seen } = await seramet(t, (request, response, _body, state) => {
+    if (state.requests.length === 1) return json(response, 503, { code: "UNAVAILABLE" });
+    if (state.requests.length === 2) return request.socket.destroy();
+    return json(response, 200, { reserved: true });
+  });
+  await client.reserve({});
+  assert.equal(seen.requests.length, 3);
+});
+
+test("no answer within the budget means nothing was sent, not a maybe", async (t) => {
+  // A server that never answers: each ask times out, then the client gives up.
+  const server = createServer(() => undefined);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const client = createReserveClient(
+    new URL(`http://127.0.0.1:${server.address().port}/api/seramet/printing/consume`),
+    { timeoutMs: 150, releaseBudgetMs: 700, retryDelays: [50, 50, 50] },
+  );
+  t.after(() => {
+    client.close();
+    server.closeAllConnections();
+    server.close();
+  });
+  const started = Date.now();
+  await assert.rejects(client.reserve({}), /RELEASE_UNAVAILABLE/);
+  assert.ok(Date.now() - started < 1_500);
+});
+
+test("an unreachable Seramet is RELEASE_UNAVAILABLE; a refusal is never retried", async (t) => {
+  const closed = createServer();
+  await new Promise((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const port = closed.address().port;
+  await new Promise((resolve) => closed.close(resolve));
+  const offline = createReserveClient(
+    new URL(`http://127.0.0.1:${port}/api/seramet/printing/consume`),
+    { retryDelays: [10, 10] },
+  );
+  t.after(() => offline.close());
+  await assert.rejects(offline.reserve({}), /RELEASE_UNAVAILABLE/);
+
+  const { client, seen } = await seramet(t, (_request, response) =>
+    json(response, 409, { code: "ALREADY_RESERVED" }),
+  );
+  await assert.rejects(client.reserve({}), /DELIVERY_REQUIRES_RECONCILIATION/);
+  assert.equal(seen.requests.length, 1);
+});

@@ -281,12 +281,23 @@
 - Still true: the closing snapshot's Collections counts till bills only, so it can be lower than the report's money in.
 - Evidence: `src/server/end-of-day.test.ts`.
 
+## KI-492-RELEASE-UNANSWERED: A slip the cloud didn't answer for was reported as "may have printed" and never printed
+
+- 2027-01-01, P1, fixed in [PR #492](https://github.com/Xmanuel01/seramet-connect/pull/492), not released; needs Print Bridge 3.12.0 on each till PC. Owner: printing. Found on `main` at `846f2394`.
+- Observed (owner: "doesn't print sometimes"). Production audit, Ngong, 31 Dec 07:51 UTC: ORD-00044's kitchen ticket was approved, never released, and settled 1.4 s later; no reprint followed. One such slip in 65 at Ngong since 28 Dec; on 24 Dec all 13 approved slips went unreleased (before #406).
+- Cause: `local-print-bridge/server.mjs` awaited the release (`reserve-client.mjs`) inside the job; any failure, including no answer at all, fell to `job-runner.mjs`'s catch and was recorded `UNCERTAIN`/`TRANSPORT_UNCONFIRMED`, though the printer was never contacted. The till then said "This may not have printed" and the kitchen ticket waited for review. Which failure ORD-00044 hit (no answer or a refusal) is a hypothesis: bridge logs were not read.
+- Fix: the bridge asks again after a network error, timeout, 5xx or 429 for up to 15 s (safe: `reserveDelivery` releases a slip with one keyed insert); no answer records `NOT_SENT`/`RELEASE_UNAVAILABLE` and the till says nothing printed. A refusal still records `UNCERTAIN`.
+- Also fixed: `src/local-runtime/print-service.ts` `processDue` dropped a call made while a cycle was sending, so a slip asked for during another print waited for the 15 s timer.
+- Still open: a kitchen ticket that ends `NOT_SENT` still settles as `UNCERTAIN` (settle takes only two outcomes) and goes through review on the Printers page.
+- Evidence: `reserve-client.test.mjs`, `printing.test.mjs` ("a slip Seramet never released is NOT_SENT"). Acceptance: on 3.12.0, no approved slip at Ngong is left without a release unless the till showed "Nothing printed", and no slip prints twice.
+
 ## KI-435-SLOW-PRINTING: Slips take five to eight seconds to print
 
 - 2026-12-28, P1, partly fixed in the implementing PR, not released. Owner: printing. Found on `main` at `f1ba00e5`.
 - Observed (owner, Ngong). Audit times for one kitchen ticket (13:00 UTC): order saved to ticket claimed 1.7 s, claimed to print approved 1.9 s, approved to released by the bridge 2.7 s, released to settled 1.2 s. Approved to released since 20 Dec: median 2.4 s and longest 7.0 s at Ngong (7 slips), median 0.9 s at the other branch (50 slips).
 - Causes in code: the bridge opened a new secure connection for each release (`local-print-bridge/server.mjs`); it started PowerShell and compiled its spooler helper for each slip (`transports.mjs`); release and approval ran their database steps one after another, with a three-query transaction around single inserts (`src/server/printing-api.ts`); the till checked for the result every 250 ms. That the new connection is most of Ngong's 2.7 s is a hypothesis: the branch's line was not measured.
 - Fix (Print Bridge 3.11.0, each till PC must update): one connection kept open and opened ahead of the print, one spooler helper kept running, database reads together and single inserts. A slip given to the helper without an answer is still reported as uncertain and never sent again.
+- Measured after 3.11.0 (production audit, Ngong, 28 to 31 Dec, 64 slips): approved to released median 0.8 s, 90th percentile 2.3 s, longest 7.0 s; order saved to claimed 1.9 s and claimed to approved 0.9 s (medians). From the order reaching Seramet to the slip released is about 3.6 s, all of it trips over the internet.
 - Open: a kitchen ticket still needs three trips to Seramet after the order is saved (claim, approve, release). Next: let the approval claim the ticket itself. Owner decision: whether a lost reply may leave a ticket held for review for five minutes, as a lost claim reply does today.
 - Evidence: `raw-spooler.test.mjs`, `reserve-client.test.mjs`, `printing-api.test.ts`. Acceptance: at Ngong on 3.11.0, approved to released is under 1 s for most slips, and no slip prints twice.
 

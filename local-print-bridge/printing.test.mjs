@@ -753,3 +753,48 @@ test("financial heading sizes change only heading geometry and preserve the old 
   );
   assert.throws(() => encode("INVALID"), /UNSUPPORTED_HEADING_SIZE/);
 });
+
+test("a slip Seramet never released is NOT_SENT; a refused release stays uncertain", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "seramet-print-release-"));
+  let delivered = 0;
+  let answer = () => {
+    throw new Error("RELEASE_UNAVAILABLE");
+  };
+  const bridge = await createBridge(
+    { ...config, dataDir },
+    {
+      consume: async () => answer(),
+      deliver: async () => {
+        delivered++;
+        return { stage: "BYTES_SUBMITTED", code: "OK" };
+      },
+    },
+  );
+  await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await bridge.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const submit = (body) =>
+    fetch(`http://127.0.0.1:${bridge.server.address().port}/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}` },
+      body: JSON.stringify({ authorization: sign(body) }),
+    }).then((response) => response.json());
+  const settled = async (body) => {
+    for (;;) {
+      const reply = await submit(body);
+      if (!["CREATED", "ASSIGNED", "QUEUED", "TRANSMITTING"].includes(reply.stage)) return reply;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  const unreleased = await settled(job());
+  assert.equal(unreleased.stage, "NOT_SENT");
+  assert.equal(unreleased.outcome, "RELEASE_UNAVAILABLE");
+  answer = () => {
+    throw new Error("DELIVERY_REQUIRES_RECONCILIATION");
+  };
+  const refused = await settled({ ...job(), id: "refused-slip" });
+  assert.equal(refused.stage, "UNCERTAIN");
+  assert.equal(delivered, 0);
+});
