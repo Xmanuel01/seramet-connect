@@ -798,3 +798,85 @@ test("a slip Seramet never released is NOT_SENT; a refused release stays uncerta
   assert.equal(refused.stage, "UNCERTAIN");
   assert.equal(delivered, 0);
 });
+
+test("diagnostic outbox survives restart and only acknowledges exact events without receipt data", async (t) => {
+  const dir = await temporary(t);
+  const path = join(dir, "report.sqlite");
+  let store = new PrintJobStore(path);
+  store.enqueue(job());
+  store.claim(job().id);
+  store.close();
+  store = new PrintJobStore(path);
+  try {
+    const events = store.pendingReports();
+    assert.deepEqual(
+      events.map((e) => e.stage),
+      ["QUEUED", "TRANSMITTING", "UNCERTAIN"],
+    );
+    assert.equal(events.at(-1).code, "CRASH_DURING_SEND");
+    assert.ok(!JSON.stringify(events).includes("No salt"));
+    store.ackReports([events[0].id]);
+    assert.deepEqual(
+      store.pendingReports().map((e) => e.id),
+      events.slice(1).map((e) => e.id),
+    );
+  } finally {
+    store.close();
+  }
+});
+
+test("bridge report is signed over version and scope, flush acknowledges only sent event IDs", async (t) => {
+  const { createBridgeReporter, signBridgeReport } = await import("./bridge-reporter.mjs");
+  const dir = await temporary(t);
+  const store = new PrintJobStore(join(dir, "reports.sqlite"), { version: "3.13.0" });
+  store.enqueue(job());
+  const initial = store.pendingReports()[0];
+  const signed = signBridgeReport(config, "3.13.0", [initial]);
+  assert.equal(
+    signed.signature,
+    createHmac("sha256", config.signingKey)
+      .update("seramet-bridge-report-v1:" + signed.payload)
+      .digest("hex"),
+  );
+  assert.equal(JSON.parse(signed.payload).events[0].version, "3.13.0");
+  let sent;
+  const reporter = createBridgeReporter(
+    config,
+    "3.13.0",
+    store,
+    async (envelope) => {
+      sent = JSON.parse(envelope.payload);
+      return { accepted: [initial.id, "not-in-this-batch"] };
+    },
+    { heartbeatMs: 5000, flushMs: 1 },
+  );
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(sent.version, "3.13.0");
+    assert.equal(sent.branchId, config.branchId);
+    assert.deepEqual(store.pendingReports(), []);
+  } finally {
+    await reporter.close();
+    store.close();
+  }
+});
+
+test("a reserved job recovers a short outage but stops at an ambiguous write or expiry", async () => {
+  const { sendReserved } = await import("./transports.mjs");
+  for (const stage of ["SPOOL_ACCEPTED", "BYTES_SUBMITTED", "UNCERTAIN"]) {
+    let calls = 0;
+    const result = await sendReserved(
+      { expiresAt: Date.now() + 90000 },
+      async () => ({ stage: ++calls === 1 ? "NOT_SENT" : stage }),
+      async () => {},
+    );
+    assert.equal(result.stage, stage);
+    assert.equal(calls, 2);
+  }
+  let calls = 0;
+  await sendReserved({ expiresAt: Date.now() + 10 }, async () => {
+    calls++;
+    return { stage: "NOT_SENT" };
+  });
+  assert.equal(calls, 1);
+});

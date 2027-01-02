@@ -144,6 +144,24 @@ const scope = (overrides: Partial<RealtimeSocketScope> = {}): RealtimeSocketScop
 });
 
 describe("realtime hub fan-out", () => {
+  it("only wakes the assigned printer branch and never forwards order data", async () => {
+    const hub = new FakeNamespace();
+    const client = await openSocket(hub, scope({ branchId: "branch-a1", printWakeOnly: true }), {
+      events: [event()],
+      truncated: false,
+    });
+    expect(client.inbox).toEqual(["print"]);
+    await notifyRealtimeHub(hub, "tenant-a", [
+      event(),
+      event({ branchId: "other", payload: { printPending: true } }),
+    ]);
+    expect(client.inbox).toEqual(["print"]);
+    await notifyRealtimeHub(hub, "tenant-a", [
+      event({ payload: { printPending: true, privateData: "test" } }),
+    ]);
+    expect(client.inbox).toEqual(["print", "print"]);
+  });
+
   it("delivers a write for restaurant A to A's sockets only", async () => {
     const hub = new FakeNamespace();
     const a1 = await openSocket(hub, scope({ branchId: "branch-a1" }));

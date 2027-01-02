@@ -57,6 +57,9 @@ acknowledgement against sandbox state and reconcile before issuing a new action.
 2026-12-15 ([#335](https://github.com/Xmanuel01/seramet-connect/issues/335)):
 **TD-335-order-update-line-defaults** (medium, open) — [integration-runtime.ts processIncomingOrderUpdate](https://github.com/Xmanuel01/seramet-connect/blob/a0cd16d4c4a6ece5bba3881e3f67e6d7983141ff/src/integrations/runtime/integration-runtime.ts) gives lines added by a provider update category "External order" and station "MAIN KITCHEN" when no existing line matches, instead of the catalogue item's own station. Now reachable from Uber fulfilment resolutions. Remediation: resolve station and category from the catalogue; acceptance: added line routes to the item's configured station.
 
+2027-01-02 ([PR #521](https://github.com/Xmanuel01/seramet-connect/pull/521)):
+**TD-521-BROWSER-ONLY** (high, open) — in cloud mode every print starts in a browser: the POS page sends an order's tickets, and `src/hooks/use-kitchen-print-sweeper.ts` prints tickets nobody claimed, but only while some till has the POS open with the print app linked. A ticket for an order taken when every till is closed waits until one opens (only today's are printed then). The print app cannot pull work from Seramet, and the server cannot reach a print app (it listens on 127.0.0.1). Remediation: ROADMAP-521-PRINT-AGENT. Acceptance: a QR order placed with every POS page closed prints within a minute.
+
 ## Hybrid Phase 2 follow-up — PR #366 (2026-12-19)
 
 Inspected at `33696189` (branch `feature/hybrid-phase-2-cloud-event-foundation`). Details:
@@ -239,3 +242,5 @@ projection, no double count and working-set efficiency in PostgreSQL.
 - On 2026-12-30 the npm advisory service stopped reporting both for the installed versions, while still reporting other advisories for older versions of the same packages and for a known-vulnerable control package. Both exceptions are removed; nothing was renewed or ignored. If either advisory returns, `validate` fails again, as it should.
 - Tried and not needed: eslint 10.17.0 with `@eslint/js` 10 and `eslint-plugin-react-hooks` 7 installs cleanly, but its new default rules report 225 errors in existing code.
 - **Evidence:** `node scripts/audit-dependencies.mjs` passes with no exceptions.
+
+TD-521-BROWSER-ONLY update (2027-01-02, PR #521 after f74f9fc). The 3.14.0 candidate requests branch station work through signed reports, with cloud ownership checks and copy-specific outcomes. Browser-independent pickup applies to kitchen/bar/dispatch obligations. Cloud bills and receipts still require the initial print request. Interrupted cloud releases without conclusive evidence remain for review. Validate polling cost, throughput and actual Windows output per PRR-521-BRIDGE-3.14.0 before closure.

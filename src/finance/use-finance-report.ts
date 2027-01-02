@@ -136,6 +136,7 @@ const NON_FINANCIAL_COMMANDS = new Set([
   "claimKitchenPrintObligations",
   "markOrderReady",
   "recallProductionStation",
+  "releaseUnsentKitchenPrint",
   "requestKitchenReprint",
   "reviewKitchenPrintObligation",
   "setDeliveryStatus",

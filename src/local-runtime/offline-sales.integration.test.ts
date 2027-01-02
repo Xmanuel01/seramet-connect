@@ -110,7 +110,7 @@ async function local(path: string, token?: string, body?: unknown) {
 const signIn = async (userId: string, pin: string) =>
   String((await local("auth/pin", undefined, { userId, pin })).body["token"]);
 
-async function sell(token: string, firstSale = false) {
+async function sell(token: string, firstSale = false, ticketOnly = false) {
   const mutate = async (action: string, payload: object) => {
     const answer = await local("transactions/mutate", token, {
       action,
@@ -151,6 +151,7 @@ async function sell(token: string, firstSale = false) {
     ],
   };
   const placed = await mutate("upsertAndSendKitchen", { draft });
+  if (ticketOnly) return placed.orderId;
   const billed = await mutate("requestBillWithDraft", { orderId: placed.orderId, draft });
   const bill = billed.state.bills.find((row) => row.orderIds.includes(placed.orderId))!;
   await mutate("settleInvoice", {
@@ -268,6 +269,32 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
     setConfigurationRepositoryForTests();
   });
 
+  it.runIf(provider === "SQLite" && process.env["SERAMET_PRINT_SPEED"] === "1")(
+    "measures offline submission through complete encoded ticket delivery",
+    async () => {
+      await offlineSales("on");
+      await syncPass();
+      cloud.network.offline = true;
+      const token = await signIn("user-amina", "4826");
+      const times: number[] = [];
+      for (let i = 0; i < 50; i++) {
+        const start = performance.now();
+        await sell(token, false, true);
+        await printing();
+        times.push(performance.now() - start);
+        expect(onPaper("END OF KITCHEN ORDER")).toBe(i + 1);
+      }
+      times.sort((a, b) => a - b);
+      console.log("offline print ms", {
+        count: times.length,
+        p50: times[24],
+        p95: times[47],
+        max: times[49],
+      });
+      expect(times[49]).toBeLessThan(1000);
+    },
+    120000,
+  );
   it("sells through an outage and a restart, sends each sale once, then hands the branch back", async () => {
     expect(await offlineSales()).toMatchObject({ state: "OFF", available: true });
     expect(await offlineSales("on")).toMatchObject({ state: "STARTING" });
@@ -319,15 +346,15 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
       (await local("print/jobs", token)).body["jobs"] as Array<{ kind: string; status: string }>;
     const bill = { documentType: "BILL", recordId: receipt.invoiceId };
 
-    // The printer is off: the bill waits, is tried again, and is then reported as not printed.
+    // A long outage must recover without a second cashier request.
     printerOn = false;
     expect((await print(bill)).status).toBe(200);
     for (let attempt = 0; attempt < 5; attempt += 1)
       await runtime.print.processDue(new Date(Date.now() + 3_600_000));
-    expect((await jobs()).find((job) => job.kind === "BILL")!.status).toBe("FAILED");
+    expect((await jobs()).find((job) => job.kind === "BILL")!.status).toBe("PENDING");
     expect(onPaper("INV #")).toBe(0);
     printerOn = true;
-    await print(bill);
+    await runtime.print.processDue(new Date(Date.now() + 3600000));
     await printing();
     expect(onPaper("INV #")).toBe(1);
     expect(onPaper("DUPLICATE COPY")).toBe(0);

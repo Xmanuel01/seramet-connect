@@ -32,7 +32,12 @@ import { isHubMode } from "@/lib/hybrid-hub-client";
 type QueueResult = PrintPlanResult & { queue: PrintJob[] };
 type ReprintQueueResult = { queue: PrintJob[]; log: ReprintLogEntry; skipped?: string };
 /** Bridge acceptance is NOT proof of physical printing. */
-type OnKitchenDelivery = (job: PrintJob, result: "BRIDGE_ACCEPTED" | "UNCERTAIN") => void;
+/** `detail` is why a ticket wasn't confirmed, kept on the ticket so a manager sees the cause. */
+export type OnKitchenDelivery = (
+  job: PrintJob,
+  result: "BRIDGE_ACCEPTED" | "UNCERTAIN",
+  detail?: string,
+) => void;
 
 export function useSerametPrintQueue(branch: string) {
   const { activeTenantId } = useAppContext();
@@ -116,7 +121,11 @@ export function useSerametPrintQueue(branch: string) {
       setJobs(processed);
       if (onKitchenDelivery) {
         processedNext.forEach((job) =>
-          onKitchenDelivery(job, job.status === "Displayed" ? "BRIDGE_ACCEPTED" : "UNCERTAIN"),
+          onKitchenDelivery(
+            job,
+            job.status === "Displayed" ? "BRIDGE_ACCEPTED" : "UNCERTAIN",
+            job.status === "Displayed" ? undefined : "The print app isn't linked on this till",
+          ),
         );
       }
       return processed;
@@ -336,6 +345,7 @@ async function sendInstalledBridgeJob(
   onKitchenDelivery?: OnKitchenDelivery,
 ) {
   let outcome: "BRIDGE_ACCEPTED" | "UNCERTAIN" = "UNCERTAIN";
+  let detail: string | undefined;
   try {
     if (job.printerId === "KDS-DISPLAY") {
       updateJob(setJobs, job.id, {
@@ -357,6 +367,7 @@ async function sendInstalledBridgeJob(
     const target = fallback ? { ...job, printerId: fallback.id } : job;
     const response = await submitCopies(target, config, fallback?.name ?? primary?.name);
     if (!response.accepted) {
+      detail = response.message;
       updateJob(setJobs, job.id, {
         status: "Failed",
         failureReason: response.message,
@@ -371,14 +382,21 @@ async function sendInstalledBridgeJob(
     });
     outcome = "BRIDGE_ACCEPTED";
   } catch (error) {
+    // Failed HTTP requests may follow an accepted submission. Never infer physical output.
+    detail =
+      error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")
+        ? "BRIDGE_REQUEST_UNCONFIRMED: The print request did not answer; reconcile output"
+        : error instanceof Error
+          ? error.message
+          : "Local print bridge request failed";
     updateJob(setJobs, job.id, {
       status: "Failed",
-      failureReason: error instanceof Error ? error.message : "Local print bridge request failed",
+      failureReason: detail,
     });
   } finally {
     // Local HTTP success is bridge acceptance only. Ambiguous outcomes remain
     // server-side until a manager inspects the actual production station.
-    onKitchenDelivery?.(job, outcome);
+    onKitchenDelivery?.(job, outcome, outcome === "UNCERTAIN" ? detail : undefined);
   }
 }
 

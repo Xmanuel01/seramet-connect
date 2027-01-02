@@ -322,7 +322,7 @@ export type InstalledBridgeHealth = {
   features?: string[];
 };
 
-const bridgeFeatureCache = new Map<string, { features: string[]; at: number }>();
+const bridgeFeatureCache = new Map<string, { features: string[]; version?: string; at: number }>();
 
 /**
  * What the till's bridge reports it can print, cached briefly so every print
@@ -335,22 +335,34 @@ const bridgeNotLinkedMessage =
 
 /** Seramet never answered the bridge's release, so nothing went to the printer. */
 const releaseUnavailableMessage =
-  "Nothing printed: this PC couldn't reach Seramet to release the slip. Check its internet, then print again.";
+  "This attempt did not reach the printer: the PC could not confirm release. Check connectivity and review the ticket before retrying.";
 
 async function installedBridgeFeatures(endpoint: string): Promise<string[]> {
   const cached = bridgeFeatureCache.get(endpoint);
   if (cached && Date.now() - cached.at < 60000) return cached.features;
   let features: string[] = [];
+  let version: string | undefined;
   try {
     const response = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2000) });
-    const body = (await response.json()) as { features?: unknown };
+    const body = (await response.json()) as { features?: unknown; version?: unknown };
     if (response.ok && Array.isArray(body.features))
       features = body.features.filter((f): f is string => typeof f === "string").slice(0, 20);
+    if (
+      response.ok &&
+      typeof body.version === "string" &&
+      /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(body.version)
+    )
+      version = body.version;
   } catch {
     features = [];
   }
-  bridgeFeatureCache.set(endpoint, { features, at: Date.now() });
+  bridgeFeatureCache.set(endpoint, { features, ...(version ? { version } : {}), at: Date.now() });
   return features;
+}
+
+/** The print app's version, as its last /health answered; sent with each approval to diagnose. */
+function installedBridgeVersion(endpoint: string) {
+  return bridgeFeatureCache.get(endpoint)?.version;
 }
 
 export type InstalledPrinter = {
@@ -1015,104 +1027,199 @@ export const SerametLocalPrintBridge = {
     endpoint = "http://127.0.0.1:48777",
     printerName?: string,
   ): Promise<BridgeSubmitResult> {
-    const targetUrl = new URL(endpoint);
-    if (
-      targetUrl.protocol !== "http:" ||
-      !["127.0.0.1", "localhost"].includes(targetUrl.hostname) ||
-      targetUrl.username ||
-      targetUrl.password
-    ) {
-      throw new Error("Only an enrolled loopback print bridge is supported");
-    }
-    // Without the bridge's token every job is refused, so don't ask the server to approve one.
-    if (token.length < 32) return { accepted: false, message: bridgeNotLinkedMessage };
-    const accessToken = getSerametAccessToken();
-    const bridgeFeatures = await installedBridgeFeatures(endpoint);
-    const authorized = await authenticatedFetch("/api/seramet/printing/authorize", {
-      method: "POST",
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        "Content-Type": "application/json",
-        ...(job.branchId ? { "x-seramet-branch-id": job.branchId } : {}),
-        ...(job.tenantId ? { "x-seramet-tenant-id": job.tenantId } : {}),
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      },
-      body: JSON.stringify({
-        printerId: job.printerId,
-        documentType: job.orderId === "#PRINT-TEST" ? "TEST" : job.documentType,
-        recordId: job.obligationId ?? job.recordId ?? job.orderId,
-        ...(job.orderId === "#PRINT-TEST"
-          ? {
-              testKind:
-                job.documentType === "FOOD_KOT" || job.documentType === "BAR_TICKET"
-                  ? "FOOD_KOT"
-                  : job.documentType === "INVOICE"
-                    ? "BILL"
-                    : job.documentType,
-              recordId: job.id,
-              ...(job.diagnosticRenderingMode
-                ? { testRenderingMode: job.diagnosticRenderingMode }
-                : {}),
-            }
-          : {}),
-        ...(job.claimToken ? { claimToken: job.claimToken } : {}),
-        ...(job.reprintReason
-          ? { reprintReason: job.reprintReason, reprintId: job.authorizationReprintId }
-          : {}),
-        copyIndex: job.copyIndex ?? 0,
-        ...(bridgeFeatures.length ? { bridgeFeatures } : {}),
-      }),
-    });
-    if (!authorized.ok)
-      throw new Error(
-        "Seramet couldn't approve this print. Check the printer's settings on the Printers page, then try again.",
-      );
-    const submission = await authorized.json();
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      const response = await fetch(`${endpoint}/jobs`, {
+    const reportFailure = (message: string) => {
+      // Only a bounded reason code, never arbitrary error/receipt text. If the
+      // network is down the local bridge outbox and kitchen obligation supply
+      // their own durable evidence; do not delay or retry a physical print here.
+      const recordId =
+        job.orderId === "#PRINT-TEST" ? job.id : (job.obligationId ?? job.recordId ?? job.orderId);
+      if (!recordId || !/^[A-Za-z0-9:_-]{1,260}$/.test(recordId)) return;
+      const prefix = message.match(/^([A-Z0-9_]+)(?:[/:]|$)/)?.[1];
+      const code =
+        prefix &&
+        /^(?:AUTHORIZATION|BRIDGE|CLIENT|NOT_SENT|UNCERTAIN|CANCELLED|RELEASE)_[A-Z0-9_]{1,70}$/.test(
+          prefix,
+        )
+          ? prefix
+          : "CLIENT_PRINT_UNCONFIRMED";
+      const accessToken = getSerametAccessToken();
+      void fetch("/api/seramet/printing/client-failure", {
         method: "POST",
+        credentials: "same-origin",
         signal: AbortSignal.timeout(5000),
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(submission),
-      });
-      if (response.status === 401) return { accepted: false, message: bridgeNotLinkedMessage };
-      if (!response.ok)
-        return {
-          accepted: false,
-          message: "The print bridge refused this print. Check the printer before trying again.",
-        };
-      const payload = (await response.json()) as {
-        stage: string;
-        bridgeJobId: string;
-        message: string;
-        outcome?: string | null;
-      };
-      if (["BYTES_SUBMITTED", "SPOOL_ACCEPTED"].includes(payload.stage))
-        return {
-          accepted: true,
-          bridgeJobId: payload.bridgeJobId,
-          message: "Sent to the printer. Check that it printed.",
-        };
-      // Seramet never answered the bridge, so nothing went to the printer (bridge 3.12.0+).
-      if (payload.stage === "NOT_SENT" && payload.outcome === "RELEASE_UNAVAILABLE")
-        return { accepted: false, message: releaseUnavailableMessage };
-      if (["NOT_SENT", "UNCERTAIN", "CANCELLED"].includes(payload.stage))
-        return {
-          accepted: false,
-          message:
-            payload.stage === "NOT_SENT"
-              ? "Didn't reach the printer. Check it's switched on and connected."
-              : payload.stage === "CANCELLED"
-                ? "The print was cancelled."
-                : "This may not have printed. Check the printer before printing again.",
-        };
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    return {
-      accepted: false,
-      message: "No answer from the printer yet. Check whether it printed before trying again.",
+        headers: {
+          "Content-Type": "application/json",
+          ...(job.branchId ? { "x-seramet-branch-id": job.branchId } : {}),
+          ...(job.tenantId ? { "x-seramet-tenant-id": job.tenantId } : {}),
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({
+          recordId,
+          copyIndex: job.copyIndex ?? 0,
+          documentType: job.orderId === "#PRINT-TEST" ? "TEST" : job.documentType,
+          code,
+        }),
+      }).catch(() => undefined);
     };
+    const perform = async (): Promise<BridgeSubmitResult> => {
+      const targetUrl = new URL(endpoint);
+      if (
+        targetUrl.protocol !== "http:" ||
+        !["127.0.0.1", "localhost"].includes(targetUrl.hostname) ||
+        targetUrl.username ||
+        targetUrl.password
+      ) {
+        throw new Error("Only an enrolled loopback print bridge is supported");
+      }
+      // Without the bridge's token every job is refused, so don't ask the server to approve one.
+      if (token.length < 32)
+        return { accepted: false, message: `BRIDGE_NOT_LINKED: ${bridgeNotLinkedMessage}` };
+      const accessToken = getSerametAccessToken();
+      const bridgeFeatures = await installedBridgeFeatures(endpoint);
+      const bridgeVersion = installedBridgeVersion(endpoint);
+      const authorized = await authenticatedFetch("/api/seramet/printing/authorize", {
+        method: "POST",
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          "Content-Type": "application/json",
+          ...(job.branchId ? { "x-seramet-branch-id": job.branchId } : {}),
+          ...(job.tenantId ? { "x-seramet-tenant-id": job.tenantId } : {}),
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({
+          printerId: job.printerId,
+          documentType: job.orderId === "#PRINT-TEST" ? "TEST" : job.documentType,
+          recordId: job.obligationId ?? job.recordId ?? job.orderId,
+          ...(job.orderId === "#PRINT-TEST"
+            ? {
+                testKind:
+                  job.documentType === "FOOD_KOT" || job.documentType === "BAR_TICKET"
+                    ? "FOOD_KOT"
+                    : job.documentType === "INVOICE"
+                      ? "BILL"
+                      : job.documentType,
+                recordId: job.id,
+                ...(job.diagnosticRenderingMode
+                  ? { testRenderingMode: job.diagnosticRenderingMode }
+                  : {}),
+              }
+            : {}),
+          ...(job.claimToken ? { claimToken: job.claimToken } : {}),
+          ...(job.reprintReason
+            ? { reprintReason: job.reprintReason, reprintId: job.authorizationReprintId }
+            : {}),
+          copyIndex: job.copyIndex ?? 0,
+          ...(bridgeFeatures.length ? { bridgeFeatures } : {}),
+          ...(bridgeVersion ? { bridgeVersion } : {}),
+        }),
+      }).catch((error: unknown) => {
+        const timeout =
+          error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name);
+        throw new Error(
+          timeout
+            ? "AUTHORIZATION_TIMEOUT: Seramet did not answer the approval request"
+            : "AUTHORIZATION_NETWORK_ERROR: Could not contact Seramet for print approval",
+        );
+      });
+      if (!authorized.ok) {
+        // Keep Seramet's own reason: "check the settings" alone hides why a ticket stopped.
+        const refusal = (await authorized.json().catch(() => ({}))) as {
+          message?: unknown;
+          code?: unknown;
+        };
+        const reason = typeof refusal.message === "string" ? refusal.message.slice(0, 120) : "";
+        const code =
+          typeof refusal.code === "string" && /^AUTHORIZATION_[A-Z0-9_]{1,65}$/.test(refusal.code)
+            ? refusal.code
+            : `AUTHORIZATION_HTTP_${authorized.status}`;
+        throw new Error(
+          `${code}: Seramet couldn't approve this print` +
+            (reason ? ` (${authorized.status}: ${reason})` : ` (${authorized.status})`) +
+            ". Check the printer's settings on the Printers page, then try again.",
+        );
+      }
+      const submission = await authorized.json().catch(() => {
+        throw new Error("AUTHORIZATION_INVALID_RESPONSE: Seramet returned no usable approval");
+      });
+      const deadline = Date.now() + 30000;
+      while (Date.now() < deadline) {
+        const response = await fetch(`${endpoint}/jobs`, {
+          method: "POST",
+          signal: AbortSignal.timeout(5000),
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify(submission),
+        }).catch((error: unknown) => {
+          const timeout =
+            error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name);
+          throw new Error(
+            timeout
+              ? "BRIDGE_SUBMISSION_TIMEOUT: The print app did not answer; check physical output before recovery"
+              : "BRIDGE_SUBMISSION_NETWORK_ERROR: The print app connection failed; check physical output before recovery",
+          );
+        });
+        if (response.status === 401)
+          return { accepted: false, message: `BRIDGE_HTTP_401: ${bridgeNotLinkedMessage}` };
+        if (!response.ok) {
+          const rejected = (await response.json().catch(() => ({}))) as { code?: unknown };
+          const code =
+            typeof rejected.code === "string" && /^[A-Z0-9_]{1,80}$/.test(rejected.code)
+              ? rejected.code
+              : "UNCLASSIFIED_REFUSAL";
+          return {
+            accepted: false,
+            message: `BRIDGE_HTTP_${response.status}/${code}: The print bridge refused this print. Check physical output before trying again.`,
+          };
+        }
+        const payload = (await response.json().catch(() => {
+          throw new Error(
+            "BRIDGE_INVALID_RESPONSE: Print app returned an invalid response; reconcile physical output",
+          );
+        })) as {
+          stage: string;
+          bridgeJobId: string;
+          message: string;
+          outcome?: string | null;
+        };
+        if (["BYTES_SUBMITTED", "SPOOL_ACCEPTED"].includes(payload.stage))
+          return {
+            accepted: true,
+            bridgeJobId: payload.bridgeJobId,
+            message: "Sent to the printer. Check that it printed.",
+          };
+        const code =
+          typeof payload.outcome === "string" && /^[A-Z0-9_]{1,80}$/.test(payload.outcome)
+            ? payload.outcome
+            : "OUTCOME_UNCONFIRMED";
+        // A local attempt may not have sent bytes, but the cloud must check any prior reservation.
+        if (payload.stage === "NOT_SENT" && code.startsWith("RELEASE_"))
+          return { accepted: false, message: `${code}: ${releaseUnavailableMessage}` };
+        if (["NOT_SENT", "UNCERTAIN", "CANCELLED"].includes(payload.stage))
+          return {
+            accepted: false,
+            message:
+              `BRIDGE_${code}/${payload.stage}: ` +
+              (payload.stage === "NOT_SENT"
+                ? "Didn't reach the printer in this attempt. Check it's switched on and connected."
+                : payload.stage === "CANCELLED"
+                  ? "The print was cancelled."
+                  : "This may not have printed. Check the printer before printing again."),
+          };
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return {
+        accepted: false,
+        message:
+          "BRIDGE_RESULT_TIMEOUT: No final print outcome yet. Check whether it printed before trying again.",
+      };
+    };
+    try {
+      const result = await perform();
+      if (!result.accepted) reportFailure(result.message);
+      return result;
+    } catch (error) {
+      reportFailure(error instanceof Error ? error.message : "CLIENT_PRINT_UNCONFIRMED");
+      throw error;
+    }
   },
 };
 

@@ -38,6 +38,7 @@ const SELECTIVE_COMMANDS = new Set([
   "claimKitchenPrintObligation",
   "claimKitchenPrintObligations",
   "settleKitchenPrintObligation",
+  "releaseUnsentKitchenPrint",
   "setProductionStationStatus",
   "recallProductionStation",
   "markOrderServed",

@@ -50,6 +50,7 @@ function hubStub(hub: RealtimeHubNamespace, tenantId: string) {
 
 /** What an authenticated socket may see, fixed at upgrade time and kept across hibernation. */
 export type RealtimeSocketScope = {
+  printWakeOnly?: boolean;
   tenantId: string;
   actorId: string;
   /** The branch the client subscribed to; events of other branches are not sent. */
@@ -282,6 +283,16 @@ export class SerametRealtimeHub {
       if (!scope || scope.tenantId !== tenantId) continue;
       for (const message of messages) {
         if (!eventVisibleTo(message.event, scope)) continue;
+        if (scope.printWakeOnly) {
+          if (
+            message.event.branchId === scope.branchId &&
+            message.event.payload?.["printPending"] === true
+          ) {
+            if (sendText(socket, "print")) delivered++;
+            break;
+          }
+          continue;
+        }
         if (sendText(socket, message.text)) delivered += 1;
       }
     }
@@ -300,6 +311,11 @@ export class SerametRealtimeHub {
     const [client, server] = realtimeHubRuntime.createPair();
     this.state.acceptWebSocket(server, [`actor:${scope.actorId}`]);
     server.serializeAttachment(scope);
+    // No replay or transaction data goes to a printer. One fresh pull closes the connect gap.
+    if (scope.printWakeOnly) {
+      sendText(server, "print");
+      return realtimeHubRuntime.upgradeResponse(client);
+    }
 
     let cursor = replay.cursor ?? `${new Date(Date.now() - 5_000).toISOString()}|${ZERO_ID}`;
     const sent = new Set<string>();

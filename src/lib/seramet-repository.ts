@@ -596,6 +596,7 @@ export function applyServerMutation(
         actor.branchId ?? "",
         actor.id,
         String(input["claimToken"] ?? ""),
+        input["automaticRecovery"] === true,
       );
     case "settleKitchenPrintObligation":
       return TransactionEngine.settleKitchenPrintObligation(
@@ -614,6 +615,13 @@ export function applyServerMutation(
         actor.branchId ?? "",
         actor.id,
         String(input["reason"] ?? ""),
+      );
+    case "releaseUnsentKitchenPrint":
+      return TransactionEngine.releaseUnsentKitchenPrint(
+        state,
+        String(input["obligationId"] ?? ""),
+        actor.branchId ?? "",
+        actor.id,
       );
     case "reviewKitchenPrintObligation":
       return TransactionEngine.reviewKitchenPrintObligation(

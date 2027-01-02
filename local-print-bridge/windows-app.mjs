@@ -23,6 +23,16 @@ const installedExe = join(installDir, EXE_NAME);
 const logPath = join(installDir, "bridge.log");
 const silent = process.argv.includes("--silent");
 
+function pairingOrigins() {
+  return [
+    ...DEFAULT_PAIRING_ORIGINS,
+    ...(process.env.SERAMET_BRIDGE_PAIRING_ORIGINS ?? "")
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+  ];
+}
+
 function log(message) {
   try {
     if (statSync(logPath, { throwIfNoEntry: false })?.size > 1_000_000)
@@ -63,19 +73,23 @@ async function stopOtherInstances() {
 // "ours": this packaged bridge (3.1+) answers; "other": some other program, such as an
 // older hand-started Node bridge, holds the port; "free": nothing is listening.
 async function portState() {
-  let response;
-  try {
-    response = await fetch(`http://127.0.0.1:${PORT}/health`, {
-      headers: { Origin: DEFAULT_PAIRING_ORIGINS[0] },
-      signal: AbortSignal.timeout(1500),
-    });
-  } catch {
-    return "free";
+  // A bridge paired to an explicitly configured non-production authority only
+  // accepts that origin. Do not misidentify our own service as a port conflict.
+  for (const origin of pairingOrigins()) {
+    let response;
+    try {
+      response = await fetch(`http://127.0.0.1:${PORT}/health`, {
+        headers: { Origin: origin },
+        signal: AbortSignal.timeout(1500),
+      });
+    } catch {
+      return "free";
+    }
+    const body = await response.json().catch(() => null);
+    if (response.ok && body?.ok === true && typeof body.paired === "boolean" && body.version)
+      return "ours";
   }
-  const body = await response.json().catch(() => null);
-  return response.ok && body?.ok === true && typeof body.paired === "boolean" && body.version
-    ? "ours"
-    : "other";
+  return "other";
 }
 
 const portTaken = () =>
@@ -152,15 +166,11 @@ async function uninstall() {
 
 async function service() {
   await mkdir(installDir, { recursive: true });
-  const extraOrigins = (process.env.SERAMET_BRIDGE_PAIRING_ORIGINS ?? "")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
   const bridge = await startBridgeService({
     configPath: join(installDir, "config.json"),
     dataDir: join(installDir, "data"),
     port: PORT,
-    pairingOrigins: [...DEFAULT_PAIRING_ORIGINS, ...extraOrigins],
+    pairingOrigins: pairingOrigins(),
     log,
   });
   try {

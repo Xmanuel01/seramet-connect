@@ -19,8 +19,10 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { permissions } from "@/platform/permissions";
 import type { KitchenPrintObligation } from "@/lib/transaction-engine";
 import { businessDateForTimestamp } from "@/lib/business-date";
-import { kitchenPrintRecoveryItems } from "@/lib/kitchen-print-recovery";
-import { bridgeConfigReady } from "@/lib/print-bridge-client-config";
+import { kitchenPrintAutoEligible, kitchenPrintRecoveryItems } from "@/lib/kitchen-print-recovery";
+import { printKitchenObligation } from "@/lib/kitchen-print-dispatch";
+import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import { bridgeConfigReady, latestPrintBridgeVersion } from "@/lib/print-bridge-client-config";
 import { useAppContext } from "@/lib/app-context";
 import {
   SerametPrintService,
@@ -134,6 +136,55 @@ function SerametPrinters() {
   const branchOptions = switchableBranchRecords.map((item) => item.name);
   const selectedBranchId =
     switchableBranchRecords.find((item) => item.name === branch)?.id ?? branch;
+  const [branchBridgeReports, setBranchBridgeReports] = useState<{
+    bridges: {
+      bridgeId: string;
+      version: string | null;
+      lastSeenAt: string | null;
+      status: string;
+      updateAvailable: boolean;
+    }[];
+    events: {
+      jobId: string;
+      bridgeId?: string;
+      bridgeVersion?: string;
+      source?: string;
+      stage: string;
+      code: string;
+      eventAt: string;
+      receivedAt: string;
+    }[];
+  } | null>(null);
+  const [bridgeReportError, setBridgeReportError] = useState(false);
+  const canViewBridgeReports = hasPermission(permissions.settingsHardwareView);
+  useEffect(() => {
+    setBranchBridgeReports(null);
+    setBridgeReportError(false);
+    if (selectedBranchId !== activeBranchId || !canViewBridgeReports) return;
+    const controller = new AbortController();
+    const refresh = async () => {
+      try {
+        const result = await authenticatedFetch("/api/seramet/printing/bridge-reports", {
+          signal: controller.signal,
+          headers: { "x-seramet-branch-id": activeBranchId },
+        });
+        if (!result.ok) throw new Error("Reports unavailable");
+        const reports = await result.json();
+        if (!controller.signal.aborted) {
+          setBranchBridgeReports(reports);
+          setBridgeReportError(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setBridgeReportError(true);
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 60_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [activeBranchId, selectedBranchId, activeTenantId, canViewBridgeReports]);
   const [bridgeStatus, setBridgeStatus] = useState(() => SerametLocalPrintBridge.getStatus());
   const [installedBridge, setInstalledBridge] = useState<{
     online: boolean;
@@ -196,79 +247,24 @@ function SerametPrinters() {
     }
     kotActionRef.current = true;
     setKotRecoveryBusy(true);
-    const token = crypto.randomUUID();
     try {
-      await mutateTransaction("claimKitchenPrintObligation", {
-        obligationId: obligation.id,
-        claimToken: token,
+      const printed = await printKitchenObligation({
+        obligation,
+        order: original,
+        mutate: mutateTransaction,
+        sendKitchenTickets,
+        requestedBy: currentUser.name,
+        terminalId: "MANUAL-KOT-RECOVERY",
       });
-      const outcomes = new Map<string, "BRIDGE_ACCEPTED" | "UNCERTAIN">();
-      let expectedJobs = 0;
-      let finalized = false;
-      const callback = (jobId: string, outcome: "BRIDGE_ACCEPTED" | "UNCERTAIN") => {
-        outcomes.set(jobId, outcome);
-        if (!expectedJobs || outcomes.size !== expectedJobs || finalized) return;
-        finalized = true;
-        const overall = [...outcomes.values()].every((value) => value === "BRIDGE_ACCEPTED")
-          ? "BRIDGE_ACCEPTED"
-          : "UNCERTAIN";
-        void mutateTransaction("settleKitchenPrintObligation", {
-          obligationId: obligation.id,
-          claimToken: token,
-          outcome: overall,
-          ...(overall === "UNCERTAIN"
-            ? { failureReason: "One or more recovery delivery routes were unconfirmed" }
-            : {}),
-        }).catch(() =>
+      void printed.settled.then((outcome) => {
+        if (outcome === "UNCERTAIN")
           setNotice(
-            "The ticket was sent, but Seramet couldn't record it. " +
+            `${obligation.orderId} may not have printed. ` +
               "Check the kitchen printer before printing it again.",
-          ),
-        );
-      };
-      const result = sendKitchenTickets(
-        {
-          orderId: original.id,
-          branch: original.branch,
-          terminalId: "MANUAL-KOT-RECOVERY",
-          ...(original.table ? { table: original.table } : {}),
-          orderType: original.channel,
-          requestedBy: currentUser.name,
-          cashier: original.cashier,
-          waiter: original.waiter ?? original.cashier,
-          createdAt: obligation.createdAt,
-          lines: obligation.lines.map((line) => ({
-            id: line.id,
-            name: line.name,
-            category: line.category,
-            quantity: line.quantity,
-            unitPrice: line.unitPrice,
-            productionStation: (line.productionStation ??
-              "NONE") as OrderForPrint["lines"][number]["productionStation"],
-            ...(line.itemNote ? { itemNote: line.itemNote } : {}),
-          })),
-          subtotal: original.subtotal,
-          tax: original.tax,
-          total: original.total,
-          customer: original.customer,
-          ...(original.kitchenNote ? { kitchenNote: original.kitchenNote } : {}),
-        },
-        obligation.reviewReason ? "REPRINT" : obligation.kind === "ORIGINAL" ? "NEW" : "ADDITION",
-        (job, outcome) => {
-          queueMicrotask(() => callback(job.id, outcome));
-        },
-        { obligationId: obligation.id, claimToken: token },
-      );
-      expectedJobs = result.jobs.length;
-      if (!expectedJobs) {
-        await mutateTransaction("settleKitchenPrintObligation", {
-          obligationId: obligation.id,
-          claimToken: token,
-          outcome: "UNCERTAIN",
-          failureReason: "No recovery delivery route was queued",
-        });
+          );
+      });
+      if (!printed.queued)
         throw new Error("No printer is set up for this station. Check Your printers above.");
-      }
       setNotice(
         `Printing ${obligation.orderId} for ${obligation.station}. ` +
           "Check that the ticket came out of the printer.",
@@ -620,6 +616,15 @@ function SerametPrinters() {
                   {obligation.status !== "PENDING" &&
                     " It may have printed even though Seramet didn't hear back."}
                 </p>
+                {!kitchenPrintAutoEligible(
+                  obligation,
+                  transactions.orders.find((order) => order.id === obligation.orderId),
+                ) && (
+                  <p className="mt-1 text-warning">
+                    Automatic printing paused: check which items still need preparation before
+                    printing.
+                  </p>
+                )}
                 <div className="mt-2 flex flex-wrap gap-2">
                   {obligation.status === "PENDING" && (
                     <Btn
@@ -732,6 +737,77 @@ function SerametPrinters() {
                 </Btn>
               </div>
             </div>
+            {selectedBranchId === activeBranchId && (
+              <div className="rounded-lg border border-border p-3">
+                <div className="font-semibold">Branch print bridge reports</div>
+                <div className="text-xs text-muted-foreground">
+                  Latest release: {latestPrintBridgeVersion}. Reports are signed by the installed
+                  app; a recent report does not confirm paper output.
+                </div>
+                {bridgeReportError && (
+                  <p className="text-xs text-destructive">
+                    Reports unavailable. Existing printing is unaffected.
+                  </p>
+                )}
+                {branchBridgeReports && !branchBridgeReports.bridges.length && (
+                  <p className="text-xs text-muted-foreground">
+                    No enrolled or configured bridge is reporting.
+                  </p>
+                )}
+                {branchBridgeReports?.bridges.map((bridge) => (
+                  <div
+                    key={bridge.bridgeId}
+                    className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"
+                  >
+                    <div className="min-w-0 break-all">
+                      <div className="font-medium">{bridge.bridgeId}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {bridge.version ? `Version ${bridge.version}` : "Version unverified"} ·{" "}
+                        {bridge.lastSeenAt
+                          ? new Date(bridge.lastSeenAt).toLocaleString()
+                          : "No signed heartbeat"}
+                      </div>
+                    </div>
+                    <span className="text-xs">
+                      {bridge.status === "RECENT"
+                        ? "Recently reported"
+                        : bridge.status === "STALE"
+                          ? "Report stale"
+                          : bridge.status === "REVOKED"
+                            ? "Revoked"
+                            : "Unverified"}
+                      {bridge.updateAvailable ? " · Update needed" : ""}
+                    </span>
+                  </div>
+                ))}
+                {!!branchBridgeReports?.events.length && (
+                  <details className="mt-3">
+                    <summary className="cursor-pointer font-medium">
+                      Recent delivery diagnostics
+                    </summary>
+                    <div className="mt-2 max-h-72 space-y-2 overflow-y-auto text-xs">
+                      {branchBridgeReports.events.map((event, index) => (
+                        <div
+                          key={`${event.jobId}:${event.eventAt}:${index}`}
+                          className="border-b border-border pb-2"
+                        >
+                          <div className="break-all font-medium">{event.jobId}</div>
+                          <div>
+                            {event.stage} · {event.code}
+                          </div>
+                          <div className="text-muted-foreground">
+                            {event.source === "CLIENT_REPORTED"
+                              ? "Till report (unconfirmed)"
+                              : `${event.bridgeId} · ${event.bridgeVersion}`}{" "}
+                            · {new Date(event.eventAt).toLocaleString()}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            )}
             <div className="grid gap-3 md:grid-cols-2">
               {visiblePrinters.map((printer) => (
                 <article

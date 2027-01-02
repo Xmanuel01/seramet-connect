@@ -1,3 +1,4 @@
+import { kitchenPrintAutoEligible } from "@/lib/kitchen-print-recovery";
 import { commitOnLatest } from "@/lib/commit-on-latest";
 import {
   readStoreMenu,
@@ -46,6 +47,8 @@ import { createTransactionRepository } from "@/server/database/create-transactio
 import {
   TransactionEngine,
   createEmptyTransactionState,
+  ABANDONED_KOT_MS,
+  KOT_RELEASE_WINDOW_MS,
   type TransactionState,
 } from "@/lib/transaction-engine";
 import { allPermissionCodes, permissions } from "@/platform/permissions";
@@ -141,7 +144,7 @@ import { handleMenuImagesApi } from "@/server/menu-images-api";
 import { readOperationalMenuCatalog } from "@/server/menu-catalog-read";
 import { handleRealtimeApi } from "@/server/realtime-api";
 import { findOverdueDurableWork } from "@/server/worker-health";
-import { handlePrintingApi } from "@/server/printing-api";
+import { handlePrintingApi, fenceUnsentKitchenTicket } from "@/server/printing-api";
 import { handleEtimsApi } from "@/server/etims/etims-api";
 import { handleScannerInternalApi } from "@/server/scanner-internal-api";
 
@@ -1264,7 +1267,10 @@ async function routeSerametApiRequest(request: Request, env: SerametEnv) {
     return json({ ok: false, message: "Seramet API route not found" }, 404);
   } catch (error) {
     if (error instanceof SerametHttpError)
-      return json({ ok: false, message: error.message }, error.status);
+      return json(
+        { ok: false, message: error.message, ...(error.code ? { code: error.code } : {}) },
+        error.status,
+      );
     if (error instanceof OrderChannelValidationError || error instanceof PaymentReferenceError)
       return json({ ok: false, code: "VALIDATION_FAILED", message: error.message }, 400);
     if (error instanceof PlatformConfigurationError)
@@ -1859,6 +1865,71 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   );
   if (branches.length === 0) authorizeSerametMutation(actor, body.action);
 
+  // A kitchen ticket goes back to print by itself only when Seramet can prove that no printer
+  // was ever sent it (src/server/printing-api.ts), so it is never printed twice.
+  let printRecoveryClaim:
+    { status: string; id: string; claimToken: string; updatedAt: string } | undefined;
+  // Pausing rollout must stop both queued orphan claims and uncertain retries,
+  // without blocking the cashier's deliberate printing of new orders.
+  if (
+    env.SERAMET_PRINT_AUTO_RECOVERY_DISABLED === "true" &&
+    (body.action === "releaseUnsentKitchenPrint" ||
+      (body.action === "claimKitchenPrintObligation" &&
+        ((body.payload ?? {}) as { automaticRecovery?: unknown }).automaticRecovery === true))
+  )
+    throw new SerametHttpError(409, "Automatic print recovery paused; use supervised review");
+  if (body.action === "releaseUnsentKitchenPrint") {
+    if (!repo.authoritative || !env.SERAMET_DB)
+      throw new SerametHttpError(503, "Print records are unavailable; review the ticket instead");
+    const obligationId = String(
+      ((body.payload ?? {}) as { obligationId?: unknown }).obligationId ?? "",
+    );
+    const obligation = current.kitchenPrintObligations?.find((item) => item.id === obligationId);
+    if (!obligation || obligation.branchId !== actor.branchId)
+      throw new SerametHttpError(404, "Kitchen ticket not found in this branch");
+    if (
+      (obligation.status !== "UNCERTAIN" &&
+        !(
+          obligation.status === "CLAIMED" &&
+          Date.now() - Date.parse(obligation.updatedAt) >= ABANDONED_KOT_MS
+        )) ||
+      !obligation.claimToken ||
+      obligation.claimToken.startsWith("local:") ||
+      !Number.isFinite(Date.parse(obligation.updatedAt)) ||
+      Date.now() - Date.parse(obligation.updatedAt) < KOT_RELEASE_WINDOW_MS
+    )
+      throw new SerametHttpError(
+        409,
+        "Only an expired uncertain cloud print claim can be recovered",
+      );
+    if (
+      !kitchenPrintAutoEligible(
+        obligation,
+        current.orders.find(
+          (order) => order.id === obligation.orderId && order.branchId === actor.branchId,
+        ),
+      )
+    )
+      throw new SerametHttpError(
+        409,
+        "Kitchen ticket fulfillment requires review; automatic retry refused",
+      );
+    const proof = await fenceUnsentKitchenTicket(
+      env.SERAMET_DB,
+      actor,
+      obligation.id,
+      obligation.claimToken,
+      KOT_RELEASE_WINDOW_MS,
+    );
+    if (!proof.proven) throw new SerametHttpError(409, proof.reason);
+    printRecoveryClaim = {
+      status: obligation.status,
+      id: obligation.id,
+      claimToken: obligation.claimToken,
+      updatedAt: obligation.updatedAt,
+    };
+  }
+
   // Hybrid Phase 4: the online system may not finalise a branch's day while a till of that branch
   // still holds transactions, or anything it uploaded waits for review or reconciliation
   // (docs/hybrid/phase-4/DAILY_CLOSING_AND_PERIODS.md). No installation: nothing changes.
@@ -1934,6 +2005,16 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
       changesOnly: Boolean(repo.authoritative && env.SERAMET_WORK_QUEUE),
       validateTransition: (before, after) => {
         validatePosBranch(before);
+        if (printRecoveryClaim) {
+          const item = before.kitchenPrintObligations?.find((o) => o.id === printRecoveryClaim!.id);
+          if (
+            !item ||
+            item.status !== printRecoveryClaim.status ||
+            item.claimToken !== printRecoveryClaim.claimToken ||
+            item.updatedAt !== printRecoveryClaim.updatedAt
+          )
+            throw new SerametHttpError(409, "Print claim changed; do not reuse recovery proof");
+        }
         assertMutationScope(before, after, actor);
       },
       ...(!closingMutationActions.has(body.action) && repo.authoritative && env.SERAMET_WORK_QUEUE

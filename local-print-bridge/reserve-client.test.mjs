@@ -37,8 +37,9 @@ test("slips share the connection opened ahead of the print", async (t) => {
   const { client, seen } = await seramet(t, (request, response) =>
     json(response, 200, request.method === "GET" ? { ok: true } : { reserved: true }),
   );
+  const warmed = client.warm();
   client.warm();
-  client.warm();
+  await warmed;
   await settle();
   await client.reserve({ payload: "a", signature: "b" });
   await client.reserve({ payload: "c", signature: "d" });
@@ -124,5 +125,18 @@ test("an unreachable Seramet is RELEASE_UNAVAILABLE; a refusal is never retried"
     json(response, 409, { code: "ALREADY_RESERVED" }),
   );
   await assert.rejects(client.reserve({}), /DELIVERY_REQUIRES_RECONCILIATION/);
+  assert.equal(seen.requests.length, 1);
+});
+
+test("preserves a structured release refusal without retry or raw server text", async (t) => {
+  const { client, seen } = await seramet(t, (_request, response) =>
+    json(response, 409, { code: "RELEASE_CLAIM_FENCED", message: "private diagnostic text" }),
+  );
+  await assert.rejects(
+    client.reserve({}),
+    (error) =>
+      error.message === "DELIVERY_REQUIRES_RECONCILIATION" &&
+      error.diagnosticCode === "RELEASE_CLAIM_FENCED",
+  );
   assert.equal(seen.requests.length, 1);
 });

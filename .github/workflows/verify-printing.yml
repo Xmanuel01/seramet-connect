@@ -24,3 +24,16 @@ jobs:
       - run: npx vitest run src/server/printing-api.test.ts src/lib/thermal-print-layout.test.ts src/printing/printer-routing.test.ts --maxWorkers=2
       - run: npm run bridge:build
       - run: node scripts/smoke-print-bridge-exe.mjs
+      - name: Retain exact tested bridge and checksum for supervised hardware test
+        shell: bash
+        run: |
+          cd .seramet/print-bridge
+          sha256sum SerametPrintBridge.exe > SerametPrintBridge.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seramet-print-bridge-candidate-${{ github.sha }}
+          path: |
+            .seramet/print-bridge/SerametPrintBridge.exe
+            .seramet/print-bridge/SerametPrintBridge.exe.sha256
+          if-no-files-found: error
+          retention-days: 14

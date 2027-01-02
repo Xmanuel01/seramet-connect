@@ -200,3 +200,13 @@ operations. No new migration; no live movement. Remaining release gates:
 - **Group C, live since 2026-12-30 20:01 EAT** (same PR #467): Kitchen analytics opens with six numbers in plain words, and the rest sit behind "All numbers"; Loyalty has one Create button (program, member, reward, level) and fills in the short code from the name; Prep, Production, Employees, Invoices and the Windows app download use plain words. No server, stock, points or permission rule changed. What moved: "Regenerate" in Prep is "Suggest again" and "Complete" in Production is "Finish"; "Warehouse" reads "Store" in the Prep and Production forms; prep cards show only the labels that need attention; Production no longer shows the internal run number or the average yield difference (that average is in Kitchen analytics).
 - Not looked at in the audit: every pop-up and Setup step was read in the source only. Pages with a lot of live data may be longer than measured.
 - Evidence: `tests/e2e/simpler-pages.spec.ts`, and `tests/e2e/store-issues.spec.ts` for the stock, buying and customer lists. Acceptance: the owner uses the five pages on a phone and a till on the live system.
+
+## ROADMAP-521-PRINT-AGENT: Print without a browser open
+
+- 2027-01-02, P1 follow-up to [PR #521](https://github.com/Xmanuel01/seramet-connect/pull/521) (TD-521-BROWSER-ONLY, KI-521-KOT-UNPRINTED). Owner decision needed: which of the two below.
+- Option 1, the print app asks Seramet for waiting tickets of its branch and prints them, with the same claim, approval and release as today (new authenticated pull endpoint on `src/server/printing-api.ts`; `local-print-bridge/server.mjs` polls). Needs a print app update on every till PC.
+- Option 2, branch PC printing: the branch PC holds the branch's sales and prints locally (docs/hybrid/phase-6/OFFLINE_SALES_TRIAL.md); cash only while on, and not yet run on a real PC and printer.
+- Version/liveness reporting implemented in the #521 candidate: signed service heartbeat and durable failure reports from standalone bridge 3.13.0. Await exact-head CI and real installed bridge confirmation (PRR-521-BRIDGE-3.13.0). This is not browser-free work dispatch.
+- Acceptance: with every POS page closed, a QR order prints within a minute and no ticket prints twice over a 1,000-order run with the line cut and restored.
+
+- ROADMAP-521-PRINT-AGENT update, 2027-01-02. PR #521 implements option 1 through the existing signed bridge report and reuses option 2 for offline operation. No extra staff workflow. See PRR-521-BRIDGE-3.14.0 for outstanding verification. The original choice above is superseded.

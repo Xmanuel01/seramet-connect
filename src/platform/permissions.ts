@@ -225,6 +225,7 @@ export const mutationPermission: Record<string, PermissionCode> = {
   claimKitchenPrintObligations: permissions.ordersUpdate,
   settleKitchenPrintObligation: permissions.ordersUpdate,
   reviewKitchenPrintObligation: permissions.settingsBranchManage,
+  releaseUnsentKitchenPrint: permissions.ordersUpdate,
   requestKitchenReprint: permissions.settingsBranchManage,
   createGuestOrder: permissions.guestOrderAccept,
   requestBillWithDraft: permissions.invoicesManage,
