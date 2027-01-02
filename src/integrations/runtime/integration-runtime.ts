@@ -5726,46 +5726,56 @@ export class IntegrationRuntime {
         }
       ).menu;
       if (!menu) return;
-      const mappings = await this.dependencies.repository.listMappings(
-        record.tenantId,
-        record.connectionId,
-      );
-      for (const item of menu.items) {
-        const mapping = mappings.find(
-          (candidate) =>
-            candidate.resourceType === "ITEM" && candidate.internalId === item.internalId,
+      // The menu can leave before the press that queued it has finished marking each dish as
+      // waiting, so a dish whose record changed since it was read is read again. Only a change
+      // that still describes the dish that was sent is confirmed; a newer edit keeps waiting.
+      let waiting = menu.items;
+      for (let round = 0; round < 3 && waiting.length; round += 1) {
+        const mappings = await this.dependencies.repository.listMappings(
+          record.tenantId,
+          record.connectionId,
         );
-        if (!mapping) continue;
-        const hash = await itemSyncHash(item);
-        const availability = mapping.metadata["availabilityOverride"] as
-          { available: boolean; version: string } | undefined;
-        const price = mapping.metadata["priceOverride"] as
-          { price: number; version: string } | undefined;
-        const availabilityMatches = !availability || availability.available === item.available;
-        const priceMatches = !price || price.price === item.price;
-        const { lastError: _lastError, ...mappingWithoutError } = mapping;
-        await this.dependencies.repository.replaceMapping(mapping, {
-          ...mappingWithoutError,
-          syncStatus: availabilityMatches && priceMatches ? "SYNCED" : "PENDING",
-          lastSyncedAt: stamp,
-          lastInternalHash: hash,
-          lastExternalHash: hash,
-          lastSyncedHash: hash,
-          metadata: {
-            ...mapping.metadata,
-            lastSyncedSnapshot: marketplaceItemSnapshot(item),
-            lastAvailabilitySync: {
-              available: item.available,
-              quantityAvailable: item.quantityAvailable,
-              availabilityVersion: availabilityMatches ? availability?.version : undefined,
+        const missed: typeof waiting = [];
+        for (const item of waiting) {
+          const mapping = mappings.find(
+            (candidate) =>
+              candidate.resourceType === "ITEM" && candidate.internalId === item.internalId,
+          );
+          if (!mapping) continue;
+          const hash = await itemSyncHash(item);
+          if (round > 0 && mapping.lastInternalHash !== hash) continue;
+          const availability = mapping.metadata["availabilityOverride"] as
+            { available: boolean; version: string } | undefined;
+          const price = mapping.metadata["priceOverride"] as
+            { price: number; version: string } | undefined;
+          const availabilityMatches = !availability || availability.available === item.available;
+          const priceMatches = !price || price.price === item.price;
+          const { lastError: _lastError, ...mappingWithoutError } = mapping;
+          const saved = await this.dependencies.repository.replaceMapping(mapping, {
+            ...mappingWithoutError,
+            syncStatus: availabilityMatches && priceMatches ? "SYNCED" : "PENDING",
+            lastSyncedAt: stamp,
+            lastInternalHash: hash,
+            lastExternalHash: hash,
+            lastSyncedHash: hash,
+            metadata: {
+              ...mapping.metadata,
+              lastSyncedSnapshot: marketplaceItemSnapshot(item),
+              lastAvailabilitySync: {
+                available: item.available,
+                quantityAvailable: item.quantityAvailable,
+                availabilityVersion: availabilityMatches ? availability?.version : undefined,
+              },
+              confirmedPriceVersion: priceMatches
+                ? price?.version
+                : mapping.metadata["confirmedPriceVersion"],
+              pendingSnapshot: undefined,
             },
-            confirmedPriceVersion: priceMatches
-              ? price?.version
-              : mapping.metadata["confirmedPriceVersion"],
-            pendingSnapshot: undefined,
-          },
-          updatedAt: stamp,
-        });
+            updatedAt: stamp,
+          });
+          if (!saved) missed.push(item);
+        }
+        waiting = missed;
       }
       return;
     }
