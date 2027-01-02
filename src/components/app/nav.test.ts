@@ -21,14 +21,34 @@ it("gathers restaurant administration under one Setup entry, without the UI kit"
   for (const path of [
     "/settings",
     "/seramet-setup",
-    "/menu-import",
-    "/menu-images",
     "/seramet-printers",
     "/integrations",
     "/system-health",
   ])
     expect(navItemIsActive(setup, path, {})).toBe(true);
   expect(navItemIsActive(setup, "/design-system", {})).toBe(false);
+  // The menu page moved to Kitchen, so Setup no longer lights up for it.
+  for (const path of ["/menu-import", "/menu-images"])
+    expect(navItemIsActive(setup, path, {})).toBe(false);
+});
+
+// Owner request, 2 Jan 2027: move the menu page from Settings to the Kitchen section, as is.
+it("lists the menu page under Kitchen, at the same address and for the same people", () => {
+  const menu = getVisibleNavGroups("Owner", undefined, [...allPermissionCodes])
+    .flatMap((group) => group.items.map((item) => ({ group: group.group, item })))
+    .filter(({ item }) => item.to === "/menu-import");
+  expect(menu.map(({ group, item }) => [group, item.label])).toEqual([["Kitchen", "Menu"]]);
+  // Its Image Manager keeps the Menu entry highlighted.
+  expect(navItemIsActive(menu[0]!.item, "/menu-import", {})).toBe(true);
+  expect(navItemIsActive(menu[0]!.item, "/menu-images", {})).toBe(true);
+  // Access is unchanged: the page still needs Setup access, not kitchen access.
+  const kitchenOnly = [permissions.kitchenView, permissions.kitchenOperate];
+  expect(pathsFor(kitchenOnly).some((item) => item.to === "/menu-import")).toBe(false);
+  expect(roleCanAccessPath("Owner", "/menu-import", undefined, kitchenOnly)).toBe(false);
+  for (const setupAccess of [permissions.settingsView, permissions.setupView]) {
+    const paths = pathsFor([setupAccess]).filter((item) => item.to === "/menu-import");
+    expect(paths.map((item) => item.group)).toEqual(["Kitchen"]);
+  }
 });
 
 it("shows Setup to anyone who may open one of its pages, and to nobody else", () => {

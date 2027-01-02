@@ -48,6 +48,7 @@ import {
   UserPlus,
   UserRound,
   Users,
+  UtensilsCrossed,
   Wallet,
   Warehouse,
   Wifi,
@@ -171,8 +172,9 @@ export const navGroups: NavGroup[] = [
   {
     group: "Kitchen",
     permission: permissions.kitchenView,
-    // Kitchen work only, in the order a shift uses it. Costs live in Finance, menu import in
-    // System. Stock Requests is listed here and in Procurement; each person sees it once.
+    // Kitchen work, in the order a shift uses it, then the menu. Costs live in Finance. Stock
+    // Requests is listed here and in Procurement; each person sees it once. The menu page keeps
+    // its address and its Setup access: only people who could open it from Setup see it here.
     items: [
       { label: "Kitchen Display", to: "/kitchen", icon: ChefHat },
       { label: "Bar", to: "/bar", icon: Martini },
@@ -188,6 +190,8 @@ export const navGroups: NavGroup[] = [
         permission: permissions.procurementRequisitionCreate,
       },
       { label: "Analytics", to: "/kitchen-analytics", icon: ChefHat },
+      // The menu page (items, prices, imports); its Image Manager keeps this entry highlighted.
+      { label: "Menu", to: "/menu-import", icon: UtensilsCrossed, activePaths: ["/menu-images"] },
     ],
   },
   {
@@ -377,7 +381,8 @@ export const navGroups: NavGroup[] = [
   {
     group: "Setup",
     // One calm home for setting up and running the restaurant. Settings, Setup Centre,
-    // imports, printers, integrations and system health open from it, and keep it highlighted.
+    // printers, integrations and system health open from it, and keep it highlighted. The menu
+    // page moved to Kitchen.
     items: [
       {
         label: "Setup",
@@ -386,8 +391,6 @@ export const navGroups: NavGroup[] = [
         activePaths: [
           "/settings",
           "/seramet-setup",
-          "/menu-import",
-          "/menu-images",
           "/seramet-printers",
           "/integrations",
           "/system-health",
