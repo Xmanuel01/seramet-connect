@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { connectionPresentation, syncActivityLabel } from "./pos-sync-status";
+import {
+  CONNECTION_SETTLE_MS,
+  connectionPresentation,
+  connectionSettleDelay,
+  syncActivityLabel,
+} from "./pos-sync-status";
 
 describe("POS connectivity and synchronization display", () => {
   it("keeps stable online connectivity during server-side saves", () => {
@@ -39,5 +44,16 @@ describe("POS connectivity and synchronization display", () => {
     expect(connectionPresentation("conflict").label).toBe("Sync conflict");
     expect(connectionPresentation("offline").label).toBe("Offline");
     expect(connectionPresentation("loading").label).toBe("Connecting");
+  });
+
+  it("holds back a short drop but shows a recovery at once", () => {
+    const online = connectionPresentation("synced");
+    const offline = connectionPresentation("offline");
+    const unstable = connectionPresentation("error");
+    expect(connectionSettleDelay(online, offline)).toBe(CONNECTION_SETTLE_MS);
+    expect(connectionSettleDelay(online, unstable)).toBe(CONNECTION_SETTLE_MS);
+    expect(connectionSettleDelay(offline, online)).toBe(0);
+    expect(connectionSettleDelay(online, connectionPresentation("conflict"))).toBe(0);
+    expect(connectionSettleDelay(online, connectionPresentation("syncing"))).toBeNull();
   });
 });
