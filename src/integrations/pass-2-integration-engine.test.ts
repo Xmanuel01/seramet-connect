@@ -1454,7 +1454,7 @@ describe("Pass 3 marketplace acceptance", () => {
     const f = fixture();
     await f.ready;
     await f.repository.deleteMapping(DEMO_TENANT_ID, "mapping-modifier");
-    const { preview } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
+    const { preview, menu } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
     const upload = await f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
       confirmedMenuHash: preview.menuHash,
     });
@@ -1480,7 +1480,7 @@ describe("Pass 3 marketplace acceptance", () => {
       return read;
     });
     await f.runtime.processOutboxRecord(DEMO_TENANT_ID, upload.queued.record.id);
-    const sent = new Set(preview.menu.items.map((item) => item.internalId));
+    const sent = new Set(menu.items.map((item) => item.internalId));
     const dishes = (await list(DEMO_TENANT_ID, connectionId)).filter(
       (mapping) => mapping.resourceType === "ITEM" && sent.has(mapping.internalId),
     );
