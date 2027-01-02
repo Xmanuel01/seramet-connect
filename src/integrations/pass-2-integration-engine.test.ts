@@ -1665,16 +1665,18 @@ describe("Pass 3 marketplace acceptance", () => {
     });
     await f.runtime.processOutboxRecord(DEMO_TENANT_ID, price.record.id);
     controls.failuresRemaining = 0;
-    const connection = f.configuration
-      .listConnections(DEMO_TENANT_ID)
-      .find((row) => row.id === connectionId)!;
     const queued = async () => (await f.repository.listOutbox(DEMO_TENANT_ID)).length;
     const before = await queued();
     const due = new Date(Date.now() + 16 * 60_000);
-    connection.configuration["priceSyncEnabled"] = false;
+    const switchedOff = vi.spyOn(f.configuration, "listConnections").mockReturnValue(
+      f.configuration.listConnections(DEMO_TENANT_ID).map((row) => ({
+        ...row,
+        configuration: { ...row.configuration, priceSyncEnabled: false },
+      })),
+    );
     await f.runtime.recoverMarketplaceEdits(DEMO_TENANT_ID, due);
     expect(await queued()).toBe(before);
-    connection.configuration["priceSyncEnabled"] = true;
+    switchedOff.mockRestore();
     await f.runtime.recoverMarketplaceEdits(DEMO_TENANT_ID, due);
     expect(await queued()).toBe(before + 1);
   });
