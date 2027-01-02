@@ -1,246 +1,319 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { EnterpriseTable, type EnterpriseColumn } from "@/components/app/EnterpriseTable";
 import { AppShell } from "@/components/app/AppShell";
-import { Btn, Metric, Panel, PanelHead, Status } from "@/components/app/ui";
-import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
+import { TotalsStrip } from "@/components/app/page-parts";
+import { RecordFacts, RecordList } from "@/components/app/RecordList";
+import { buttonClass } from "@/components/app/button-class";
+import { Btn } from "@/components/app/ui";
+import { useQuietRefresh } from "@/hooks/use-quiet-refresh";
 import { useTransactionEngine } from "@/hooks/use-transaction-engine";
+import { Field, FormDialog, PageNote, fieldClass, useAction } from "@/inventory/inventory-ui";
+import { codeFrom } from "@/inventory/inventory-words";
+import { useInventoryControlCentre } from "@/inventory/use-inventory-control-centre";
 import { useAppContext } from "@/lib/app-context";
 import { formatMoney, toMajor } from "@/lib/currency";
+import { permissions } from "@/platform/permissions";
 
 type CategoryRow = {
   id: string;
   code: string;
-  category: string;
+  name: string;
   description: string;
   items: number;
-  stockValue: number;
-  lowStock: number;
-  outOfStock: number;
-  status: "Healthy" | "Attention" | "Empty";
+  valueMinor: number;
+  low: number;
 };
 
 export const Route = createFileRoute("/categories")({
   head: () => ({
     meta: [
-      { title: "Inventory Categories - Seramet" },
-      {
-        name: "description",
-        content:
-          "Authoritative inventory categories with branch stock value and stock-health rollups.",
-      },
+      { title: "Categories - Seramet" },
+      { name: "description", content: "Groups for your stock items." },
     ],
   }),
   component: Categories,
 });
 
-const columns: EnterpriseColumn<CategoryRow>[] = [
-  { key: "category", label: "Category", sortable: true },
-  { key: "code", label: "Code", sortable: true },
-  { key: "items", label: "Items", align: "right", sortable: true },
-  {
-    key: "stockValue",
-    label: "Stock value",
-    align: "right",
-    sortable: true,
-    render: (row) => <span className="num font-semibold">{formatMoney(row.stockValue)}</span>,
-  },
-  { key: "lowStock", label: "Low stock", align: "right", sortable: true },
-  { key: "outOfStock", label: "Out of stock", align: "right", sortable: true },
-  {
-    key: "status",
-    label: "Status",
-    render: (row) => <Status>{row.status}</Status>,
-  },
-];
-
 function Categories() {
-  const { branchLabel } = useAppContext();
+  const { hasPermission, isAllBranches } = useAppContext();
   const { persistenceMode } = useTransactionEngine({ records: "open" });
   const authoritative = persistenceMode === "authoritative";
   const control = useInventoryControlCentre(authoritative);
-  const [showCreate, setShowCreate] = useState(false);
-  const [notice, setNotice] = useState("");
+  useQuietRefresh(control.refresh, authoritative, { eachMinute: false });
+  const action = useAction();
+  const [openId, setOpenId] = useState("");
+  const [editing, setEditing] = useState<CategoryRow | "new" | null>(null);
+  const [closing, setClosing] = useState<CategoryRow | null>(null);
+  const mayChange = authoritative && hasPermission(permissions.inventoryAdjust);
 
-  const rows = useMemo<CategoryRow[]>(() => {
-    const grouped = new Map<string, CategoryRow>();
-    for (const branch of control.data) {
-      for (const category of branch.categories) {
-        const existing = grouped.get(category.id);
-        if (!existing) {
-          grouped.set(category.id, {
-            id: category.id,
-            code: category.code,
-            category: category.name,
-            description: category.description ?? "",
-            items: Number(category.item_count ?? 0),
-            stockValue: toMajor(Number(category.stock_value_minor ?? 0)),
-            lowStock: Number(category.low_stock_count ?? 0),
-            outOfStock: Number(category.out_of_stock_count ?? 0),
-            status: "Healthy",
-          });
-          continue;
-        }
-        existing.items += Number(category.item_count ?? 0);
-        existing.stockValue += toMajor(Number(category.stock_value_minor ?? 0));
-        existing.lowStock += Number(category.low_stock_count ?? 0);
-        existing.outOfStock += Number(category.out_of_stock_count ?? 0);
-      }
+  const rows = useMemo(() => {
+    const byId = new Map<string, CategoryRow>();
+    for (const category of control.data.flatMap((branch) => branch.categories)) {
+      const row = byId.get(category.id) ?? {
+        id: category.id,
+        code: category.code,
+        name: category.name,
+        description: category.description ?? "",
+        items: 0,
+        valueMinor: 0,
+        low: 0,
+      };
+      // An item in two branches counts in each, as its stock does.
+      row.items += Number(category.item_count ?? 0);
+      row.valueMinor += Number(category.stock_value_minor ?? 0);
+      byId.set(category.id, row);
     }
-    return [...grouped.values()]
-      .map((row) => ({
-        ...row,
-        status:
-          row.items === 0
-            ? ("Empty" as const)
-            : row.lowStock > 0 || row.outOfStock > 0
-              ? ("Attention" as const)
-              : ("Healthy" as const),
-      }))
-      .sort((a, b) => a.category.localeCompare(b.category));
+    for (const item of control.data.flatMap((branch) => branch.items)) {
+      const row = item.category_id ? byId.get(item.category_id) : undefined;
+      // Low and out together, each item once.
+      if (row && (item.quantity_minor <= 0 || isLow(item))) row.low += 1;
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [control.data]);
+  const noCategory = new Set(
+    control.data.flatMap((branch) =>
+      branch.items.filter((item) => !item.category_name).map((item) => item.id),
+    ),
+  ).size;
 
-  const stockValue = rows.reduce((sum, row) => sum + row.stockValue, 0);
-  const attention = rows.filter((row) => row.status === "Attention").length;
-  const lowStock = rows.reduce((sum, row) => sum + row.lowStock, 0);
+  const itemsWords = (row: CategoryRow) => `${row.items} ${row.items === 1 ? "item" : "items"}`;
+  const worth = (row: CategoryRow) => formatMoney(toMajor(row.valueMinor));
+  const loading = control.data.length ? false : control.status === "error" ? "failed" : true;
 
   return (
-    <AppShell
-      title="Inventory categories"
-      subtitle={branchLabel}
-      actions={
-        <Btn
-          variant="primary"
-          disabled={!authoritative || control.status !== "ready"}
-          onClick={() => setShowCreate((value) => !value)}
-        >
-          {showCreate ? "Close form" : "Add category"}
-        </Btn>
-      }
-    >
-      {(notice || control.error || control.status === "loading") && (
-        <div className="mb-4 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-[12px] text-muted-foreground">
-          {notice || control.error || "Loading inventory categories…"}
-        </div>
-      )}
-
-      {showCreate && (
-        <CreateCategory
-          busy={control.status === "loading"}
-          onCancel={() => setShowCreate(false)}
-          onCreate={async (body) => {
-            setNotice("");
-            try {
-              await control.command("/api/seramet/inventory/categories", body);
-              setNotice("Inventory category created successfully.");
-              setShowCreate(false);
-            } catch (error) {
-              setNotice(
-                error instanceof Error ? error.message : "Inventory category could not be created",
-              );
-            }
+    <AppShell title="Categories">
+      <div className="grid gap-3">
+        <TotalsStrip
+          items={[
+            { label: "Categories", value: rows.length },
+            {
+              label: "Worth",
+              value: formatMoney(toMajor(rows.reduce((sum, row) => sum + row.valueMinor, 0))),
+            },
+            {
+              label: "Low or out",
+              value: rows.reduce((sum, row) => sum + row.low, 0),
+              warn: rows.some((row) => row.low > 0),
+            },
+          ]}
+          loading={loading}
+        />
+        {mayChange && (
+          <Btn
+            variant="primary"
+            className="sm:justify-self-start"
+            disabled={control.status !== "ready"}
+            onClick={() => {
+              action.clear();
+              setEditing("new");
+            }}
+          >
+            New category
+          </Btn>
+        )}
+        <PageNote>{action.notice || action.problem || control.error}</PageNote>
+        <RecordList
+          label="Categories"
+          one="category"
+          rows={rows}
+          name={(row) => row.name}
+          openId={openId}
+          onOpen={(id) => {
+            action.clear();
+            setOpenId(id);
+          }}
+          columns={[
+            { label: "Items", right: true, cell: (row) => row.items },
+            { label: "Low or out", right: true, cell: (row) => row.low || "" },
+            { label: "Worth", right: true, cell: worth },
+          ]}
+          phone={(row) => ({
+            title: row.name,
+            sub: [itemsWords(row), row.low > 0 && `${row.low} low`].filter(Boolean).join(" · "),
+            amount: worth(row),
+            status: null,
+          })}
+          heading={(row) => ({ title: row.name, description: row.description })}
+          emptyText="No categories yet."
+          loading={loading}
+          notice={action.notice || action.problem}
+          sheetHidden={Boolean(editing || closing)}
+          details={(row) => (
+            <RecordFacts
+              facts={[
+                ["Items", String(row.items)],
+                ["Low or out", row.low ? String(row.low) : undefined],
+                ["Worth", worth(row)],
+                ["Code for imports", row.code],
+              ]}
+            />
+          )}
+          actions={(row) => (
+            <div className="grid gap-2">
+              {mayChange && (
+                <Btn
+                  variant="primary"
+                  disabled={action.busy}
+                  onClick={() => {
+                    action.clear();
+                    setEditing(row);
+                  }}
+                >
+                  Edit
+                </Btn>
+              )}
+              <Link
+                to="/inventory-items"
+                search={{ view: "items", category: row.id }}
+                className={buttonClass()}
+              >
+                See its items
+              </Link>
+              {mayChange && (
+                <Btn
+                  variant="danger"
+                  disabled={action.busy}
+                  onClick={() => {
+                    action.clear();
+                    setClosing(row);
+                  }}
+                >
+                  Close category
+                </Btn>
+              )}
+            </div>
+          )}
+        />
+        {noCategory > 0 && (
+          <Link
+            to="/inventory-items"
+            search={{ view: "items", category: "none" }}
+            className="min-h-11 content-center text-[13px] font-semibold text-primary underline-offset-2 hover:underline"
+          >
+            {noCategory === 1 ? "1 item has no category" : `${noCategory} items have no category`}
+            {isAllBranches ? " in all branches" : ""}
+          </Link>
+        )}
+      </div>
+      {editing && (
+        <CategoryForm
+          category={editing === "new" ? null : editing}
+          busy={action.busy}
+          problem={action.problem}
+          onClose={() => setEditing(null)}
+          onSave={async ({ code, ...words }) => {
+            const saved = await action.run(
+              () =>
+                editing === "new"
+                  ? control.command("/api/seramet/inventory/categories", { code, ...words })
+                  : control.command(
+                      `/api/seramet/inventory/categories/${encodeURIComponent(editing.id)}`,
+                      words,
+                    ),
+              `${words.name} saved.`,
+            );
+            if (saved) setEditing(null);
           }}
         />
       )}
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Metric label="Categories" value={rows.length} />
-        <Metric label="Stock value" value={stockValue} money />
-        <Metric label="Need attention" value={attention} invert={attention > 0} />
-        <Metric label="Low-stock items" value={lowStock} invert={lowStock > 0} />
-      </div>
-
-      <Panel className="mt-4">
-        <PanelHead title="Category table" />
-        <EnterpriseTable
-          rows={rows}
-          columns={columns}
-          filters={[`Branch: ${branchLabel}`]}
-          exportName="categories"
-        />
-      </Panel>
+      {closing && (
+        <FormDialog
+          title={`Close ${closing.name}?`}
+          submit="Close category"
+          busy={action.busy}
+          problem={action.problem}
+          ready
+          onClose={() => setClosing(null)}
+          onSubmit={() =>
+            void action
+              .run(
+                () =>
+                  control.command(
+                    `/api/seramet/inventory/categories/${encodeURIComponent(closing.id)}/close`,
+                    {},
+                  ),
+                `${closing.name} closed.`,
+              )
+              .then((closed) => {
+                if (!closed) return;
+                setClosing(null);
+                setOpenId("");
+              })
+          }
+        >
+          <p className="text-[13px]">
+            It leaves the lists. To bring it back, add a category with the same name.
+          </p>
+        </FormDialog>
+      )}
     </AppShell>
   );
 }
 
-function CreateCategory({
-  busy,
-  onCancel,
-  onCreate,
-}: {
-  busy: boolean;
-  onCancel: () => void;
-  onCreate: (body: { code: string; name: string; description?: string }) => Promise<void>;
-}) {
-  const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [description, setDescription] = useState("");
-  const valid = name.trim().length > 0 && code.trim().length > 0;
+const isLow = (item: { quantity_minor: number; reorder_point_minor: number | null }) =>
+  Number(item.reorder_point_minor ?? 0) > 0 &&
+  item.quantity_minor <= Number(item.reorder_point_minor);
 
+function CategoryForm({
+  category,
+  busy,
+  problem,
+  onClose,
+  onSave,
+}: {
+  category: CategoryRow | null;
+  busy: boolean;
+  problem: string;
+  onClose: () => void;
+  onSave: (body: { code: string; name: string; description?: string }) => Promise<void>;
+}) {
+  const [name, setName] = useState(category?.name ?? "");
+  const [typedCode, setTypedCode] = useState<string | null>(null);
+  const [description, setDescription] = useState(category?.description ?? "");
+  const code = typedCode ?? codeFrom(name);
   return (
-    <Panel className="mb-4">
-      <PanelHead title="Add inventory category" sub="Shared by all your branches" />
-      <div className="grid gap-3 p-4 md:grid-cols-3">
-        <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
-          Category name
+    <FormDialog
+      title={category ? `Edit ${category.name}` : "New category"}
+      submit="Save"
+      busy={busy}
+      problem={problem}
+      ready={Boolean(name.trim() && (category || code.trim()))}
+      onClose={onClose}
+      onSubmit={() =>
+        void onSave({
+          code: code.trim(),
+          name: name.trim(),
+          ...(description.trim() ? { description: description.trim() } : {}),
+        })
+      }
+    >
+      <Field label="Name">
+        <input
+          autoFocus
+          maxLength={160}
+          className={fieldClass}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Field>
+      <Field label="Description (optional)">
+        <input
+          maxLength={1000}
+          className={fieldClass}
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </Field>
+      {!category && (
+        <Field label="Code for imports">
           <input
-            className={inputClass}
-            value={name}
-            onChange={(event) => {
-              const next = event.target.value;
-              setName(next);
-              if (!code) setCode(slugCode(next));
-            }}
-            placeholder="Meat & Poultry"
-          />
-        </label>
-        <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
-          Code
-          <input
-            className={inputClass}
+            maxLength={40}
+            className={fieldClass}
             value={code}
-            onChange={(event) => setCode(event.target.value.toUpperCase())}
-            placeholder="MEAT-POULTRY"
+            onChange={(event) => setTypedCode(event.target.value.toUpperCase())}
           />
-        </label>
-        <label className="grid gap-1 text-[11px] font-semibold text-muted-foreground">
-          Description
-          <input
-            className={inputClass}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            placeholder="Optional"
-          />
-        </label>
-      </div>
-      <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-        <Btn onClick={onCancel}>Cancel</Btn>
-        <Btn
-          variant="primary"
-          disabled={!valid || busy}
-          onClick={() =>
-            void onCreate({
-              code: code.trim().toUpperCase(),
-              name: name.trim(),
-              ...(description.trim() ? { description: description.trim() } : {}),
-            })
-          }
-        >
-          Create category
-        </Btn>
-      </div>
-    </Panel>
+        </Field>
+      )}
+    </FormDialog>
   );
 }
-
-function slugCode(value: string) {
-  return value
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 40);
-}
-
-const inputClass =
-  "h-9 w-full rounded-md border border-border bg-background px-3 text-[12px] text-foreground outline-none focus:border-primary";

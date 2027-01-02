@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fixture } from "./pos-stability-helpers";
+import { linkStockAccounts } from "./stock-accounts";
 
 // Disposable local acceptance for store issues: a chef asks for items, the manager approves and
 // issues them, stock and the COGS ledger move once; a chef records items taken, the manager
@@ -20,6 +21,7 @@ test.beforeAll(() => {
     !/^e2e-[a-f0-9-]+$/.test(fixture.tenantId)
   )
     throw new Error("Disposable loopback store issue acceptance only");
+  linkStockAccounts();
   const db = new DatabaseSync(resolve(".seramet", "development.sqlite"));
   // This disposable fixture shares SQLite with the running Worker. Wait for a short
   // concurrent write to finish instead of failing immediately with SQLITE_BUSY.
@@ -27,35 +29,6 @@ test.beforeAll(() => {
   try {
     const t = fixture.tenantId;
     const stamp = new Date().toISOString();
-    for (const [id, type] of [
-      ["inventory", "ASSET"],
-      ["cogs", "COGS"],
-      ["waste", "EXPENSE"],
-      ["variance", "EXPENSE"],
-      ["payable", "LIABILITY"],
-      ["opening", "EQUITY"],
-    ])
-      db.prepare(
-        `INSERT INTO accounts (tenant_id,id,code,name,account_type,currency,active,payload_json)
-         VALUES (?,?,?,?,?,'KES',1,'{}') ON CONFLICT DO NOTHING`,
-      ).run(t, `e2e-si-${id}`, `SI-${id.toUpperCase()}`, `Store issue ${id}`, type);
-    db.prepare(
-      `INSERT INTO inventory_account_mappings
-        (tenant_id,id,inventory_account_id,opening_balance_account_id,accounts_payable_account_id,
-         cogs_account_id,wastage_account_id,variance_account_id,accounting_mode,active,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,'PERPETUAL',1,?,?) ON CONFLICT DO NOTHING`,
-    ).run(
-      t,
-      "e2e-si-mapping",
-      "e2e-si-inventory",
-      "e2e-si-opening",
-      "e2e-si-payable",
-      "e2e-si-cogs",
-      "e2e-si-waste",
-      "e2e-si-variance",
-      stamp,
-      stamp,
-    );
     db.prepare(
       `INSERT INTO warehouses (tenant_id,id,branch_id,code,name,active,payload_json,location_type,created_at,updated_at)
        VALUES (?,?,?,?,?,1,'{}','MAIN',?,?)`,
@@ -177,11 +150,13 @@ async function signInAs(context: BrowserContext, page: Page, token: string, user
 }
 
 async function fillIssueForm(page: Page, quantity: string, reason: string) {
-  await page.getByLabel("From store").selectOption({ label: `Dry store ${suffix}` });
-  await page.getByLabel("For department").selectOption({ label: "Kitchen" });
-  await page.getByLabel("Reason").fill(reason);
-  await page.getByRole("combobox", { name: /^Item/ }).selectOption({ value: itemId });
-  await page.getByLabel(/^Quantity/).fill(quantity);
+  await page
+    .getByRole("combobox", { name: "From", exact: true })
+    .selectOption({ label: `Dry store ${suffix}` });
+  await page.getByRole("combobox", { name: "For", exact: true }).selectOption({ label: "Kitchen" });
+  await page.getByLabel("Why?").fill(reason);
+  await page.getByRole("combobox", { name: "Item 1" }).selectOption({ value: itemId });
+  await page.getByLabel("Amount 1").fill(quantity);
 }
 
 test("a chef requests items, the manager issues them and stock and COGS move once", async ({
@@ -192,17 +167,19 @@ test("a chef requests items, the manager issues them and stock and COGS move onc
   const chefPage = await chefContext.newPage();
   await signInAs(chefContext, chefPage, chef.token, chef.id);
   await chefPage.goto("/store-issues");
-  await chefPage.getByRole("button", { name: "Request items", exact: true }).click();
+  await chefPage.getByRole("button", { name: "Ask for items", exact: true }).click();
   await fillIssueForm(chefPage, "4", `Bread ${suffix}`);
-  await chefPage.getByRole("button", { name: "Send request", exact: true }).click();
-  await expect(chefPage.getByText("Request sent.")).toBeVisible();
+  await chefPage.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(
+    chefPage.getByText("Sent. Stock goes down when the items are handed over."),
+  ).toBeVisible();
   const chefRow = chefPage.getByRole("row", { name: new RegExp(`Bread ${suffix}`) });
-  await expect(chefRow.getByText("Awaiting approval")).toBeVisible();
+  await expect(chefRow.getByText("To approve")).toBeVisible();
   // A chef cannot approve or issue.
   await chefRow.click();
   const chefChoice = chefPage.getByRole("complementary", { name: "Selected issue" });
   await expect(chefChoice.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
-  await expect(chefChoice.getByRole("button", { name: /Issue|Approve/ })).toHaveCount(0);
+  await expect(chefChoice.getByRole("button", { name: /Hand over|Approve/ })).toHaveCount(0);
   expect(onHand().quantity_minor).toBe(20 * KG);
   await chefContext.close();
 
@@ -214,7 +191,7 @@ test("a chef requests items, the manager issues them and stock and COGS move onc
   const row = page.getByRole("row", { name: new RegExp(`Bread ${suffix}`) });
   await row.click();
   const chosen = page.getByRole("complementary", { name: "Selected issue" });
-  await chosen.getByRole("button", { name: "Issue", exact: true }).click();
+  await chosen.getByRole("button", { name: "Hand over", exact: true }).click();
   // A refusal shows inside the pop-up, and what was typed stays.
   const refuse = "**/api/seramet/inventory/store-issues/*/**";
   await page.route(refuse, (route) =>
@@ -226,17 +203,17 @@ test("a chef requests items, the manager issues them and stock and COGS move onc
       : route.fallback(),
   );
   await page.getByLabel(`Flour ${suffix} quantity`).fill("3");
-  await page.getByRole("button", { name: "Issue items", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Hand over", exact: true }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(
     "Not enough flour in the store",
   );
   await expect(page.getByLabel(`Flour ${suffix} quantity`)).toHaveValue("3");
   await page.unroute(refuse);
-  await page.getByRole("button", { name: "Issue items", exact: true }).click();
-  await expect(page.getByText("Items issued.")).toBeVisible();
-  await page.getByRole("tab", { name: /History/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Hand over", exact: true }).click();
+  await expect(page.getByText("Handed over. Stock is updated.")).toBeVisible();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(
-    page.getByRole("row", { name: new RegExp(`Bread ${suffix}`) }).getByText("Issued"),
+    page.getByRole("row", { name: new RegExp(`Bread ${suffix}`) }).getByText("Given out"),
   ).toBeVisible();
   // 3 kg x 150.00 = 450.00
   expect(onHand().quantity_minor).toBe(17 * KG);
@@ -257,10 +234,10 @@ test("a chef records items taken; rejecting it on review puts the stock back", a
   await signInAs(chefContext, chefPage, chef.token, chef.id);
   const before = onHand().quantity_minor;
   await chefPage.goto("/store-issues");
-  await chefPage.getByRole("button", { name: "Record items taken", exact: true }).click();
+  await chefPage.getByRole("button", { name: "Already taken", exact: true }).click();
   await fillIssueForm(chefPage, "2", `Taken ${suffix}`);
-  await chefPage.getByRole("button", { name: "Record items taken" }).last().click();
-  await expect(chefPage.getByText("Recorded. Stock has been reduced")).toBeVisible();
+  await chefPage.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(chefPage.getByText("Recorded. Stock has gone down")).toBeVisible();
   expect(onHand().quantity_minor).toBe(before - 2 * KG);
   await chefContext.close();
 
@@ -269,7 +246,7 @@ test("a chef records items taken; rejecting it on review puts the stock back", a
   await signInAs(managerContext, page, fixture.managerAccessToken, fixture.userId);
   await page.goto("/store-issues");
   const row = page.getByRole("row", { name: new RegExp(`Taken ${suffix}`) });
-  await expect(row.getByText("Taken - to review")).toBeVisible();
+  await expect(row.getByText("To review")).toBeVisible();
   await row.click();
   await page
     .getByRole("complementary", { name: "Selected issue" })
@@ -451,9 +428,10 @@ test("buying, stock and customer pages are short lists that still do the work", 
 
   await test.step("Stock count: one short row per item with its box", async () => {
     await page.goto("/stock-count");
-    await page.getByRole("button", { name: "Start count", exact: true }).first().click();
-    await page.getByRole("combobox", { name: /^Store/ }).selectOption(warehouseId);
-    await page.getByRole("button", { name: "Start count", exact: true }).last().click();
+    await page.getByRole("button", { name: "Start count", exact: true }).click();
+    const start = page.getByRole("dialog", { name: "Start a count" });
+    await start.getByLabel("Store").selectOption(warehouseId);
+    await start.getByRole("button", { name: "Start", exact: true }).click();
     await page.setViewportSize(phone);
     await page.getByLabel(`Flour ${suffix}, counted`).fill("1");
     await both("stock-count");

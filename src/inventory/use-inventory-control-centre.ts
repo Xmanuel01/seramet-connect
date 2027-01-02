@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSerametAccessToken } from "@/lib/access-token";
 import { useAppContext } from "@/lib/app-context";
 import { requireInventoryResponse } from "./inventory-response";
@@ -372,8 +372,12 @@ export function useInventoryControlCentre(enabled: boolean) {
     );
   }, [branchKey, headers]);
 
+  // The branch being looked at now; an answer for the one before it isn't shown.
+  const shownKey = useRef(cacheKey);
+  shownKey.current = cacheKey;
+
   const refresh = useCallback(
-    async (options: { ifStale?: boolean } = {}) => {
+    async (options: { ifStale?: boolean; quiet?: boolean } = {}) => {
       if (!enabled) {
         setStatus("idle");
         return;
@@ -386,25 +390,36 @@ export function useInventoryControlCentre(enabled: boolean) {
         setData(entry.data);
         setStatus("ready");
         if (options.ifStale && Date.now() - entry.loadedAt < INVENTORY_FRESH_MS) return;
-      } else setStatus("loading");
+      } else {
+        // Nothing known for these branches yet, so the last ones' stock leaves the screen.
+        setData([]);
+        setStatus("loading");
+      }
       setError("");
       // Join a load that is already running for the same business and branches.
-      const pending =
-        entry.inflight ??
-        (entry.inflight = load()
+      let pending = entry.inflight;
+      if (!pending) {
+        const started: Promise<InventoryBranchPayload[]> = load()
           .then((next) => {
+            // A newer read has begun since: its answer is the one to keep.
+            if (entry.inflight !== started) return entry.data ?? next;
             entry.data = next;
             entry.loadedAt = Date.now();
             return next;
           })
           .finally(() => {
-            entry.inflight = undefined;
-          }));
+            if (entry.inflight === started) entry.inflight = undefined;
+          });
+        pending = started;
+        entry.inflight = started;
+      }
       try {
         const next = await pending;
+        if (shownKey.current !== cacheKey) return;
         setData(next);
         setStatus("ready");
       } catch (cause) {
+        if (shownKey.current !== cacheKey) return;
         setError(reportError(cause, "Couldn't load inventory. Try again."));
         // Keep showing what was there; only a first load turns into an error screen.
         if (!entry.data) setStatus("error");

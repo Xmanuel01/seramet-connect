@@ -168,6 +168,54 @@ for (const provider of ["sqlite", "postgres"] as const) {
         }),
       ).rejects.toMatchObject({ status: 403 });
     });
+    it("changes, closes and reopens a category, and moves items between them", async () => {
+      const list = async () =>
+        (await service.listInventoryCategories("branch-a")) as { id: string; name: string }[];
+      await service.createInventoryCategory({ id: "category-dry", code: "DRY", name: "Dry goods" });
+      await service.updateInventoryCategory("category-dry", {
+        name: "Dry store",
+        description: " ",
+      });
+      expect((await list()).find((row) => row.id === "category-dry")?.name).toBe("Dry store");
+      await expect(
+        service.updateInventoryCategory("category-dry", { name: "food" }),
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(
+        service.createInventoryCategory({ code: "DRY-2", name: "dry store" }),
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(
+        service.createInventoryCategory({ code: "DRY", name: "Another" }),
+      ).rejects.toMatchObject({ status: 409 });
+
+      await service.setInventoryItemCategory("item-rice", "category-dry");
+      await expect(service.closeInventoryCategory("category-dry")).rejects.toMatchObject({
+        status: 409,
+      });
+      await service.setInventoryItemCategory("item-rice", "category-food");
+      await service.closeInventoryCategory("category-dry");
+      expect((await list()).some((row) => row.id === "category-dry")).toBe(false);
+      await expect(
+        service.setInventoryItemCategory("item-rice", "category-dry"),
+      ).rejects.toMatchObject({ status: 404 });
+
+      const again = await service.createInventoryCategory({ code: "DRY", name: "Dry store" });
+      expect(again.id).toBe("category-dry");
+      expect((await list()).some((row) => row.id === "category-dry")).toBe(true);
+
+      const viewer = new InventoryIntelligenceService(db, {
+        ...actor,
+        permissions: [permissions.inventoryView],
+      });
+      await expect(
+        viewer.updateInventoryCategory("category-dry", { name: "No" }),
+      ).rejects.toMatchObject({ status: 403 });
+      await expect(viewer.closeInventoryCategory("category-dry")).rejects.toMatchObject({
+        status: 403,
+      });
+      await expect(viewer.setInventoryItemCategory("item-rice", null)).rejects.toMatchObject({
+        status: 403,
+      });
+    });
     it("persists count, adjustment, waste, breakage, transfer and PAR commands without premature stock movement", async () => {
       const scope = {
         branchId: "branch-a",

@@ -29,6 +29,12 @@ export const inventoryCategorySchema = z
   })
   .strict();
 
+export const inventoryCategoryUpdateSchema = inventoryCategorySchema
+  .pick({ name: true, description: true })
+  .strict();
+
+export const inventoryItemCategorySchema = z.object({ categoryId: id.nullable() }).strict();
+
 export const inventoryItemSchema = z
   .object({
     id: id.optional(),
