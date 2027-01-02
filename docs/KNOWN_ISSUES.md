@@ -1,8 +1,8 @@
 # Known issues and evidence
 
-## KI-PRNUM-STALE-APP-WARNINGS: Uber warnings stayed after the dishes went through, and answers went to cancelled orders
+## KI-517-STALE-APP-WARNINGS: Uber warnings stayed after the dishes went through, and answers went to cancelled orders
 
-- 2027-01-02, P2, fixed in the implementing PR, not released. Owner: integrations. Found on `main` at `31b5e8b0`. Reported by the owner with photos: Test Store 01 showed "145 need attention", each "The app did not take an update."
+- 2027-01-02, P2, fixed in [#517](https://github.com/Xmanuel01/seramet-connect/pull/517), not released. Owner: integrations. Found on `main` at `31b5e8b0`. Reported by the owner with photos: Test Store 01 showed "145 need attention", each "The app did not take an update."
 - Verified read-only in production at about 10:30 UTC: 146 open outbound dead letters say "Provider rate limit reached" (145 dish availability updates of Test Store 01 queued 1 January 08:58 to 09:03 UTC, and acceptance `adddf70c` of Test Store 03 at 10:37 UTC) and 3 say "Provider returned HTTP 400" (Test Store 03). No outbound message has been refused for speed since 10:37 UTC on 1 January, and every one since 14:26 UTC succeeded. No item mapping is `FAILED`: the menu published on 2 January 05:06 UTC carried every dish.
 - Cause of the speed refusals: KI-490-UBER-SIGN-INS (a sign-in per message against Uber's 100 an hour, fixed in #490, live 1 January 12:12 UTC), with KI-488-ORDERS-BEHIND-DISHES and KI-509-REFUSED-NOT-RESENT for the pause and the resend. This entry does not change them.
 - Cause of the warnings staying, read in the source: nothing closed a dish's dead letter once a later send of that dish, or a published menu, was confirmed. The Marketplace page counts every `OPEN` dead letter (`src/routes/marketplace.tsx`).
