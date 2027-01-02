@@ -137,6 +137,26 @@
 - Verified in code: `cost_minor` is for everything the recipe makes, and menu costing divides it by the yield, but the Recipes page did not. A 25-portion recipe showed a large loss. A read-only query found no recipes in production yet, so nobody was shown a wrong figure.
 - Fix: `src/inventory/recipe-margin.ts` divides by the yield; a recipe without a cost for an ingredient shows "Needs a check" and no figure. Evidence: `src/inventory/recipe-margin.test.ts`.
 
+## KI-512-STOCK-ACCOUNTS: No business can post stock, because nothing links its stock accounts
+
+- 2027-01-02, P1, open. Owner: inventory and finance; needs the owner's decision. Found on `main` at `a7f314e9` while testing the Inventory pages.
+- Verified in code: every stock posting (delivery, correction, wastage, count, transfer, store issue, production) calls `accountMapping()` in `src/inventory/inventory-intelligence-service.ts`, which refuses when `inventory_account_mappings` has no active row. Only test fixtures and `scripts/verify-phase3-financial-postgres.ts` insert one; no page, setup step or migration does. `configureAccountMapping` in onboarding writes a different table.
+- Verified in production by a read-only query on 2027-01-02: 0 active mappings. There are no stock items or movements yet, so nothing was lost.
+- Impact: requests can be made, but approving one is refused. The refusal now says "Stock can't change yet, because the accounts for stock aren't linked".
+- Attempted: nothing in production. Linking also turns on ledger entries for stock (PERPETUAL mode), so it is a finance choice.
+- Next: the owner decides whether stock posts to the accounts. Then link the standard accounts (1200 Inventory, 5000 Cost of goods sold, 5100 Wastage, 5110 Inventory variance, 2000 Supplier payables, 3000 Opening balance equity, 1300 Recoverable input tax) in setup for new and existing businesses, by migration or an audited setup command.
+- Acceptance: in a new business, a correction is approved without any database work, stock changes, and the journal balances.
+
+## KI-512-ORDER-LEVEL-MODE: The order level's mode is stored but does nothing
+
+- 2027-01-02, P3, open. Owner: inventory. Verified on `a7f314e9`: `recommendation_mode` (manual, recommend, automatic requisition) is only written and read back; no worker or service acts on it.
+- [#512](https://github.com/Xmanuel01/seramet-connect/pull/512) no longer offers the choice and keeps whatever was saved. Next: build automatic requests, or drop the column. Acceptance: an item that reaches its level creates one request, once.
+
+## KI-512-INVENTORY-FORMS: Inventory forms showed ids, offered closed stores and could save twice
+
+- 2027-01-02, P2, fix in [#512](https://github.com/Xmanuel01/seramet-connect/pull/512), not released. Owner: inventory. Verified in code on `a7f314e9`: branch choices printed the branch id; store choices included closed stores; each press made a new idempotency key, so pressing again after no answer recorded a second request.
+- Fix: names, open stores only, and one key while the same request is sent again (`useRequestKey` in `src/inventory/inventory-ui.tsx`). Late answers for an older read or another branch are ignored. Evidence: the two Inventory tests in `tests/e2e/category-workflows.spec.ts`; the repeated press is checked in code only.
+
 ## KI-490-UBER-SIGN-INS: An accepted Uber order never reached Uber
 
 - 2027-01-01, P0, fixed in [#490](https://github.com/Xmanuel01/seramet-connect/pull/490), live since 2027-01-01 15:12 EAT (head `5e1d6b91`, merge `f16d9f02`, merged from the owner's account). Owner: integrations. Found on `main` at `8f2c2937`, in Uber's test stores.
