@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   AUTOMATIC_KOT_RETRY_REASON,
   KOT_RELEASE_WINDOW_MS,
@@ -7,6 +7,20 @@ import {
   type KitchenPrintObligation,
 } from "@/lib/transaction-engine";
 import { kitchenSweepPlan, UNCLAIMED_KOT_AFTER_MS } from "@/hooks/use-kitchen-print-sweeper";
+import {
+  createDefaultDemoPlatformState,
+  DEMO_TENANT_ID,
+  DEMO_WESTLANDS_BRANCH_ID,
+} from "@/platform/demo/default-demo-data";
+import {
+  ConfigurationRepository,
+  setConfigurationRepositoryForTests,
+} from "@/platform/repositories/configuration-repository";
+
+// The audit trail names the ticket's branch, so the branch must exist.
+beforeEach(() =>
+  setConfigurationRepositoryForTests(new ConfigurationRepository(createDefaultDemoPlatformState())),
+);
 
 const settledAt = "2027-01-02T10:36:08.892Z";
 const later = Date.parse(settledAt) + KOT_RELEASE_WINDOW_MS + 1;
@@ -14,9 +28,9 @@ const later = Date.parse(settledAt) + KOT_RELEASE_WINDOW_MS + 1;
 function ticket(patch: Partial<KitchenPrintObligation> = {}): KitchenPrintObligation {
   return {
     id: "KOT:ORD-00059:ORIGINAL:KITCHEN",
-    tenantId: "tenant",
-    branchId: "branch",
-    branch: "Rooftop",
+    tenantId: DEMO_TENANT_ID,
+    branchId: DEMO_WESTLANDS_BRANCH_ID,
+    branch: "Westlands",
     orderId: "ORD-00059",
     station: "KITCHEN",
     sourceId: "ORD-00059",
@@ -35,7 +49,7 @@ function ticket(patch: Partial<KitchenPrintObligation> = {}): KitchenPrintObliga
 }
 
 function stateWith(item: KitchenPrintObligation) {
-  return { ...createEmptyTransactionState("tenant"), kitchenPrintObligations: [item] };
+  return { ...createEmptyTransactionState(DEMO_TENANT_ID), kitchenPrintObligations: [item] };
 }
 
 describe("a kitchen ticket Seramet proved unsent goes back to print", () => {
@@ -43,7 +57,7 @@ describe("a kitchen ticket Seramet proved unsent goes back to print", () => {
     const next = TransactionEngine.releaseUnsentKitchenPrint(
       stateWith(ticket()),
       "KOT:ORD-00059:ORIGINAL:KITCHEN",
-      "branch",
+      DEMO_WESTLANDS_BRANCH_ID,
       "till",
       later,
     );
@@ -59,7 +73,13 @@ describe("a kitchen ticket Seramet proved unsent goes back to print", () => {
 
   it("refuses while an approval may still be released, and after two retries", () => {
     const release = (item: KitchenPrintObligation, at = later) =>
-      TransactionEngine.releaseUnsentKitchenPrint(stateWith(item), item.id, "branch", "till", at);
+      TransactionEngine.releaseUnsentKitchenPrint(
+        stateWith(item),
+        item.id,
+        DEMO_WESTLANDS_BRANCH_ID,
+        "till",
+        at,
+      );
     expect(() => release(ticket(), Date.parse(settledAt) + 60_000)).toThrow(
       /may still be released/,
     );
@@ -71,7 +91,7 @@ describe("a kitchen ticket Seramet proved unsent goes back to print", () => {
       TransactionEngine.releaseUnsentKitchenPrint(
         stateWith(item),
         item.id,
-        "branch",
+        DEMO_WESTLANDS_BRANCH_ID,
         "till",
         later,
       );
@@ -101,7 +121,7 @@ describe("what a till does on one sweep", () => {
         { id: "ORD-00045", status: "PAID", businessDate: today },
         { id: "ORD-00070", status: "SERVED", businessDate: today },
       ] as never,
-      branchId: "branch",
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
       today,
       businessDateOf: (iso) => iso.slice(0, 10),
       now,
