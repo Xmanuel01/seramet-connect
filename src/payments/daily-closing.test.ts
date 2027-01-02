@@ -420,6 +420,47 @@ describe("unified daily closing", () => {
     });
     expect(closed.paymentOperations!.dayCloses[0]!.businessDate).toBe(expected);
   });
+  it("reconciles a drawer left open across days on its last day of cash", () => {
+    const state = opened("supervisor");
+    const float = state.paymentOperations!.cashMovements[0]!;
+    state.paymentOperations!.cashMovements.push({
+      ...float,
+      id: "CASHMOV-later",
+      timestamp: "2026-10-17T10:00:00.000Z",
+      amountMinor: 0,
+    });
+    vi.setSystemTime(new Date("2026-10-17T18:00:00Z"));
+    // Its opening day cannot take the count: the drawer holds later days' cash.
+    expect(() => close(state)).toThrow(/also holds cash from later days/);
+    const ended = closeCashierShift(state, supervisor, count(state));
+    expect(ended.paymentOperations!.drawerSessions[0]!.businessDate).toBe("2026-10-17");
+    const first = closeBusinessDay(ended, supervisor, {
+      businessDate: date,
+      drawerCounts: [],
+      confirmed: true,
+    });
+    expect(first.paymentOperations!.dayCloses.map((day) => day.businessDate)).toEqual([date]);
+    const last = closeBusinessDay(first, supervisor, {
+      businessDate: "2026-10-17",
+      drawerCounts: [],
+      confirmed: true,
+    });
+    const lastDay = last.paymentOperations!.dayCloses.find(
+      (day) => day.businessDate === "2026-10-17",
+    )!;
+    expect(lastDay.status).toBe("CLOSED");
+    expect(lastDay.snapshot?.dailyReport?.drawers.map((drawer) => drawer.id)).toEqual([
+      ended.paymentOperations!.drawerSessions[0]!.id,
+    ]);
+  });
+
+  it("keeps a drawer on its own day when it is counted the next morning", () => {
+    const state = opened("supervisor");
+    vi.setSystemTime(new Date("2026-10-16T08:00:00Z"));
+    const ended = closeCashierShift(state, supervisor, count(state));
+    expect(ended.paymentOperations!.drawerSessions[0]!.businessDate).toBe(date);
+  });
+
   it("does not let alternate drawer commands close another branch or cashier", () => {
     const state = opened("other-cashier", multi());
     expect(() =>
