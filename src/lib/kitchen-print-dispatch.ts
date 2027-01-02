@@ -58,10 +58,15 @@ export async function printKitchenObligation(input: {
   sendKitchenTickets: SendKitchenTickets;
   requestedBy: string;
   terminalId: string;
+  automaticRecovery?: boolean;
 }): Promise<{ queued: boolean; message?: string; settled: Promise<Outcome> }> {
   const { obligation, mutate } = input;
   const claimToken = crypto.randomUUID();
-  await mutate("claimKitchenPrintObligation", { obligationId: obligation.id, claimToken });
+  await mutate("claimKitchenPrintObligation", {
+    obligationId: obligation.id,
+    claimToken,
+    ...(input.automaticRecovery ? { automaticRecovery: true } : {}),
+  });
   const outcomes = new Map<string, Outcome>();
   const reasons = new Set<string>();
   let expected = 0;

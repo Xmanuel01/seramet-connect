@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kitchenPrintRecoveryItems } from "./kitchen-print-recovery";
+import { kitchenPrintAutoEligible, kitchenPrintRecoveryItems } from "./kitchen-print-recovery";
 
 describe("durable KOT recovery visibility", () => {
   const obligations = [
@@ -61,4 +61,40 @@ describe("unconfirmed kitchen tickets retire once their order moves on", () => {
   it("keeps every unconfirmed ticket when order details aren't available", () => {
     expect(kitchenPrintRecoveryItems(tickets, "westlands")).toHaveLength(6);
   });
+});
+
+it("retains a mixed-production paid ticket for review without scheduling automatic printing", () => {
+  const food = {
+    id: "food",
+    name: "Food",
+    category: "Food",
+    quantity: 1,
+    unitPrice: 100,
+    productionStation: "KITCHEN",
+  };
+  const drink = { ...food, id: "drink", productionStation: "BAR" };
+  const order = {
+    id: "paid",
+    status: "PAID" as const,
+    lines: [
+      { ...food, productionStatus: "SERVED" as const },
+      { ...drink, productionStatus: "NEW" as const },
+    ],
+  };
+  const ready = {
+    id: "ready",
+    orderId: order.id,
+    branchId: "westlands",
+    status: "PENDING" as const,
+    lines: [food],
+  };
+  const mixed = { ...ready, id: "mixed", lines: [food, drink] };
+  const fresh = { ...ready, id: "fresh", lines: [drink] };
+  expect(
+    kitchenPrintRecoveryItems([ready, mixed, fresh], "westlands", { orders: [order] }).map(
+      (item) => item.id,
+    ),
+  ).toEqual(["mixed", "fresh"]);
+  expect(kitchenPrintAutoEligible(mixed, order)).toBe(false);
+  expect(kitchenPrintAutoEligible(fresh, order)).toBe(true);
 });

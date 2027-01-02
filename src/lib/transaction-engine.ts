@@ -24,6 +24,7 @@ import {
 } from "@/platform/repositories/configuration-repository";
 import { normalizePaymentOperations, emptyPaymentOperationsState } from "@/payments/payment-state";
 import { activeKitchenPrintBypass } from "@/lib/kitchen-print-bypass";
+import { kitchenPrintAutoEligible } from "@/lib/kitchen-print-recovery";
 import type { PaymentOperationsState } from "@/payments/types";
 import type { CostControlSnapshot } from "@/cost-control/types";
 import { cashCount } from "@/payments/cash-count";
@@ -462,6 +463,8 @@ export type KitchenPrintObligation = {
   updatedAt: string;
   claimedBy?: string;
   claimToken?: string;
+  /** Automatic cloud dispatch, revalidated against fulfillment at release. */
+  automaticRecoveryClaim?: boolean;
   claimedAt?: string;
   completedAt?: string;
   failureReason?: string;
@@ -2218,6 +2221,7 @@ export const TransactionEngine = {
     branchId: string,
     user: string,
     claimToken: string,
+    automaticRecovery = false,
   ) {
     if (!claimToken || claimToken.length > 128) throw new Error("Invalid KOT claim identity");
     if (!Array.isArray(obligationIds) || obligationIds.length === 0 || obligationIds.length > 16) {
@@ -2235,6 +2239,14 @@ export const TransactionEngine = {
       if (!item || item.branchId !== branchId) {
         throw new Error("KOT obligation not available in branch");
       }
+      if (
+        automaticRecovery &&
+        !kitchenPrintAutoEligible(
+          item,
+          next.orders.find((order) => order.id === item.orderId && order.branchId === branchId),
+        )
+      )
+        throw new Error("Kitchen ticket fulfillment requires review; automatic printing refused");
       const sameClaim =
         item.status === "CLAIMED" && item.claimToken === claimToken && item.claimedBy === user;
       if (!sameClaim && item.status !== "PENDING") {
@@ -2253,6 +2265,8 @@ export const TransactionEngine = {
       item.status = "CLAIMED";
       item.claimedBy = user;
       item.claimToken = claimToken;
+      if (automaticRecovery) item.automaticRecoveryClaim = true;
+      else delete item.automaticRecoveryClaim;
       item.claimedAt = claimedAt;
       item.updatedAt = claimedAt;
     }
@@ -2265,8 +2279,16 @@ export const TransactionEngine = {
     branchId: string,
     user: string,
     claimToken: string,
+    automaticRecovery = false,
   ) {
-    return this.claimKitchenPrintObligations(state, [obligationId], branchId, user, claimToken);
+    return this.claimKitchenPrintObligations(
+      state,
+      [obligationId],
+      branchId,
+      user,
+      claimToken,
+      automaticRecovery,
+    );
   },
 
   settleKitchenPrintObligation(
@@ -2327,6 +2349,13 @@ export const TransactionEngine = {
       );
     if (nowMs - Date.parse(item.updatedAt) < KOT_RELEASE_WINDOW_MS)
       throw new Error("This ticket's print approval may still be released; try again shortly");
+    if (
+      !kitchenPrintAutoEligible(
+        item,
+        next.orders.find((order) => order.id === item.orderId && order.branchId === branchId),
+      )
+    )
+      throw new Error("Kitchen ticket fulfillment requires review; automatic retry refused");
     const prior = item.status;
     item.status = "PENDING";
     item.reviewedBy = user;
@@ -2334,6 +2363,7 @@ export const TransactionEngine = {
     item.automaticRetries = (item.automaticRetries ?? 0) + 1;
     item.updatedAt = now();
     delete item.claimToken;
+    delete item.automaticRecoveryClaim;
     delete item.claimedBy;
     delete item.claimedAt;
     delete item.completedAt;
@@ -2389,6 +2419,7 @@ export const TransactionEngine = {
     item.updatedAt = now();
     if (decision === "RETRY") {
       delete item.claimToken;
+      delete item.automaticRecoveryClaim;
       delete item.claimedBy;
       delete item.claimedAt;
       delete item.completedAt;

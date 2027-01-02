@@ -1002,6 +1002,51 @@ it("authorizes only the exact claimed immutable station obligation and renders i
   await expect(
     handlePrintingApi(request("consume", { authorization: late.authorization }), env(), repository),
   ).rejects.toMatchObject({ status: 409 });
+  // A stale automatic claim may not authorize or release a prepaid ticket
+  // after its corresponding production lines become ready.
+  const autoId = crypto.randomUUID();
+  const autoClaim = crypto.randomUUID();
+  state.kitchenPrintObligations!.push({
+    ...state.kitchenPrintObligations![0]!,
+    id: autoId,
+    sourceId: crypto.randomUUID(),
+    claimToken: autoClaim,
+    reviewReason: undefined,
+    automaticRecoveryClaim: true,
+  });
+  state.orders[0]!.status = "PAID";
+  state.orders[0]!.paymentStatus = "PAID";
+  await repository.saveState(state, actor, "Disposable prepaid automatic claim");
+  const autoInput = { ...input, recordId: autoId, claimToken: autoClaim };
+  const autoGrant = await (await handlePrintingApi(
+    request("authorize", autoInput),
+    env(),
+    repository,
+  ))!.json();
+  const paused = { ...env(), SERAMET_PRINT_AUTO_RECOVERY_DISABLED: "true" };
+  await expect(
+    handlePrintingApi(request("authorize", autoInput), paused, repository),
+  ).rejects.toMatchObject({ status: 409, code: "AUTHORIZATION_RECOVERY_PAUSED" });
+  await expect(
+    handlePrintingApi(
+      request("consume", { authorization: autoGrant.authorization }),
+      paused,
+      repository,
+    ),
+  ).rejects.toMatchObject({ status: 409, code: "RELEASE_RECOVERY_PAUSED" });
+  state.orders[0]!.lines[0]!.productionStatus = "READY";
+  state.orders[0]!.lines[0]!.productionReadyAt = new Date().toISOString();
+  await repository.saveState(state, actor, "Disposable paid order fulfilled by KDS");
+  await expect(
+    handlePrintingApi(request("authorize", autoInput), env(), repository),
+  ).rejects.toMatchObject({ status: 409, code: "AUTHORIZATION_FULFILLMENT_CHANGED" });
+  await expect(
+    handlePrintingApi(
+      request("consume", { authorization: autoGrant.authorization }),
+      env(),
+      repository,
+    ),
+  ).rejects.toMatchObject({ status: 409, code: "RELEASE_FULFILLMENT_CHANGED" });
   const reprintId = crypto.randomUUID();
   const reprintClaim = crypto.randomUUID();
   actor.name = "Reviewing manager";

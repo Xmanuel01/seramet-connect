@@ -1,3 +1,4 @@
+import { kitchenPrintAutoEligible } from "@/lib/kitchen-print-recovery";
 import { DISPATCH_WHOLE_ORDER } from "@/printing/dispatch-ticket";
 import { publishRealtimeEvent } from "@/server/realtime";
 import { templateSchema } from "@/printing/template-rows";
@@ -455,6 +456,22 @@ async function reserveDelivery(
         409,
         "KOT claim is no longer active; reconcile before recovery",
         "RELEASE_CLAIM_INACTIVE",
+      );
+    if (obligation.automaticRecoveryClaim && env.SERAMET_PRINT_AUTO_RECOVERY_DISABLED === "true")
+      throw new SerametHttpError(409, "Automatic print recovery paused", "RELEASE_RECOVERY_PAUSED");
+    if (
+      obligation.automaticRecoveryClaim &&
+      !kitchenPrintAutoEligible(
+        obligation,
+        state?.orders.find(
+          (order) => order.id === obligation.orderId && order.branchId === job.branchId,
+        ),
+      )
+    )
+      throw new SerametHttpError(
+        409,
+        "Kitchen ticket fulfillment changed; review before printing",
+        "RELEASE_FULFILLMENT_CHANGED",
       );
   }
   const printer = printerConfigurationSchema.safeParse(
@@ -1641,6 +1658,18 @@ export async function handlePrintingApi(
       (item) => item.id === obligation.orderId && item.branchId === actor.branchId,
     );
     if (!order) throw new SerametHttpError(404, "Authoritative order unavailable");
+    if (obligation.automaticRecoveryClaim && env.SERAMET_PRINT_AUTO_RECOVERY_DISABLED === "true")
+      throw new SerametHttpError(
+        409,
+        "Automatic print recovery paused",
+        "AUTHORIZATION_RECOVERY_PAUSED",
+      );
+    if (obligation.automaticRecoveryClaim && !kitchenPrintAutoEligible(obligation, order))
+      throw new SerametHttpError(
+        409,
+        "Kitchen ticket fulfillment changed; review before printing",
+        "AUTHORIZATION_FULFILLMENT_CHANGED",
+      );
     const printOrder = kitchenObligationToPrintOrder(
       obligation,
       order,

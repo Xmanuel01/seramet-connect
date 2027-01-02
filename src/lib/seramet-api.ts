@@ -1,3 +1,4 @@
+import { kitchenPrintAutoEligible } from "@/lib/kitchen-print-recovery";
 import { commitOnLatest } from "@/lib/commit-on-latest";
 import {
   readStoreMenu,
@@ -1866,9 +1867,16 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
   // A kitchen ticket goes back to print by itself only when Seramet can prove that no printer
   // was ever sent it (src/server/printing-api.ts), so it is never printed twice.
   let printRecoveryClaim: { id: string; claimToken: string; updatedAt: string } | undefined;
+  // Pausing rollout must stop both queued orphan claims and uncertain retries,
+  // without blocking the cashier's deliberate printing of new orders.
+  if (
+    env.SERAMET_PRINT_AUTO_RECOVERY_DISABLED === "true" &&
+    (body.action === "releaseUnsentKitchenPrint" ||
+      (body.action === "claimKitchenPrintObligation" &&
+        ((body.payload ?? {}) as { automaticRecovery?: unknown }).automaticRecovery === true))
+  )
+    throw new SerametHttpError(409, "Automatic print recovery paused; use supervised review");
   if (body.action === "releaseUnsentKitchenPrint") {
-    if (env.SERAMET_PRINT_AUTO_RECOVERY_DISABLED === "true")
-      throw new SerametHttpError(409, "Automatic print recovery paused; use supervised review");
     if (!repo.authoritative || !env.SERAMET_DB)
       throw new SerametHttpError(503, "Print records are unavailable; review the ticket instead");
     const obligationId = String(
@@ -1887,6 +1895,18 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
       throw new SerametHttpError(
         409,
         "Only an expired uncertain cloud print claim can be recovered",
+      );
+    if (
+      !kitchenPrintAutoEligible(
+        obligation,
+        current.orders.find(
+          (order) => order.id === obligation.orderId && order.branchId === actor.branchId,
+        ),
+      )
+    )
+      throw new SerametHttpError(
+        409,
+        "Kitchen ticket fulfillment requires review; automatic retry refused",
       );
     const proof = await fenceUnsentKitchenTicket(
       env.SERAMET_DB,

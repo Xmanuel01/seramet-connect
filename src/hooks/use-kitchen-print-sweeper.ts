@@ -5,7 +5,7 @@ import {
   type KitchenPrintObligation,
   type TransactionOrder,
 } from "@/lib/transaction-engine";
-import { kitchenPrintRecoveryItems } from "@/lib/kitchen-print-recovery";
+import { kitchenPrintAutoEligible, kitchenPrintRecoveryItems } from "@/lib/kitchen-print-recovery";
 import { printKitchenObligation } from "@/lib/kitchen-print-dispatch";
 
 /** A ticket nobody has claimed this long was dropped; the till that took the order claims at once. */
@@ -37,7 +37,14 @@ export function kitchenSweepPlan(input: Sweep) {
   const open = kitchenPrintRecoveryItems(input.obligations, input.branchId, {
     orders: input.orders,
     today: input.today,
-  }).filter((item) => input.businessDateOf(item.createdAt) === input.today);
+  }).filter(
+    (item) =>
+      input.businessDateOf(item.createdAt) === input.today &&
+      kitchenPrintAutoEligible(
+        item,
+        input.orders.find((order) => order.id === item.orderId),
+      ),
+  );
   const print = open.filter(
     (item) =>
       item.status === "PENDING" && input.now - Date.parse(item.updatedAt) >= UNCLAIMED_KOT_AFTER_MS,
@@ -108,6 +115,7 @@ export function useKitchenPrintSweeper(input: {
               sendKitchenTickets: current.sendKitchenTickets,
               requestedBy: current.requestedBy,
               terminalId: "AUTO-KOT-RECOVERY",
+              automaticRecovery: true,
             });
           } catch {
             // Another till claimed it first, or the ticket changed: nothing was sent from here.

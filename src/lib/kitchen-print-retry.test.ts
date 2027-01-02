@@ -5,6 +5,8 @@ import {
   TransactionEngine,
   createEmptyTransactionState,
   type KitchenPrintObligation,
+  type TransactionOrder,
+  type TransactionLine,
 } from "@/lib/transaction-engine";
 import { kitchenSweepPlan, UNCLAIMED_KOT_AFTER_MS } from "@/hooks/use-kitchen-print-sweeper";
 import {
@@ -25,6 +27,39 @@ beforeEach(() =>
 const settledAt = "2027-01-02T10:36:08.892Z";
 const later = Date.parse(settledAt) + KOT_RELEASE_WINDOW_MS + 1;
 
+const meal: TransactionLine = {
+  id: "food-line",
+  name: "Test meal",
+  category: "Food",
+  quantity: 1,
+  unitPrice: 100,
+  productionStation: "KITCHEN",
+  productionStatus: "NEW",
+};
+const drink: TransactionLine = {
+  ...meal,
+  id: "bar-line",
+  name: "Test drink",
+  productionStation: "BAR",
+};
+const paidOrder = (id: string, lines: TransactionLine[] = [meal]): TransactionOrder => ({
+  id,
+  tenantId: DEMO_TENANT_ID,
+  branchId: DEMO_WESTLANDS_BRANCH_ID,
+  branch: "Westlands",
+  customer: "Disposable",
+  channel: "QR",
+  cashier: "cashier",
+  status: "PAID",
+  paymentStatus: "PAID",
+  createdAt: settledAt,
+  updatedAt: settledAt,
+  businessDate: "2027-01-02",
+  lines,
+  subtotal: 100,
+  tax: 0,
+  total: 100,
+});
 function ticket(patch: Partial<KitchenPrintObligation> = {}): KitchenPrintObligation {
   return {
     id: "KOT:ORD-00059:ORIGINAL:KITCHEN",
@@ -35,7 +70,7 @@ function ticket(patch: Partial<KitchenPrintObligation> = {}): KitchenPrintObliga
     station: "KITCHEN",
     sourceId: "ORD-00059",
     kind: "ORIGINAL",
-    lines: [],
+    lines: [meal],
     status: "UNCERTAIN",
     createdAt: "2027-01-02T10:36:05.051Z",
     updatedAt: settledAt,
@@ -49,7 +84,11 @@ function ticket(patch: Partial<KitchenPrintObligation> = {}): KitchenPrintObliga
 }
 
 function stateWith(item: KitchenPrintObligation) {
-  return { ...createEmptyTransactionState(DEMO_TENANT_ID), kitchenPrintObligations: [item] };
+  return {
+    ...createEmptyTransactionState(DEMO_TENANT_ID),
+    kitchenPrintObligations: [item],
+    orders: [paidOrder(item.orderId)],
+  };
 }
 
 describe("a kitchen ticket Seramet proved unsent goes back to print", () => {
@@ -117,10 +156,10 @@ describe("what a till does on one sweep", () => {
     kitchenSweepPlan({
       obligations,
       orders: [
-        { id: "ORD-00059", status: "SENT_TO_KITCHEN", businessDate: today },
-        { id: "ORD-00045", status: "PAID", businessDate: today },
-        { id: "ORD-00070", status: "SERVED", businessDate: today },
-      ] as never,
+        { ...paidOrder("ORD-00059"), status: "SENT_TO_KITCHEN" },
+        paidOrder("ORD-00045"),
+        { ...paidOrder("ORD-00070"), status: "SERVED" },
+      ],
       branchId: DEMO_WESTLANDS_BRANCH_ID,
       today,
       businessDateOf: (iso) => iso.slice(0, 10),
@@ -155,5 +194,68 @@ describe("what a till does on one sweep", () => {
     const result = plan([old, served, onPc], later);
     expect(result.retry).toHaveLength(0);
     expect(result.print).toHaveLength(0);
+  });
+});
+
+describe("paid-order kitchen fulfillment overrides automatic print eligibility", () => {
+  const paid = paidOrder("ORD-00059", [{ ...meal, productionStatus: "READY" }, drink]);
+  const food = ticket({ status: "PENDING" });
+  const bar = ticket({ id: "bar", station: "BAR", lines: [drink], status: "PENDING" });
+  const sweep = (orders: TransactionOrder[], obligations: KitchenPrintObligation[]) =>
+    kitchenSweepPlan({
+      orders,
+      obligations,
+      branchId: DEMO_WESTLANDS_BRANCH_ID,
+      today: "2027-01-02",
+      businessDateOf: (iso) => iso.slice(0, 10),
+      now: later,
+      refusedAt: new Map(),
+    });
+  it("does not print a ready prepaid food ticket but prints the unprepared bar ticket", () => {
+    expect(sweep([paid], [food, bar]).print.map((t) => t.id)).toEqual(["bar"]);
+    expect(sweep([paid], [ticket()]).retry).toHaveLength(0);
+    expect(sweep([], [food, bar]).print).toHaveLength(0);
+  });
+  it("leaves a mixed ready/unprepared original slip and a removed line for human review", () => {
+    const mixed = ticket({ status: "PENDING", lines: [meal, drink] });
+    expect(sweep([paid], [mixed]).print).toHaveLength(0);
+    expect(sweep([paidOrder("ORD-00059", [drink])], [food]).print).toHaveLength(0);
+  });
+  it("rejects a stale automatic claim and retry authoritatively, but allows deliberate print", () => {
+    const state = { ...stateWith(food), orders: [paid] };
+    expect(() =>
+      TransactionEngine.claimKitchenPrintObligation(
+        state,
+        food.id,
+        food.branchId,
+        "till",
+        "stale",
+        true,
+      ),
+    ).toThrow(/fulfillment requires review/);
+    expect(
+      TransactionEngine.claimKitchenPrintObligation(
+        state,
+        food.id,
+        food.branchId,
+        "manager",
+        "deliberate",
+      ).kitchenPrintObligations![0]!.status,
+    ).toBe("CLAIMED");
+    const uncertain = { ...stateWith(ticket()), orders: [paid] };
+    expect(() =>
+      TransactionEngine.releaseUnsentKitchenPrint(uncertain, food.id, food.branchId, "till", later),
+    ).toThrow(/fulfillment requires review/);
+  });
+  it("does not confuse the old ready quantity with a new addition", () => {
+    const addition = ticket({ kind: "ADDITION", status: "PENDING" });
+    const oldReady = paidOrder("ORD-00059", [
+      {
+        ...meal,
+        productionStatus: "READY",
+        productionReadyAt: "2027-01-02T10:00:00Z",
+      },
+    ]);
+    expect(sweep([oldReady], [addition]).print).toEqual([addition]);
   });
 });

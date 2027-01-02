@@ -206,5 +206,5 @@ operations. No new migration; no live movement. Remaining release gates:
 - 2027-01-02, P1 follow-up to [PR #521](https://github.com/Xmanuel01/seramet-connect/pull/521) (TD-521-BROWSER-ONLY, KI-521-KOT-UNPRINTED). Owner decision needed: which of the two below.
 - Option 1, the print app asks Seramet for waiting tickets of its branch and prints them, with the same claim, approval and release as today (new authenticated pull endpoint on `src/server/printing-api.ts`; `local-print-bridge/server.mjs` polls). Needs a print app update on every till PC.
 - Option 2, branch PC printing: the branch PC holds the branch's sales and prints locally (docs/hybrid/phase-6/OFFLINE_SALES_TRIAL.md); cash only while on, and not yet run on a real PC and printer.
-- Also: report each print app's version and last answer to Seramet so the Printers page shows which tills are behind (approvals record the version since #521).
+- Version/liveness reporting implemented in the #521 candidate: signed service heartbeat and durable failure reports from standalone bridge 3.13.0. Await exact-head CI and real installed bridge confirmation (PRR-521-BRIDGE-3.13.0). This is not browser-free work dispatch.
 - Acceptance: with every POS page closed, a QR order prints within a minute and no ticket prints twice over a 1,000-order run with the line cut and restored.

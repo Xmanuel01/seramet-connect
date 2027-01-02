@@ -19,7 +19,7 @@ import { useTransactionEngine } from "@/hooks/use-transaction-engine";
 import { permissions } from "@/platform/permissions";
 import type { KitchenPrintObligation } from "@/lib/transaction-engine";
 import { businessDateForTimestamp } from "@/lib/business-date";
-import { kitchenPrintRecoveryItems } from "@/lib/kitchen-print-recovery";
+import { kitchenPrintAutoEligible, kitchenPrintRecoveryItems } from "@/lib/kitchen-print-recovery";
 import { printKitchenObligation } from "@/lib/kitchen-print-dispatch";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { bridgeConfigReady, latestPrintBridgeVersion } from "@/lib/print-bridge-client-config";
@@ -616,6 +616,15 @@ function SerametPrinters() {
                   {obligation.status !== "PENDING" &&
                     " It may have printed even though Seramet didn't hear back."}
                 </p>
+                {!kitchenPrintAutoEligible(
+                  obligation,
+                  transactions.orders.find((order) => order.id === obligation.orderId),
+                ) && (
+                  <p className="mt-1 text-warning">
+                    Automatic printing paused: check which items still need preparation before
+                    printing.
+                  </p>
+                )}
                 <div className="mt-2 flex flex-wrap gap-2">
                   {obligation.status === "PENDING" && (
                     <Btn
