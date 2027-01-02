@@ -37,6 +37,25 @@ const jobId = "ci-obligation:copy:0";
 const code = "RELEASE_CLAIM_FENCED";
 const fixtureContent = "CI fixture only — never print";
 
+// Refusal happens before any transport. The server never releases this fixture.
+rejectEvents = true;
+const payload = Buffer.from(
+  JSON.stringify({
+    ...identity,
+    v: 1,
+    id: jobId,
+    target: { id: "test-printer", transport: "TCP", host: "127.0.0.1", port: 9 },
+    content: fixtureContent,
+    profile: { paperWidth: "58mm", encoding: "ascii", cutter: "none", emphasis: true },
+    documentType: "FOOD_KOT",
+    expiresAt: Date.now() + 60000,
+  }),
+).toString("base64url");
+const authorization = {
+  payload,
+  signature: createHmac("sha256", signingKey).update(payload).digest("hex"),
+};
+
 const delay = (ms) => new Promise((res) => setTimeout(res, ms));
 async function until(predicate, description, timeout = 30_000) {
   const deadline = Date.now() + timeout;
@@ -188,7 +207,11 @@ try {
         reports.push(report);
         if (rejectEvents && report.events.length)
           return reply(503, { error: "temporary test outage" });
-        return reply(200, { accepted: report.events.map((event) => event.id) });
+        assert.equal(report.pull, true);
+        return reply(200, {
+          accepted: report.events.map((event) => event.id),
+          work: reports.length === 1 ? [{ authorization }] : [],
+        });
       } catch (error) {
         failure = error;
         reply(400, { error: "invalid fixture request" });
@@ -241,24 +264,8 @@ try {
     console.log("Printers visible to the bridge:", (await printers.json()).printers.length);
   }
 
-  // Refusal happens before any transport. The server never releases this fixture.
-  rejectEvents = true;
-  const payload = Buffer.from(
-    JSON.stringify({
-      ...identity,
-      v: 1,
-      id: jobId,
-      target: { id: "test-printer", transport: "TCP", host: "127.0.0.1", port: 9 },
-      content: fixtureContent,
-      profile: { paperWidth: "58mm", encoding: "ascii", cutter: "none", emphasis: true },
-      documentType: "FOOD_KOT",
-      expiresAt: Date.now() + 60000,
-    }),
-  ).toString("base64url");
-  const authorization = {
-    payload,
-    signature: createHmac("sha256", signingKey).update(payload).digest("hex"),
-  };
+  await until(() => consumes === 1, "browser-free work delivery");
+  console.log("PASS background bridge fetched and attempted a signed ticket without a POS page");
   const submit = () =>
     call("/jobs", {
       method: "POST",

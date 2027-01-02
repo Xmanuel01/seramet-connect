@@ -36,7 +36,8 @@ export function createReserveClient(
         let size = 0;
         response.on("data", (chunk) => {
           size += chunk.length;
-          if (size > 65_536) return response.destroy(new Error("RESPONSE_TOO_LARGE"));
+          if (size > (url.pathname.endsWith("/bridge-report") ? 950_000 : 65_536))
+            return response.destroy(new Error("RESPONSE_TOO_LARGE"));
           chunks.push(chunk);
         });
         response.on("error", reject);

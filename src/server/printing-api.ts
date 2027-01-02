@@ -1,3 +1,14 @@
+import { branchAuthority } from "@/server/hybrid-authority-store";
+import { hydrateTenantConfiguration } from "@/server/database/authoritative-configuration";
+import { printAgentActor } from "@/hybrid/print-agent";
+import { businessDateForTimestamp } from "@/lib/business-date";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
+import {
+  ABANDONED_KOT_MS,
+  KOT_RELEASE_WINDOW_MS,
+  MAX_AUTOMATIC_KOT_RETRIES,
+  type KitchenPrintObligation,
+} from "@/lib/transaction-engine";
 import { kitchenPrintAutoEligible } from "@/lib/kitchen-print-recovery";
 import { DISPATCH_WHOLE_ORDER } from "@/printing/dispatch-ticket";
 import { publishRealtimeEvent } from "@/server/realtime";
@@ -518,6 +529,11 @@ async function reserveDelivery(
   // claim gate. A late consume that read CLAIMED before settlement cannot win
   // after recovery fenced that claim (even on a different Cloudflare worker).
   if (kitchenTicket) {
+    if (actor.id.startsWith("print-agent:cloud:")) {
+      const authority = await branchAuthority(db, actor.tenantId, actor.branchId);
+      if (authority.mode !== "CLOUD" || authority.pendingGrant)
+        throw new SerametHttpError(409, "Branch PC owns printing");
+    }
     if (
       !(await kitchenClaimGate(
         db,
@@ -656,20 +672,21 @@ export async function authorizeDelivery(
 ): Promise<Delivery> {
   const identity = await deliveryIdentity(job);
   // Only a recovery print counts the attempts before it.
-  const prior = job.recoveryId
-    ? await db
-        .prepare(
-          "SELECT COUNT(*) n FROM audit_events WHERE tenant_id=? AND branch_id=? AND action='PRINT_DELIVERY_RESERVED' AND id IN (?,?,?)",
-        )
-        .bind(
-          actor.tenantId,
-          actor.branchId,
-          `${identity.slotPrefix}0`,
-          `${identity.slotPrefix}1`,
-          `${identity.slotPrefix}2`,
-        )
-        .first<{ n: number }>()
-    : null;
+  const prior =
+    job.recoveryId && !String(job.actorId).startsWith("print-agent:cloud:")
+      ? await db
+          .prepare(
+            "SELECT COUNT(*) n FROM audit_events WHERE tenant_id=? AND branch_id=? AND action='PRINT_DELIVERY_RESERVED' AND id IN (?,?,?)",
+          )
+          .bind(
+            actor.tenantId,
+            actor.branchId,
+            `${identity.slotPrefix}0`,
+            `${identity.slotPrefix}1`,
+            `${identity.slotPrefix}2`,
+          )
+          .first<{ n: number }>()
+      : null;
   const attempt = Number(prior?.n ?? 0);
   if (attempt > 2)
     throw new SerametHttpError(
@@ -741,6 +758,8 @@ export async function handlePrintingApi(
         await parse(request, 64_000),
         async (tenantId, branchId, bridgeId) =>
           deriveBridgeSigningKey(await printSigningMaster(env), tenantId, branchId, bridgeId),
+        Date.now(),
+        (scope, deviceId) => bridgeWork(request, env, repository, scope, deviceId),
       ),
     );
   const actor = await authenticateSerametRequest(request, env);
@@ -1548,6 +1567,16 @@ export async function handlePrintingApi(
       request.method === "POST" ? 201 : 200,
     );
   }
+  return authorizeDocument(request, env, repository, actor);
+}
+async function authorizeDocument(
+  request: Request,
+  env: SerametEnv,
+  repository: TransactionRepository,
+  actor: ServerActor,
+) {
+  const db = env.SERAMET_DB!;
+  const url = new URL(request.url);
   const isPreview = url.pathname === "/api/seramet/printing/preview" && request.method === "POST";
   if (
     !isPreview &&
@@ -1698,7 +1727,8 @@ export async function handlePrintingApi(
     content = document.content;
     rich = document.rich;
     id = `${obligation.id}:${input.copyIndex}`;
-    if (obligation.reviewReason) recoveryId = obligation.claimToken;
+    if (obligation.reviewReason || actor.id.startsWith("print-agent:cloud:"))
+      recoveryId = obligation.claimToken;
   } else if (input.documentType === "TEST") {
     manage(actor);
     content = diagnosticContent(actor, input.testKind ?? "BILL", printer.paperWidth, textColumns);
@@ -2212,4 +2242,239 @@ function diagnosticJob(
         (job) => job.kitchenDelivery !== "KDS_DISPLAY",
       )
     : SerametPrintService.createDocumentJob(profile, order, kind, textColumns);
+}
+
+// The authenticated bridge can request work only for its own configured routes.
+// The browser and this worker compete for the same transaction and copy reservation.
+async function bridgeWork(
+  request: Request,
+  env: SerametEnv,
+  repo: TransactionRepository,
+  scope: { tenantId: string; branchId: string; bridgeId: string; version: string; offset?: number },
+  deviceId: string,
+) {
+  const { tenantId, branchId, bridgeId } = scope;
+  const db = env.SERAMET_DB!;
+  if (!repo.authoritative || env.SERAMET_PRINT_AUTO_RECOVERY_DISABLED === "true")
+    return { work: [] };
+  const now = Date.now();
+  const rows = await db
+    .prepare(
+      `SELECT payload_json FROM authoritative_records
+ WHERE tenant_id=? AND branch_id=? AND entity_type='state:kitchenPrintObligations'
+ AND status IN ('PENDING','CLAIMED','UNCERTAIN') AND updated_at>=?
+ ORDER BY updated_at DESC,entity_id LIMIT 13 OFFSET ?`,
+    )
+    .bind(tenantId, branchId, new Date(now - 26 * 3600000).toISOString(), scope.offset ?? 0)
+    .all<{ payload_json: string }>();
+  if (!rows.results?.length) return { work: [] };
+  const authority = await branchAuthority(db, tenantId, branchId);
+  if (authority.mode !== "CLOUD" || authority.pendingGrant) return { work: [] };
+  await hydrateTenantConfiguration(db, env, tenantId);
+  const config = getConfigurationRepository();
+  const branch = config.resolveBranch(tenantId, branchId);
+  const day = (date: string | Date) =>
+    businessDateForTimestamp(
+      date,
+      branch.timezone ?? config.getTenant(tenantId).timezone,
+      branchCutoffMinutes(branch),
+    );
+  const today = day(new Date(now));
+  if (activeKitchenPrintBypass(branch.metadata ?? {})) return { work: [] };
+  const actor = printAgentActor({
+    tenantId,
+    branchId,
+    syncDeviceId: "cloud:" + deviceId,
+    hardwareDeviceId: deviceId,
+  });
+  const printers = await db
+    .prepare(
+      "SELECT id,payload_json FROM hardware_devices WHERE tenant_id=? AND branch_id=? AND device_type='PRINTER' AND trust_status='ACTIVE' AND lifecycle_state<>'RETIRED'",
+    )
+    .bind(tenantId, branchId)
+    .all<{ id: string; payload_json: string }>();
+  const routes = new Map<string, PrinterConfiguration>();
+  for (const row of printers.results ?? []) {
+    const parsed = printerConfigurationSchema.safeParse(JSON.parse(row.payload_json).printing);
+    if (parsed.success && parsed.data.enabled && parsed.data.bridgeId === bridgeId)
+      routes.set(row.id, parsed.data);
+  }
+  const nextOffset = rows.results.length > 12 ? (scope.offset ?? 0) + 12 : 0;
+  const items = rows.results
+    .slice(0, 12)
+    .map((r) => JSON.parse(r.payload_json) as KitchenPrintObligation)
+    .filter(
+      (t) =>
+        t.branchId === branchId &&
+        day(t.createdAt) === today &&
+        !t.claimToken?.startsWith("local:") &&
+        (t.claimedBy === actor.id ||
+          now - Date.parse(t.updatedAt) >=
+            (t.status === "PENDING"
+              ? 20000
+              : t.status === "CLAIMED"
+                ? ABANDONED_KOT_MS
+                : KOT_RELEASE_WINDOW_MS)) &&
+        [...routes.values()].some((p) => p.stations.includes(t.station)),
+    )
+    .reverse();
+  if (!items.length) return { work: [], nextOffset };
+  const state = await loadStateRecords(
+    repo,
+    tenantId,
+    items.map((t) => ({ collection: "kitchenPrintObligations", id: t.id })),
+  );
+  const profile = SerametPrintService.getBranchHardwareProfile(branchId, tenantId);
+  // Prefer fresh work to old ambiguous attempts. Limit historical proof reads
+  // on a busy branch so one outage does not exhaust the request budget.
+  const rotate = Math.floor(now / 23000) % items.length;
+  items.push(...items.splice(0, rotate));
+  let proofs = 0;
+  for (const original of items.sort(
+    (a, b) => Number(a.status === "UNCERTAIN") - Number(b.status === "UNCERTAIN"),
+  )) {
+    const t = state.kitchenPrintObligations?.find(
+      (i) =>
+        i.id === original.id &&
+        i.branchId === branchId &&
+        i.updatedAt === original.updatedAt &&
+        i.status === original.status,
+    );
+    if (!t) continue;
+    const order = state.orders.find((o) => o.id === t.orderId && o.branchId === branchId);
+    const commit = async (action: string, payload: Record<string, unknown>) => {
+      const requestHash = await digest([
+        tenantId,
+        branchId,
+        actor.id,
+        action,
+        t.id,
+        t.updatedAt,
+        t.claimToken,
+        payload,
+      ]);
+      await repo.commitMutation({
+        actor,
+        action,
+        payload,
+        changesOnly: true,
+        requestHash,
+        idempotencyKey: "bridge:" + requestHash,
+        correlationId: crypto.randomUUID(),
+        validateTransition(before) {
+          const prev = before.kitchenPrintObligations?.find((i) => i.id === t.id);
+          if (
+            !prev ||
+            prev.branchId !== branchId ||
+            prev.status !== t.status ||
+            prev.claimToken !== t.claimToken ||
+            prev.updatedAt !== t.updatedAt
+          )
+            throw new SerametHttpError(409, "Ticket changed");
+        },
+      });
+    };
+    const age = now - Date.parse(t.updatedAt);
+    if (t.status === "CLAIMED" && t.claimedBy === actor.id && t.claimToken) {
+      const count = Number(t.claimToken.split(":")[1]);
+      if (![1, 2, 3].includes(count)) continue;
+      const hash = Array.from(
+        new Uint8Array(
+          await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t.claimToken)),
+        ),
+        (b) => b.toString(16).padStart(2, "0"),
+      ).join("");
+      const events = await db
+        .prepare(
+          `SELECT entity_id,metadata_json FROM audit_events WHERE tenant_id=? AND branch_id=? AND actor_id=? AND action='PRINT_BRIDGE_STAGE' AND entity_id IN (?,?,?) AND created_at>=? ORDER BY created_at DESC LIMIT 36`,
+        )
+        .bind(tenantId, branchId, deviceId, t.id + ":0", t.id + ":1", t.id + ":2", t.updatedAt)
+        .all<{ entity_id: string; metadata_json: string }>();
+      const stages = new Map<string, string>();
+      for (const e of events.results ?? []) {
+        const m = JSON.parse(e.metadata_json);
+        if (
+          m.recoveryIdHash === hash &&
+          m.bridgeId === bridgeId &&
+          ["BYTES_SUBMITTED", "SPOOL_ACCEPTED", "NOT_SENT", "UNCERTAIN", "CANCELLED"].includes(
+            m.stage,
+          )
+        )
+          stages.set(e.entity_id, m.stage);
+      }
+      const all = Array.from({ length: count }, (_, i) => stages.get(t.id + ":" + i));
+      if (all.every(Boolean) || (age >= ABANDONED_KOT_MS && stages.size)) {
+        const ok = all.every((s) => s === "BYTES_SUBMITTED" || s === "SPOOL_ACCEPTED");
+        await commit("settleKitchenPrintObligation", {
+          obligationId: t.id,
+          claimToken: t.claimToken,
+          outcome: ok ? "BRIDGE_ACCEPTED" : "UNCERTAIN",
+          ...(!ok ? { failureReason: "Incomplete bridge delivery: " + all.join(",") } : {}),
+        });
+        continue;
+      }
+    }
+    if (
+      !order ||
+      !kitchenPrintAutoEligible(t, order) ||
+      (order.businessDate && order.businessDate !== today)
+    )
+      continue;
+    const job = SerametPrintService.createProductionTicketJobs(
+      profile,
+      kitchenObligationToPrintOrder(t, order, actor.name, deviceId),
+      [],
+      t.kind === "REPRINT" ? "REPRINT" : t.kind === "ORIGINAL" ? "NEW" : "ADDITION",
+    ).jobs.find((j) => j.kitchenDelivery !== "KDS_DISPLAY" && routes.has(j.printerId));
+    if (!job) continue;
+    if (t.status !== "PENDING") {
+      if (
+        !t.claimToken ||
+        age < (t.status === "CLAIMED" ? ABANDONED_KOT_MS : KOT_RELEASE_WINDOW_MS) ||
+        (t.automaticRetries ?? 0) >= MAX_AUTOMATIC_KOT_RETRIES
+      )
+        continue;
+      if (++proofs > 3) continue;
+      const proof = await fenceUnsentKitchenTicket(
+        db,
+        actor,
+        t.id,
+        t.claimToken,
+        KOT_RELEASE_WINDOW_MS,
+      );
+      if (proof.proven) await commit("releaseUnsentKitchenPrint", { obligationId: t.id });
+      continue;
+    }
+    const copies = routes.get(job.printerId)!.copies;
+    const claimToken = "cloud:" + copies + ":" + crypto.randomUUID();
+    await commit("claimKitchenPrintObligation", {
+      obligationId: t.id,
+      claimToken,
+      automaticRecovery: true,
+    });
+    const work: unknown[] = [];
+    for (let copyIndex = 0; copyIndex < copies; copyIndex++) {
+      const input = {
+        printerId: job.printerId,
+        recordId: t.id,
+        documentType: job.documentType,
+        claimToken,
+        copyIndex,
+        bridgeVersion: scope.version,
+        bridgeFeatures: ["RICH_LOGO", "WIDE_TEXT", "HEADING_SIZE"],
+      };
+      const response = await authorizeDocument(
+        new Request(new URL("/api/seramet/printing/authorize", request.url), {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+        env,
+        repo,
+        actor,
+      );
+      work.push(await response.json());
+    }
+    return { work };
+  }
+  return { work: [], nextOffset };
 }

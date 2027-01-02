@@ -1,3 +1,7 @@
+import { kitchenPrintAutoEligible } from "@/lib/kitchen-print-recovery";
+import { businessDateForTimestamp } from "@/lib/business-date";
+import { branchCutoffMinutes } from "@/lib/branch-cutoff";
+import { getConfigurationRepository } from "@/platform/repositories/configuration-repository";
 import { randomUUID } from "node:crypto";
 import { writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -195,6 +199,37 @@ export class LocalPrintService {
     );
     let queued = 0;
     for (const obligation of pending) {
+      if (ownClaim(obligation)) {
+        const saved = this.core.database.get<{
+          id: string;
+          kind: string;
+          source_id: string;
+          dedupe_key: string;
+          status: string;
+          last_error: string | null;
+        }>(
+          "SELECT id,kind,source_id,dedupe_key,status,last_error FROM local_print_jobs WHERE dedupe_key=?",
+          kitchenDedupeKey(obligation.claimToken!),
+        );
+        if (saved) {
+          // A restart between recording the transport outcome and committing the order
+          // must repeat only the idempotent settlement, never the physical write.
+          if (saved.status === "SENT") await this.settleKitchen(saved, "BRIDGE_ACCEPTED");
+          if (saved.status === "FAILED" || saved.status === "UNCERTAIN")
+            await this.settleKitchen(saved, "UNCERTAIN", saved.status + ": " + saved.last_error);
+          continue;
+        }
+      }
+      if (
+        !this.currentDay(obligation.createdAt) ||
+        (obligation.kind !== "REPRINT" &&
+          !obligation.reviewReason &&
+          !kitchenPrintAutoEligible(
+            obligation,
+            state.orders.find((o) => o.id === obligation.orderId),
+          ))
+      )
+        continue;
       const ticket = this.kitchenTicket(obligation, state);
       // No printer for this station (a kitchen screen, or not set up): the screen handles it.
       if (!ticket) continue;
@@ -212,13 +247,6 @@ export class LocalPrintService {
         });
       } else {
         claimToken = obligation.claimToken!;
-        if (
-          this.core.database.get(
-            "SELECT 1 AS found FROM local_print_jobs WHERE dedupe_key=?",
-            kitchenDedupeKey(claimToken),
-          )
-        )
-          continue;
       }
       if (
         this.enqueue({
@@ -310,7 +338,7 @@ export class LocalPrintService {
 
     const reason = input.reprintReason?.trim();
     const jobs = this.core.database.all<{ id: string; status: string }>(
-      "SELECT id, status FROM local_print_jobs WHERE source_id=? AND kind=? ORDER BY created_at",
+      "SELECT id, status FROM local_print_jobs WHERE source_id=? AND kind=? AND COALESCE(last_error,'') NOT IN ('PREVIOUS_BUSINESS_DAY','DOCUMENT_SUPERSEDED') ORDER BY created_at",
       recordId,
       documentType,
     );
@@ -382,6 +410,19 @@ export class LocalPrintService {
     return { jobIds, queued: true };
   }
 
+  private currentDay(created: string) {
+    const installation = this.core.installation()!;
+    const config = getConfigurationRepository();
+    const branch = config.resolveBranch(installation.tenant_id, installation.branch_id);
+    const day = (at: string | Date) =>
+      businessDateForTimestamp(
+        at,
+        branch.timezone ?? config.getTenant(installation.tenant_id).timezone,
+        branchCutoffMinutes(branch),
+      );
+    return day(created) === day(new Date());
+  }
+
   /** Sends due jobs one at a time. */
   async processDue(now?: Date): Promise<number> {
     if (this.running) {
@@ -392,6 +433,12 @@ export class LocalPrintService {
     this.again = false;
     let processed = 0;
     try {
+      const installation = this.core.installation();
+      if (
+        installation?.state !== "READY" ||
+        this.core.authority.current().mode !== "LOCAL_AUTHORITY"
+      )
+        return 0;
       const due = this.core.database.all<{
         id: string;
         kind: string;
@@ -400,22 +447,62 @@ export class LocalPrintService {
         printer_id: string;
         document_json: string;
         attempts: number;
+        created_at: string;
       }>(
-        "SELECT id, kind, source_id, dedupe_key, printer_id, document_json, attempts FROM local_print_jobs WHERE status='PENDING' AND next_attempt_at<=? ORDER BY created_at LIMIT 20",
+        "SELECT id, kind, source_id, dedupe_key, printer_id, document_json, attempts, created_at FROM local_print_jobs WHERE status='PENDING' AND next_attempt_at<=? ORDER BY created_at LIMIT 20",
         (now ?? new Date()).toISOString(),
       );
       for (const job of due) {
+        if (!this.currentDay(job.created_at)) {
+          this.finish(job, "FAILED", "PREVIOUS_BUSINESS_DAY");
+          continue;
+        }
+        if (job.attempts && (job.kind === "BILL" || job.kind === "INVOICE")) {
+          const state = await this.core.transactions.repository.loadState(installation.tenant_id);
+          const bill = state.bills.find(
+            (b) => b.id === job.source_id && b.branchId === installation.branch_id,
+          );
+          if (!bill || ["VOID", "MERGED", "SPLIT"].includes(bill.status)) {
+            this.finish(job, "FAILED", "DOCUMENT_SUPERSEDED");
+            continue;
+          }
+        }
+        if (job.kind === "KOT" || job.kind === "BOT") {
+          const state = await this.core.transactions.repository.loadState(installation.tenant_id);
+          const item = state.kitchenPrintObligations?.find(
+            (t) => t.id === job.source_id && t.branchId === installation.branch_id,
+          );
+          if (
+            !item ||
+            item.status !== "CLAIMED" ||
+            item.claimedBy !== this.printAgent().id ||
+            item.claimToken !== kitchenClaimToken(job.dedupe_key) ||
+            !this.currentDay(item.createdAt) ||
+            (item.kind !== "REPRINT" &&
+              !item.reviewReason &&
+              !kitchenPrintAutoEligible(
+                item,
+                state.orders.find((o) => o.id === item.orderId),
+              ))
+          ) {
+            this.finish(job, "FAILED", "TICKET_CHANGED");
+            continue;
+          }
+        }
+        if (this.core.authority.current().mode !== "LOCAL_AUTHORITY") break;
         const printer = this.printers().find((row) => row.id === job.printer_id);
         const stamp = () => new Date().toISOString();
         if (!printer) {
           this.finish(job, "FAILED", "PRINTER_NOT_CONFIGURED");
+          await this.settleKitchen(job, "UNCERTAIN", "FAILED: PRINTER_NOT_CONFIGURED");
           continue;
         }
-        this.core.database.run(
+        const won = this.core.database.run(
           "UPDATE local_print_jobs SET status='PRINTING', attempts=attempts+1, updated_at=? WHERE id=? AND status='PENDING'",
           stamp(),
           job.id,
         );
+        if (Number(won.changes) !== 1) continue;
         let outcome: DeliveryOutcome;
         try {
           const document = JSON.parse(job.document_json) as PrintedText;
@@ -439,12 +526,13 @@ export class LocalPrintService {
           this.finish(job, "SENT", outcome.code);
           this.stats.sent += 1;
           await this.settleKitchen(job, "BRIDGE_ACCEPTED");
-        } else if (
-          outcome.stage === "NOT_SENT" &&
-          job.attempts + 1 < this.core.config.printing.maxAttempts
-        ) {
+        } else if (outcome.stage === "NOT_SENT") {
           // Nothing reached the printer: safe to retry later with backoff.
-          const delay = Math.min(300_000, 5_000 * 2 ** job.attempts);
+          // After the fast retry budget, probe once per minute until business close.
+          const delay =
+            job.attempts + 1 >= this.core.config.printing.maxAttempts
+              ? 60000
+              : Math.min(60000, 5000 * 2 ** job.attempts);
           this.core.database.run(
             "UPDATE local_print_jobs SET status='PENDING', last_error=?, next_attempt_at=?, updated_at=? WHERE id=?",
             outcome.code,
@@ -453,11 +541,9 @@ export class LocalPrintService {
             job.id,
           );
         } else {
-          const status = outcome.stage === "NOT_SENT" ? "FAILED" : "UNCERTAIN";
-          this.finish(job, status, outcome.code);
-          if (status === "FAILED") this.stats.failed += 1;
-          else this.stats.uncertain += 1;
-          await this.settleKitchen(job, "UNCERTAIN", `${status}: ${outcome.code}`);
+          this.finish(job, "UNCERTAIN", outcome.code);
+          this.stats.uncertain += 1;
+          await this.settleKitchen(job, "UNCERTAIN", `UNCERTAIN: ${outcome.code}`);
         }
       }
     } finally {

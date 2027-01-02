@@ -1,3 +1,5 @@
+import { D1AuthoritativeTransactionRepository } from "@/server/database/authoritative-transaction-repository";
+import { createHash, createHmac } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   handlePrintingApi,
@@ -1829,4 +1831,139 @@ it("records bounded client failure evidence separately from signed bridge result
   await expect(
     handlePrintingApi(request("bridge-reports"), env(), repository),
   ).rejects.toMatchObject({ status: 403 });
+});
+
+it("pulls one branch ticket without a browser and waits for both signed copy outcomes", async () => {
+  const repository = new D1AuthoritativeTransactionRepository(db);
+  await db
+    .prepare(
+      "INSERT INTO stations(tenant_id,id,branch_id,code,name,station_type,payload_json) VALUES (?,?,?,?,?,'KITCHEN','{}')",
+    )
+    .bind(actor.tenantId, crypto.randomUUID(), branchId, "GRILL", "Grill")
+    .run();
+  const printer = (
+    await (await handlePrintingApi(
+      request("printers", {
+        ...configuration(),
+        roles: ["KITCHEN"],
+        stations: ["GRILL"],
+        copies: 2,
+      }),
+      env(),
+      repository,
+    ))!.json()
+  ).printer;
+  actor.permissions.push(permissions.ordersUpdate);
+  const state = createEmptyTransactionState(actor.tenantId);
+  const orderId = crypto.randomUUID();
+  const obligationId = crypto.randomUUID();
+
+  const stamp = new Date(Date.now() - 40000).toISOString();
+  const lines = [
+    {
+      id: crypto.randomUUID(),
+      name: "Persisted meal",
+      category: "Test",
+      quantity: 2,
+      unitPrice: 123.45,
+      productionStation: "GRILL",
+      itemNote: "No salt",
+    },
+  ];
+  state.orders = [
+    {
+      id: orderId,
+      tenantId: actor.tenantId,
+      branchId,
+      branch: actor.branch,
+      customer: "Disposable",
+      channel: "Takeaway",
+      cashier: actor.name,
+      status: "SENT_TO_KITCHEN",
+      paymentStatus: "UNPAID",
+      createdAt: stamp,
+      updatedAt: stamp,
+      lines,
+      subtotal: 246.9,
+      tax: 0,
+      total: 246.9,
+    },
+  ];
+  state.kitchenPrintObligations = [
+    {
+      id: obligationId,
+      tenantId: actor.tenantId,
+      branchId,
+      branch: actor.branch,
+      orderId,
+      station: "GRILL",
+      sourceId: crypto.randomUUID(),
+      kind: "ORIGINAL",
+      lines,
+      status: "PENDING",
+      createdAt: stamp,
+      updatedAt: stamp,
+    },
+  ];
+
+  await hydrateSeededTenantsForTests(db, env());
+
+  await repository.saveState(state, actor, "Disposable print acceptance");
+  const key = await deriveBridgeSigningKey(signingKey, actor.tenantId, branchId, printer.bridgeId);
+  const poll = async (events: unknown[] = []) => {
+    const payload = JSON.stringify({
+      tenantId: actor.tenantId,
+      branchId,
+      bridgeId: printer.bridgeId,
+      version: "3.14.0",
+      sentAt: Date.now(),
+      pull: true,
+      events,
+    });
+    const signature = createHmac("sha256", key)
+      .update("seramet-bridge-report-v1:" + payload)
+      .digest("hex");
+    return (await handlePrintingApi(
+      request("bridge-report", { payload, signature }),
+      env(),
+      repository,
+    ))!.json();
+  };
+  vi.mocked(authenticateSerametRequest).mockClear();
+  const first = await poll();
+  expect(first.work).toHaveLength(2);
+  expect((await poll()).work).toEqual([]);
+  const outcomes = [];
+  for (const item of first.work) {
+    const job = JSON.parse(Buffer.from(item.authorization.payload, "base64url").toString());
+    expect(job.content).toContain("Persisted meal");
+    await handlePrintingApi(
+      request("consume", { authorization: item.authorization }),
+      env(),
+      repository,
+    );
+    await expect(
+      handlePrintingApi(
+        request("consume", { authorization: item.authorization }),
+        env(),
+        repository,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    outcomes.push({
+      id: crypto.randomUUID(),
+      jobId: job.id,
+      stage: "SPOOL_ACCEPTED",
+      code: "OK",
+      recoveryIdHash: createHash("sha256").update(job.recoveryId).digest("hex"),
+      at: new Date().toISOString(),
+    });
+  }
+  const status = async () =>
+    (await repository.loadState(actor.tenantId)).kitchenPrintObligations![0]!.status;
+  await poll([outcomes[0]]);
+  expect(await status()).toBe("CLAIMED");
+  await poll([outcomes[1]]);
+  expect(await status()).toBe("BRIDGE_ACCEPTED");
+  expect((await poll()).work).toEqual([]);
+  expect(authenticateSerametRequest).not.toHaveBeenCalled();
 });

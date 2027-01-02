@@ -164,3 +164,20 @@ export function sendWindowsRaw(filePath, target, options = {}) {
     );
   });
 }
+
+// One reservation covers short reconnects while the job stays TRANSMITTING.
+// Never repeat a possibly successful write, even after a service restart.
+export async function sendReserved(
+  job,
+  send,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+) {
+  let outcome = await send(job);
+  for (const delay of [500, 1500, 3000]) {
+    if (outcome.stage !== "NOT_SENT" || Date.now() + delay >= job.expiresAt) break;
+    await sleep(delay);
+    if (Date.now() >= job.expiresAt) break;
+    outcome = await send(job);
+  }
+  return outcome;
+}

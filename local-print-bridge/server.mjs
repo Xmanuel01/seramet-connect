@@ -11,13 +11,13 @@ import { PrintJobStore } from "./print-job-store.mjs";
 import { PrintJobRunner } from "./job-runner.mjs";
 import { verifyPrintAuthorization } from "./authorization.mjs";
 import { encodePrintDocument } from "./raster-renderer.mjs";
-import { sendTcp, sendWindows, deliverWithFallback } from "./transports.mjs";
+import { sendReserved, sendTcp, sendWindows, deliverWithFallback } from "./transports.mjs";
 import { createRawSpooler } from "./raw-spooler.mjs";
 import { createBridgeReporter } from "./bridge-reporter.mjs";
 import { createReserveClient } from "./reserve-client.mjs";
 import { createPrinterDiscovery } from "./printer-discovery.mjs";
 
-export const BRIDGE_VERSION = "3.13.0";
+export const BRIDGE_VERSION = "3.14.0";
 /**
  * Optional abilities the Seramet server may use, reported on /health so the
  * POS can tell the server what this bridge accepts. RICH_LOGO: the receipt
@@ -68,9 +68,29 @@ export async function createBridge(
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const store = new PrintJobStore(join(dataDir, "print-jobs.sqlite"), { version: BRIDGE_VERSION });
   await chmod(join(dataDir, "print-jobs.sqlite"), 0o600);
+  function receive(body) {
+    const job = {
+      ...verifyPrintAuthorization(body.authorization, config),
+      authorization: body.authorization,
+    };
+    if (!deliver && job.target.transport === "WINDOWS") spooler.warm();
+    const row = store.enqueue(job);
+    if (
+      body.retry === true &&
+      ["NOT_SENT", "UNCERTAIN"].includes(row.stage) &&
+      row.recovery_id !== job.recoveryId
+    )
+      store.retry(job.id, job.recoveryId, job);
+    runner.pump();
+    return row;
+  }
   const reporter = reserveClient
-    ? createBridgeReporter(config, BRIDGE_VERSION, store, (envelope) =>
-        reserveClient.report(envelope),
+    ? createBridgeReporter(
+        config,
+        BRIDGE_VERSION,
+        store,
+        (envelope) => reserveClient.report(envelope),
+        { receive, heartbeatMs: 25000 },
       )
     : undefined;
   if (reporter) store.onDiagnostic = reporter.notify;
@@ -97,35 +117,38 @@ export async function createBridge(
           return { stage: "UNCERTAIN", code: error.diagnosticCode ?? "RELEASE_REFUSED" };
         throw error;
       }
-      return (
+      return sendReserved(
+        { ...verified, authorization: job.authorization },
         deliver ??
-        ((job) =>
-          deliverWithFallback(job, async (target, profile) => {
-            if (target.transport === "TCP") {
-              return sendTcp(encodePrintDocument(job, profile), target, {
-                localTest: localTest && job.localTest === true,
-              });
-            }
-            const base = join(dataDir, createHash("sha256").update(job.id).digest("hex"));
-            // Thermal printers get ESC/POS bytes through the RAW spooler; only when that
-            // path is unavailable (nothing spooled) does the driver print plain text.
-            if (profile && ["58mm", "80mm"].includes(profile.paperWidth)) {
-              try {
-                await writeFile(`${base}.bin`, encodePrintDocument(job, profile), { mode: 0o600 });
-                const raw = await spooler.send(`${base}.bin`, target);
-                if (raw.stage !== "NOT_SENT") return raw;
-              } finally {
-                await unlink(`${base}.bin`).catch(() => undefined);
+          ((job) =>
+            deliverWithFallback(job, async (target, profile) => {
+              if (target.transport === "TCP") {
+                return sendTcp(encodePrintDocument(job, profile), target, {
+                  localTest: localTest && job.localTest === true,
+                });
               }
-            }
-            try {
-              await writeFile(`${base}.txt`, job.content, { mode: 0o600 });
-              return await sendWindows(`${base}.txt`, target);
-            } finally {
-              await unlink(`${base}.txt`).catch(() => undefined);
-            }
-          }))
-      )({ ...verified, authorization: job.authorization });
+              const base = join(dataDir, createHash("sha256").update(job.id).digest("hex"));
+              // Thermal printers get ESC/POS bytes through the RAW spooler; only when that
+              // path is unavailable (nothing spooled) does the driver print plain text.
+              if (profile && ["58mm", "80mm"].includes(profile.paperWidth)) {
+                try {
+                  await writeFile(`${base}.bin`, encodePrintDocument(job, profile), {
+                    mode: 0o600,
+                  });
+                  const raw = await spooler.send(`${base}.bin`, target);
+                  if (raw.stage !== "NOT_SENT") return raw;
+                } finally {
+                  await unlink(`${base}.bin`).catch(() => undefined);
+                }
+              }
+              try {
+                await writeFile(`${base}.txt`, job.content, { mode: 0o600 });
+                return await sendWindows(`${base}.txt`, target);
+              } finally {
+                await unlink(`${base}.txt`).catch(() => undefined);
+              }
+            })),
+      );
     },
     config.concurrency ?? 2,
   );
@@ -198,19 +221,7 @@ export async function createBridge(
         chunks.push(chunk);
       }
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      const job = {
-        ...verifyPrintAuthorization(body.authorization, config),
-        authorization: body.authorization,
-      };
-      if (!deliver && job.target.transport === "WINDOWS") spooler.warm();
-      const row = store.enqueue(job);
-      if (
-        body.retry === true &&
-        ["NOT_SENT", "UNCERTAIN"].includes(row.stage) &&
-        row.recovery_id !== job.recoveryId
-      )
-        store.retry(job.id, job.recoveryId, job);
-      runner.pump();
+      const row = receive(body);
       const current = store.get(row.id);
       return reply(202, {
         accepted: true,
@@ -248,9 +259,10 @@ export async function createBridge(
     runner,
     async close() {
       await new Promise((resolve) => server.close(resolve));
+      await reporter?.close();
       await runner.stop();
       spooler.close();
-      await reporter?.close();
+
       reserveClient?.close();
       store.close();
     },

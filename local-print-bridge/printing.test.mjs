@@ -860,3 +860,23 @@ test("bridge report is signed over version and scope, flush acknowledges only se
     store.close();
   }
 });
+
+test("a reserved job recovers a short outage but stops at an ambiguous write or expiry", async () => {
+  const { sendReserved } = await import("./transports.mjs");
+  for (const stage of ["SPOOL_ACCEPTED", "BYTES_SUBMITTED", "UNCERTAIN"]) {
+    let calls = 0;
+    const result = await sendReserved(
+      { expiresAt: Date.now() + 90000 },
+      async () => ({ stage: ++calls === 1 ? "NOT_SENT" : stage }),
+      async () => {},
+    );
+    assert.equal(result.stage, stage);
+    assert.equal(calls, 2);
+  }
+  let calls = 0;
+  await sendReserved({ expiresAt: Date.now() + 10 }, async () => {
+    calls++;
+    return { stage: "NOT_SENT" };
+  });
+  assert.equal(calls, 1);
+});

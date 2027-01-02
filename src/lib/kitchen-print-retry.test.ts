@@ -182,6 +182,9 @@ describe("what a till does on one sweep", () => {
 
   it("asks to retry an uncertain ticket only after its approvals expired", () => {
     expect(plan([ticket()], Date.parse(settledAt) + 30_000).retry).toHaveLength(0);
+    const abandoned = ticket({ status: "CLAIMED" });
+    expect(plan([abandoned], later).retry).toHaveLength(0);
+    expect(plan([abandoned], Date.parse(settledAt) + 300000).retry).toHaveLength(1);
     expect(plan([ticket()], later).retry).toHaveLength(1);
     // Refused a moment ago (not proven unsent): left for a manager for now.
     expect(plan([ticket()], later, new Map([[ticket().id, later - 1_000]])).retry).toHaveLength(0);

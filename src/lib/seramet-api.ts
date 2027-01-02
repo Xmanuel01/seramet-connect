@@ -47,6 +47,7 @@ import { createTransactionRepository } from "@/server/database/create-transactio
 import {
   TransactionEngine,
   createEmptyTransactionState,
+  ABANDONED_KOT_MS,
   KOT_RELEASE_WINDOW_MS,
   type TransactionState,
 } from "@/lib/transaction-engine";
@@ -1866,7 +1867,8 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
 
   // A kitchen ticket goes back to print by itself only when Seramet can prove that no printer
   // was ever sent it (src/server/printing-api.ts), so it is never printed twice.
-  let printRecoveryClaim: { id: string; claimToken: string; updatedAt: string } | undefined;
+  let printRecoveryClaim:
+    { status: string; id: string; claimToken: string; updatedAt: string } | undefined;
   // Pausing rollout must stop both queued orphan claims and uncertain retries,
   // without blocking the cashier's deliberate printing of new orders.
   if (
@@ -1886,7 +1888,11 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     if (!obligation || obligation.branchId !== actor.branchId)
       throw new SerametHttpError(404, "Kitchen ticket not found in this branch");
     if (
-      obligation.status !== "UNCERTAIN" ||
+      (obligation.status !== "UNCERTAIN" &&
+        !(
+          obligation.status === "CLAIMED" &&
+          Date.now() - Date.parse(obligation.updatedAt) >= ABANDONED_KOT_MS
+        )) ||
       !obligation.claimToken ||
       obligation.claimToken.startsWith("local:") ||
       !Number.isFinite(Date.parse(obligation.updatedAt)) ||
@@ -1917,6 +1923,7 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
     );
     if (!proof.proven) throw new SerametHttpError(409, proof.reason);
     printRecoveryClaim = {
+      status: obligation.status,
       id: obligation.id,
       claimToken: obligation.claimToken,
       updatedAt: obligation.updatedAt,
@@ -2002,7 +2009,7 @@ async function mutateTransactions(request: Request, env: SerametEnv, repo: Trans
           const item = before.kitchenPrintObligations?.find((o) => o.id === printRecoveryClaim!.id);
           if (
             !item ||
-            item.status !== "UNCERTAIN" ||
+            item.status !== printRecoveryClaim.status ||
             item.claimToken !== printRecoveryClaim.claimToken ||
             item.updatedAt !== printRecoveryClaim.updatedAt
           )

@@ -208,3 +208,5 @@ operations. No new migration; no live movement. Remaining release gates:
 - Option 2, branch PC printing: the branch PC holds the branch's sales and prints locally (docs/hybrid/phase-6/OFFLINE_SALES_TRIAL.md); cash only while on, and not yet run on a real PC and printer.
 - Version/liveness reporting implemented in the #521 candidate: signed service heartbeat and durable failure reports from standalone bridge 3.13.0. Await exact-head CI and real installed bridge confirmation (PRR-521-BRIDGE-3.13.0). This is not browser-free work dispatch.
 - Acceptance: with every POS page closed, a QR order prints within a minute and no ticket prints twice over a 1,000-order run with the line cut and restored.
+
+- ROADMAP-521-PRINT-AGENT update, 2027-01-02. PR #521 implements option 1 through the existing signed bridge report and reuses option 2 for offline operation. No extra staff workflow. See PRR-521-BRIDGE-3.14.0 for outstanding verification. The original choice above is superseded.

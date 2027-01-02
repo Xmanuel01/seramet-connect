@@ -12,6 +12,8 @@ const reportSchema = z
     bridgeId: z.string().min(8).max(160),
     version: z.string().regex(/^\d{1,3}\.\d{1,3}\.\d{1,3}$/),
     sentAt: z.number().int(),
+    pull: z.literal(true).optional(),
+    offset: z.number().int().min(0).max(1000000).optional(),
     events: z
       .array(
         z
@@ -68,6 +70,16 @@ export async function acceptBridgeReport(
   raw: unknown,
   signingKey: (tenantId: string, branchId: string, bridgeId: string) => Promise<string>,
   now = Date.now(),
+  pull?: (
+    scope: {
+      tenantId: string;
+      branchId: string;
+      bridgeId: string;
+      version: string;
+      offset?: number;
+    },
+    deviceId: string,
+  ) => Promise<{ work: unknown[]; nextOffset?: number }>,
 ) {
   const envelope = envelopeSchema.safeParse(raw);
   if (!envelope.success) throw new SerametHttpError(400, "Invalid print bridge report");
@@ -180,8 +192,16 @@ export async function acceptBridgeReport(
   );
   // Confirm active enrollment at write time too. A racing revocation must not
   // revive the registry; an old event may still be forensic evidence.
-  await db.batch([registry, ...events]);
-  return { accepted: r.events.map((e) => e.id) };
+  const [registered] = await db.batch([registry, ...events]);
+  const accepted = r.events.map((e) => e.id);
+  if (r.pull && assigned && pull && registered?.meta?.changes === 1) {
+    try {
+      return { accepted, ...(await pull(r, id)) };
+    } catch (error) {
+      console.warn("print.pull_failed", { device: id, code: (error as { code?: string }).code });
+    }
+  }
+  return { accepted };
 }
 
 export async function readBridgeReports(db: D1Database, actor: ServerActor, now = Date.now()) {

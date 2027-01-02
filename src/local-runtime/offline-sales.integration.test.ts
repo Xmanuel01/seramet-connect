@@ -319,15 +319,15 @@ describe.each(["SQLite", "PostgreSQL"])("with Seramet online on %s", (provider) 
       (await local("print/jobs", token)).body["jobs"] as Array<{ kind: string; status: string }>;
     const bill = { documentType: "BILL", recordId: receipt.invoiceId };
 
-    // The printer is off: the bill waits, is tried again, and is then reported as not printed.
+    // A long outage must recover without a second cashier request.
     printerOn = false;
     expect((await print(bill)).status).toBe(200);
     for (let attempt = 0; attempt < 5; attempt += 1)
       await runtime.print.processDue(new Date(Date.now() + 3_600_000));
-    expect((await jobs()).find((job) => job.kind === "BILL")!.status).toBe("FAILED");
+    expect((await jobs()).find((job) => job.kind === "BILL")!.status).toBe("PENDING");
     expect(onPaper("INV #")).toBe(0);
     printerOn = true;
-    await print(bill);
+    await runtime.print.processDue(new Date(Date.now() + 3600000));
     await printing();
     expect(onPaper("INV #")).toBe(1);
     expect(onPaper("DUPLICATE COPY")).toBe(0);

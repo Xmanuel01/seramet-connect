@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import {
+  ABANDONED_KOT_MS,
   KOT_RELEASE_WINDOW_MS,
   MAX_AUTOMATIC_KOT_RETRIES,
   type KitchenPrintObligation,
@@ -51,7 +52,9 @@ export function kitchenSweepPlan(input: Sweep) {
   );
   const retry = open.filter(
     (item) =>
-      item.status === "UNCERTAIN" &&
+      (item.status === "UNCERTAIN" ||
+        (item.status === "CLAIMED" &&
+          input.now - Date.parse(item.updatedAt) >= ABANDONED_KOT_MS)) &&
       !item.claimToken?.startsWith("local:") &&
       (item.automaticRetries ?? 0) < MAX_AUTOMATIC_KOT_RETRIES &&
       input.now - Date.parse(item.updatedAt) >= KOT_RELEASE_WINDOW_MS &&

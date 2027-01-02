@@ -480,6 +480,7 @@ export const MAX_AUTOMATIC_KOT_RETRIES = 2;
  * A print approval can be released to a printer for 90 seconds (`expiresAt` in
  * src/server/printing-api.ts). After this long without a release, none can follow.
  */
+export const ABANDONED_KOT_MS = 5 * 60_000;
 export const KOT_RELEASE_WINDOW_MS = 120_000;
 export const AUTOMATIC_KOT_RETRY_REASON =
   "Automatic retry: Seramet never released this ticket to a printer";
@@ -2339,7 +2340,12 @@ export const TransactionEngine = {
     const item = next.kitchenPrintObligations?.find((row) => row.id === obligationId);
     if (!item || item.branchId !== branchId)
       throw new Error("KOT obligation not available in branch");
-    if (item.status !== "UNCERTAIN")
+    if (
+      !item.claimToken ||
+      !Number.isFinite(Date.parse(item.updatedAt)) ||
+      (item.status !== "UNCERTAIN" &&
+        !(item.status === "CLAIMED" && nowMs - Date.parse(item.updatedAt) >= ABANDONED_KOT_MS))
+    )
       throw new Error("Only a kitchen ticket whose delivery is uncertain can be retried");
     if (item.claimToken?.startsWith("local:"))
       throw new Error("The branch PC printed this ticket; review it on the Printers page");
