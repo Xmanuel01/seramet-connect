@@ -1457,6 +1457,7 @@ describe("Pass 3 marketplace acceptance", () => {
     const { preview, menu } = await f.runtime.previewMenuSync(DEMO_TENANT_ID, connectionId);
     const upload = await f.runtime.queueMenuSync(DEMO_TENANT_ID, connectionId, {
       confirmedMenuHash: preview.menuHash,
+      allowDestructive: true,
     });
     // Live, the press was still marking dishes as waiting when the upload came back, so the
     // dishes read after the upload were changed again before their confirmation was written.
