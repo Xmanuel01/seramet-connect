@@ -52,7 +52,11 @@ import {
 } from "@/lib/pos-workflow";
 import { activeKitchenPrintBypass } from "@/lib/kitchen-print-bypass";
 import { permissions } from "@/platform/permissions";
-import { connectionPresentation, syncActivityLabel } from "@/lib/pos-sync-status";
+import {
+  connectionPresentation,
+  syncActivityLabel,
+  useSteadyConnection,
+} from "@/lib/pos-sync-status";
 import { shouldHydratePosOrder } from "@/lib/transaction-refresh-coordinator";
 import {
   posDraftKey,
@@ -487,7 +491,7 @@ function POS() {
 
   const selectedChannel =
     orderChannels.find((channel) => channel.id === orderSource) ?? orderChannels[0];
-  const connectivity = connectionPresentation(backendStatus, executionMode);
+  const connectivity = useSteadyConnection(connectionPresentation(backendStatus, executionMode));
   const syncActivity =
     syncActivityLabel(
       backendStatus,
